@@ -12,6 +12,7 @@
 
 #include "core/module_interface.h"
 #include "core/router.h"
+#include "platform/reduced_motion.h"  // 减动效 override 缝（CI runner 系统设置不可控）
 
 #include <eui/dsl.h>
 
@@ -48,7 +49,8 @@ REGISTER_TEST(home_anim_bridge_gate,
     test_support::TestEnv cfgDbEnv(kCfgPrefix, "gate", true);
     HomeRouterFixture routerFx;
     home_anim::resetForTests();
-    home_anim::setReducedMotionOverride(std::nullopt);
+    // 钉住「不减动效」：nullopt 会落回真实系统查询，CI runner 的减动效设置不可控。
+    ::platform::reduced_motion::setReducedMotionOverride(false);
     DOCTEST_CHECK(home_anim::enabled() == true);  // 缺键默认开（组合动效）
 
     DOCTEST_CHECK(test_support::seedConfigJsonRows(
@@ -68,8 +70,8 @@ REGISTER_TEST(home_anim_bridge_gate,
     home_anim::setReducedMotionOverride(true);
     DOCTEST_CHECK(home_anim::reducedMotion());
     DOCTEST_CHECK_FALSE(::home_anim::pumpWanted());  // 减动效 → 停帧源（§5 降级）
-    home_anim::setReducedMotionOverride(std::nullopt);
-    home_anim::resetForTests();
+    home_anim::resetForTests();           // home_anim 侧镜像复位
+    ::platform::reduced_motion::clearReducedMotionOverride();  // platform 全局单例必须显式复位
     return true;
 })
 
@@ -81,7 +83,8 @@ REGISTER_TEST(home_anim_pump_merge,
     app::resetFluidBackgroundForTests();
     app::resetFluidPumpSourcesForTests();
     home_anim::resetForTests();
-    home_anim::setReducedMotionOverride(std::nullopt);
+    // 钉住「不减动效」：nullopt 会落回真实系统查询，CI runner 的减动效设置不可控。
+    ::platform::reduced_motion::setReducedMotionOverride(false);
     app::setFluidWindowVisibleMode(true);
     app::setFluidBackgroundEnabled(false);  // 流质本体关（不动其行为）
     home_anim::setEnabled(true);
@@ -108,6 +111,7 @@ REGISTER_TEST(home_anim_pump_merge,
     app::resetFluidPumpSourcesForTests();
     app::resetFluidBackgroundForTests();
     home_anim::resetForTests();
+    ::platform::reduced_motion::clearReducedMotionOverride();  // platform 全局单例必须显式复位
     return true;
 })
 
