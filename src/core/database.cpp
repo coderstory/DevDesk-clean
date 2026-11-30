@@ -31,7 +31,7 @@ core::Result<Database> Database::open(const std::filesystem::path& path) {
     // Result::value() 返回 T&（lvalue ref），std::move 转 xvalue 触发 move ctor
     core::data::SqliteDb db(std::move(dbResult.value()));
     Database inst(std::move(db));
-    // open = connect + schema + 版本升级（unified entry）；migrate 幂等，二次调无副作用
+    // open = connect + applySchema + 冷启动归档清扫（unified entry）；幂等，二次调无副作用
     auto m = inst.migrate();
     if (m.isFail()) {
         return core::propagate<Database>(m);
@@ -40,8 +40,8 @@ core::Result<Database> Database::open(const std::filesystem::path& path) {
 }
 
 core::Result<void> Database::migrate() {
-    // 迁移序列下沉到 core::schema::migrate：整库导入（github_sync_config）只有 SqliteDb&，
-    // 不能为跑迁移重开连接，需与启动路径共用同一份实现。
+    // 下沉到 core::schema::migrate：整库导入（github_sync_config）只有 SqliteDb&，
+    // 不能为跑 schema 准备重开连接，需与启动路径共用同一份实现。
     return core::schema::migrate(db_);
 }
 

@@ -145,8 +145,8 @@ REGISTER_TEST(paths_data_root_gitignore_content,
     // 至少 `*.db` / `*.db-*` / `config.json*` / `run-settings/` 四条必须在内：少一条就有一条明文凭据路径会被 `git add .` 带走（-wal 里就有凭据页）
     DOCTEST_CHECK(text.find("*.db\n") != std::string::npos);
     DOCTEST_CHECK(text.find("*.db-*") != std::string::npos);
-    // 启动备份 / corrupt 隔离文件（db_backup.cpp 产物）：后缀是 .backup-/.corrupt-，
-    // `*.db-*` 匹配不到，必须有独立的两条
+    // 每小时自动备份（need#387，db_backup.cpp 产物）/ 旧版 corrupt 隔离残骸：后缀是
+    // .backup-/.corrupt-，`*.db-*` 匹配不到，必须有独立的两条
     DOCTEST_CHECK(text.find("*.db.backup-*") != std::string::npos);
     DOCTEST_CHECK(text.find("*.db.corrupt-*") != std::string::npos);
     DOCTEST_CHECK(text.find("config.json*") != std::string::npos);

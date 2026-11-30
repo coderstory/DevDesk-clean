@@ -2,12 +2,11 @@
 // 口径：不写版本化迁移链——没有 schema_version 表 / 顺序 ALTER 序列 / 新库守卫。
 // applySchema 在一个事务里幂等执行全脚本。
 // 改 schema 的唯一动作：直接改这份脚本，不追加版本、不写兼容分支。
-// （master 侧 v1-v4 版本化升级中的真实 schema 变更已直接折进本 DDL：todo_tasks
-//  的归档时间戳列一次建对；旧库表重建与桌宠配置数据清理只针对既有库，新库无需对应物。）
 //
-// **补列迁移**（addMissingAgentColumns）：CREATE IF NOT EXISTS 对已存在表跳过，
-// 老库永远缺新列（2026-10-19 context_note 报障根因）。本函数在 applySchema 之后对
-// agent 三表逐列 PRAGMA table_info 补缺，幂等——新库不炸、老库不丢数据。
+// **不向后兼容**（need#386，老板 2026-11-22 令「数据库升级代码全删，没有备份，没有 dump」）：
+// 老库缺列不补、遗留表不清、不做任何升级改写。启动只跑 applySchema（CREATE IF NOT
+// EXISTS + 种子守卫）；老库结构与当前 DDL 不符时由 SQLite 在运行期显式报错，用户按
+// 提示手动处理库文件（移走/改名后重启会重建空库）。
 #pragma once
 
 #include "result.h"
@@ -55,7 +54,7 @@ inline constexpr const char* kSql = R"(
     --   'doing'   = 进行中列（H20 新增语义值）          position 1
     --   'done'    = 已完成列（完成任务 → 流转目标）     position 2
     --   'archive' = 已归档列（归档动作目标 / 只读）     position 3
-    --   NULL      = 老库普通列（Database::migrate 启动路径的固定四列迁移会把它并入默认列）
+    --   NULL      = 非四列语义的自定义列（仅历史库可能存在，新库不再产生）
     -- 不许退回按标题字符串匹配：用户一改名就静默失效。
     CREATE TABLE IF NOT EXISTS todo_columns (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -572,8 +571,6 @@ inline constexpr const char* kSql = R"(
     -- 本脚本唯一的幂等守卫（DDL 靠 IF NOT EXISTS，种子靠这一句），连跑两次
     -- applySchema 仍是这 4 行。todo_columns.title 无 UNIQUE 约束，写不了
     -- ON CONFLICT，所以用这条整表守卫。
-    -- 老库（种子已存在 / 进行中 kind 为 NULL / 有多余自定义列）由
-    -- Database::migrate 启动路径的 migrateTodoFixedColumns() 一次性迁移（幂等、单事务、先备份）。
     INSERT INTO todo_columns (title, position, color, created_at, kind)
     SELECT title, position, color, CAST(strftime('%s','now') AS INTEGER), kind
     FROM (
@@ -585,155 +582,14 @@ inline constexpr const char* kSql = R"(
     WHERE NOT EXISTS (SELECT 1 FROM todo_columns);
 )";
 
-// ---- 迁移定义白名单（P2 票 11）----
-// 背景：补列迁移的 DDL 此前是裸字符串直接拼进 SQL（表名/列名/列定义三段拼接），
-// 拼错值只会在 SQLite 运行期炸。现口径：迁移涉及的表与列一律先定义成枚举，
-// 拼 SQL 前必须经下方 constexpr 白名单查表取回标识符——白名单里没有的值
-// （越界枚举 / 强转脏值）在查表处即显式报错（错误信息带非法值），绝不进入拼接。
-// 白名单覆盖完备性由文件底部的 static_assert 在构建期钉死：漏条目 / 枚举与数组
-// 顺序错位直接编译失败。
-
-// 迁移 DDL 允许操作的表（补列迁移的目标三表）
-enum class MigrationTable { AgentTasks, AgentRuns, AgentMessages, kCount };
-
-struct MigrationTableEntry {
-    MigrationTable id;
-    const char* name;  // SQL 标识符（constexpr 白名单内，静态存储期）
-};
-inline constexpr MigrationTableEntry kMigrationTableWhitelist[] = {
-    {MigrationTable::AgentTasks,    "agent_tasks"},
-    {MigrationTable::AgentRuns,     "agent_runs"},
-    {MigrationTable::AgentMessages, "agent_messages"},
-};
-
-// 迁移 DDL 允许新增的列（枚举值 → 列名 + ADD COLUMN 的列定义片段）。
-// 三张表共用一张白名单：同名列（如 created_at）按表前缀区分枚举值。
-// 枚举顺序 = 数组顺序 = 各表 DDL 的最终列序（查表按下标 O(1)，static_assert 钉死一致）。
-enum class MigrationColumn {
-    // agent_tasks
-    TasksName, TasksGoal, TasksTriggerType, TasksTriggerConfig, TasksModelSlot,
-    TasksMaxIterations, TasksAllowDestructive, TasksEnabled, TasksContextNote,
-    TasksAutoNote, TasksSystemPrompt, TasksCreatedAt, TasksUpdatedAt,
-    // agent_runs
-    RunsTaskId, RunsStatus, RunsStartedAt, RunsEndedAt, RunsIterations,
-    RunsInputTokens, RunsOutputTokens, RunsError,
-    // agent_messages
-    MessagesRunId, MessagesSeq, MessagesRole, MessagesContentJson,
-    MessagesToolCallId, MessagesCreatedAt,
-    kCount,
-};
-
-struct MigrationColumnEntry {
-    MigrationColumn id;
-    const char* name;  // 列名（SQL 标识符）
-    const char* ddl;   // ALTER TABLE ADD COLUMN <列名> 之后的列定义片段
-};
-inline constexpr MigrationColumnEntry kMigrationColumnWhitelist[] = {
-    // agent_tasks（与 kSql 中三表 DDL 的最终形态一致：漏列 / 改默认值即迁移漂移）
-    {MigrationColumn::TasksName,             "name",              "TEXT NOT NULL"},
-    {MigrationColumn::TasksGoal,             "goal",              "TEXT NOT NULL"},
-    {MigrationColumn::TasksTriggerType,      "trigger_type",      "TEXT NOT NULL"},
-    {MigrationColumn::TasksTriggerConfig,    "trigger_config",    "TEXT NOT NULL DEFAULT ''"},
-    {MigrationColumn::TasksModelSlot,        "model_slot",        "TEXT NOT NULL DEFAULT 'default'"},
-    {MigrationColumn::TasksMaxIterations,    "max_iterations",    "INTEGER NOT NULL DEFAULT 10"},
-    {MigrationColumn::TasksAllowDestructive, "allow_destructive", "INTEGER NOT NULL DEFAULT 0"},
-    {MigrationColumn::TasksEnabled,          "enabled",           "INTEGER NOT NULL DEFAULT 1"},
-    {MigrationColumn::TasksContextNote,      "context_note",      "TEXT NOT NULL DEFAULT ''"},
-    {MigrationColumn::TasksAutoNote,         "auto_note",         "INTEGER NOT NULL DEFAULT 1"},
-    {MigrationColumn::TasksSystemPrompt,     "system_prompt",     "TEXT NOT NULL DEFAULT ''"},
-    {MigrationColumn::TasksCreatedAt,        "created_at",        "INTEGER NOT NULL"},
-    {MigrationColumn::TasksUpdatedAt,        "updated_at",        "INTEGER NOT NULL"},
-    // agent_runs
-    {MigrationColumn::RunsTaskId,            "task_id",           "INTEGER NOT NULL"},
-    {MigrationColumn::RunsStatus,            "status",            "TEXT NOT NULL"},
-    {MigrationColumn::RunsStartedAt,         "started_at",        "INTEGER NOT NULL"},
-    {MigrationColumn::RunsEndedAt,           "ended_at",          "INTEGER"},
-    {MigrationColumn::RunsIterations,        "iterations",        "INTEGER NOT NULL DEFAULT 0"},
-    {MigrationColumn::RunsInputTokens,       "input_tokens",      "INTEGER"},
-    {MigrationColumn::RunsOutputTokens,      "output_tokens",     "INTEGER"},
-    {MigrationColumn::RunsError,             "error",             "TEXT"},
-    // agent_messages
-    {MigrationColumn::MessagesRunId,         "run_id",            "INTEGER NOT NULL"},
-    {MigrationColumn::MessagesSeq,           "seq",               "INTEGER NOT NULL"},
-    {MigrationColumn::MessagesRole,          "role",              "TEXT NOT NULL"},
-    {MigrationColumn::MessagesContentJson,   "content_json",      "TEXT NOT NULL"},
-    {MigrationColumn::MessagesToolCallId,    "tool_call_id",      "TEXT"},
-    {MigrationColumn::MessagesCreatedAt,     "created_at",        "INTEGER NOT NULL"},
-};
-
-// 构建期校验：白名单必须与枚举一一对应（条目数 = kCount 且下标 i 的条目 id = 第 i 个
-// 枚举值）。查表按下标直取的前提就是这条不变量。
-inline constexpr bool migrationWhitelistsAligned() {
-    constexpr size_t kTableEntries =
-        sizeof(kMigrationTableWhitelist) / sizeof(kMigrationTableWhitelist[0]);
-    static_assert(kTableEntries == static_cast<size_t>(MigrationTable::kCount),
-                  "kMigrationTableWhitelist must cover every MigrationTable");
-    for (size_t i = 0; i < kTableEntries; ++i) {
-        if (static_cast<size_t>(kMigrationTableWhitelist[i].id) != i) return false;
-    }
-    constexpr size_t kColumnEntries =
-        sizeof(kMigrationColumnWhitelist) / sizeof(kMigrationColumnWhitelist[0]);
-    static_assert(kColumnEntries == static_cast<size_t>(MigrationColumn::kCount),
-                  "kMigrationColumnWhitelist must cover every MigrationColumn");
-    for (size_t i = 0; i < kColumnEntries; ++i) {
-        if (static_cast<size_t>(kMigrationColumnWhitelist[i].id) != i) return false;
-    }
-    return true;
-}
-static_assert(migrationWhitelistsAligned(),
-              "migration whitelists must be complete and ordered to match their enums");
-
-// 白名单查询（迁移拼接的唯一取词口）：非法枚举值（越界 / 强转脏值）→ fail，
-// 错误信息带非法值——加载期显式报错，不拼 SQL 不进 SQLite。
-// 返回指针指向 constexpr 白名单条目，静态存储期恒有效。
-core::Result<const char*> migrationTableName(MigrationTable table);
-core::Result<const char*> migrationColumnName(MigrationColumn column);
-core::Result<const char*> migrationColumnDdl(MigrationColumn column);
-
-// 补列迁移：对 agent 三表的已有行逐列与当前 DDL 对齐，缺列补 ALTER TABLE ADD COLUMN。
-// 幂等（列已存在则跳过）；表不存在则无操作（IF NOT EXISTS 已在 applySchema 里建全）。
-// 为什么不能靠 CREATE IF NOT EXISTS：IF NOT EXISTS 对已存在表跳过，加列只影响新库（本 bug 根因）。
-// 本函数同时是 Database::migrate 的「启动期修列」入口末尾，会串行调用
-// migrateTodoFixedColumns（Todo 固定四列迁移）。
-core::Result<void> addMissingAgentColumns(core::data::SqliteDb& db);
-
-// Todo 固定四列迁移（UAT6.2 H20）——挂在 **DB 打开 / migrate 的启动路径**，与 Todo 模块
-// 是否启用无关（模块关闭时首页逾期/待办口径仍正确）。每次进程启动随 Database::open 跑一次；
-// 幂等（已迁移库零改动）、破坏性部分（删多余列）整段单事务、迁移前按预检自动备份库文件、
-// 迁移后校验任务行数守恒（不等即 ROLLBACK）。
-//   - 按 kind 确保 todo/doing/done/archive 四列存在，缺失按固定标题/色点重建；
-//   - 历史「进行中」列（kind IS NULL 且 title='进行中'）补 kind='doing'；
-//   - 多余自定义列：任务按 position 顺序追加到目标默认列（同 kind → 该 kind 列，
-//     无对应 kind → 待办列），随后删列；**先 UPDATE column_id 再 DELETE**（外键 CASCADE）；
-//   - 四列 position 归位 0..3。
-core::Result<void> migrateTodoFixedColumns(core::data::SqliteDb& db);
-
-// Todo 关联文档列迁移（UAT6.2 H31）：老库 todo_tasks 补 doc_path 列（空串默认）。
-// 挂在启动迁移序列（Database::migrate 与整库导入共用）；幂等——列已存在零操作，
-// 表不存在零操作（applySchema 会建全）。与 addMissingAgentColumns 同式：
-// CREATE IF NOT EXISTS 对已存在表跳过，老库永远缺新列，必须显式补。
-core::Result<void> migrateTodoDocLinkColumn(core::data::SqliteDb& db);
-
 // 冷启动归档清扫（UAT6.2 H30）：done 列中 completed_at 早于「今日本地零点」的任务
 // 移入归档列（archived_at = now）；completed_at 无值的存量 done 卡视为非本日一并归档，
-// completed_at 原样保留（无值仍无值）。挂在启动迁移序列里（每进程一次，非轮询）；
-// 单事务 + 幂等（今日零点前完成的归档后不再命中）。缺 done/archive 列时零操作
-// （固定四列由前置迁移保证，缺列 = 无归档目标，不失败）。
+// completed_at 原样保留（无值仍无值）。挂在启动序列里（每进程一次，非轮询）；
+// 单事务 + 幂等（今日零点前完成的归档后不再命中）。缺 done/archive 列时零操作。
 core::Result<void> archiveDoneTasksBeforeToday(core::data::SqliteDb& db);
 
-// 需-11 项目卡补列迁移：老库已有 project_cards 表但缺新列时逐列 ALTER 补缺
-//（与 migrateTodoDocLinkColumn 同式——CREATE IF NOT EXISTS 对已存在表跳过，
-// 老库永远缺新列）。幂等：表不存在零操作（applySchema 会建全）、列已存在零操作。
-// 已存在行的新列取列 DEFAULT（文本 '' / 时间戳 0），不回填。
-core::Result<void> migrateProjectCardColumns(core::data::SqliteDb& db);
-
-// 已摘除功能的遗留表清理：幂等 DROP TABLE IF EXISTS（表不在 = 零操作）。
-// 表已不在 DDL 里，但老库启动会带着它们；无外键指向、无读方，删了安全。
-core::Result<void> dropRemovedTables(core::data::SqliteDb& db);
-
-// 完整迁移入口（Database::migrate 与整库导入共用）：applySchema → 补列/Todo 固定四列 →
-// Todo 文档列 → 冷启动归档清扫 → 遗留表清理。幂等；失败时各步自身保事务原子性，
-// 调用方不得继续把该库交给 UI。
+// 启动入口（Database::migrate 与整库导入共用）：只跑 applySchema(kSql) + 冷启动归档清扫。
+// 不做补列 / 不清遗留表 / 不升级老库（need#386：不做向后兼容）。
 core::Result<void> migrate(core::data::SqliteDb& db);
 
 } // namespace core::schema

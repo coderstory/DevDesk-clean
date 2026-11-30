@@ -8,7 +8,6 @@
 #include "doctest.h"
 #include "test_support.h"
 #include "core/database.h"
-#include "core/db_backup.h"
 #include "core/event_bus.h"
 #include "core/schema.h"
 #include "core/sqlite_db.h"
@@ -1407,13 +1406,11 @@ REGISTER_TEST(todo_non_done_move_preserves_completed_at,
     return true;
 })
 
-// 固定四列迁移挂在启动 migrate 路径（Database::open → addMissingAgentColumns →
-// core::schema::migrateTodoFixedColumns），不在 TodoService 构造器里。重跑必须零副作用
-// （列/任务数不变），且多余自定义列的任务按原意并入待办列。
-REGISTER_TEST(todo_svc_fixed_migration_idempotent,
-              "TodoService: 固定四列迁移幂等（重跑列/任务数不变、多余列任务并入待办）",
-              {
-    TestEnv env("fixed_migration_idempotent");
+// need#386：固定四列折算迁移已删（老库 kind=NULL 不再被并入默认列）。
+// 服务层自建的自定义列/任务必须原样保留——迁移一旦回来，列数会从 5 变 4 让本用例红。
+REGISTER_TEST(todo_svc_no_fixed_column_migration,
+              "TodoService: 不再折算固定四列（need#386）；自定义列与任务原样保留", {
+    TestEnv env("no_fixed_migration");
     DOCTEST_REQUIRE(env.ready);
 
     auto cols = env.svc->listColumns();
@@ -1425,47 +1422,29 @@ REGISTER_TEST(todo_svc_fixed_migration_idempotent,
     }
     DOCTEST_REQUIRE(todoId > 0);
 
-    // 造一条多余自定义列 + 两个任务；服务层 createColumn 不触发迁移
+    // 自建多余自定义列 + 任务；服务层 createColumn 本就不触发迁移
     auto extra = env.svc->createColumn("多余列");
     DOCTEST_REQUIRE(extra.isOk());
-    DOCTEST_REQUIRE(env.svc->createTask(extra.value().id, "并入A").isOk());
-    DOCTEST_REQUIRE(env.svc->createTask(extra.value().id, "并入B").isOk());
+    DOCTEST_REQUIRE(env.svc->createTask(extra.value().id, "保留A").isOk());
+    DOCTEST_REQUIRE(env.svc->createTask(extra.value().id, "保留B").isOk());
     DOCTEST_REQUIRE(env.svc->createTask(todoId, "原有任务").isOk());
-    auto before = env.svc->listAllTasks();
-    DOCTEST_REQUIRE(before.isOk());
-    const size_t tasksBefore = before.value().size();
 
-    // 第二次：直接重跑启动路径的迁移（不再依赖 service 构造）
-    DOCTEST_REQUIRE(core::schema::migrateTodoFixedColumns(env.db->db()).isOk());
+    // 再跑一次启动准备：不做四列折算，列/任务都原样
+    DOCTEST_REQUIRE(core::schema::migrate(env.db->db()).isOk());
     auto cols2 = env.svc->listColumns();
     DOCTEST_REQUIRE(cols2.isOk());
-    DOCTEST_CHECK_EQ(cols2.value().size(), 4u);
+    DOCTEST_CHECK_EQ(cols2.value().size(), 5u);
     auto tasks2 = env.svc->listAllTasks();
     DOCTEST_REQUIRE(tasks2.isOk());
-    DOCTEST_CHECK_EQ(tasks2.value().size(), tasksBefore);
-    int merged = 0;
+    DOCTEST_CHECK_EQ(tasks2.value().size(), 3u);
+    int kept = 0;
     for (const auto& t : tasks2.value()) {
-        if (t.title == "并入A" || t.title == "并入B") {
-            DOCTEST_CHECK_EQ(t.columnId, todoId);
-            ++merged;
-        } else if (t.title == "原有任务") {
-            DOCTEST_CHECK_EQ(t.columnId, todoId);
+        if (t.title == "保留A" || t.title == "保留B") {
+            DOCTEST_CHECK_EQ(t.columnId, extra.value().id);
+            ++kept;
         }
     }
-    DOCTEST_CHECK_EQ(merged, 2);
-
-    // 第三次重跑：列数/任务数仍不变（幂等零副作用）
-    DOCTEST_REQUIRE(core::schema::migrateTodoFixedColumns(env.db->db()).isOk());
-    auto cols3 = env.svc->listColumns();
-    DOCTEST_REQUIRE(cols3.isOk());
-    DOCTEST_CHECK_EQ(cols3.value().size(), 4u);
-    auto tasks3 = env.svc->listAllTasks();
-    DOCTEST_REQUIRE(tasks3.isOk());
-    DOCTEST_CHECK_EQ(tasks3.value().size(), tasksBefore);
-
-    // 迁移前备份会落在临时目录；测试结束清掉（keep=0 = 全部删除）
-    (void)core::dbmaint::pruneFilesWithPrefix(
-        env.path.parent_path(), env.path.filename().string() + ".backup-", 0);
+    DOCTEST_CHECK_EQ(kept, 2);
     return true;
 })
 

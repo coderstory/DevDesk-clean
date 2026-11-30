@@ -100,140 +100,66 @@ void setupLogging() {
     core::log::setLevel(core::log::Level::Info);
 }
 
-// 数据库损坏的用户决策（app 层 UI；文件级操作全在 core::dbmaint）。
-// exclude：跳过该备份（上一轮已尝试过的——还原失败或还原后重开仍坏的那份，再弹一次没有意义）。
-// attemptedBackup：[out] 本次弹框所基于的备份路径（未进入弹框流程则不变），调用方
-//   下一轮传回 exclude，避免对同一份备份重复问「还原」。
-// 返回 true = 已还原，调用方应重开库继续；false = 用户选择退出或还原失败（对话框已弹过）
-bool handleDbCorruption(
-    const std::filesystem::path& dbPath,
-    const std::optional<std::filesystem::path>& exclude,
-    std::optional<std::filesystem::path>& attemptedBackup) {
-    auto backup = ::core::dbmaint::latestBackup(dbPath, exclude);
-    if (backup.isFail()) {
-        // 扫描失败（权限/IO）≠ 真的没有备份：分开报，别让用户误以为无备份可救
-        LOG_ERROR("备份目录扫描失败，无法确认是否有可用备份: " +
-                  backup.errorMessage());
-        ::platform::msgbox::show(
-            "数据库损坏",
-            "数据库文件损坏，且备份目录无法访问（无法确认是否有可用备份）。\n" +
-                backup.errorMessage() + "\n应用即将退出。",
-            false);
-        return false;
-    }
-    if (!backup.value().has_value()) {
-        LOG_ERROR("数据库损坏且无可用备份: " +
-                  std::string(exclude.has_value() ? "（已排除本轮尝试过的备份）" : "") +
-                  dbPath.string());
-        ::platform::msgbox::show(
-            "数据库损坏",
-            exclude.has_value()
-                ? "数据库文件损坏，且除已尝试过的备份外没有其他可用备份可还原。\n应用即将退出。"
-                : "数据库文件损坏，且没有可用备份可还原。\n应用即将退出。",
-            false);
-        return false;
-    }
-    const std::filesystem::path& bak = *backup.value();
-    attemptedBackup = bak;
-    const auto choice = ::platform::msgbox::show(
-        "数据库损坏",
-        "检测到数据库损坏。\n\n是否用最近一次备份还原并继续启动？\n损坏的文件会改名隔离保留"
-        "（原样不删）。\n\n备份: " + bak.filename().string(),
-        true);
-    if (choice != ::platform::msgbox::Choice::Ok) {
-        LOG_INFO("数据库损坏：用户选择退出");
-        return false;
-    }
-    auto restored = ::core::dbmaint::restoreFromBackup(dbPath, bak);
-    if (restored.isFail()) {
-        LOG_ERROR("备份还原失败: " + restored.errorMessage());
-        ::platform::msgbox::show(
-            "还原失败",
-            "备份还原失败，应用即将退出。\n\n" + restored.errorMessage(),
-            false);
-        return false;
-    }
-    LOG_INFO("已从备份还原数据库，损坏库隔离于: " + restored.value().string());
-    return true;
-}
-
-// 打开应用数据库并落当前 schema；失败即 LOG_FATAL+abort，不抛异常
+// 打开应用数据库并落当前 schema；失败即 LOG_FATAL+_Exit(1)，不抛异常。
+// need#386：损坏不再自动用备份还原——明确报错 + 指引用户手动处理库文件后退出。
 ::core::Database& openAppDatabase() {
     static std::unique_ptr<::core::Database> db;
     static bool initialized = false;
     if (!initialized) {
         const std::filesystem::path dbPath = ::core::paths::sqliteDbFile();
-        std::unique_ptr<::core::Database> opened;
-        // 损坏允许「还原后重开」一轮：首开坏 → 还原 → 二开；二开仍坏即退出（循环上限 2）。
-        // triedBackup 记录本轮已尝试过的备份：下一轮经 exclude 递补更早一份，
-        // 不对同一份刚验证失败的备份重复弹「还原」
-        std::optional<std::filesystem::path> triedBackup;
-        for (int round = 0; round < 2 && opened == nullptr; ++round) {
-            auto r = ::core::Database::open(dbPath);
-            std::unique_ptr<::core::Database> cand;
-            if (r.isFail()) {
-                // open 失败 ≠ 一定损坏（权限/磁盘也可能），quick_check 也判坏才走还原流程
-                auto qc = ::core::dbmaint::quickCheckOk(dbPath);
-                if (qc.isFail() || qc.value()) {
-                    // need:300③：非损坏打开失败（权限/磁盘等）也弹用户可见框，
-                    // 不再裸 abort 无声退出（同迁移失败分支口径）。
-                    ::platform::msgbox::show(
-                        "无法打开数据库",
-                        app::assembly::openFailMessage(dbPath.string()), false);
-                    LOG_FATAL("无法打开数据库: " + r.errorMessage());
-                    // need300 审计 P1：与同函数三个兄弟分支同口径 _Exit(1)——
-                    // abort 会触发 SIGABRT/崩溃上报，用户看完弹窗又见「已停止工作」
-                    std::_Exit(1);
-                }
-                LOG_ERROR("数据库打开失败且判定损坏: " + r.errorMessage());
-            } else {
-                cand = std::make_unique<::core::Database>(std::move(r.value()));
-                auto chk = cand->quickCheck();
-                if (chk.isFail()) {
-                    // 瞬态错误（BUSY/IOERR 等）≠ 损坏：不进还原流程，LOG_ERROR 后带着已打开的库继续启动
-                    LOG_ERROR("主库完整性检查无法执行（瞬态错误，不判定损坏，不触发还原）: " +
-                              chk.errorMessage());
-                } else if (!chk.value()) {
-                    LOG_ERROR("数据库损坏（quick_check 非 ok）: " + dbPath.string());
-                    // 还原是文件级改名/拷贝：先关掉本连接，否则 Windows 上 rename 主库会失败
-                    cand.reset();
-                }
+        auto r = ::core::Database::open(dbPath);
+        if (r.isFail()) {
+            // schema 应用失败（DDL 本身出错 = 构建缺陷）与「打开不了」的恢复动作不同，
+            // 分开给文案；其它原因先看 quick_check 判是否真损坏。
+            if (r.errorCode() == core::ErrorCode::DatabaseMigrationFailed) {
+                ::platform::msgbox::show(
+                    "数据库初始化失败",
+                    app::assembly::migrationFailMessage(
+                        dbPath.string(), ::core::paths::appDataDir().string()),
+                    false);
+                LOG_FATAL("数据库 schema 应用失败: " + r.errorMessage());
+                std::_Exit(1);
             }
-            if (cand == nullptr) {
-                if (!handleDbCorruption(dbPath, triedBackup, triedBackup)) {
-                    // 用户选择退出 / 还原失败（对话框已弹过）。
-                    // _Exit 而非 exit：此刻还在 dslAppConfig 静态初始化内，atexit
-                    //（armExitHook 等）会摸到尚未构造的 Router/modules；日志逐行 flush，无丢失
-                    LOG_INFO("数据库损坏：应用退出");
-                    std::_Exit(1);
-                }
-                continue;  // 已还原，重开
+            // open 失败 ≠ 一定损坏（权限/磁盘也可能）：quick_check 也判坏才是真损坏，
+            // 两种给不同的用户可见文案（恢复动作不一样）。
+            auto qc = ::core::dbmaint::quickCheckOk(dbPath);
+            if (qc.isOk() && !qc.value()) {
+                LOG_FATAL("数据库损坏（quick_check 非 ok）: " + dbPath.string());
+                ::platform::msgbox::show(
+                    "数据库损坏",
+                    "数据库文件已损坏，无法继续启动，应用即将退出。\n\n"
+                    "数据库文件：" + dbPath.string() + "\n\n"
+                    "请手动处理该文件（移走或改名备份）后重新启动，会重建空数据库。",
+                    false);
+                std::_Exit(1);
             }
-            opened = std::move(cand);
+            // 非损坏打开失败（权限/磁盘/被占用）或检查无法执行：按打开失败报
+            ::platform::msgbox::show(
+                "无法打开数据库",
+                app::assembly::openFailMessage(dbPath.string()), false);
+            LOG_FATAL("无法打开数据库: " + r.errorMessage());
+            // need300 审计 P1：_Exit(1) 而非 abort——abort 会触发 SIGABRT/崩溃上报，
+            // 用户看完弹窗又见「已停止工作」
+            std::_Exit(1);
         }
-        if (opened == nullptr) {
+        auto cand = std::make_unique<::core::Database>(std::move(r.value()));
+        // open 已跑过 migrate；这里再查一次完整性，防「打开成功但内容坏」被静默带进 UI
+        auto chk = cand->quickCheck();
+        if (chk.isFail()) {
+            // 瞬态错误（BUSY/IOERR 等）≠ 损坏：不阻断启动，LOG_ERROR 后继续
+            LOG_ERROR("主库完整性检查无法执行（瞬态错误，不判定损坏）: " +
+                      chk.errorMessage());
+        } else if (!chk.value()) {
+            LOG_FATAL("数据库损坏（quick_check 非 ok）: " + dbPath.string());
             ::platform::msgbox::show(
                 "数据库损坏",
-                "还原后的数据库仍无法通过完整性检查，应用即将退出。",
+                "数据库文件已损坏，无法继续启动，应用即将退出。\n\n"
+                "数据库文件：" + dbPath.string() + "\n\n"
+                "请手动处理该文件（移走或改名备份）后重新启动，会重建空数据库。",
                 false);
-            LOG_FATAL("还原后仍损坏，无法继续启动");
             std::_Exit(1);
         }
-        db = std::move(opened);
-        auto migrateResult = db->migrate();
-        if (migrateResult.isFail()) {
-            // need:291：迁移失败不再只留日志——用户可见弹窗 + 退出。此刻仍在
-            // dslAppConfig 静态初始化内（compose 循环不存在），msgbox 是唯一模态
-            // 通道（同「还原后仍损坏」分支口径）；文案带实际数据根与数据库路径，
-            // 给出可操作的恢复指引。_Exit 同上方分支：atexit 钩子尚未装配。
-            ::platform::msgbox::show(
-                "数据库迁移失败",
-                app::assembly::migrationFailMessage(
-                    dbPath.string(), ::core::paths::appDataDir().string()),
-                false);
-            LOG_FATAL("数据库迁移失败: " + migrateResult.errorMessage());
-            std::_Exit(1);
-        }
+        db = std::move(cand);
         ::core::registerAppDatabase(&db->db());
         // need:309 审计 P2② 关闭序摘牌（atexit LIFO，注册点即执行序）：本钩子注册早于
         // 下方装配段的 armExitHook（stopAll 各模块 onStop 的 join 点）与装配后各退钩子
@@ -1306,17 +1232,8 @@ const DslAppConfig& dslAppConfig() {
         app::setSidebarCollapsed(settingsCfg.sidebarCollapsed, false);
         getRouter();
         // 桌宠模块已于 2026-10-13 整模块摘除（分支 feat/remove-pet-module）
-        // 启动成功后自动备份一次（模块 onStart 完成、窗口创建前）：进程级闩防重复；
-        // 失败（磁盘满/权限）只 LOG_ERROR，绝不阻断启动
-        auto startupBackup = ::core::dbmaint::performStartupBackupOnce(
-            paths::sqliteDbFile());
-        if (startupBackup.isOk()) {
-            if (startupBackup.value().has_value()) {
-                LOG_INFO("启动备份完成: " + startupBackup.value()->string());
-            }
-        } else {
-            LOG_ERROR("启动备份失败（不阻断启动）: " + startupBackup.errorMessage());
-        }
+        // need#386：删启动一次性备份（老板令「没有备份」）。数据库备份只剩
+        // need#387 的每小时定时备份（DbBackupWatcher，随 schedule 引擎 tick 触发）。
         return true;
     }();
     (void)initialized;

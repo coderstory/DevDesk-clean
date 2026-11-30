@@ -563,183 +563,63 @@ REGISTER_TEST(schema_seeds_default_todo_columns,
 })
 
 
-// UAT6.2 H20：Todo 固定四列迁移挂在 Database::open / migrate 的启动路径
-// （applySchema → addMissingAgentColumns → migrateTodoFixedColumns），
-// 与 Todo 模块是否启用无关；老库重开后必须收敛到固定四列，且任务行数守恒。
-REGISTER_TEST(schema_migrate_todo_fixed_columns,
-              "schema: Todo 固定四列迁移（老库补 doing / 重建缺列 / 并多余列 / 任务守恒）", {
-    auto path = test_support::tempDbPath(kDbPrefix, "todo_fixed");
+// need#386（老板 2026-11-22 令「数据库升级代码全删，没有备份，没有 dump」）：
+// 启动准备只剩 applySchema。本用例**反向钉死**删除的能力——补列迁移 / Todo 四列折算 /
+// 遗留表清理都不许回来。任一被偷偷加回来，对应断言立即变红。
+REGISTER_TEST(schema_startup_does_no_upgrade_work,
+              "schema: 启动准备不做补列/四列折算/遗留表清理（need#386 已删升级链）", {
+    auto path = test_support::tempDbPath(kDbPrefix, "no_upgrade");
     std::error_code ec;
     std::filesystem::remove(path, ec);
 
-    // 阶段 1：open 已跑过一次迁移；这里手工退回 H20 之前的老库形态
     {
         auto r = core::Database::open(path);
         DOCTEST_REQUIRE(r.isOk());
         auto& db = r.value().db();
 
-        // 进行中退回 kind=NULL（老种子形态）
+        // ① 遗留表不被清理：旧版会在 migrate 里 DROP 掉（dropRemovedTables 已删）
+        DOCTEST_REQUIRE(db.exec(
+            "CREATE TABLE IF NOT EXISTS profile_quota_config "
+            "(key TEXT PRIMARY KEY, value_json TEXT, updated_at INTEGER)").isOk());
+
+        // ② 老库形态的四列不被折算：doing 列 kind=NULL 保持 NULL（固定四列迁移已删）
         DOCTEST_REQUIRE(db.exec(
             "UPDATE todo_columns SET kind = NULL WHERE kind = 'doing'").isOk());
-        // 删掉已归档列（模拟用户删过默认列）——重开时应按固定形态重建
+
+        // ③ agent_tasks 缺列不补（addMissingAgentColumns 已删）：退回无 auto_note 的老形态
+        DOCTEST_REQUIRE(db.exec("DROP TABLE agent_tasks").isOk());
         DOCTEST_REQUIRE(db.exec(
-            "DELETE FROM todo_columns WHERE kind = 'archive'").isOk());
-        // 多余自定义列（kind 为空）+ 两个任务：迁移后应并入待办列再删列
-        DOCTEST_REQUIRE(db.exec(
-            "INSERT INTO todo_columns (title, position, color, created_at, kind) "
-            "VALUES ('自定义', 9, NULL, 0, NULL)").isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "INSERT INTO todo_tasks (column_id, title, priority, position, created_at, updated_at) "
-            "VALUES ((SELECT id FROM todo_columns WHERE title = '自定义'), '并入1', 0, 0, 0, 0), "
-            "((SELECT id FROM todo_columns WHERE title = '自定义'), '并入2', 0, 1, 0, 0)").isOk());
-    } // 关闭库，触发下次 open 的完整 migrate 启动路径
+            "CREATE TABLE agent_tasks ("
+            " id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,"
+            " goal TEXT NOT NULL, trigger_type TEXT NOT NULL,"
+            " trigger_config TEXT NOT NULL DEFAULT '', model_slot TEXT NOT NULL DEFAULT 'default',"
+            " max_iterations INTEGER NOT NULL DEFAULT 10, allow_destructive INTEGER NOT NULL DEFAULT 0,"
+            " enabled INTEGER NOT NULL DEFAULT 1, context_note TEXT NOT NULL DEFAULT '',"
+            " system_prompt TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,"
+            " updated_at INTEGER NOT NULL)").isOk());
 
-    // 阶段 2：重开 → 迁移收敛
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value().db();
-
-        // 四列固定顺序 + kind（进行中补回 doing；已归档列重建）
-        auto prep = db.prepare(
-            "SELECT title, kind, position FROM todo_columns "
-            "ORDER BY position ASC, id ASC");
-        DOCTEST_REQUIRE(prep.isOk());
-        auto rows = prep.value().fetchAll();
-        DOCTEST_REQUIRE(rows.isOk());
-        DOCTEST_REQUIRE_EQ(rows.value().size(), 4u);
-        struct Expect { const char* title; const char* kind; int position; };
-        const Expect expects[4] = {
-            {"待办", "todo", 0},
-            {"进行中", "doing", 1},
-            {"已完成", "done", 2},
-            {"已归档", "archive", 3},
-        };
-        for (int i = 0; i < 4; ++i) {
-            const auto& row = rows.value()[static_cast<size_t>(i)];
-            DOCTEST_CHECK_EQ(row.getString("title").valueOr("?"),
-                             std::string(expects[i].title));
-            DOCTEST_CHECK_EQ(row.getString("kind").valueOr("?"),
-                             std::string(expects[i].kind));
-            DOCTEST_CHECK_EQ(row.getInt64("position").valueOr(-1), expects[i].position);
-        }
-
-        // 多余列已删；两个任务原样保留并全部并入待办列（行数守恒）
-        auto count = [&db](const std::string& sql) -> int64_t {
-            auto p = db.prepare(sql);
-            if (p.isFail()) return -1;
-            auto rs = p.value().fetchAll();
-            if (rs.isFail() || rs.value().empty()) return -1;
-            return rs.value()[0].values.empty()
-                       ? -1
-                       : std::get<int64_t>(rs.value()[0].values[0]);
-        };
-        DOCTEST_CHECK_EQ(count("SELECT COUNT(*) FROM todo_columns WHERE title = '自定义'"), 0);
-        DOCTEST_CHECK_EQ(count("SELECT COUNT(*) FROM todo_tasks"), 2);
-        DOCTEST_CHECK_EQ(
-            count("SELECT COUNT(*) FROM todo_tasks WHERE column_id IN "
-                  "(SELECT id FROM todo_columns WHERE kind = 'todo')"),
-            2);
-
-        // 幂等：再跑两次启动迁移，列/任务数保持不变
         DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_CHECK_EQ(count("SELECT COUNT(*) FROM todo_columns"), 4);
-        DOCTEST_CHECK_EQ(count("SELECT COUNT(*) FROM todo_tasks"), 2);
+
+        // ① 遗留表仍在（没有清理动作）
+        auto cfg = db.prepare("SELECT COUNT(*) AS v FROM profile_quota_config");
+        DOCTEST_CHECK_MESSAGE(cfg.isOk(), "遗留表不该被启动准备删除");
+
+        // ② 老库 doing 列仍是 NULL（没有四列折算）
+        auto kind = db.prepare("SELECT COUNT(*) AS v FROM todo_columns "
+                               "WHERE title = '进行中' AND kind IS NULL");
+        DOCTEST_REQUIRE(kind.isOk());
+        auto kindRows = kind.value().fetchAll();
+        DOCTEST_REQUIRE(kindRows.isOk());
+        DOCTEST_CHECK_EQ(std::get<int64_t>(kindRows.value()[0].values[0]), 1);
+
+        // ③ 缺列仍缺：查 auto_note 显式失败（不做静默补列，运行期报错是设计口径）
+        DOCTEST_CHECK_MESSAGE(db.prepare("SELECT auto_note FROM agent_tasks").isFail(),
+                              "agent_tasks 缺列不得被自动补齐");
     }
 
     std::filesystem::remove(path, ec);
     std::filesystem::remove(path.string() + "-wal", ec);
     std::filesystem::remove(path.string() + "-shm", ec);
-    // 迁移前备份文件（<db名>.backup-<时间戳>）一并清理，避免临时目录残留。
-    // 用带 ec 的 increment（非抛异常重载，本 target -fno-exceptions）。
-    {
-        std::error_code iterEc;
-        std::error_code rmEc;
-        const std::string prefix = path.filename().string() + ".backup-";
-        for (std::filesystem::directory_iterator it(path.parent_path(), iterEc), end;
-             !iterEc && it != end; it.increment(iterEc)) {
-            const std::string name = it->path().filename().string();
-            if (name.rfind(prefix, 0) == 0) {
-                std::filesystem::remove(it->path(), rmEc);
-            }
-        }
-    }
-    return true;
-})
-
-// 迁移前备份（BUG-G1 缺口回填）：触发迁移的 open 必须先落 <db名>.backup-<时间戳>
-// 在线备份文件，且备份内容 = 迁移前老形态（可独立打开、查得到老列）；
-// 无需改写的幂等迁移不得再新增备份文件。
-REGISTER_TEST(schema_migrate_todo_creates_backup,
-              "schema: Todo 固定四列迁移前自动备份（备份存在/内容为老形态/幂等不重复备份）", {
-    auto path = test_support::tempDbPath(kDbPrefix, "todo_backup");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-
-    auto backupFiles = [&]() {
-        std::vector<std::filesystem::path> out;
-        std::error_code itEc;
-        const std::string prefix = path.filename().string() + ".backup-";
-        for (std::filesystem::directory_iterator it(path.parent_path(), itEc), end;
-             !itEc && it != end; it.increment(itEc)) {
-            const std::string name = it->path().filename().string();
-            // 排除备份库被打开后留下的 -wal/-shm 伴生文件（同为备份前缀）
-            if (name.rfind(prefix, 0) != 0) continue;
-            if (name.size() > 4 && name.compare(name.size() - 4, 4, "-wal") == 0)
-                continue;
-            if (name.size() > 4 && name.compare(name.size() - 4, 4, "-shm") == 0)
-                continue;
-            out.push_back(it->path());
-        }
-        std::sort(out.begin(), out.end());
-        return out;
-    };
-
-    // 阶段 1：建库并退回老形态（进行中 kind=NULL），使下次 open 必然触发迁移
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value().db();
-        DOCTEST_REQUIRE(db.exec(
-            "UPDATE todo_columns SET kind = NULL WHERE kind = 'doing'").isOk());
-    }
-
-    // 阶段 2：重开触发迁移 → 备份文件恰 1 份，内容为迁移前老形态
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        const auto backups = backupFiles();
-        DOCTEST_REQUIRE_EQ(backups.size(), 1u);
-
-        // 备份用裸 SqliteDb 打开（Database::open 会触发迁移，改写备份本身），
-        // 查到迁移前的 kind=NULL 老形态 = 证明备份在改写前完成
-        auto b = core::data::SqliteDb::open(backups.front());
-        DOCTEST_REQUIRE(b.isOk());
-        auto prep = b.value().prepare(
-            "SELECT COUNT(*) AS v FROM todo_columns WHERE kind IS NULL");
-        DOCTEST_REQUIRE(prep.isOk());
-        auto rows = prep.value().fetchAll();
-        DOCTEST_REQUIRE(rows.isOk());
-        DOCTEST_REQUIRE_EQ(rows.value().size(), 1u);
-        DOCTEST_REQUIRE_EQ(
-            std::get<int64_t>(rows.value()[0].values[0]), 1);
-    }
-
-    // 阶段 3：已收敛的库再 migrate 两次 → 不新增备份（幂等不重复备份）
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_CHECK_EQ(backupFiles().size(), 1u);
-    }
-
-    // 清理：主库 + WAL/SHM + 备份文件（同上，带 ec 重载）
-    std::filesystem::remove(path, ec);
-    std::filesystem::remove(path.string() + "-wal", ec);
-    std::filesystem::remove(path.string() + "-shm", ec);
-    for (const auto& f : backupFiles()) std::filesystem::remove(f, ec);
     return true;
 })
 
@@ -809,93 +689,6 @@ REGISTER_TEST(schema_is_idempotent,
     return true;
 })
 
-// 老库（含已删除的共享片段表 + 高级/方言/备用列）→ migrate 清掉遗留 schema
-REGISTER_TEST(schema_migrate_drops_deprecated_claude_config,
-              "schema: 老库迁移删除共享片段表与三条遗留列（幂等，profile 行保留）", {
-    auto path = test_support::tempDbPath(kDbPrefix, "drop_shared");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-
-    {
-        // 用裸 SqliteDb 造老库（Database::open 会立即 migrate，建不出旧形态）
-        auto r = core::data::SqliteDb::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value();
-        // 旧形态：claude_profiles 带 shared_config_id，另有共享片段表与数据
-        DOCTEST_REQUIRE(db.exec(R"(
-            CREATE TABLE claude_profiles (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT UNIQUE NOT NULL,
-                base_url TEXT NOT NULL,
-                api_key_hint TEXT NOT NULL,
-                api_key_check TEXT NOT NULL,
-                api_key_encrypted TEXT NOT NULL DEFAULT '',
-                model TEXT NOT NULL,
-                is_active INTEGER NOT NULL DEFAULT 0,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                models_config TEXT NOT NULL DEFAULT '',
-                extra_env TEXT NOT NULL DEFAULT '',
-                shared_config_id INTEGER NOT NULL DEFAULT 0,
-                auth_field TEXT NOT NULL DEFAULT 'both',
-                dialect_override TEXT NOT NULL DEFAULT '',
-                fallback_profile_id INTEGER NOT NULL DEFAULT 0,
-                extra_settings_json TEXT NOT NULL DEFAULT ''
-            )
-        )").isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "CREATE TABLE claude_shared_configs ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, "
-            "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
-            "extra_settings_json TEXT NOT NULL DEFAULT '')").isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "INSERT INTO claude_profiles (id, name, base_url, api_key_hint, "
-            "api_key_check, model, created_at, updated_at, shared_config_id, "
-            "dialect_override, fallback_profile_id, extra_settings_json) "
-            "VALUES (1, 'old', 'https://old.example.com', 'sk-***', 'x', 'm', 1, 2, "
-            "7, 'opencode_zen', 3, '{\"model\":\"x\"}')")
-                            .isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "INSERT INTO claude_shared_configs (name, created_at, updated_at, "
-            "extra_settings_json) VALUES ('frag', 1, 2, '{}')").isOk());
-
-        DOCTEST_REQUIRE(core::schema::migrate(db).isOk());
-        DOCTEST_CHECK_EQ(listObjects(db, "table").count("claude_shared_configs"),
-                         static_cast<size_t>(0));
-        const auto cols = columnDefs(db, "claude_profiles");
-        DOCTEST_CHECK_EQ(cols.size(), static_cast<size_t>(13));
-        for (const char* gone :
-             {"shared_config_id", "dialect_override", "fallback_profile_id",
-              "extra_settings_json"}) {
-            bool found = false;
-            for (const auto& c : cols) {
-                if (c.rfind(std::string(gone) + ":", 0) == 0) found = true;
-            }
-            DOCTEST_CHECK_FALSE(found);
-        }
-        DOCTEST_CHECK(std::find(cols.begin(), cols.end(),
-                                "auth_field:TEXT:1:'both'") != cols.end());
-        auto q = db.prepare("SELECT name, base_url, model FROM claude_profiles");
-        DOCTEST_REQUIRE(q.isOk());
-        auto rows = q.value().fetchAll();
-        DOCTEST_REQUIRE(rows.isOk());
-        DOCTEST_REQUIRE_EQ(rows.value().size(), static_cast<size_t>(1));
-        DOCTEST_CHECK_EQ(rows.value()[0].getString("name").value(),
-                         std::string("old"));
-        DOCTEST_CHECK_EQ(rows.value()[0].getString("base_url").value(),
-                         std::string("https://old.example.com"));
-
-        // 二次 migrate：表/列已不存在，no-op 且数据不动
-        DOCTEST_REQUIRE(core::schema::migrate(db).isOk());
-        DOCTEST_CHECK_EQ(listObjects(db, "table").count("claude_shared_configs"),
-                         static_cast<size_t>(0));
-        DOCTEST_CHECK_EQ(columnDefs(db, "claude_profiles"), cols);
-    }
-
-    std::filesystem::remove(path, ec);
-    return true;
-})
-
 // 幂等的另一半：用户自己加过列 / 改过行之后，applySchema 不得踩掉他的数据
 REGISTER_TEST(schema_is_idempotent_preserves_user_data,
               "schema: 重复 applySchema 不覆盖用户已改的行 / 已加的列", {
@@ -934,338 +727,6 @@ REGISTER_TEST(schema_is_idempotent_preserves_user_data,
         DOCTEST_CHECK_EQ(rows.value()[3].getString("title").valueOr("?"),
                          std::string("临时"));
     }
-
-    std::filesystem::remove(path, ec);
-    return true;
-})
-
-REGISTER_TEST(schema_migrate_agent_columns_from_old_schema,
-    "schema: migrate_agent_columns 老库缺列补全（context_note/auto_note 补齐，旧数据行保留）", {
-    auto path = test_support::tempDbPath(kDbPrefix, "mig_old");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-
-    // 阶段 1：造一个"老库"——agent_tasks 只有旧列（缺 context_note / auto_note）
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value().db();
-
-        // 确认新库已有 context_note / auto_note
-        auto colsBefore = columnDefs(db, "agent_tasks");
-        bool hasCtxNote = false, hasAutoNote = false;
-        for (const auto& c : colsBefore) {
-            if (c.find("context_note:") == 0) hasCtxNote = true;
-            if (c.find("auto_note:") == 0) hasAutoNote = true;
-        }
-        DOCTEST_CHECK(hasCtxNote);
-        DOCTEST_CHECK(hasAutoNote);
-
-        // 重建 agent_tasks 为旧结构（无 context_note, auto_note）
-        DOCTEST_REQUIRE(db.exec("DROP TABLE agent_tasks").isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "CREATE TABLE agent_tasks ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-            "name TEXT NOT NULL,"
-            "goal TEXT NOT NULL,"
-            "trigger_type TEXT NOT NULL,"
-            "trigger_config TEXT NOT NULL DEFAULT '',"
-            "model_slot TEXT NOT NULL DEFAULT 'default',"
-            "max_iterations INTEGER NOT NULL DEFAULT 10,"
-            "allow_destructive INTEGER NOT NULL DEFAULT 0,"
-            "enabled INTEGER NOT NULL DEFAULT 1,"
-            "created_at INTEGER NOT NULL,"
-            "updated_at INTEGER NOT NULL)").isOk());
-
-        // 旧表确认缺列
-        auto colsMid = columnDefs(db, "agent_tasks");
-        for (const auto& c : colsMid) {
-            DOCTEST_CHECK(c.find("context_note:") != 0);
-            DOCTEST_CHECK(c.find("auto_note:") != 0);
-        }
-
-        // 塞一条旧结构数据（用旧列集合）
-        DOCTEST_REQUIRE(db.exec(
-            "INSERT INTO agent_tasks (name, goal, trigger_type, created_at, updated_at) "
-            "VALUES ('old-task', 'old-goal', 'manual', 100, 200)").isOk());
-    } // 关闭库，让下次 open 走完整 migrate 路径
-
-    // 阶段 2：重新 open（走 applySchema + addMissingAgentColumns）
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value().db();
-
-        // 列已补齐
-        auto colsAfter = columnDefs(db, "agent_tasks");
-        bool foundCtx = false, foundAuto = false;
-        for (const auto& c : colsAfter) {
-            if (c.find("context_note:TEXT:1:''") == 0) foundCtx = true;
-            if (c.find("auto_note:INTEGER:1:1") == 0) foundAuto = true;
-        }
-        DOCTEST_CHECK(foundCtx);
-        DOCTEST_CHECK(foundAuto);
-
-        // 旧数据行保留
-        auto q = db.prepare("SELECT name, goal, context_note, auto_note FROM agent_tasks WHERE name='old-task'");
-        DOCTEST_REQUIRE(q.isOk());
-        auto rows = q.value().fetchAll();
-        DOCTEST_REQUIRE(rows.isOk());
-        DOCTEST_REQUIRE_EQ(rows.value().size(), 1u);
-        const auto& row = rows.value()[0];
-        DOCTEST_CHECK_EQ(row.getString("name").valueOr("?"), std::string("old-task"));
-        DOCTEST_CHECK_EQ(row.getString("goal").valueOr("?"), std::string("old-goal"));
-        // 新列取默认值：空串 / 1
-        DOCTEST_CHECK_EQ(row.getInt64("auto_note").valueOr(-1), 1);
-        DOCTEST_CHECK_EQ(row.getString("context_note").valueOr("?"), std::string(""));
-    }
-
-    std::filesystem::remove(path, ec);
-    return true;
-})
-
-// 回归：agent_tasks 老库（13 列、无 system_prompt）升级。契约——migrate 后列存在
-// （TEXT NOT NULL DEFAULT ''）、旧行原值守恒、agent_store 读写列序的 SELECT prepare 成功
-// （该 SELECT 即 Scheduler 每分钟轮询的查询形态）。迁移清单漏掉 system_prompt 时，
-// CREATE IF NOT EXISTS 对已存在表跳过，本用例在「列缺失」与「prepare fail」两处红。
-REGISTER_TEST(schema_migrate_agent_tasks_pre_system_prompt,
-    "schema: agent_tasks 老库升级补 system_prompt（旧行守恒 + Scheduler 列序查询恢复）", {
-    auto path = test_support::tempDbPath(kDbPrefix, "mig_sysprompt");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-
-    // 阶段 1：open（先建全当前 schema），再把 agent_tasks 退回无 system_prompt 的老形态
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value().db();
-
-        DOCTEST_REQUIRE(db.exec("DROP TABLE agent_tasks").isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "CREATE TABLE agent_tasks ("
-            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-            "name TEXT NOT NULL,"
-            "goal TEXT NOT NULL,"
-            "trigger_type TEXT NOT NULL,"
-            "trigger_config TEXT NOT NULL DEFAULT '',"
-            "model_slot TEXT NOT NULL DEFAULT 'default',"
-            "max_iterations INTEGER NOT NULL DEFAULT 10,"
-            "allow_destructive INTEGER NOT NULL DEFAULT 0,"
-            "enabled INTEGER NOT NULL DEFAULT 1,"
-            "context_note TEXT NOT NULL DEFAULT '',"
-            "auto_note INTEGER NOT NULL DEFAULT 1,"
-            "created_at INTEGER NOT NULL,"
-            "updated_at INTEGER NOT NULL)").isOk());
-        for (const auto& c : columnDefs(db, "agent_tasks")) {
-            DOCTEST_CHECK(c.find("system_prompt:") != 0);
-        }
-        DOCTEST_REQUIRE(db.exec(
-            "INSERT INTO agent_tasks (name, goal, trigger_type, trigger_config, "
-            "model_slot, max_iterations, allow_destructive, enabled, context_note, "
-            "auto_note, created_at, updated_at) "
-            "VALUES ('legacy-task', 'legacy-goal', 'schedule', '{\"cron\":\"*\"}', "
-            "'slot-a', 5, 1, 0, 'note', 0, 111, 222)").isOk());
-    } // 关闭库，下次 open / migrate 走完整迁移路径
-
-    // 阶段 2：迁移 → 补列、旧行守恒、Scheduler 列序查询恢复
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        auto& db = r.value().db();
-
-        bool found = false;
-        for (const auto& c : columnDefs(db, "agent_tasks")) {
-            if (c == "system_prompt:TEXT:1:''") found = true;
-        }
-        DOCTEST_CHECK_MESSAGE(found,
-                              "迁移后 agent_tasks 应有 system_prompt:TEXT:1:''");
-
-        // 列序与 agent_store 的 kTaskColumns 一致（id + 9 列）
-        auto q = db.prepare(
-            "SELECT id,name,goal,trigger_type,trigger_config,model_slot,"
-            "max_iterations,allow_destructive,enabled,system_prompt FROM agent_tasks");
-        DOCTEST_REQUIRE_MESSAGE(q.isOk(),
-                                "agent_store 列序 SELECT prepare 应成功");
-        auto rows = q.value().fetchAll();
-        DOCTEST_REQUIRE(rows.isOk());
-        DOCTEST_REQUIRE_EQ(rows.value().size(), 1u);
-        const auto& row = rows.value()[0];
-        DOCTEST_CHECK_EQ(row.getInt64("id").valueOr(-1), 1);
-        DOCTEST_CHECK_EQ(row.getString("name").valueOr("?"), std::string("legacy-task"));
-        DOCTEST_CHECK_EQ(row.getString("goal").valueOr("?"), std::string("legacy-goal"));
-        DOCTEST_CHECK_EQ(row.getString("trigger_type").valueOr("?"),
-                         std::string("schedule"));
-        DOCTEST_CHECK_EQ(row.getString("trigger_config").valueOr("?"),
-                         std::string("{\"cron\":\"*\"}"));
-        DOCTEST_CHECK_EQ(row.getString("model_slot").valueOr("?"), std::string("slot-a"));
-        DOCTEST_CHECK_EQ(row.getInt64("max_iterations").valueOr(-1), 5);
-        DOCTEST_CHECK_EQ(row.getInt64("allow_destructive").valueOr(-1), 1);
-        DOCTEST_CHECK_EQ(row.getInt64("enabled").valueOr(-1), 0);
-        // 新列对旧行取建表 DEFAULT ''
-        DOCTEST_CHECK_EQ(row.getString("system_prompt").valueOr("?"), std::string(""));
-
-        // 行内其余列同样守恒（不在 kTaskColumns 里的部分）
-        auto q2 = db.prepare(
-            "SELECT context_note, auto_note, created_at, updated_at FROM agent_tasks");
-        DOCTEST_REQUIRE(q2.isOk());
-        auto rows2 = q2.value().fetchAll();
-        DOCTEST_REQUIRE(rows2.isOk());
-        DOCTEST_REQUIRE_EQ(rows2.value().size(), 1u);
-        DOCTEST_CHECK_EQ(rows2.value()[0].getString("context_note").valueOr("?"),
-                         std::string("note"));
-        DOCTEST_CHECK_EQ(rows2.value()[0].getInt64("auto_note").valueOr(-1), 0);
-        DOCTEST_CHECK_EQ(rows2.value()[0].getInt64("created_at").valueOr(-1), 111);
-        DOCTEST_CHECK_EQ(rows2.value()[0].getInt64("updated_at").valueOr(-1), 222);
-
-        // 幂等：二次 migrate 列定义零变化、行数不变
-        auto colsBefore = columnDefs(db, "agent_tasks");
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_CHECK_EQ(columnDefs(db, "agent_tasks"), colsBefore);
-        auto cnt = db.prepare("SELECT COUNT(*) AS n FROM agent_tasks");
-        DOCTEST_REQUIRE(cnt.isOk());
-        auto cntRows = cnt.value().fetchAll();
-        DOCTEST_REQUIRE(cntRows.isOk());
-        DOCTEST_CHECK_EQ(std::get<int64_t>(cntRows.value()[0].values[0]), 1);
-    }
-
-    std::filesystem::remove(path, ec);
-    return true;
-})
-
-REGISTER_TEST(schema_migrate_agent_columns_idempotent,
-    "schema: migrate_agent_columns 幂等——新库连跑两次不报错、列定义不变", {
-    auto path = test_support::tempDbPath(kDbPrefix, "mig_idem");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-
-    // 第一次：记录列集
-    std::vector<std::string> firstTasks, firstRuns, firstMsgs;
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        firstTasks = columnDefs(r.value().db(), "agent_tasks");
-        firstRuns  = columnDefs(r.value().db(), "agent_runs");
-        firstMsgs  = columnDefs(r.value().db(), "agent_messages");
-    }
-
-    // 第二次：仅 migrate（不重新 open，同连接第二次调）
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        // 第二次 migrate 幂等、不报错
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_REQUIRE(r.value().migrate().isOk()); // 第三次确认
-
-        auto& db = r.value().db();
-        auto t2 = columnDefs(db, "agent_tasks");
-        auto r2 = columnDefs(db, "agent_runs");
-        auto m2 = columnDefs(db, "agent_messages");
-
-        // 列集与首次完全一致（幂等不增不减）
-        DOCTEST_CHECK_EQ(t2, firstTasks);
-        DOCTEST_CHECK_EQ(r2, firstRuns);
-        DOCTEST_CHECK_EQ(m2, firstMsgs);
-    }
-
-    std::filesystem::remove(path, ec);
-    return true;
-})
-
-REGISTER_TEST(schema_drop_removed_quota_tables,
-    "schema: migrate() 幂等清理 profile_quota_config / profile_quota_result（UAT3 M3）", {
-    // 回归：老库遗留两表，migrate 的 dropRemovedTables 段必须清掉它们；误删 dropRemoved
-    // 调用或改错表名会让本用例红
-    auto path = test_support::tempDbPath(kDbPrefix, "quota_drop");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        auto& db = r.value().db();
-
-        // open 路径已跑过一次 migrate；手工重建两表模拟「老库残留」
-        DOCTEST_REQUIRE(db.exec(
-            "CREATE TABLE IF NOT EXISTS profile_quota_config (key TEXT PRIMARY KEY, value_json TEXT, updated_at INTEGER)").isOk());
-        DOCTEST_REQUIRE(db.exec(
-            "CREATE TABLE IF NOT EXISTS profile_quota_result (key TEXT PRIMARY KEY, value_json TEXT, updated_at INTEGER)").isOk());
-
-        // 确认两表现在存在
-        auto before = listObjects(db, "table");
-        DOCTEST_CHECK(before.count("profile_quota_config") == 1);
-        DOCTEST_CHECK(before.count("profile_quota_result") == 1);
-
-        // 二次 migrate：dropRemovedTables 段应清掉两表
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-
-        auto after = listObjects(db, "table");
-        DOCTEST_CHECK_MESSAGE(after.count("profile_quota_config") == 0,
-                              "profile_quota_config 应在 migrate 后被 DROP");
-        DOCTEST_CHECK_MESSAGE(after.count("profile_quota_result") == 0,
-                              "profile_quota_result 应在 migrate 后被 DROP");
-    }
-
-    std::filesystem::remove(path, ec);
-    return true;
-})
-
-// 票 11：迁移定义白名单。非法表/列枚举值（越界强转）必须在查表处显式报错——
-// 到不了 SQL 拼接；白名单内每个枚举值都解析得出合法标识符与列定义，且标识符
-// 只含 [a-z0-9_]（白名单返回值就是拼接接触到的全部「动态」内容）。
-REGISTER_TEST(schema_migration_whitelist_rejects_invalid,
-              "schema: 迁移白名单拒绝非法表名/列名（越界枚举显式报错，不进 SQL）", {
-    using core::schema::MigrationColumn;
-    using core::schema::MigrationTable;
-
-    // 非法表枚举：查表即 fail，错误信息带非法值
-    auto badTable = core::schema::migrationTableName(static_cast<MigrationTable>(99));
-    DOCTEST_CHECK(badTable.isFail());
-    DOCTEST_CHECK_MESSAGE(badTable.errorMessage().find("99") != std::string::npos,
-                          "错误信息应带非法枚举值: " + badTable.errorMessage());
-
-    // 非法列枚举：列名/列定义两个取词口都得拒
-    const auto badColumn = static_cast<MigrationColumn>(999);
-    DOCTEST_CHECK(core::schema::migrationColumnName(badColumn).isFail());
-    DOCTEST_CHECK(core::schema::migrationColumnDdl(badColumn).isFail());
-
-    // 白名单覆盖完备：0..kCount-1 每个枚举值都能解析（构建期另有 static_assert 双保险）
-    auto isAsciiIdentifier = [](const char* s) {
-        if (s == nullptr || *s == '\0') return false;
-        for (const char* p = s; *p != '\0'; ++p) {
-            const char c = *p;
-            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
-                return false;
-            }
-        }
-        return true;
-    };
-    for (int i = 0; i < static_cast<int>(MigrationTable::kCount); ++i) {
-        auto name = core::schema::migrationTableName(static_cast<MigrationTable>(i));
-        DOCTEST_CHECK(name.isOk());
-        DOCTEST_CHECK(isAsciiIdentifier(name.valueOr("")));
-    }
-    for (int i = 0; i < static_cast<int>(MigrationColumn::kCount); ++i) {
-        const auto column = static_cast<MigrationColumn>(i);
-        auto name = core::schema::migrationColumnName(column);
-        auto ddl = core::schema::migrationColumnDdl(column);
-        DOCTEST_CHECK(name.isOk());
-        DOCTEST_CHECK(ddl.isOk());
-        DOCTEST_CHECK(isAsciiIdentifier(name.valueOr("")));
-    }
-
-    // 端到端：白名单路径产出的补列迁移在真库上照常工作（三表列齐全）
-    auto path = test_support::tempDbPath(kDbPrefix, "whitelist");
-    std::error_code ec;
-    std::filesystem::remove(path, ec);
-    {
-        auto r = core::Database::open(path);
-        DOCTEST_REQUIRE(r.isOk());
-        DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_CHECK_EQ(columnDefs(r.value().db(), "agent_tasks").size(), 14u);
-        DOCTEST_CHECK_EQ(columnDefs(r.value().db(), "agent_runs").size(), 9u);
-        DOCTEST_CHECK_EQ(columnDefs(r.value().db(), "agent_messages").size(), 7u);
-    } // Database 在此析构（Windows 不允许删除打开中的文件）
 
     std::filesystem::remove(path, ec);
     return true;

@@ -1,7 +1,6 @@
 // tests/test_core/test_db_backup.cpp
-// core::dbmaint：启动备份 / quick_check 损坏检测 / 还原 / 滚动清理 / once 闩 / 失败不炸。
-// 本文件不覆盖 main.cpp 的 UI 决策路径（handleDbCorruption 弹框与退出在 main.cpp，
-// devdesk_tests 不编 main.cpp——与既有 openAppDatabase 路径同口径）。
+// core::dbmaint：在线备份（need#387 每小时备份的唯一实现）/ quick_check 损坏检测 / 滚动清理。
+// need#386 已删启动一次性备份与损坏自动还原链（覆盖用例见本文件末尾的「能力不存在」断言）。
 #include "doctest.h"
 #include "test_support.h"
 
@@ -105,24 +104,6 @@ REGISTER_TEST(db_backup_create_produces_readable_db,
     return true;
 })
 
-// ---------- 同进程 once 闩：第二次调用跳过，不重复备份 ----------
-
-REGISTER_TEST(db_backup_once_latch_skips_second_call,
-               "db_backup: performStartupBackupOnce 同进程只备份一次", {
-    test_support::TestDb tdb(kPrefix, "once");
-    const std::string backupPrefix = tdb.path.filename().string() + ".backup-";
-    core::dbmaint::resetStartupBackupLatchForTests();
-    auto first = core::dbmaint::performStartupBackupOnce(tdb.path);
-    DOCTEST_REQUIRE(first.isOk());
-    DOCTEST_REQUIRE(first.value().has_value());
-    auto second = core::dbmaint::performStartupBackupOnce(tdb.path);
-    DOCTEST_REQUIRE(second.isOk());
-    DOCTEST_CHECK(!second.value().has_value());
-    DOCTEST_CHECK_EQ(countFilesWithPrefix(tdb.path.parent_path(), backupPrefix), 1);
-    core::dbmaint::resetStartupBackupLatchForTests();  // 别把闩留给后续用例
-    return true;
-})
-
 // ---------- 滚动删除：7 份假备份 → 只剩最新 5 份 ----------
 
 REGISTER_TEST(db_backup_prune_keeps_newest_five,
@@ -182,67 +163,6 @@ REGISTER_TEST(db_backup_quick_check_detects_garbage,
     return true;
 })
 
-// ---------- 还原流程：损坏库 + 有效备份 → 数据在；corrupt 只留 1 份 ----------
-
-REGISTER_TEST(db_backup_restore_recovers_data,
-               "db_backup: 还原后库可读且数据在，corrupt 只保留 1 份", {
-    const std::filesystem::path dbPath = test_support::tempDbPath(kPrefix, "restore");
-    std::error_code ec;
-    std::filesystem::remove(dbPath, ec);
-    {
-        // 造有数据的主库：marker 表 + 一行数据
-        auto r = core::Database::open(dbPath);
-        DOCTEST_REQUIRE(r.isOk());
-        core::Database db(std::move(r.value()));
-        DOCTEST_REQUIRE(db.db().exec("CREATE TABLE restore_marker(v TEXT)").isOk());
-        DOCTEST_REQUIRE(db.db().exec("INSERT INTO restore_marker VALUES ('hello')").isOk());
-    }  // 连接关闭后才允许文件级操作
-    auto backup = core::dbmaint::createBackup(dbPath);
-    DOCTEST_REQUIRE(backup.isOk());
-
-    // 损坏主库 → 判坏 → 还原 → 数据回来
-    writeGarbageFile(dbPath);
-    auto bad = core::dbmaint::quickCheckOk(dbPath);
-    DOCTEST_REQUIRE(bad.isOk());
-    DOCTEST_CHECK(!bad.value());
-
-    auto restored = core::dbmaint::restoreFromBackup(dbPath, backup.value());
-    DOCTEST_REQUIRE(restored.isOk());
-    auto good = core::dbmaint::quickCheckOk(dbPath);
-    DOCTEST_REQUIRE(good.isOk());
-    DOCTEST_CHECK(good.value());
-    sqlite3* raw = nullptr;
-    DOCTEST_REQUIRE(sqlite3_open_v2(dbPath.string().c_str(), &raw, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
-    sqlite3_stmt* stmt = nullptr;
-    DOCTEST_REQUIRE(sqlite3_prepare_v2(raw, "SELECT v FROM restore_marker", -1, &stmt, nullptr) == SQLITE_OK);
-    DOCTEST_REQUIRE(sqlite3_step(stmt) == SQLITE_ROW);
-    DOCTEST_CHECK_EQ(std::string(reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0))), std::string("hello"));
-    sqlite3_finalize(stmt);
-    sqlite3_close(raw);
-
-    // corrupt 隔离文件恰好 1 份
-    const std::string corruptPrefix = dbPath.filename().string() + ".corrupt-";
-    DOCTEST_CHECK_EQ(countFilesWithPrefix(dbPath.parent_path(), corruptPrefix), 1);
-
-    // 再走一轮（造第二份 corrupt，字典序更大）：corrupt 仍只保留 1 份
-    auto backup2 = core::dbmaint::createBackup(dbPath);
-    DOCTEST_REQUIRE(backup2.isOk());
-    writeGarbageFile(dbPath);
-    auto restored2 = core::dbmaint::restoreFromBackup(dbPath, backup2.value());
-    DOCTEST_REQUIRE(restored2.isOk());
-    // 同秒内两轮时间戳可能相同（文件名同名覆盖）；睡过秒边界保证新 corrupt 字典序更大
-    // ——不睡则第二份隔离名相同、覆盖旧份，结果同样是 1 份，断言不受影响
-    DOCTEST_CHECK_EQ(countFilesWithPrefix(dbPath.parent_path(), corruptPrefix), 1);
-
-    // 清理本用例目录外残留（tempDbPath 生成在测试基目录根，逐个删）
-    std::filesystem::remove(dbPath, ec);
-    std::filesystem::remove(backup.value(), ec);
-    std::filesystem::remove(backup2.value(), ec);
-    std::filesystem::remove(restored.value(), ec);
-    std::filesystem::remove(restored2.value(), ec);
-    return true;
-})
-
 // ---------- 无备份分支 ----------
 
 REGISTER_TEST(db_backup_latest_backup_none_when_absent,
@@ -275,96 +195,13 @@ REGISTER_TEST(db_backup_failure_returns_fail_not_throw,
     const std::filesystem::path missing = dir.file("missing.db");
     auto r = core::dbmaint::createBackup(missing);
     DOCTEST_CHECK(r.isFail());
-    // once 包装同样只把失败传出去，不抛、不崩
-    core::dbmaint::resetStartupBackupLatchForTests();
-    auto once = core::dbmaint::performStartupBackupOnce(missing);
-    DOCTEST_CHECK(once.isFail());
-    core::dbmaint::resetStartupBackupLatchForTests();
-    return true;
-})
-
-// ---------- 备份本身也坏 → 还原 fail，现场复原 ----------
-
-REGISTER_TEST(db_backup_restore_fails_on_bad_backup,
-               "db_backup: 备份本身坏 → 还原 fail 且主库保持原样", {
-    const std::filesystem::path dbPath = test_support::tempDbPath(kPrefix, "badbak");
-    std::error_code ec;
-    std::filesystem::remove(dbPath, ec);
-    {
-        auto r = core::Database::open(dbPath);
-        DOCTEST_REQUIRE(r.isOk());
-        core::Database db(std::move(r.value()));
-        DOCTEST_REQUIRE(db.db().exec("CREATE TABLE t(v TEXT)").isOk());
-    }
-    // 伪造一份「字典序最新」的坏备份
-    const std::filesystem::path badBackup =
-        dbPath.parent_path() / (dbPath.filename().string() + ".backup-20991231-235959");
-    writeGarbageFile(badBackup);
-    // 损坏主库
-    writeGarbageFile(dbPath);
-    auto r = core::dbmaint::restoreFromBackup(dbPath, badBackup);
-    DOCTEST_CHECK(r.isFail());
-    // 现场复原：主库文件还在（回到损坏前的原文件，即垃圾内容），没被弄丢
-    DOCTEST_CHECK(std::filesystem::exists(dbPath));
-    std::filesystem::remove(badBackup, ec);
-    std::filesystem::remove(dbPath, ec);
-    return true;
-})
-
-// ---------- 只读备份文件可被还原接受（MINOR-A：校验不得用 READWRITE 误拒只读备份） ----------
-
-REGISTER_TEST(db_backup_restore_accepts_readonly_backup,
-               "db_backup: 只读备份文件可被还原接受，且落盘主库清掉只读位", {
-    const std::filesystem::path dbPath = test_support::tempDbPath(kPrefix, "robak");
-    std::error_code ec;
-    std::filesystem::remove(dbPath, ec);
-    {
-        auto r = core::Database::open(dbPath);
-        DOCTEST_REQUIRE(r.isOk());
-        core::Database db(std::move(r.value()));
-        DOCTEST_REQUIRE(db.db().exec("CREATE TABLE t(v TEXT)").isOk());
-        DOCTEST_REQUIRE(db.db().exec("INSERT INTO t VALUES ('data')").isOk());
-    }
-    auto backup = core::dbmaint::createBackup(dbPath);
-    DOCTEST_REQUIRE(backup.isOk());
-
-    // 用户拷贝来的/属性设了只读的备份：Windows 上映射 FILE_ATTRIBUTE_READONLY
-    std::filesystem::permissions(backup.value(),
-                                 std::filesystem::perms::owner_write,
-                                 std::filesystem::perm_options::remove);
-    DOCTEST_CHECK(
-        (std::filesystem::status(backup.value()).permissions() &
-         std::filesystem::perms::owner_write) == std::filesystem::perms::none);
-
-    writeGarbageFile(dbPath);
-    auto restored = core::dbmaint::restoreFromBackup(dbPath, backup.value());
-    // 关键断言：只读备份不得被校验环节误拒
-    DOCTEST_REQUIRE(restored.isOk());
-    // 落盘主库的只读位被清掉（copy 连属性一起拷来，还原方负责恢复可写）
-    DOCTEST_CHECK(
-        (std::filesystem::status(dbPath).permissions() &
-         std::filesystem::perms::owner_write) != std::filesystem::perms::none);
-    auto good = core::dbmaint::quickCheckOk(dbPath, /*readOnlyOpen=*/true);
-    DOCTEST_REQUIRE(good.isOk());
-    DOCTEST_CHECK(good.value());
-    // 落盘库可正常写开（还原产物真的可用）
-    {
-        sqlite3* raw = nullptr;
-        DOCTEST_REQUIRE(sqlite3_open_v2(dbPath.string().c_str(), &raw,
-                                        SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
-        sqlite3_close(raw);
-    }
-
-    std::filesystem::remove(dbPath, ec);
-    std::filesystem::remove(backup.value(), ec);
-    std::filesystem::remove(restored.value(), ec);
     return true;
 })
 
 // ---------- 瞬态错误（BUSY）不触发损坏判定（MINOR-B：fail ≠ ok(false)） ----------
 // 注入方式：rollback-journal 模式库被另一连接 BEGIN EXCLUSIVE 锁住，
-// quickCheckOk 自开连接 prepare 时拿到 SQLITE_BUSY——fail 而不是 ok(false)，
-// 调用方（main.cpp）据此跳过还原流程而不是弹还原对话框。
+// quickCheckOk 自开连接 prepare 时拿到 SQLITE_BUSY——fail 而不是 ok(false)。
+// 调用方（main.cpp）据此按「打开失败」报错，而不是误报「数据库损坏」。
 
 REGISTER_TEST(db_backup_busy_lock_is_not_corruption,
                "db_backup: BUSY 锁库 → quickCheckOk fail（检查失败），不判损坏", {
@@ -386,7 +223,7 @@ REGISTER_TEST(db_backup_busy_lock_is_not_corruption,
     DOCTEST_REQUIRE(sqlite3_exec(locker, "BEGIN EXCLUSIVE;", nullptr, nullptr, nullptr) == SQLITE_OK);
 
     auto qc = core::dbmaint::quickCheckOk(dbPath);
-    // 瞬态错误：isFail（检查失败），绝不能是 ok(false)（损坏）——损坏判定会触发还原流程
+    // 瞬态错误：isFail（检查失败），绝不能是 ok(false)（损坏）——损坏会被启动期报成「库已损坏」
     DOCTEST_CHECK(qc.isFail());
     DOCTEST_CHECK(!qc.isOk());
 
@@ -429,32 +266,21 @@ REGISTER_TEST(db_backup_quick_check_detects_corrupt_page,
     return true;
 })
 
-// ---------- latestBackup exclude：跳过已尝试过的备份，递补更早一份 ----------
 
-REGISTER_TEST(db_backup_latest_backup_excludes_tried,
-               "db_backup: latestBackup exclude 跳过指定备份，无其余备份时 nullopt", {
-    test_support::TestDb tdb(kPrefix, "excl");
-    const std::string prefix = tdb.path.filename().string() + ".backup-";
-    const std::filesystem::path oldBak =
-        tdb.path.parent_path() / (prefix + "20260101-000000");
-    const std::filesystem::path newBak =
-        tdb.path.parent_path() / (prefix + "20260304-050607");
-    test_support::writeTextFile(oldBak, "old");
-    test_support::writeTextFile(newBak, "new");
-
-    auto r = core::dbmaint::latestBackup(tdb.path);
-    DOCTEST_REQUIRE(r.isOk() && r.value().has_value());
-    DOCTEST_CHECK_EQ(r.value()->filename().string(), newBak.filename().string());
-
-    // 排除最新那份 → 递补更早一份
-    auto r2 = core::dbmaint::latestBackup(tdb.path, newBak);
-    DOCTEST_REQUIRE(r2.isOk() && r2.value().has_value());
-    DOCTEST_CHECK_EQ(r2.value()->filename().string(), oldBak.filename().string());
-
-    // 排除后无其余备份 → nullopt（调用方据此提示「无可用备份」）
-    std::filesystem::remove(newBak);
-    auto r3 = core::dbmaint::latestBackup(tdb.path, oldBak);
-    DOCTEST_REQUIRE(r3.isOk());
-    DOCTEST_CHECK(!r3.value().has_value());
+// ---------- need#386：被删能力必须不复存在 ----------
+// 老板 2026-11-22 令「没有备份」＝删启动一次性备份 + 删损坏自动还原链。
+// 删除的钉子是**声明本身**：db_backup.h 不再声明 performStartupBackupOnce /
+// resetStartupBackupLatchForTests / restoreFromBackup，任何调用点直接编译失败。
+// 本用例只确认保留面（need#387 依赖的在线备份）仍在且可用。
+REGISTER_TEST(db_backup_no_startup_backup_or_restore,
+               "db_backup: 只剩在线备份（need#386 已删启动备份与自动还原）", {
+    test_support::TestDb tdb(kPrefix, "still_online");
+    auto bak = core::dbmaint::createBackup(tdb.path);
+    DOCTEST_REQUIRE(bak.isOk());
+    DOCTEST_CHECK(std::filesystem::exists(bak.value()));
+    // latestBackup 仍可列举（need#387 的恢复点可见性），但不参与任何自动恢复
+    auto latest = core::dbmaint::latestBackup(tdb.path);
+    DOCTEST_REQUIRE(latest.isOk());
+    DOCTEST_CHECK(latest.value().has_value());
     return true;
 })

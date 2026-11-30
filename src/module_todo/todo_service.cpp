@@ -31,9 +31,8 @@ using core::str::escapeLikePattern;
 } // namespace
 
 TodoService::TodoService(core::data::SqliteDb& db) : db_(db) {
-    // UAT6.2 H20 固定四列迁移不在服务构造时触发：它挂在 Database::open / migrate 的
-    // 启动路径（core::schema::migrateTodoFixedColumns），保证 Todo 模块关闭时首页口径
-    // 仍正确、且每次进程启动只跑一次。
+    // 固定四列全由 applySchema 的种子守卫保证（表非空不插）；旧库四列折算迁移已随
+    // need#386 删除（不做向后兼容）。
 }
 
 int64_t TodoService::nowEpochSeconds() {

@@ -554,10 +554,10 @@ REGISTER_TEST(quitSaveConfirmDiscardThenProceed, "退出丢稿 guard（need:291�
     return true;
 });
 
-REGISTER_TEST(migrationFailMessageContract, "迁移失败弹窗文案（need:291）：含标题语义 + 实际数据根/库路径 + 可操作恢复指引", {
+REGISTER_TEST(migrationFailMessageContract, "数据库初始化失败弹窗文案（need:291 / need#386）：含标题语义 + 实际数据根/库路径 + 可操作恢复指引", {
     const std::string msg = ::app::assembly::migrationFailMessage(
         "/tmp/x/DevDesk/devdesk.sqlite3", "/tmp/x/DevDesk");
-    DOCTEST_CHECK(msg.find("数据库升级失败") != std::string::npos);
+    DOCTEST_CHECK(msg.find("数据库初始化失败") != std::string::npos);
     DOCTEST_CHECK(msg.find("/tmp/x/DevDesk/devdesk.sqlite3") != std::string::npos);
     DOCTEST_CHECK(msg.find("数据目录：/tmp/x/DevDesk") != std::string::npos);
     DOCTEST_CHECK(msg.find("移走或改名备份") != std::string::npos);

@@ -6,7 +6,6 @@
 #include "time.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <system_error>
@@ -106,8 +105,7 @@ std::string timestampForFileSuffix() {
     return buf;
 }
 
-core::Result<std::optional<fs::path>> latestBackup(
-    const fs::path& dbFile, const std::optional<fs::path>& exclude) {
+core::Result<std::optional<fs::path>> latestBackup(const fs::path& dbFile) {
     const fs::path dir = dbFile.parent_path();
     const std::string prefix = dbFile.filename().string() + ".backup-";
     std::error_code ec;
@@ -118,12 +116,6 @@ core::Result<std::optional<fs::path>> latestBackup(
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().string();
         if (name.size() <= prefix.size() || name.compare(0, prefix.size(), prefix) != 0) {
-            continue;
-        }
-        // exclude：跳过本轮已尝试过的备份（main.cpp 损坏还原循环里，同一份刚验证
-        // 失败的备份再弹「还原」没有意义——应递补更早一份或提示无可用备份）。
-        // 按文件名比较：exclude 由上一次 latestBackup 在同一目录下选出，名字即唯一键
-        if (exclude.has_value() && name == exclude->filename().string()) {
             continue;
         }
         if (!newest || name > newest->filename().string()) {
@@ -232,9 +224,9 @@ core::Result<fs::path> createBackup(const fs::path& dbFile, int keepBackups) {
     if (done) {
         // 备份须是自包含库：sqlite3_backup 连页头一起抄，源库是 WAL（主库恒 WAL）时备份
         // 页头仍是 2/2 却没有 -wal——此时只读打开（备份校验口径，见 quickCheckOk 的
-        // readOnlyOpen 入参）建不出 -shm，prepare 直接 SQLITE_CANTOPEN，还原校验必失败。
+        // readOnlyOpen 入参）建不出 -shm，prepare 直接 SQLITE_CANTOPEN，备份不可用。
         // 关连接前把落盘页头归一为 rollback journal；失败只 WARN 不废备份——代价是这份
-        // 备份只剩读写能开、只读校验过不去（还原会走 failRestore），所以不静默
+        // 备份只剩读写能开、只读校验过不去，所以不静默
         char* jmErr = nullptr;
         if (sqlite3_exec(dst.value(), "PRAGMA journal_mode=DELETE;", nullptr, nullptr,
                          &jmErr) != SQLITE_OK) {
@@ -270,110 +262,6 @@ core::Result<fs::path> createBackup(const fs::path& dbFile, int keepBackups) {
         LOG_WARN("备份滚动清理失败（不影响本次备份）: " + pruned.errorMessage());
     }
     return core::Result<fs::path>::ok(dest);
-}
-
-// 进程级「每进程只备份一次」闩：文件级 static（而非函数局部 static）——复位测试缝要摸到它
-std::atomic<bool> g_startupBackupDone{false};
-
-core::Result<std::optional<fs::path>> performStartupBackupOnce(
-    const fs::path& dbFile) {
-    if (g_startupBackupDone.exchange(true)) {
-        return core::Result<std::optional<fs::path>>::ok(std::nullopt);
-    }
-    auto r = createBackup(dbFile, 5);
-    if (r.isFail()) {
-        return core::propagate<std::optional<fs::path>>(r);
-    }
-    return core::Result<std::optional<fs::path>>::ok(std::move(r.value()));
-}
-
-void resetStartupBackupLatchForTests() {
-    g_startupBackupDone.store(false);
-}
-
-core::Result<fs::path> restoreFromBackup(const fs::path& dbFile,
-                                          const fs::path& backupFile) {
-    std::error_code ec;
-    if (!fs::exists(backupFile, ec) || ec) {
-        return core::Result<fs::path>::fail(core::ErrorCode::FileNotFound,
-                                            "备份文件不存在: " + backupFile.string());
-    }
-    const fs::path dir = dbFile.parent_path();
-    const std::string corruptName =
-        dbFile.filename().string() + ".corrupt-" + timestampForFileSuffix();
-    const fs::path corruptPath = dir / corruptName;
-
-    auto failRestore = [&](const std::string& msg) {
-        // 现场复原：隔离的坏库改回原名，别让用户两头落空
-        std::error_code rmEc, rnEc;
-        fs::remove(dbFile, rmEc);
-        fs::rename(corruptPath, dbFile, rnEc);
-        // 复原本身也可能失败（目标被占用/权限问题）：逐个 LOG_ERROR 并把实情追加进
-        // 返回给用户的 msg——绝不让「主库下落不明」静默发生
-        std::string finalMsg = msg;
-        if (rmEc) {
-            LOG_ERROR("还原失败后清理半还原主库失败: " + dbFile.string() + ": " +
-                      rmEc.message());
-            finalMsg += "\n半还原的主库文件未能清理: " + dbFile.string();
-        }
-        if (rnEc) {
-            LOG_ERROR("还原失败后隔离文件改回原名失败: " + corruptPath.string() +
-                      " → " + dbFile.string() + ": " + rnEc.message());
-            finalMsg += "\n原损坏文件已保留为: " + corruptPath.string();
-        }
-        return core::Result<fs::path>::fail(core::ErrorCode::FileWriteFailed, finalMsg);
-    };
-
-    // 同秒重名：上一份 corrupt 同名会被 rename 挡（Windows rename 不覆盖目标），先删
-    std::error_code rmEc;
-    fs::remove(corruptPath, rmEc);
-    // 主库 WAL 伴生文件一并隔离删除：留着会让还原后的库读到旧 WAL 里的脏/坏页
-    fs::remove(fs::path(dbFile.string() + "-wal"), rmEc);
-    fs::remove(fs::path(dbFile.string() + "-shm"), rmEc);
-
-    fs::rename(dbFile, corruptPath, ec);
-    if (ec) {
-        return core::Result<fs::path>::fail(
-            core::ErrorCode::FileWriteFailed,
-            "损坏库隔离失败: " + dbFile.string() + " → " + corruptPath.string() + ": " +
-                ec.message());
-    }
-    std::error_code cpEc;
-    fs::copy_file(backupFile, dbFile, cpEc);
-    if (cpEc) {
-        return failRestore("备份拷贝失败: " + backupFile.string() + ": " + cpEc.message());
-    }
-    // copy_file 会把源文件的只读属性一并拷到主库（Windows CopyFile 保留属性位），
-    // 只读主库会让后续 Database::open 失败：清掉只读位，失败仅 WARN（校验/启动自会兜底报错）
-    {
-        std::error_code permEc;
-        fs::permissions(dbFile, fs::perms::owner_write, fs::perm_options::add, permEc);
-        if (permEc) {
-            LOG_WARN("还原库清除只读位失败: " + dbFile.string() + ": " + permEc.message());
-        }
-    }
-
-    // 校验：备份本身也坏 → fail（走调用方的「还原失败→退出」路径），现场复原。
-    // 只读方式打开——备份文件可能是用户拷贝来的/被置了只读属性，READWRITE 会误拒还原。
-    // isFail（BUSY/IOERR 等瞬态错误）同样走还原失败：此刻无法证明还原结果可用
-    auto verify = quickCheckOk(dbFile, /*readOnlyOpen=*/true);
-    if (verify.isFail()) {
-        return failRestore("还原后的库完整性检查无法执行（备份损坏或瞬态 IO 错误）: " +
-                           verify.errorMessage());
-    }
-    if (!verify.value()) {
-        return failRestore("还原后的库未通过完整性检查（备份本身损坏?）: quick_check 非 ok");
-    }
-
-    if (auto perm = core::fileperms::restrictToOwnerOnly(dbFile); perm.isFail()) {
-        LOG_WARN("还原库权限收紧失败: " + dbFile.string() + ": " + perm.errorMessage());
-    }
-    if (auto pruned = pruneFilesWithPrefix(
-            dir, dbFile.filename().string() + ".corrupt-", 1);
-        pruned.isFail()) {
-        LOG_WARN("corrupt 滚动清理失败（不影响还原结果）: " + pruned.errorMessage());
-    }
-    return core::Result<fs::path>::ok(corruptPath);
 }
 
 } // namespace core::dbmaint

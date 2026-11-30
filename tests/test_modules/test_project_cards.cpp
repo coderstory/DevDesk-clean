@@ -137,42 +137,22 @@ REGISTER_TEST(project_card_store_rejects_blank_name,
     return true;
 })
 
-REGISTER_TEST(project_card_migration_adds_missing_columns,
-              "project_cards: 老库缺列表补列迁移（幂等 + 既有行不丢）", {
+// need#386：老库 project_cards 缺列不再自动补（migrateProjectCardColumns 已删）。
+// 补列能力一旦回来，本用例的 prepare 断言立即变红。
+REGISTER_TEST(project_card_no_auto_column_migration,
+              "project_cards: 老库缺列不再自动补（need#386 已删补列迁移）", {
     devdesk::ProjectCardsDbEnv env;
-    // 夹具已跑过完整 migrate、project_cards 已存在——先拆掉再造「老库残表」
+    // 夹具已跑过 applySchema、project_cards 已存在——先拆掉再造「老库残表」
     DOCTEST_REQUIRE((*env.db).exec("DROP TABLE IF EXISTS project_cards").isOk());
-    // 造「老库」：只有 name + repo_path 两列的残表，带一行数据
     DOCTEST_REQUIRE((*env.db).exec(
-                        "CREATE TABLE project_cards_old ("
+                        "CREATE TABLE project_cards ("
                         "name TEXT PRIMARY KEY, repo_path TEXT NOT NULL DEFAULT '')")
                         .isOk());
-    DOCTEST_REQUIRE((*env.db).exec(
-                        "ALTER TABLE project_cards_old RENAME TO project_cards")
-                        .isOk());
-    DOCTEST_REQUIRE((*env.db).exec(
-                        "INSERT INTO project_cards (name, repo_path) "
-                        "VALUES ('老系统', '/old/path')")
-                        .isOk());
-
-    auto migrated = core::schema::migrateProjectCardColumns(*env.db);
-    DOCTEST_CHECK(migrated.isOk());
-    // 幂等：再跑一遍零操作不红
-    DOCTEST_CHECK(core::schema::migrateProjectCardColumns(*env.db).isOk());
-
-    // 补列后既有行可整卡读出：缺的字段取列默认（空串），行不丢
-    auto got = ms::getProjectCard(*env.db, "老系统");
-    DOCTEST_REQUIRE(got.isOk());
-    DOCTEST_CHECK_EQ(got.value().repoPath, std::string("/old/path"));
-    DOCTEST_CHECK_EQ(got.value().startCommand, std::string(""));
-    DOCTEST_CHECK_EQ(got.value().testDbUrl, std::string(""));
-    // 补列库上 CRUD 恢复完整语义
-    ms::ProjectCard updated = got.value();
-    updated.startCommand = "./run.sh";
-    DOCTEST_CHECK(ms::upsertProjectCard(*env.db, updated).isOk());
-    auto regot = ms::getProjectCard(*env.db, "老系统");
-    DOCTEST_REQUIRE(regot.isOk());
-    DOCTEST_CHECK_EQ(regot.value().startCommand, std::string("./run.sh"));
+    // 再跑启动准备：不做补列
+    DOCTEST_CHECK(core::schema::migrate(*env.db).isOk());
+    // 缺列仍缺，查询显式失败（运行期报错是设计口径，不静默补）
+    DOCTEST_CHECK_MESSAGE((*env.db).prepare("SELECT start_command FROM project_cards").isFail(),
+                          "project_cards 缺列不得被自动补齐");
     return true;
 })
 

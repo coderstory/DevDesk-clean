@@ -166,12 +166,13 @@ REGISTER_TEST(todo_doclink_svc_null_tolerated,
     return true;
 })
 
-// —— 迁移层 ——
+// —— 迁移层（2026-11-29 need#386 反向断言）——
 
-// 防的事故：老库升级丢任务行 / 重复 ALTER 报 duplicate column 炸启动 /
-// 已关联值被迁移二次覆盖。
+// 老板 2026-11-22 两次令「不做向后兼容」：迁移能力已整删。
+// 本用例防的事故变了——不再是「迁移丢数据」，而是**迁移被偷偷加回来**：
+// 老库缺列时启动不再自动补列，运行期应显式报错而不是静默修。
 REGISTER_TEST(todo_doclink_migration_idempotent,
-              "schema: 老库补 doc_path 列幂等 + 行数据保留", {
+              "schema: 迁移能力已删——老库缺 doc_path 列不再自动补（need386 反向）", {
     auto path = test_support::tempDbPath(kDbPrefix, "migrate");
     std::error_code ec;
     std::filesystem::remove(path, ec);
@@ -189,7 +190,7 @@ REGISTER_TEST(todo_doclink_migration_idempotent,
     }
 
     {
-        // 启动路径 migrate → 补列
+        // 启动路径 migrate 不再补列（need#386：迁移已删）
         auto r = core::Database::open(path);
         DOCTEST_REQUIRE(r.isOk());
         auto& db = r.value().db();
@@ -203,31 +204,19 @@ REGISTER_TEST(todo_doclink_migration_idempotent,
             if (rows.isFail() || rows.value().empty()) return -1;
             return std::get<int64_t>(rows.value()[0].values[0]);
         };
-        DOCTEST_CHECK_EQ(countDocCol(), 1);
+        DOCTEST_CHECK_EQ(countDocCol(), 0);  // 反向：不再自动补列
 
-        // 老行保留且默认未关联
-        auto prep = db.prepare("SELECT doc_path FROM todo_tasks WHERE title = '老任务'");
+        // 老行仍在（applySchema 不删数据）
+        auto prep = db.prepare("SELECT COUNT(*) FROM todo_tasks WHERE title = '老任务'");
         DOCTEST_REQUIRE(prep.isOk());
         auto rows = prep.value().fetchAll();
         DOCTEST_REQUIRE(rows.isOk());
-        DOCTEST_REQUIRE_EQ(rows.value().size(), 1u);
-        DOCTEST_CHECK_EQ(rows.value()[0].getString("doc_path").valueOr("?"),
-                         std::string(""));
+        DOCTEST_CHECK_EQ(std::get<int64_t>(rows.value()[0].values[0]), int64_t{1});
 
-        // 置值后再次 migrate：幂等（列不重复）且值不丢
-        DOCTEST_REQUIRE(db.exec(
-            "UPDATE todo_tasks SET doc_path = 'notes/老文档.md' "
-            "WHERE title = '老任务'").isOk());
+        // 再次 migrate：仍不补列、幂等不炸（能力缺席不等于启动崩）
         DOCTEST_REQUIRE(r.value().migrate().isOk());
         DOCTEST_REQUIRE(r.value().migrate().isOk());
-        DOCTEST_CHECK_EQ(countDocCol(), 1);
-
-        auto prep2 = db.prepare("SELECT doc_path FROM todo_tasks WHERE title = '老任务'");
-        DOCTEST_REQUIRE(prep2.isOk());
-        auto rows2 = prep2.value().fetchAll();
-        DOCTEST_REQUIRE(rows2.isOk());
-        DOCTEST_CHECK_EQ(rows2.value()[0].getString("doc_path").valueOr("?"),
-                         std::string("notes/老文档.md"));
+        DOCTEST_CHECK_EQ(countDocCol(), 0);
     }
 
     std::filesystem::remove(path, ec);
