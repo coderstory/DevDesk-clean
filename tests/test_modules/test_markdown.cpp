@@ -3973,6 +3973,82 @@ REGISTER_TEST(md_preview_copy_seam_and_short_no_scroll,
     return true;
 })
 
+// need550：预览鼠标拖选（press → drag → release）：选区高亮矩形出现且释放后保留。
+// 坐标走 MouseArea 缩放口径（bounds 100×100：局部 = event × 实际高/100）。
+REGISTER_TEST(md_preview_drag_select_highlight,
+              "markdown_module: 预览拖选高亮 + 释放保留（headless，need550）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "dragsel", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    const std::string doc =
+        "这是一段用于拖选测试的较长文字内容，需要能够跨行选中并且高亮显示。\n"
+        "第二行继续写一些内容，确保块高大于一行。\n";
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "dragsel.md", doc));
+
+    std::unique_ptr<::core::Module> mod(create_markdown_module());
+    mod->onStart();
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&](void) {
+        ui.begin("pv");
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    frame();
+    const auto* fileRow = ui.find("md.tree.node.1.row");
+    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE(fileRow->onClick != nullptr);
+    fileRow->onClick();
+    eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
+    DOCTEST_CHECK(mod->onKeyEvent(p));   // → 实时
+    DOCTEST_CHECK(mod->onKeyEvent(p));   // → 双栏
+    frame();
+    frame();
+
+    const auto* hit = ui.find("md.preview.blk.0.hit");
+    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE(hit->onPress != nullptr);
+    DOCTEST_REQUIRE(hit->onDrag != nullptr);
+    DOCTEST_REQUIRE(hit->onRelease != nullptr);
+
+    eui::Rect bounds{0.0, 0.0, 100.0, 100.0};
+    eui::PointerEvent down;
+    down.action = eui::PointerAction::Press;
+    down.x = 20.0;
+    down.y = 50.0;
+    hit->onPress(down, bounds);
+    frame();
+    // 只按下不拖：无选区高亮
+    DOCTEST_CHECK(ui.find("md.preview.blk.0.hit.sel.0") == nullptr);
+
+    // ui.begin() 每帧重建元素树：回调前后一律重取，禁持旧帧 Element*
+    const auto* hitDrag = ui.find("md.preview.blk.0.hit");
+    DOCTEST_REQUIRE(hitDrag != nullptr);
+    DOCTEST_REQUIRE(hitDrag->onDrag != nullptr);
+    core::dsl::DragEvent dev;
+    dev.x = 90.0;
+    dev.y = 50.0;
+    hitDrag->onDrag(dev);
+    frame();
+    DOCTEST_CHECK(ui.find("md.preview.blk.0.hit.sel.0") != nullptr);
+
+    eui::PointerEvent up;
+    up.action = eui::PointerAction::Release;
+    up.x = 90.0;
+    up.y = 50.0;
+    const auto* hitUp = ui.find("md.preview.blk.0.hit");
+    DOCTEST_REQUIRE(hitUp != nullptr);
+    DOCTEST_REQUIRE(hitUp->onRelease != nullptr);
+    hitUp->onRelease(up, bounds);
+    frame();
+    // 释放后选区保留（选中即复制语义；高亮不消失）
+    DOCTEST_CHECK(ui.find("md.preview.blk.0.hit.sel.0") != nullptr);
+
+    mod->onStop();
+    return true;
+})
+
 // 双栏同步滚动块模型精确锚（headless）
 // 标题锚 + 节内按行摊分在单节文档里步长恒定；块模型锚给出
 // 块级签名。全部断言从模块实时读数反推、不复制实现公式：

@@ -21,6 +21,15 @@ void setReducedMotionOverride(std::optional<bool> on);
 // drawFluidBackground 每帧查询推泵（app::compose 每帧都跑 → 切页/不可见下一帧即停）。
 bool pumpWanted();
 
+// 留白动画层显示门槛（池553）：参数 = **未扣列 gap 的余高预算**
+//（extraH − statsGrowTotalH）。渲染高 = 预算 − column gap。
+// 门槛必须按未扣 gap 的预算判：按扣后值判会让余高 220~240 的窗口整层消失
+//（2026-11-25 装机报障）。边界固定 220，单源可测。
+inline constexpr float kAnimLayerMinBudgetH = 220.0f;
+inline bool animLayerVisible(float budgetH) {
+    return budgetH >= kAnimLayerMinBudgetH;
+}
+
 // 壁钟相位秒（本 TU 独立壁钟，不耦合 app::fluidPhaseSeconds——探针不拖 app 层）。
 double phaseSeconds();
 

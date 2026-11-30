@@ -881,10 +881,12 @@ public:
                 // 档位/减动效经 home_anim 缝；相位壁钟；入场 500ms ease-out 包络。
                 {
                     const bool animOn = ::home_anim::enabled();
-                    // 图层是 home.root 的第 4 个流式子块，独占一份列 gap——余高预算
-                    // 不减 gap 会让内容超视口一个 gap（960 档实测 +19.5 → 伪滚动条）。
-                    const float leftoverH = extraH - statsGrowTotalH - gap;
-                    if (!animOn || leftoverH < 220.0f) {
+                    // 图层是 home.root 的第 4 个流式子块，独占一份列 gap。
+                    // 池553：门槛按**未扣 gap 的预算**判（预算含 gap 口径），渲染高
+                    // 仍扣 gap 保几何；按扣后值判会让余高 220~240 的窗口整层消失。
+                    const float budgetH = extraH - statsGrowTotalH;
+                    const float leftoverH = budgetH - gap;
+                    if (!animOn || !::home_anim::animLayerVisible(budgetH)) {
                         animFadeStart_.reset();  // 隐藏即重置包络（复显重新入场）
                     } else {
                         const auto nowD = std::chrono::steady_clock::now().time_since_epoch();
