@@ -12,6 +12,7 @@
 #include "app_registry.h"          // create_release_tasks_module（Esc 分层用例）
 #include "core/module_interface.h"
 #include "core/theme.h"
+#include "module_release/release_checklist.h"
 #include "module_release/release_detail_internal.h"  // 状态机直调（撤回/下一步守卫用例）
 #include "module_release/release_detail_ui.h"
 #include "module_release/release_store.h"
@@ -1613,3 +1614,59 @@ REGISTER_TEST(release_detail_branch_real_input_chain,
     DOCTEST_CHECK_EQ(branch, typed);  // 落库值 == 提交时缓冲全文（真实链路证据）
     return true;
 })
+
+// need388 检查单：真实元素交互链（添加/勾选/上移/删除/空输入拒绝），关键步重读库——
+// 只断言内存会让「点了没写库、刷新即丢」假绿。纯函数边界（汇总/交换/行格式）由链上
+// 「1/2 完成」「顺序互换」「重读库条目一致」间接覆盖。
+REGISTER_TEST(release_detail_checklist_chain,
+              "release 检查单：添加落库 / 勾选改 x/y 汇总 / 上移改序 / 删除 / 空输入拒绝"
+              "（防：只改内存不落库、汇总漏项、排序失效、空条目入库）", {
+                  ThemeGuard guard;
+                  test_support::TestDb tdb("releasedetail", "checklist");
+                  rel::ReleaseStore store(tdb.handle());
+                  const Seed ids = seedDetailTask(store, rel::TaskStatus::Draft);
+                  DOCTEST_REQUIRE(ids.taskId != 0);
+                  rel::ReleaseDetailUiState st;
+                  st.taskId = std::to_string(ids.taskId);
+                  st.dirty = true;
+                  rel::ReleaseDetailActions actions;
+                  Frame frame;
+                  auto refresh = [&] { frame.refresh(store, st, actions); };
+                  auto summary = [&] {
+                      const auto* n = frame.ui.find("release.checklist.summary");
+                      return n ? n->text : std::string("<missing>");
+                  };
+                  auto add = [&](const std::string& text) {
+                      st.checklistDraft = text;
+                      refresh();
+                      const bool ok = clickNode(frame.ui, "release.checklist.add.bg");
+                      refresh();
+                      return ok;
+                  };
+                  refresh();
+                  DOCTEST_CHECK(frame.ui.find("release.checklist.empty") != nullptr);
+                  DOCTEST_CHECK_EQ(summary(), std::string("0/0 完成"));
+                  DOCTEST_CHECK(add("写上线公告"));
+                  DOCTEST_CHECK(add("提测单已批"));
+                  DOCTEST_CHECK_EQ(summary(), std::string("0/2 完成"));
+                  auto stored = rel::loadChecklist(store.db(), ids.taskId);
+                  DOCTEST_REQUIRE(stored.isOk());
+                  DOCTEST_REQUIRE_EQ(stored.value().size(), std::size_t{2});
+                  DOCTEST_CHECK(clickNode(frame.ui, "release.checklist.item.0.check.hit"));
+                  refresh();
+                  DOCTEST_CHECK_EQ(summary(), std::string("1/2 完成"));
+                  stored = rel::loadChecklist(store.db(), ids.taskId);
+                  DOCTEST_REQUIRE(stored.isOk());
+                  DOCTEST_CHECK(stored.value()[0].done);  // 勾选已落库
+                  DOCTEST_CHECK(clickNode(frame.ui, "release.checklist.item.1.up.bg"));
+                  refresh();
+                  DOCTEST_CHECK_EQ(st.checklist[0].text, std::string("提测单已批"));
+                  DOCTEST_CHECK(clickNode(frame.ui, "release.checklist.item.1.del.bg"));
+                  refresh();
+                  DOCTEST_REQUIRE_EQ(st.checklist.size(), std::size_t{1});
+                  DOCTEST_CHECK_EQ(summary(), std::string("0/1 完成"));
+                  DOCTEST_CHECK(add("   "));
+                  DOCTEST_CHECK_EQ(st.checklist.size(), std::size_t{1});
+                  DOCTEST_CHECK_EQ(st.notice, std::string("检查项不能为空"));
+                  return true;
+              })

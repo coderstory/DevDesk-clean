@@ -30,8 +30,8 @@
 //     禁用；配置内容仍可查看（只读）。
 #pragma once
 
+#include "release_checklist.h"
 #include "release_types.h"
-
 #include <eui/dsl.h>
 
 #include <cstdint>
@@ -177,6 +177,12 @@ struct ReleaseDetailUiState {
     // 轨道组折叠记忆（键 = 组 id）：缺省 = 完成组收起、当前步所在组强制展开；
     // 状态变化（确认/撤回）触发重读后清空重算默认态。
     std::map<std::string, bool> trackGroupState;
+
+    // —— need388 可配置检查单 ——
+    // 每任务一份，随 loadDetail 一次读齐（键 release.checklist.<taskId>）。条目只从
+    // UI 改（apply 收整份列表 → 落库 → 置 dirty 重读），不做增量写。
+    std::vector<ChecklistItem> checklist;
+    std::string checklistDraft;   // 新增项输入缓冲（跨帧；切任务清空）
 };
 
 // 调用方注入的动作。viewConfig 保留为可选扩展口（历史契约）：详情页的配置查看 /

@@ -965,6 +965,18 @@ int main(int argc, char* argv[]) {
                 core::theme::current().colors.textSecondary,
                 "release_detail_draw.cpp drawModeBadge（非发布态 fg=textSecondary）");
         }
+
+        // need388 检查单卡：编辑态分区/汇总/空态/输入行可见，且卡不越出内容列
+        //（详情页内容列 = 窗宽 − 32×2，与任务列表的 1040 上限不同口径）。
+        checks.need(ui, "release.checklist.section", "检查单分区");
+        const auto* chkSummary = checks.need(ui, "release.checklist.summary", "检查单汇总");
+        checks.expectText(chkSummary, "检查单汇总（空单）", "0/0 完成");
+        const auto* chkCard = checks.need(ui, "release.checklist.card", "检查单卡面");
+        checks.need(ui, "release.checklist.input", "检查单新增输入");
+        if (chkCard != nullptr) {
+            checks.expectNear("检查单卡宽 = 窗宽 − 64", chkCard->frame.width,
+                              w - 64.0f, "release_detail_ui.cpp pad=spacingLarge*2");
+        }
     }
 
     // 编辑态详情页落图（need 224 批2：环境卡/前置卡材质对照）

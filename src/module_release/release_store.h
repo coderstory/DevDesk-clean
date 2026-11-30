@@ -106,6 +106,11 @@ public:
     core::Result<void> appendLog(const TaskLog& log);
     core::Result<std::vector<TaskLog>> listLogs(std::int64_t taskId);
 
+    // 连接透出（唯一使用方 = 检查单，need388）：检查单走 app_config 而非 release_*
+    // 表，需要同一连接上的 core::appconfig 读写。不要用它绕过本类另开数据访问路径
+    // ——除检查单外，上线域的数据访问唯一出口仍是本类的方法。
+    core::data::SqliteDb& db() { return db_; }
+
 private:
     core::data::SqliteDb& db_;
 };

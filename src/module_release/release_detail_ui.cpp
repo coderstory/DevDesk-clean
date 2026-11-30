@@ -15,6 +15,7 @@
 
 #include "release_detail_internal.h"
 
+#include "release_checklist.h"
 #include "release_config_ui.h"
 #include "release_list_ui.h"    // releaseTaskStatusText
 
@@ -133,6 +134,8 @@ void loadDetail(ReleaseStore& store, ReleaseDetailUiState& state) {
         state.focusedServiceId = 0;
         state.announceEditorOpen = false;
         state.announceEditText.clear();
+        state.checklistDraft.clear();  // 检查单草稿无库来源，切任务必须清
+        state.checklist.clear();
     }
     state.loadedTaskId = state.taskId;
     state.dirty = false;
@@ -218,6 +221,10 @@ void loadDetail(ReleaseStore& store, ReleaseDetailUiState& state) {
     if (compareContentChanges) {
         applyContentRevocations(store, state, previousServices, previousConfigs);
     }
+
+    auto checklist = loadChecklist(store.db(), taskId);  // need388：随任务一次读齐
+    if (checklist.isOk()) state.checklist = std::move(checklist.value());
+    else setNotice(state, "读检查单失败：" + checklist.errorMessage(), true);
 
     // 校验结果随数据变化重算：规则只来自 release_logic，UI 不自行推断哪些项算缺。
     if (state.validationActive) {
@@ -333,6 +340,9 @@ void composeReleaseDetailPage(eui::Ui& ui, const eui::Screen& screen,
         std::to_string(state.steps.size()) + "." +
         (needs.nacos ? "1" : "0") + (needs.db ? "1" : "0") + "." +
         std::to_string(state.focusedServiceId) + "." +
+        // 检查单进 key：否则内容高变了 key 没变，滚动区按旧高度排版。
+        std::to_string(state.checklist.size()) + "." +
+        std::to_string(checklistDone(state.checklist)) + "." +
         releaseTaskStatusText(state.displayStatus);
 
     ui.column("release.detail.root")
@@ -374,6 +384,16 @@ void composeReleaseDetailPage(eui::Ui& ui, const eui::Screen& screen,
                         drawPublishTrack(inner, innerWidth, state, nowMinute, t,
                                          themeTokens, store);
                     }
+                    // need388 检查单：编辑态可增删排序，发布/归档态只读勾选；
+                    // 每次操作整份落库后置 dirty 重读（汇总与列表以库为准）。
+                    drawReleaseChecklist(
+                        inner, innerWidth, state.checklist, state.checklistDraft, editMode,
+                        [&store, &state](const std::vector<ChecklistItem>& next) {
+                            auto r = saveChecklist(store.db(), state.task.id, next);
+                            if (r.isFail()) setNotice(state, "保存检查单失败：" + r.errorMessage(), true);
+                            else state.dirty = true;
+                        },
+                        [&state](const std::string& m) { setNotice(state, m, true); });
                 })
                 .build();
         })
