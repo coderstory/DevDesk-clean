@@ -14,6 +14,7 @@
 #include "core/proxy_port.h"
 #include "core/result.h"
 #include "core/sqlite_db.h"
+#include "core/global_hotkey_actions.h"  // kGlobalHotkeyActions（热键键缺失态默认组合，need556）
 
 namespace module::settings {
 
@@ -148,10 +149,17 @@ struct SettingsConfig {
     bool windowMaximized = false;
     // 全局快捷键组合（need556 F12）：组合字符串（"Ctrl+Alt+D" 平台词表）或
     // 空串 = 停用；键名平台后缀 = 跨平台隔离（Win 配置不污染 mac）。
-    std::string globalHotkeyWinToggleWindow;    // 显示/隐藏窗口（Win）
-    std::string globalHotkeyWinJumpTerminal;    // 直达终端（Win）
-    std::string globalHotkeyMacToggleWindow;    // 显示/隐藏窗口（mac）
-    std::string globalHotkeyMacJumpTerminal;    // 直达终端（mac）
+    // 缺省 = 动作表默认组合（PRD §5.2）：键缺失（首次/从未配置）→ 默认即生效
+    // 启动注册；空串（用户主动清除）→ 停用。两态区分见 test_settings.cpp
+    // settings_global_hotkey_missing_keys_use_default。
+    std::string globalHotkeyWinToggleWindow =
+        ::core::kGlobalHotkeyActions[0].defaultComboWin;  // 显示/隐藏窗口（Win）
+    std::string globalHotkeyWinJumpTerminal =
+        ::core::kGlobalHotkeyActions[1].defaultComboWin;  // 直达终端（Win）
+    std::string globalHotkeyMacToggleWindow =
+        ::core::kGlobalHotkeyActions[0].defaultComboMac;  // 显示/隐藏窗口（mac）
+    std::string globalHotkeyMacJumpTerminal =
+        ::core::kGlobalHotkeyActions[1].defaultComboMac;  // 直达终端（mac）
     // 模块开关：home/settings 恒启用（sanitized 强制补齐）；agent 与 pet 默认关闭。
     std::vector<std::string> enabledModules = defaultEnabledModules();
     // 本配置已应用过的「新增默认启用模块」迁移版本（见 kModuleDefaultsVersion）：

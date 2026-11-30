@@ -6,6 +6,7 @@
 #include "test_support.h"
 #include "app_tools.h"          // app.read_settings 工厂
 #include "settings_config.h"
+#include "core/global_hotkey_actions.h"   // kGlobalHotkeyActions（热键键缺失态默认组合断言）
 #include "settings_ui_cards.h"   // 卡片直绘夹具（开机自启动行断言，UAT6）
 #include "github_sync_card.h"    // 同步卡直绘（H18 按钮组右锚双档断言）
 #include "settings_ui_logic.h"
@@ -547,6 +548,42 @@ REGISTER_TEST(settings_global_hotkey_keys_roundtrip,
     const auto loaded2 = store.load();
     DOCTEST_CHECK_EQ(loaded2.globalHotkeyWinJumpTerminal, "");
     DOCTEST_CHECK_EQ(loaded2.globalHotkeyWinToggleWindow, "Ctrl+Alt+D");
+    removeQuietly(path);
+    return true;
+})
+
+// need556 真机 E2E 阻断回归：键缺失（首次/从未配置）≠ 空串（用户主动清除）。
+// 缺失态必须得动作表默认组合（启动即注册）；只有用户主动清空才停用。
+REGISTER_TEST(settings_global_hotkey_missing_keys_use_default,
+              "settings: 热键键缺失 → 默认组合；空串 → 停用（两态区分，need556）", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgGhkMiss", true);
+    const auto path = test_support::tempConfigFile(kCfgPrefix, "ghkmiss");
+    removeQuietly(path);
+    module::settings::SettingsStore store(::core::appDatabase());
+
+    // 态 1：键缺失（新库从未 save 热键键）→ load 得动作表默认组合（非空）
+    //   平台槽各自 = 对应动作的默认组合（Win 槽 Win 默认 / mac 槽 mac 默认，
+    //   装配按 isApplePlatform 读本平台槽）
+    auto loaded = store.load();
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyWinToggleWindow,
+                     std::string(::core::kGlobalHotkeyActions[0].defaultComboWin));
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyWinJumpTerminal,
+                     std::string(::core::kGlobalHotkeyActions[1].defaultComboWin));
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyMacToggleWindow,
+                     std::string(::core::kGlobalHotkeyActions[0].defaultComboMac));
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyMacJumpTerminal,
+                     std::string(::core::kGlobalHotkeyActions[1].defaultComboMac));
+    // 默认组合非空（防默认退化成停用）
+    DOCTEST_CHECK_FALSE(loaded.globalHotkeyWinToggleWindow.empty());
+    DOCTEST_CHECK_FALSE(loaded.globalHotkeyWinJumpTerminal.empty());
+
+    // 态 2：空串 = 用户主动停用（load 保留空串，不得被默认回填）
+    module::settings::SettingsConfig cfg;
+    cfg.globalHotkeyWinToggleWindow = "";
+    DOCTEST_REQUIRE(store.save(cfg).isOk());
+    const auto loaded2 = store.load();
+    DOCTEST_CHECK_EQ(loaded2.globalHotkeyWinToggleWindow, "");
+    DOCTEST_CHECK_FALSE(loaded2.globalHotkeyWinJumpTerminal.empty());
     removeQuietly(path);
     return true;
 })
