@@ -38,6 +38,25 @@ SourceDirectoryStatus probeHanamiSourceDirectory(const std::string& directory);
 // 禁止自动打开）。旧 URL 串在新 macOS 失效时回退新串；其它平台 stub 为 no-op。
 void openFullDiskAccessSettings();
 
+// ── debt#276：完全磁盘访问（FDA）授权失效探测 ──
+// 背景：DevDesk 是 ad-hoc 签名，TCC 授权绑定签名身份/cdhash；每次 Debug 覆盖安装换
+// 二进制后，系统设置里的旧条目对当前副本失效（列表看着已授权、实际 EPERM），
+// 花見导入等 FDA 依赖全失效，用户每次装新版都要手动删掉重加。
+enum class FdaProbeOutcome {
+    NotApplicable,  // 路径不可判定（空 / 不存在 / 非目录 / 其它 IO 错误）——不报警
+    Ok,             // 可枚举：FDA 生效（或该路径本不需 FDA）
+    Denied,         // 存在但枚举被拒（EPERM/EACCES）：判定 FDA 未生效
+};
+
+// 探测单个目录。directory 可注入——测试给 chmod 000 的假目录即可，不依赖真实
+// TCC 状态（真实授权是否生效只影响生产调用方的入参）。
+FdaProbeOutcome probeFdaPath(const std::string& directory);
+
+// 生产探测入口：依次探候选 FDA 依赖目录（~/Library/Mail 等 + 花見容器），任一
+// Denied 即判失效；None Denied（全 NotApplicable/Ok）= 返回 false（宁漏勿扰：
+// 误报会逼用户白跑一次系统设置）。
+bool detectFullDiskAccessBroken();
+
 // 导入到 destinationFolder。onProgress 可为空；跑完返回报告。
 // cancel 非空且被置真时，在**候选之间**尽早返回（正在拷贝的那一个会拷完）；
 // 报告携带已发生部分的计数。

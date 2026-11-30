@@ -219,6 +219,21 @@ fi
 # 必须在所有 bundle 写操作之后重签，签名才是最后一步（见 scripts/sign-macos-app.sh 头注释）。
 bash scripts/sign-macos-app.sh "$APP_DIR"
 
+# debt#276：覆盖安装换二进制 = ad-hoc 签名身份/cdhash 变化 → TCC「完全磁盘访问」里
+# 旧授权条目对当前副本失效（列表看着已授权、实际 EPERM），花見导入等 FDA 依赖全失效。
+# 打包脚本是唯一确切知道「我刚换了二进制」的环节，装完必须把重授权步骤打在终端上：
+# 用户看重装成功就跑去用新功能，而 FDA 静默失效正是本卡要治的病。
+# 不自动改 TCC 库/tccutil 重置（属越界，需用户授权）；只提示，实际授权仍由系统设置完成。
+echo "──────────────────────────────────────────────────────────────"
+echo "⚠️ 完全磁盘访问（FDA）需要重新授权 —— 覆盖安装后旧授权条目会失效"
+echo "   ad-hoc 签名副本每次换二进制，系统签发的旧 TCC 授权即对所有依赖路径失效，"
+echo "   系统设置里条目仍显示已勾选但实际读不了。装好后请："
+echo "   1) 打开「系统设置 → 隐私与安全性 → 完全磁盘访问」"
+echo "   2) 点 − 删除列表里的 DevDesk（若在）"
+echo "   3) 点 + 重新添加新装好的 /Applications/DevDesk.app，并重启应用"
+echo "   （应用启动时也会自查一次，失效会弹一次引导，不必记这条也能发现）"
+echo "──────────────────────────────────────────────────────────────"
+
 # 版本号单一源 = 顶层 CMakeLists.txt 的 project(DevDesk VERSION ...)，configure 后落到
 # CMakeCache.txt 的 CMAKE_PROJECT_VERSION。不要在别处再写一份版本号。
 APP_VERSION="$(sed -n 's/^CMAKE_PROJECT_VERSION:[A-Za-z]*=\(.*\)$/\1/p' "$BUILD_DIR/CMakeCache.txt" | head -1 | tr -d '\r')"

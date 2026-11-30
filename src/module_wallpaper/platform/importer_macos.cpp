@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -330,10 +331,55 @@ void openFullDiskAccessSettings() {
         "Privacy_AllFiles\"");
 }
 
+FdaProbeOutcome probeFdaPath(const std::string& directory) {
+    if (directory.empty()) return FdaProbeOutcome::NotApplicable;
+    const fs::path path(directory);
+    std::error_code ec;
+    // 先判存在 + 目录：不存在/非目录 = 无法判定（用户从没建过该目录，FDA 与否
+    // 都读不到东西，不该据此报警）。
+    if (!fs::is_directory(path, ec) || ec) {
+        return FdaProbeOutcome::NotApplicable;
+    }
+    // 枚举一次。目录存在但枚举被拒（EPERM/EACCES，TCC 拒的就是这两种）→ Denied；
+    // 其它 IO 错误（磁盘掉线等）归 NotApplicable：这类不该让用户去改 FDA。
+    // 两套码都认：TCC 实际报 EPERM（std::errc 映到 operation_not_permitted），
+    // chmod 000 报 EACCES（permission_denied）；只认一个会把 TCC 场景漏掉。
+    fs::directory_iterator it(path, ec);
+    if (ec) {
+        const int raw = ec.value();
+        const bool denied = raw == EACCES || raw == EPERM ||
+                            ec == std::errc::permission_denied ||
+                            ec == std::errc::operation_not_permitted;
+        return denied ? FdaProbeOutcome::Denied : FdaProbeOutcome::NotApplicable;
+    }
+    return FdaProbeOutcome::Ok;
+}
+
+bool detectFullDiskAccessBroken() {
+    // 候选路径：系统 TCC 保护目录（Mail/Messages/Safari 历史/时间机器…）优先，
+    // 花見容器兜底（本功能最直接的消费方）。任一 Denied 即判失效。
+    // 只用「存在且通常被 TCC 保护」的路径——不在列表里的普通目录枚举成功不能
+    // 反证 FDA 生效，所以绝不用 Ok 去否定 Denied。
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || *home == '\0') return false;
+    const fs::path base(home);
+    const fs::path candidates[] = {
+        base / "Library" / "Mail",
+        base / "Library" / "Messages",
+        base / "Library" / "Safari",
+        fs::path(defaultHanamiSourceDirectory()).parent_path().parent_path(),
+    };
+    for (const fs::path& candidate : candidates) {
+        if (probeFdaPath(candidate.string()) == FdaProbeOutcome::Denied) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string defaultTombstoneDatabasePath() {
     return (core::paths::appDataDir() / "wallpaper" / "deleted-videos.sqlite").string();
 }
-
 bool recordDeletedSignature(const std::string& signature) {
     if (signature.empty()) return false;
     return SqliteLedger(defaultTombstoneDatabasePath())

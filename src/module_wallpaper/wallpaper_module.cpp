@@ -73,6 +73,9 @@ void WallpaperModule::compose(eui::Ui& ui, const eui::Screen& screen) {
         // 用户点击才执行，禁自动打开。
         actions.openPrivacySettings = [] { importer::openFullDiskAccessSettings(); };
     }
+    // debt#276：FDA 授权失效引导的关闭出口（平台无关——探测在服务内按平台实现，
+    // 非 macOS stub 恒 false，快照永不置位，挂空操作无害）。
+    actions.dismissFdaAlert = [this] { service_.dismissFdaAlert(); };
     actions.togglePause = [this] { service_.toggleManualPause(); };
     actions.next = [this] { service_.next(); };
 

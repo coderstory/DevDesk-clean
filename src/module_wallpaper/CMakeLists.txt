@@ -35,6 +35,8 @@ add_library(devdesk_module_wallpaper STATIC
     core/folder_policy.h
     # 从花見导入：纯决策（去重顺序/计数/身份签名）
     core/importer.h
+    # debt#276：FDA 授权失效提示的节流闸（纯逻辑，每次启动最多放行一次）
+    core/fda_alert.h
     # 播放后端接口；Null 仅测试注入，生产走 platform/ 的 mpv 实现。
     platform/player_backend.h
     # macOS 内存喂数纯逻辑（need:311）：contentType/区间夹取，跨平台单测。

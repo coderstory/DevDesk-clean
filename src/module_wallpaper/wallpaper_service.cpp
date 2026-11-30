@@ -45,7 +45,9 @@ WallpaperService::WallpaperService()
           static_cast<unsigned>(
               std::chrono::steady_clock::now().time_since_epoch().count()))),
       // 删除动作默认直连平台能力；测试注入假 mover（need356）。
-      trashMover_(&platform::file_trash::moveToTrash) {}
+      trashMover_(&platform::file_trash::moveToTrash),
+      // debt#276：默认走平台探测（macOS 真探；其它平台 stub 恒 false = 不提示）。
+      fdaProbe_(&importer::detectFullDiskAccessBroken) {}
 
 WallpaperService::~WallpaperService() {
     stop();
@@ -90,6 +92,14 @@ void WallpaperService::start() {
         snapshot_.imageFiltered = 0;
         arbiter_ = HoldArbiter{};
         yieldPollCounter_ = 0;  // 电池分频不跨 start-stop 残留
+        // debt#276：每次启动探一次 FDA 依赖路径（覆盖安装换二进制后 TCC 旧授权条目
+        // 失效）。闸保证每次启动最多提示一次；探测为假不消耗闸（真失效那次照常提示）。
+        // 探测在 start 内、mu_ 内跑：只枚举一个目录（微秒级），不建线程。
+        snapshot_.fdaAlert = false;  // start-stop 重入时不残留旧提示位
+        {
+            const bool broken = fdaProbe_ ? fdaProbe_() : false;
+            if (fdaAlertGate_.promptFor(broken)) snapshot_.fdaAlert = true;
+        }
 
         rotation_.setMode(settings_.mode);
         rotation_.setIntervalSec(settings_.rotationIntervalSec, nowLocked());
@@ -781,6 +791,18 @@ void WallpaperService::setYieldWatchersForTest(std::unique_ptr<YieldWatchers> wa
 void WallpaperService::setSystemHoldForTest(HoldReason reason, bool active) {
     if (reason == HoldReason::ManualPause) return;  // 手动暂停走 toggleManualPause
     applySystemReason(reason, active);
+}
+
+void WallpaperService::setFdaProbeForTest(FdaProbe probe) {
+    std::lock_guard<std::mutex> lock(mu_);
+    fdaProbe_ = std::move(probe);
+    fdaAlertGate_.reset();  // 注入新探测 = 重新武装（用例可重复验「只提示一次」）
+}
+
+void WallpaperService::dismissFdaAlert() {
+    std::lock_guard<std::mutex> lock(mu_);
+    snapshot_.fdaAlert = false;
+    // 闸已在 start 时消耗——dismiss 只清可见位；再次 start-stop 是新一次启动才重新武装。
 }
 
 // ---------------- watcher 事件入口 ----------------

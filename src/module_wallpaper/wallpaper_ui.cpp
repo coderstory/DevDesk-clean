@@ -29,6 +29,8 @@
 //     wallpaper.card.resolution / .fit 图片分辨率 + 适配（一行两卡）
 //   弹窗（页面级常驻，关闭态也构建）：wallpaper.dialog.import.noaccess
 //     （.title / .body / .cancel / .confirm——花見无权限双原因 + 打开系统设置）
+//     wallpaper.dialog.fda.expired（.title / .body / .cancel / .confirm——debt#276
+//       FDA 授权失效引导，命中启动探测才建，提示一次）
 //
 // 几何（100% 档；字号档走 roundFs，卡片高度同步缩放）：
 //   页面左右 32、底部 32、页头 40、Tab 40、区块间距 16；卡内 20；卡圆角 12；
@@ -1347,6 +1349,55 @@ void drawImportNoAccessDialog(eui::Ui& ui, const eui::Screen& screen,
     });
 }
 
+// debt#276：FDA 授权失效引导弹窗。命中探测时弹一次（服务闸控），文案说明
+// 「ad-hoc 签名覆盖安装后旧授权条目不生效，需删掉重加」；「打开系统设置」复用
+// 与花見无权限弹窗同一平台缝（用户点击才开，禁自动打开）。
+// 进程内 props：fdaAlert 由服务置真、UI 经 actions.dismissFdaAlert 清（关/点按钮都清）。
+void drawFdaAlertDialog(eui::Ui& ui, const eui::Screen& screen, const Tokens& t,
+                        const WallpaperSnapshot& snapshot,
+                        const UiActions& actions) {
+    if (!snapshot.fdaAlert) return;
+    const auto themeTokens = ::core::theme::componentTokensWeChat(t);
+    ui_kit::DialogShellSpec shell;
+    shell.id = "wallpaper.dialog.fda.expired";
+    shell.width = ui_kit::DialogWidth::Standard;
+    shell.height = 250.0f;
+    shell.open = true;
+    shell.title = "「完全磁盘访问」可能已失效";
+    shell.titleColor = t.colors.warningText;
+    const auto onOpenSettings = actions.openPrivacySettings;
+    const auto onDismiss = actions.dismissFdaAlert;
+    shell.cancel = {"知道了", [onDismiss] {
+                        if (onDismiss) onDismiss();
+                    }};
+    // 外部关闭（点遮罩等）同样清可见位：只提示一次，不清会每帧重弹。
+    shell.onOpenChange = [onDismiss](bool v) {
+        if (!v && onDismiss) onDismiss();
+    };
+    if (onOpenSettings) {
+        shell.confirm = {"打开系统设置", [onOpenSettings, onDismiss] {
+                             if (onOpenSettings) onOpenSettings();
+                             if (onDismiss) onDismiss();
+                         }};
+    }
+    ui_kit::drawDialogShell(ui, screen, shell, t, themeTokens,
+                            [&](const ui_kit::DialogContentArea& area) {
+        ui.text("wallpaper.dialog.fda.expired.body")
+            .position(area.x, area.y)
+            .size(area.w, area.h)
+            .wrap()
+            .maxWidth(area.w)
+            .text("DevDesk 以临时签名（ad-hoc）运行，覆盖安装新版本后系统签发的"
+                  "旧授权条目会失效——「完全磁盘访问」列表里看着已有，实际读不了。\n"
+                  "请在「隐私与安全性 → 完全磁盘访问」里点 − 删除 DevDesk，"
+                  "再重新添加并重启应用；花見导入等功能随即恢复。")
+            .fontSize(t.sizes.fontSizeBody - 1.0f)
+            .lineHeight(22.0f)
+            .color(t.colors.textSecondary)
+            .build();
+    });
+}
+
 } // namespace
 
 void composeWallpaperUi(eui::Ui& ui, const eui::Screen& screen,
@@ -1410,6 +1461,8 @@ void composeWallpaperUi(eui::Ui& ui, const eui::Screen& screen,
 
     // 花見无权限弹窗：页面级常驻节点（关闭态也构建，与 todo 弹窗同范式）。
     drawImportNoAccessDialog(ui, screen, t, snapshot, actions, state);
+    // debt#276：FDA 授权失效引导（命中才建，提示一次后服务清位即不再出现）。
+    drawFdaAlertDialog(ui, screen, t, snapshot, actions);
 }
 
 } // namespace module::wallpaper

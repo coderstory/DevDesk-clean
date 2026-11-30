@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "module_wallpaper/core/arbiter.h"
+#include "module_wallpaper/core/fda_alert.h"
 #include "module_wallpaper/core/image_library.h"
 #include "module_wallpaper/core/model.h"
 #include "module_wallpaper/core/rotation.h"
@@ -91,6 +92,10 @@ struct WallpaperSnapshot {
     std::string importSummary;
     // 最近一次导入因花見目录无权限被拒（TCC）：UI 据此弹「打开系统设置」弹窗。
     bool importNoAccess = false;
+    // ── 纯追加字段（debt#276 完全磁盘访问授权失效提示）──
+    // 本次启动探测判定 FDA 对当前二进制失效（ad-hoc 签名覆盖安装后旧授权条目失效）。
+    // 只在启动/probe 一次命中时置真，UI 弹一次引导后经 dismissFdaAlert() 清零。
+    bool fdaAlert = false;
 };
 
 class WallpaperService {
@@ -130,6 +135,9 @@ public:
     void importFromHanami();
     // 平台是否提供「从花見导入」（macOS 装配为 true；其它平台 false）。
     static bool hanamiImportAvailable();
+    // debt#276：用户关掉 FDA 失效提示（UI 出口）。只清可见位，不重新武装闸
+    //（同一进程启动内不再弹；下次 start/进程重启才重探）。
+    void dismissFdaAlert();
     void toggleManualPause();
     void next();
 
@@ -181,6 +189,10 @@ public:
     void setTrashMoverForTest(TrashMover mover);
     // join 删除线程（有界等待）；超时返回 false 由调用方断言。
     bool waitDeleteIdleForTest(int timeoutMs);
+    // debt#276：注入 FDA 失效探测（默认 = importer::detectFullDiskAccessBroken）。
+    // 必须在 start() 之前注入（start 内一次性探测落快照）。
+    using FdaProbe = std::function<bool()>;
+    void setFdaProbeForTest(FdaProbe probe);
 
 private:
     RotationClock::time_point nowLocked() const;
@@ -266,6 +278,10 @@ private:
     std::atomic<bool> deleteInProgress_{false};
     // 删除结果出口（见 setDeleteResultHandler）；空 = 结果不可见（headless 直调用例）。
     DeleteResultHandler deleteResultHandler_;
+    // debt#276：FDA 失效探测（默认平台实现；start() 内一次性调用）。
+    FdaProbe fdaProbe_;
+    // 启动探测节流闸：每次启动最多放行一次提示（探测为假不消耗）。
+    FdaAlertGate fdaAlertGate_;
 };
 
 } // namespace module::wallpaper

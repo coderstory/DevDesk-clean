@@ -138,3 +138,43 @@
 
 - 三种让路信号（锁屏/熄屏/睡眠）无法在无人值守自动化里真触发，靠事件源注册成功 + 启动即重算覆盖；真机 UAT 需人工锁屏/合盖各验一次。
 - 全屏让路在终端跑探针时会因终端窗口铺满而恒为「全屏中」——这是正确行为，探针已按 `systemHolds` 派生断言而非硬编码。
+
+## debt#276 — 完全磁盘访问（FDA）授权失效探测与重授权引导
+
+日期：2026-11-30 · 方案②（方案①固定签名证书需老板在钥匙串作证书，不做）
+
+**根因**：DevDesk.app 是 ad-hoc 签名（`codesign -dv` → `Signature=adhoc` / `TeamIdentifier=not set`）。
+TCC「完全磁盘访问」授权绑定签名身份/cdhash；每次 Debug 覆盖安装换二进制，系统设置里旧条目对
+当前副本失效（列表看着已勾选、实际 EPERM），花見导入等 FDA 依赖全失效，用户每次装新版都要手动删重加。
+
+**检测点**：`WallpaperService::start()`（模块 onStart → 启动即探，mu_ 内一次性）。
+探针实现 `module::wallpaper::importer::probeFdaPath(dir)`（`platform/importer_macos.cpp`，
+将存在但枚举被拒判 Denied；不存在/空/非目录/其它 IO 判 NotApplicable）。生产入口
+`detectFullDiskAccessBroken()` 依次探 `~/Library/Mail`、`~/Library/Messages`、`~/Library/Safari`、
+花見容器，任一 Denied 即判失效；全 NotApplicable（都没建过）返回 false（宁漏勿扰）。
+非 macOS stub 恒 false。
+
+**提示形态**：页内标准弹窗壳 `wallpaper.dialog.fda.expired`（`drawFdaAlertDialog`，
+标题警示色）——文案「ad-hoc 签名覆盖安装后旧授权条目失效，请删掉重加并重启」，
+按钮【知道了】+【打开系统设置】（复用 `openFullDiskAccessSettings`，用户点才开，禁自动打开）；
+点任一按钮或点遮罩都经 `actions.dismissFdaAlert` 清可见位。
+
+**节流策略**：`core/fda_alert.h` 的 `FdaAlertGate`——每次服务 start 最多放行一次提示；
+探测为假**不消耗**令牌（真失效那次照常提示）；dismiss 只清快照可见位，同进程重启 start 不重弹
+（闸不复位，属同一次运行）。再启动进程 = 新对象 = 重新武装。
+
+**安装脚本**：`scripts/package-macos.sh` 在签名后打印 FDA 重授权三步提示（脚本是唯一确切
+知道「刚换了二进制」的环节）；不自动改 TCC 库 / 不 `tccutil reset`（越界，需用户授权）。
+
+**测试**（均为纯逻辑/注入，不依赖真实 TCC）：
+- `wallpaper_core_fda_alert_gate` — 节流闸：探测假不消耗 / 命中一次即锁 / reset 重武装。
+- `wallpaper_core_service_fda_alert_once` — 服务注入恒失效探测：start 只探一次、置位、
+  dismiss 清位不重弹、stop→start 不重弹、探测假永不置位。
+- `wallpaper_ui_fda_alert_dialog` — 弹窗未命中不建 / 命中文案要点 / 双按钮经 UiActions
+  出口且都 dismiss。
+- `wallpaper_macos_fda_probe_outcomes` — probeFdaPath 三态（可读 Ok / chmod000 拒 Denied
+  / 不存在/空/文件 NotApplicable）。
+- `wallpaper_macos_fda_detect_none_applicable_no_alert` — HOME 指空临时目录，检测返回 false。
+
+实测：`--filter wallpaper` → **Total 120 / Failed 0**（含本卡 5 条新用例）；
+节流闸变异（去掉 armed 判断）→ `wallpaper_core_fda_alert_gate` 转红，已复原。

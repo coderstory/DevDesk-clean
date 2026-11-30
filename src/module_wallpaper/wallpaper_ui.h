@@ -42,6 +42,9 @@ struct UiActions {
     // 打开 macOS「完全磁盘访问」设置面板（无权限弹窗按钮；平台缝经装配层注入，
     // 本层不碰 platform）。空 = 无动作。
     std::function<void()> openPrivacySettings;
+    // debt#276：清「FDA 授权失效」提示可见位（关弹窗/点按钮后调用；服务侧闸已
+    // 消耗，本进程启动内不再重弹）。
+    std::function<void()> dismissFdaAlert;
     std::function<void()> togglePause;
     std::function<void()> next;
 };

@@ -35,6 +35,13 @@ void openFullDiskAccessSettings() {
     // 「完全磁盘访问」面板是 macOS 专属；其它平台 no-op。
 }
 
+FdaProbeOutcome probeFdaPath(const std::string&) {
+    // 非 macOS 无 TCC 概念：恒「不可判定」，调用方据 Denied 判失效，故永不提示。
+    return FdaProbeOutcome::NotApplicable;
+}
+
+bool detectFullDiskAccessBroken() { return false; }
+
 ImportReport runHanamiImport(const std::string& destinationFolder,
                              const std::function<void(int, int)>& onProgress,
                              const std::atomic<bool>* cancel) {
