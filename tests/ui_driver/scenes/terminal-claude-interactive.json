@@ -3,7 +3,9 @@
   "settings": {"defaultWaitTimeoutMs": 15000},
   "steps": [
     {"type": "click", "id": "app.sidebar.item.Terminal.hit",
-     "_comment": "进终端页（onPageEnter 起会话）"},
+     "_comment": "进终端页（need#511 起进页不建会话）"},
+    {"type": "click", "id": "app.term.act.new.bg",
+     "_comment": "need#511：显式点「＋ 新建」起会话（原 onPageEnter 自动建已废除）"},
     {"type": "wait", "until": "exists", "id": "app.term.cursor", "timeoutMs": 25000,
      "_comment": "会话 ready：光标元素只在 Running 且首帧 cells 非空时建（跨平台判据，不依赖提示符字形）"},
     {"type": "screenshot", "path": "claude-01-terminal-ready.png"},

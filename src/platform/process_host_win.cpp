@@ -4,6 +4,7 @@
 #include "process_host.h"
 
 #include <windows.h>
+#include <tlhelp32.h>  // TH32CS_SNAPPROCESS / PROCESSENTRY32W（bug512 子孙进程查询）
 
 #include <string>
 #include <system_error>
@@ -185,6 +186,31 @@ bool isAlive(std::int64_t pid) {
     CloseHandle(h);
     if (!hasCode) return false;
     return code == STILL_ACTIVE;
+}
+
+bool hasDescendantProcesses(std::int64_t pid) {
+    if (pid <= 0) return false;
+    // Toolhelp 快照一次拿全表，按 th32ParentProcessId 找直接子进程即可（任何后代链
+    // 必经直接子进程）；空提示符的 cmd/pwsh 一个子进程都没有。快照失败/截断 → false
+    //（fail-open，见头文件方向说明）。
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    const DWORD target = static_cast<DWORD>(pid);
+    bool found = false;
+    if (Process32FirstW(snap, &entry)) {
+        do {
+            // 字段名大小写两家不同：MinGW 头 = th32ParentProcessID，MSVC SDK =
+            // th32ParentProcessId。本仓 Windows CI 走 MSYS2/MinGW，故取大写 ID 形态。
+            if (entry.th32ProcessID > 1 && entry.th32ParentProcessID == target) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snap, &entry));
+    }
+    CloseHandle(snap);
+    return found;
 }
 
 } // namespace platform::process_host

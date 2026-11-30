@@ -2,6 +2,7 @@
   "version": 1,
   "steps": [
     {"type": "click", "id": "app.sidebar.item.Terminal.hit", "_comment": "need241 v2 验证：进终端页"},
+    {"type": "click", "id": "app.term.act.new.bg", "_comment": "need#511：进页不再自动建会话，显式点「＋ 新建」起 TAB0"},
     {"type": "wait", "until": "exists", "id": "app.term.act.new.bg", "timeoutMs": 4000,
      "_comment": "v2 动作组：+新建主按钮在"},
     {"type": "wait", "until": "exists", "id": "app.term.act.gear.bg", "timeoutMs": 2000,

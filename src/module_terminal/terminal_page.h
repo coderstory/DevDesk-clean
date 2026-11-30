@@ -48,6 +48,9 @@ public:
     bool dirMenuOpen() const { return dirMenuOpen_; }
     void closeDirMenu() { dirMenuOpen_ = false; }
 
+    // need#511：⌘T / 空态主按钮共用的新建闸（目录失效 → toast + 弹层，不建会话）。
+    bool startNewSession(SessionController& controller, const TerminalSettings& settings);
+
     // bug278④：面板结果通道——完成=true（提交：落库+新会话参数生效）、×=false
     // （丢弃：回滚打开时刻快照）。未接线时回落旧行为（仅关闭）；装配方注入见
     // module_terminal.cpp。openSettings 同步清 panelScroll_：复开不得残留上次

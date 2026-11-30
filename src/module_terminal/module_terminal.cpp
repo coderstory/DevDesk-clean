@@ -42,10 +42,11 @@ TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend)
     page_.setPanelResultHandler([this](bool commit) { finishSettingsPanel(commit); });
     // M2：Cmd/Ctrl + = / - / 0 字号快捷缩放——delta=0 回默认；改值即持久化并下发网页
     g_terminalModule = this;
-    // M2 Task 3：关标签走模块裁定——Running 先弹确认，其余直关
+    // M2 Task 3 / bug512：关标签走模块裁定——shell 之下有程序在跑才弹确认（空提示符
+    // 会话直关）；判据见 terminal_quit_guard.h 的边界口径。
     page_.setCloseTabHandler([this](int index) {
         const Session* s = controller_.at(index);
-        if (s != nullptr && stateNeedsCloseConfirm(s->state)) {
+        if (s != nullptr && stateNeedsCloseConfirm(*s)) {
             page_.requestCloseConfirm(index);
         } else {
             controller_.closeSession(index);
@@ -97,9 +98,8 @@ std::string TerminalModule::shortName() const { return "终端"; }
 std::string TerminalModule::iconGlyph() const { return "\xEF\x84\xA0"; }  // U+F120 fa-terminal
 
 void TerminalModule::ensureBackend() {
-    // bug406：后台建会话——进页帧不被 ConPTY 创建（实测 14.4ms）阻塞；会话以 Starting
-    // 占位（页面骨架），成功/失败由 compose → pollAll 收割。Starting 也是会话，幂等不变。
-    if (controller_.empty()) controller_.startSessionAsync();
+    // need#511：只保证后端接线，不建会话——零会话进页才是默认第一印象。
+    controller_.setBackend(backend_);
 }
 
 // need#490 W6/W3 接线：服务实例由模块独占（设置页经 ServiceLocator 消费同一实例），
@@ -186,8 +186,8 @@ core::Result<void> TerminalModule::persistWebSettings(
 }
 
 void TerminalModule::onPageEnter() { ensureBackend(); }
-// bug247：开机不建会话——onStart 不再 ensureBackend（应用启动不占 ConPTY 进程/
-// 不出「终端 1」）；首个会话由 onPageEnter 建（ensureBackend 内 empty 检查即幂等）
+// bug247：开机不建会话——onStart 不 ensureBackend（应用启动不占 ConPTY 进程/
+// 不出「终端 1」）；need#511 起进页也不建，首个会话只由用户显式动作产生。
 void TerminalModule::onStart() { startWebService(); }
 void TerminalModule::onStop() {
     // 先停网页服务（摘 ticker → 服务 stop → 注销 ServiceLocator），避免 tick 打在
@@ -213,6 +213,12 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
     // need#452：目录弹层 Esc 关闭（面板优先于本层，见上；不改既有键序）
     if (event.isDown() && event.key == eui::InputKey::Escape && page_.dirMenuOpen()) {
         page_.closeDirMenu();
+        return true;
+    }
+    // need#511：⌘T/Ctrl+T = 新建会话；目录失效拦截与工具栏「＋」共用 page 侧同一闸。
+    if (event.isDown() && event.modifiers.shortcut() && !event.modifiers.alt &&
+        event.key == eui::InputKey::T) {
+        page_.startNewSession(controller_, settings_);
         return true;
     }
     if (event.isDown() && event.modifiers.super && event.key == eui::InputKey::C) {

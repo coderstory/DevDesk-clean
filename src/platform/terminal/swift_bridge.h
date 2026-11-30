@@ -26,6 +26,39 @@ struct GridSize {
 // 钳制到快照镜像上限（640 列 × 240 行，与 Swift BridgeLimits 镜像同值）。纯函数可单测。
 GridSize clampGridSize(int32_t rows, int32_t cols);
 
+// need513：zsh 提示符去 @hostname 的会话内注入（老板 2026-11-29 令，只做 mac zsh）。
+// 做法（ZDOTDIR overlay，实测可行故不退回「spawn 后向 pty 写命令」方案）：spawn 时把
+// 子进程 ZDOTDIR 指向临时目录，该目录 .zshenv/.zshrc 依次 source 用户真 rc（配置全保留：
+// 颜色 / git 分支 / alias）再只做一件事——把 PROMPT 里的 `%n@%m` 段抹掉并挂 precmd
+// 钩子（防主题每次 precmd 重设回带 hostname 的形态）。不碰 ~/.zshrc、不影响 iTerm /
+// 系统终端（它们的 ZDOTDIR 来自用户自己的 env）。
+// 回退开关 kTrimPromptHostname 在 swift_bridge.cpp（false = 完全不注入 overlay）。
+// Windows / pwsh 不覆盖：提示符是另一套语法，本卡不改（返回空方案）。
+struct ZshPromptOverlay {
+    // 非空 = 要注入：spawn 的子进程环境加 ZDOTDIR=<此目录>。
+    std::string zdotDir;
+    // 落盘正文（绝对路径已按 zsh 单引号规则烘焙进去，overlay 文件不依赖任何 env）。
+    std::string zshenv;
+    std::string zshrc;
+};
+
+// 纯函数（可单测，不落盘）：按可执行路径拼 overlay 方案。realZdotDir = 用户真配置根
+//（$ZDOTDIR 优先，否则 $HOME）。非 zsh（basename != "zsh"）或任一入参为空 → 空方案。
+ZshPromptOverlay planZshPromptOverlay(const std::string& executable,
+                                      const std::string& realZdotDir,
+                                      const std::string& overlayDir);
+
+// 本进程的 overlay 目录（$TMPDIR/devdesk-zsh-prompt-<pid>；进程级复用，不随会话累积）。
+std::string zshPromptOverlayDir();
+
+// spawn 实际用的方案（唯一入口：读 env 取 $HOME/$ZDOTDIR/$TMPDIR 后调 planZshPromptOverlay，
+// 并落盘 overlay 文件）。测试断言 spawn 参数即断言它；写盘失败时返回空方案
+//（降级为原提示符，不阻塞 spawn）。
+ZshPromptOverlay resolveZshPromptOverlay(const std::string& executable);
+
+// 落盘 overlay 两个文件（.zshenv / .zshrc）。false = 写失败。
+bool applyZshPromptOverlay(const ZshPromptOverlay& overlay);
+
 // 一个 Swift 会话的 C++ 侧持有者。所有方法主线程调用（技术卡 §5.3）。
 class SwiftBridgeSession {
 public:
@@ -46,6 +79,8 @@ public:
                        int32_t* cursorCol, std::vector<TerminalCell>& out);
     // exited=true 时 exitCode 有效
     bool exited(int32_t* exitCode) const;
+    // shell 自身 pid（bug512：关闭确认查「shell 之下有无后代进程」）；stop 后返回 -1
+    std::int64_t childPid() const;
     // bell 边沿（Corta takeBell：一次一真）。M2 Task 6 补齐 mac 侧。
     bool takeBell();
     int32_t pendingGeneration() const;

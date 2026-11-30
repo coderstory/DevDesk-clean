@@ -307,12 +307,12 @@ REGISTER_TEST(controllerMacSpawnInjection,
 })
 #endif
 
-// bug247（老板 2026-11-05：打开软件别默认创建终端）：onStart 不建会话（开机不占
-// ConPTY）；onPageEnter 建首个且幂等；onStop 清空。会话 spawn 失败也占位数 1
-//（Failed 占位语义），故计数断言与机器可用性解耦。
+// bug247（老板 2026-11-05：打开软件别默认创建终端）+ need#511（进页也不建）：
+// onStart / onPageEnter 都不建会话，空态是进页默认第一印象；onStop 清空。
+// 会话 spawn 失败也占位数 1（Failed 占位语义），故计数断言与机器可用性解耦。
 REGISTER_TEST(moduleTerminalNoSessionAtStart,
-              "terminal module: onStart 不建会话；onPageEnter 建首个（bug247）", {
-    // 复审 P2：注入 fake backend——缺省构造即接平台真后端，onPageEnter 会在 doctest
+              "terminal module: onStart/onPageEnter 都不建会话（bug247 + need#511）", {
+    // 复审 P2：注入 fake backend——缺省构造即接平台真后端，进页会在 doctest
     // 里真实 spawn pwsh（ConPTY 进程泄漏 + 测试变慢）
     FakeBackend backend;
     terminal::TerminalModule m(&backend);
@@ -320,11 +320,11 @@ REGISTER_TEST(moduleTerminalNoSessionAtStart,
     m.onStart();
     DOCTEST_CHECK(m.sessionCount() == 0); // 回归锚：开机不建
     m.onPageEnter();
-    DOCTEST_CHECK(m.sessionCount() == 1); // 进页自动建第一个
+    DOCTEST_CHECK(m.sessionCount() == 0); // need#511：进页也不建（空态可被看到）
     m.onPageEnter();
-    DOCTEST_CHECK(m.sessionCount() == 1); // 幂等：不重复建
+    DOCTEST_CHECK(m.sessionCount() == 0); // 幂等不建
     m.onStop();
-    DOCTEST_CHECK(m.sessionCount() == 0); // 停用清空
+    DOCTEST_CHECK(m.sessionCount() == 0);
     return true;
 })
 
@@ -513,15 +513,18 @@ void waitSettled(terminal::SessionController& c, int index) {
 }
 } // namespace
 
-// bug406（池#406，实测进页 14.4ms）：onPageEnter 不能同步建 ConPTY 会话。骨架态 =
-// 会话已占位（Starting，页面出「正在启动终端…」）+ 句柄未接入；就绪后同帧接网格。
+// bug406（池#406，实测进页 14.4ms）：建会话不能同步等 spawn。need#511 后 onPageEnter
+// 完全不建会话，异步语义的守卫点移到显式新建（startSessionAsync）：骨架态 = 会话已
+// 占位（Starting，页面出「正在启动终端…」）+ 句柄未接入；就绪后同帧接网格。
 REGISTER_TEST(moduleTerminalEnterAsyncNonBlocking,
-              "terminal module: onPageEnter 不等 spawn（Starting 骨架）；后台就绪转 Running（bug406）", 
+              "terminal module: 异步建会话不等 spawn（Starting 骨架）；后台就绪转 Running（bug406）", 
               {
     GateBackend backend;
     terminal::TerminalModule m(&backend);
-    m.onPageEnter(); // spawn 被闸门挂住 —— 同步实现会在本行挂死
+    m.onPageEnter(); // need#511：进页不建会话（原同步实现会在此行挂死）
     auto& c = m.controllerForTest();
+    DOCTEST_CHECK(m.sessionCount() == 0);
+    c.startSessionAsync(); // 显式新建 = 工具栏「＋」/ 空态主按钮同一条异步通道
     DOCTEST_CHECK(m.sessionCount() == 1);  // 占位即计数（骨架可渲染）
     DOCTEST_CHECK(c.at(0)->titleNumber == 1);
     DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Starting);
@@ -533,7 +536,7 @@ REGISTER_TEST(moduleTerminalEnterAsyncNonBlocking,
     DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Running);
     DOCTEST_CHECK(c.at(0)->handle != nullptr);
 
-    // 幂等：Starting / Running 都是「已有会话」，二次进页不新增
+    // 幂等锚：进页不因已有会话而增删（会话生命周期只由显式新建/关闭驱动）
     m.onPageEnter();
     DOCTEST_CHECK(m.sessionCount() == 1);
     m.onStop();
@@ -549,6 +552,7 @@ REGISTER_TEST(moduleTerminalEnterAsyncFailVisible,
     terminal::TerminalModule m(&backend);
     m.onPageEnter();
     auto& c = m.controllerForTest();
+    c.startSessionAsync(); // need#511：显式新建（进页不再建）
     DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Starting); // 先骨架
     waitSettled(c, 0);
     DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Failed);
@@ -691,6 +695,47 @@ REGISTER_TEST(terminalMoveSessionReorder,
     return true;
 })
 
+
+// bug512（老板 2026-11-29 报修）：关窗/退出确认的判据错在「shell 活着」而不是
+// 「shell 之下有程序」。空提示符会话零负载也必须不拦（当前实现会拦 = 误报）。
+// 注入面：句柄拿不到 pid（fake 默认 -1）时子孙查询 fail-open → 不拦。
+REGISTER_TEST(terminalQuitGuardEmptySessionNoConfirm,
+              "terminal quit guard: 空会话不需要关窗确认（shell 自己活着不算，bug512）", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    const int idx = c.startSession();
+    DOCTEST_REQUIRE(idx == 0);
+    DOCTEST_CHECK(c.at(idx)->state == terminal::SessionState::Running); // shell 已起来
+    DOCTEST_CHECK_FALSE(terminal::anyRunningSession(c)); // 零负载 → 不该拦
+    return true;
+})
+
+#if defined(__APPLE__)
+// 真后端链路根因实证（与 controllerMacSpawnInjection 同款真 mac backend）：
+// zsh 空提示符（shell 无后代）不拦；`sleep 30` 前台子进程出现后才拦。
+REGISTER_TEST(terminalQuitGuardBusyChildConfirm,
+              "terminal quit guard: shell 之下有子进程才需要关窗确认（bug512）", {
+    terminal::SessionController c;
+    c.setBackend(platform::terminalBackendMac());
+    const int idx = c.startSession();
+    DOCTEST_REQUIRE(idx == 0);
+    DOCTEST_REQUIRE(c.at(idx)->state == terminal::SessionState::Running);
+    DOCTEST_CHECK_FALSE(terminal::anyRunningSession(c)); // 空提示符：shell 无后代
+    const std::string cmd = "sleep 30\n";
+    c.writeToActive(reinterpret_cast<const uint8_t*>(cmd.data()),
+                    static_cast<int32_t>(cmd.size()));
+    bool busy = false;
+    for (int i = 0; i < 120 && !busy; ++i) { // ≤3s 有界等子进程出现
+        c.pollAll();
+        busy = terminal::anyRunningSession(c);
+        if (!busy) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    DOCTEST_CHECK_MESSAGE(busy, "起 sleep 30 后仍判无子进程：子孙查询未生效");
+    c.closeSession(idx);
+    return true;
+})
+#endif
 
 REGISTER_TEST(terminalBellBadge,
               "terminal controller: 后台 bell 累计并在切到该会话时清零（M2 Task 6）", {

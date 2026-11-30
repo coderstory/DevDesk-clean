@@ -33,4 +33,12 @@ core::Result<void> terminateTree(std::int64_t pid);
 // pid 是否仍对应一个存活进程（不区分僵尸；仅探活用）
 bool isAlive(std::int64_t pid);
 
+// pid 之下是否存在后代进程（不含自身）。
+// 用途：终端关闭确认判据（bug512）——shell 一 spawn 就活着，判「有没有在跑的程序」必须
+// 落到「shell 之下有没有东西」，否则空提示符会话天天误报。
+// **fail-open**：判不出（pid 非法 / 平台读不到 / 系统调用失败）一律返回 false = 不拦。
+// 方向与 window_visibility 相反，理由：确认框误报比漏报更烦人（老板已明确报修误报）。
+// POSIX=libproc（macOS）；Linux 等其它 POSIX 无实现 → 恒 false。Windows=Toolhelp 快照。
+bool hasDescendantProcesses(std::int64_t pid);
+
 } // namespace platform::process_host

@@ -55,6 +55,10 @@ public:
     // damage 聚合计数）
     virtual int pendingGeneration() = 0;
     virtual int scrollbackCount() = 0;
+    // shell 自身（PTY 子进程）的 pid；-1 = 该平台拿不到（bug512：关闭确认据此查
+    // 「shell 之下有没有后代进程」，-1 在进程查询侧按 fail-open 处理）。
+    // 契约：仅 Running 期间有意义——退出后 pid 可能被复用。
+    virtual std::int64_t childPid() const { return -1; }
     // 读回滚行 UTF-8 文本（0=最旧已推入行）；false=越界/溢出
     virtual bool scrollbackLine(int index, std::string& out) = 0;
     // 回滚上限（need250 设置面板）：改上限即裁掉最旧行。默认空实现 = 后端维持自身

@@ -2,7 +2,10 @@
   "version": 1,
   "settings": {"defaultWaitTimeoutMs": 5000},
   "steps": [
-    {"type": "click", "id": "app.sidebar.item.Terminal.hit", "_comment": "进终端页（onPageEnter 起会话）"},
+    {"type": "click", "id": "app.sidebar.item.Terminal.hit", "_comment": "进终端页（need#511 起进页不建会话，空态为默认第一印象）"},
+    {"type": "wait", "until": "exists", "id": "app.term.act.new.bg", "timeoutMs": 10000,
+     "_comment": "need#511：等页面切换落地再点（进页不再自动建会话，工具栏首帧即有 ＋ 钮；无此等待会撞切换中途）"},
+    {"type": "click", "id": "app.term.act.new.bg", "_comment": "need#511：显式点工具栏「＋ 新建」起会话（原 onPageEnter 自动建已废除）"},
 
     {"type": "wait", "until": "exists", "id": "app.term.cursor", "timeoutMs": 60000,
      "_comment": "会话已建判据：光标元素在 Running 且 cells 非空时建（vterm 构造期预填空白 cells，terminal_vterm_core.cpp:159——所以本步只证明会话 Running，不证明有输出；spawn 失败在此红）。60s（原 20s）：并发构建负载下 ConPTY spawn 就绪可超 20s（2026-11-18 CG 批实测假红一次），与步 3 的 pwsh 冷启动 6~30s 覆盖口径同源；真 spawn 失败 60s 后仍红，语义不变"},

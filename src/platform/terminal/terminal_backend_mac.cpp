@@ -70,6 +70,10 @@ public:
 
     bool exited(int32_t* exitCode) override { return s_->exited(exitCode); }
 
+    // bug512：shell 自身 pid（关闭确认查「之下有无后代进程」）。退出后不再有意义
+    //（pid 可能被复用），故按 Exit 契约定界。
+    std::int64_t childPid() const override { return s_->childPid(); }
+
     TerminalFrame poll() override {
         TerminalFrame frame;
         int32_t rows = 0, cols = 0, cr = 0, cc = 0;

@@ -182,5 +182,136 @@ REGISTER_TEST(terminal_bridge_clamp,
     return true;
 })
 
+// need513：老板 2026-11-29 令「PS1 去掉 @hostname」——只做 mac zsh，会话内注入
+//（ZDOTDIR overlay），不动 ~/.zshrc。此处锁纯函数产出的注入内容：POSIX 确定性断言，
+// 不真起 shell（真机观感归打包态复测）。
+REGISTER_TEST(terminal_prompt_trim_hostname_plan,
+              "terminal_prompt: zsh overlay 注入内容——抹 %n@%m + 转发用户 rc（need513）", {
+    const std::string exe = "/bin/zsh";
+    const std::string real = "/Users/demo";
+    const std::string overlay = "/tmp/devdesk-zsh-prompt-1234";
+
+    const platform::ZshPromptOverlay plan =
+        platform::planZshPromptOverlay(exe, real, overlay);
+
+    // ① overlay 目录进方案（spawn 会以 ZDOTDIR 注入）
+    DOCTEST_REQUIRE_EQ(plan.zdotDir, overlay);
+
+    // ② .zshrc 必须转发用户真 rc（用户配置全保留：颜色/git 分支/alias）
+    DOCTEST_CHECK(plan.zshrc.find("source '/Users/demo/.zshrc'") != std::string::npos);
+    // ③ 必须抹 `%n@%m`（老板报的默认形态）与 `%n@%M`
+    DOCTEST_CHECK(plan.zshrc.find("${PROMPT//'%n@%m'/}") != std::string::npos);
+    DOCTEST_CHECK(plan.zshrc.find("${p//'%n@%M'/}") != std::string::npos);
+    // ④ 必须挂 precmd 钩子：多数主题每次 precmd 重算 PROMPT，只抹一次会复原
+    DOCTEST_CHECK(plan.zshrc.find("add-zsh-hook precmd __devdesk_trim_prompt_hostname") !=
+                  std::string::npos);
+    // ⑤ HISTFILE 收口：overlay 目录是临时的，历史不能写进去
+    DOCTEST_CHECK(plan.zshrc.find("HISTFILE='/Users/demo/.zsh_history'") != std::string::npos);
+    // ⑥ ZDOTDIR 复原成用户真值（会话内再起的 zsh 不再吃到 overlay）
+    DOCTEST_CHECK(plan.zshrc.find("export ZDOTDIR='/Users/demo'") != std::string::npos);
+    // ⑦ .zshenv 只转发、不含提示符逻辑（登录 shell 与子 zsh 都不改 PROMPT）
+    DOCTEST_CHECK(plan.zshenv.find("source '/Users/demo/.zshenv'") != std::string::npos);
+    DOCTEST_CHECK(plan.zshenv.find("PROMPT") == std::string::npos);
+
+    // ⑧ 非 zsh 一律不注入（Windows pwsh 提示符是另一套语法，本卡不改）
+    for (const char* other : {"/bin/bash", "/bin/sh", "/bin/dash", "/opt/homebrew/bin/pwsh"}) {
+        const platform::ZshPromptOverlay none =
+            platform::planZshPromptOverlay(other, real, overlay);
+        DOCTEST_CHECK(none.zdotDir.empty());
+        DOCTEST_CHECK(none.zshrc.empty());
+    }
+    // ⑨ 取不到用户配置根 → 不注入（绝不能生成 source 空路径的 rc）
+    DOCTEST_CHECK(platform::planZshPromptOverlay(exe, "", overlay).zdotDir.empty());
+    DOCTEST_CHECK(platform::planZshPromptOverlay(exe, real, "").zdotDir.empty());
+
+    // ⑩ 路径含单引号/空格不破坏 rc 语法（zsh 单引号转义 '\''）
+    const platform::ZshPromptOverlay tricky =
+        platform::planZshPromptOverlay(exe, "/Users/o'brien dir", overlay);
+    DOCTEST_REQUIRE_EQ(tricky.zdotDir, overlay);
+    DOCTEST_CHECK(tricky.zshrc.find("source '/Users/o'\\''brien dir/.zshrc'") !=
+                  std::string::npos);
+    return true;
+})
+
+// need513：spawn 侧唯一入口 resolveZshPromptOverlay——断言「zsh 会带上 overlay、
+// 其它 shell 不带」，并顺带验证 overlay 文件真能落盘且内容与方案一致。
+REGISTER_TEST(terminal_prompt_trim_hostname_spawn_wiring,
+              "terminal_prompt: spawn 前 overlay 落盘——zsh 注入 / 非 zsh 跳过（need513）", {
+    const platform::ZshPromptOverlay zsh =
+        platform::resolveZshPromptOverlay("/bin/zsh");
+    // 本机必有 $HOME，故 zsh 分支必须真的产出注入（否则等于功能失效）
+    DOCTEST_REQUIRE(!zsh.zdotDir.empty());
+    DOCTEST_CHECK(zsh.zdotDir.find("devdesk-zsh-prompt-") != std::string::npos);
+
+    // 落盘的两个文件真实存在且非空（zsh 启动时找不到 .zshrc = 用户配置全丢）
+    for (const char* name : {".zshenv", ".zshrc"}) {
+        std::string body;
+        std::ifstream f(zsh.zdotDir + "/" + name);
+        DOCTEST_REQUIRE(f.good());
+        std::string line;
+        while (std::getline(f, line)) body += line + "\n";
+        DOCTEST_CHECK(!body.empty());
+    }
+    {
+        std::ifstream f(zsh.zdotDir + "/.zshrc");
+        std::string body;
+        std::string line;
+        while (std::getline(f, line)) body += line + "\n";
+        DOCTEST_CHECK(body.find("__devdesk_trim_prompt_hostname") != std::string::npos);
+    }
+
+    // 非 zsh → 空方案（不写盘、不注入）
+    DOCTEST_CHECK(platform::resolveZshPromptOverlay("/bin/bash").zdotDir.empty());
+    return true;
+})
+
+// need513 端到端：真 zsh 起来后 PROMPT 里不再有 `%n@%m`，且用户 rc 的 alias 仍在
+//（证明 overlay 是「叠加」而不是「替换」用户配置）。用隔离假 HOME 造 rc，不读开发者真实 rc。
+REGISTER_TEST(terminal_prompt_trim_hostname_e2e,
+              "terminal_prompt: 端到端——zsh 会话 PROMPT 无 %n@%m 且用户 rc 生效（need513）", {
+    const std::string fakeHome = "/tmp/devdesk-prompt-e2e-home";
+    const std::string out = "/tmp/devdesk-prompt-e2e.out";
+    std::filesystem::create_directories(fakeHome);
+    std::filesystem::remove(out);
+    {
+        std::ofstream rc(fakeHome + "/.zshrc");
+        DOCTEST_REQUIRE(rc.good());
+        rc << "PROMPT='%n@%m %1~ %# '\n"
+              "alias devdesk_e2e_alias='echo ok'\n";
+    }
+    // 子进程 HOME 指到假 HOME：overlay 内烘焙的 rc 路径与 spawn 侧解析同源
+    const std::string savedHome = std::getenv("HOME") ? std::getenv("HOME") : "";
+    ::setenv("HOME", fakeHome.c_str(), 1);
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 24, 80, fakeHome);
+    ::setenv("HOME", savedHome.c_str(), 1);
+    DOCTEST_REQUIRE(s != nullptr);
+
+    const std::string cmd =
+        "print -r -- \"PS:[$PROMPT]:\" > /tmp/devdesk-prompt-e2e.out; "
+        "print -r -- \"AL:[$(alias devdesk_e2e_alias 2>/dev/null)]:\" >> "
+        "/tmp/devdesk-prompt-e2e.out; "
+        "echo __DONE__\n";
+    DOCTEST_REQUIRE(s->write(reinterpret_cast<const uint8_t*>(cmd.c_str()),
+                             static_cast<int32_t>(cmd.size()), false));
+
+    std::string body;
+    for (int i = 0; i < 100 && body.find("AL:[") == std::string::npos; ++i) {
+        usleep(100000);
+        body.clear();
+        std::ifstream f(out);
+        std::string line;
+        while (std::getline(f, line)) body += line + "\n";
+    }
+    s->stop();
+
+    DOCTEST_CHECK_MESSAGE(body.find("%n@%m") == std::string::npos,
+                          std::string("PROMPT 仍含 %n@%m：") + body);
+    DOCTEST_CHECK_MESSAGE(body.find("devdesk_e2e_alias='echo ok'") != std::string::npos,
+                          std::string("用户 rc 的 alias 未生效（overlay 替换而非叠加）：") + body);
+    DOCTEST_CHECK_MESSAGE(body.find("%1~") != std::string::npos,
+                          std::string("目录段 %1~ 丢失（老板只要去掉 @hostname）：") + body);
+    return true;
+})
+
 
 #endif // __APPLE__

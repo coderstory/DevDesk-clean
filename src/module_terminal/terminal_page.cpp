@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "core/logging.h"
+#include "core/platform_info.h"  // need#511：空态页脚快捷键文案（⌘/Ctrl 唯一来源）
 #include "core/router.h"  // bug245：指针窗口坐标→页面坐标经 Router 页面原点换算
 #include "core/platform/ime_bridge.h" // eui_ime_trace_log（ImeTrace 段1 与 EUI/win 段2/3 同落 ime-trace.log）
 #include <core/platform/platform.h>   // bug305/306：requestUiUpdate（低频自唤醒泵）
@@ -37,6 +38,7 @@
 #include <components/segmented.h>
 #include <components/stepper.h>
 #include <components/switch.h>
+#include "ui_kit/button.h"
 #include "ui_kit/card.h"
 #include "ui_kit/glass.h"
 #include "ui_kit/text_metrics.h"  // need:296 D2：textWidth 归一（helper 补字重维度）
@@ -134,6 +136,7 @@ constexpr uint32_t kFaTerminal = 0xF120;
 constexpr uint32_t kFaChevronDown = 0xF078;
 constexpr uint32_t kFaFolder = 0xF07B;
 constexpr uint32_t kFaHouse = 0xF015;
+constexpr uint32_t kFaEllipsis = 0xF141;  // need#511：空态「查看全部 n 个目录…」
 const Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 
 // ---- TermPerf 诊断（bug248 临时，UI 侧；删诊断时整块移除）：只累加计数，5s 一条
@@ -224,6 +227,17 @@ void TerminalPage::requestQuitConfirm() {
 void TerminalPage::requestCloseConfirm(int index) {
     confirmKind_ = ConfirmKind::CloseOne;
     confirmIndex_ = index;
+}
+
+bool TerminalPage::startNewSession(SessionController& controller,
+                                   const TerminalSettings& settings) {
+    if (!settings.startupDir.empty() && !workDirUsableForSpawn(settings.startupDir)) {
+        toast_.show("", "默认目录不可用，请重新选择", ui_kit::ToastLevel::Error);
+        dirMenuOpen_ = true;
+        return false;
+    }
+    controller.startSessionAsync();
+    return true;
 }
 
 GridLayout TerminalPage::compose(
@@ -802,7 +816,7 @@ GridLayout TerminalPage::compose(
                         input_.scrollBy(static_cast<float>(e.y), s->scrollOffset,
                                         ctrl->activeScrollbackCount());
                 })
-                .onKeyEvent([this, ctrl, onKeyBytes, onCopyText,
+                .onKeyEvent([this, ctrl, onKeyBytes, onCopyText, settingsPtr,
                              layout](const eui::KeyEvent& e) {
                     modShift_ = e.modifiers.shift;  // 滚轮路由用（ScrollEvent 不带修饰键）
                     if (!e.isDown()) return false;
@@ -841,6 +855,11 @@ GridLayout TerminalPage::compose(
                     // 不抢 F——输入框自己有文本编辑语义）
                     if (e.modifiers.shortcut() && !e.modifiers.alt && e.key == eui::InputKey::F) {
                         search_.open = true;
+                        return true;
+                    }
+                    // need#511：⌘T/Ctrl+T 必须先吞，否则 encodeKey 会把它变成 \x14 送给 shell
+                    if (e.modifiers.shortcut() && !e.modifiers.alt && e.key == eui::InputKey::T) {
+                        (void)startNewSession(*ctrl, *settingsPtr);
                         return true;
                     }
                     // Ctrl+C 二象性（技术卡 v2 决策 4/§5）：win 惯例且选区非空 → 复制并吞
@@ -1114,15 +1133,7 @@ GridLayout TerminalPage::compose(
                                 dirMenuOpen_ = !dirMenuOpen_;
                                 return;
                             }
-                            // 默认目录失效 → 提示并展开弹层，不建会话（§5 边界）
-                            if (!settingsPtr->startupDir.empty() &&
-                                !workDirUsableForSpawn(settingsPtr->startupDir)) {
-                                toast_.show("", "默认目录不可用，请重新选择",
-                                            ui_kit::ToastLevel::Error);
-                                dirMenuOpen_ = true;
-                                return;
-                            }
-                            ctrl->startSessionAsync();
+                            (void)startNewSession(*ctrl, *settingsPtr);  // need#511：与 ⌘T 同闸
                         });
                     if (narrowWindow) {
                         ui.text(bgId + ".icon")
@@ -1412,41 +1423,101 @@ GridLayout TerminalPage::compose(
                     });
             }
 
-            // 层 6：空态（0 TAB，§4.5）
+            // 层 6：空态（need#511 §4 三变体）；不复用 emptyState——其常量未包 scaled()
             if (sessionCount == 0) {
-                const float iconY = gridTop + bodyH * 0.5f - 60.0f;
-                ui.text("term.empty.icon")
-                    .position(0.0f, iconY)
-                    .size(screen.width, 24.0f)
-                    .icon(kFaTerminal)
-                    .fontSize(24.0f)
-                    .color(t.colors.textTertiary)
-                    .horizontalAlign(eui::HorizontalAlign::Center);
-                ui.text("term.empty.text")
-                    .position(0.0f, iconY + 24.0f + 8.0f)
-                    .size(screen.width, 20.0f)
-                    .text("没有终端会话")
-                    .fontSize(core::theme::scaled(14.0f))
-                    .color(t.colors.textSecondary)
-                    .horizontalAlign(eui::HorizontalAlign::Center);
-                const float linkW = ui_kit::cachedTextWidth("+ 新建会话", core::theme::scaled(14.0f), 400) + 8.0f;
-                ui.text("term.empty.new")
-                    .position((screen.width - linkW) * 0.5f, iconY + 24.0f + 8.0f + 12.0f)
-                    .size(linkW, 20.0f)
-                    .text("+ 新建会话")
-                    .fontSize(core::theme::scaled(14.0f))
-                    .color(t.colors.primaryText)
-                    .horizontalAlign(eui::HorizontalAlign::Center)
-                    // need#452 §5：≥1 目录=开弹层（锚在该链接上方）；0 条=直达主目录
-                    .onClick([this, ctrl, settingsPtr]() {
-                        if (!settingsPtr->startupDirs.empty()) {
-                            dirMenuOpen_ = true;
-                            return;
-                        }
-                        ctrl->startSessionAsync();
+                const int n = static_cast<int>(settings.startupDirs.size());
+                // 行数封 3：130% 最小窗内容高 556，4 行卡高 425 只剩 3.5px 余量（§9）
+                const int r = std::min(n, 3);
+                const auto S = [](float v) { return core::theme::scaled(v); };
+                const float W = S(440), H = S(n == 0 ? 264 : 281 + 36 * r);
+                const float cx = (screen.width - W) / 2.0f, cy = gridTop + (bodyH - H) / 2.0f;
+                const auto X = [cx](float v) { return cx + core::theme::scaled(v); };
+                const auto Y = [cy](float v) { return cy + core::theme::scaled(v); };
+                const auto T = [&](const std::string& id, float x, float y, float w, float h,
+                                   const std::string& s, float fs, int fw, const eui::Color* c,
+                                   eui::HorizontalAlign ha) {
+                    ui.text(id).position(X(x), Y(y)).size(S(w), S(h)).text(s).fontSize(S(fs))
+                        .fontWeight(fw).color(c != nullptr ? *c : t.colors.textPrimary)
+                        .horizontalAlign(ha).verticalAlign(eui::VerticalAlign::Center);
+                };
+                const auto G = [&](const std::string& id, uint32_t cp, float x, float y,
+                                   float w, float h, float fs, const eui::Color& c) {
+                    ui.text(id).position(X(x), Y(y)).size(S(w), S(h)).icon(cp).fontSize(S(fs))
+                        .color(c).horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center);
+                };
+                const auto R = [&](const std::string& id, float x, float y, float w, float h,
+                                   float rad, std::function<void()> cb) {
+                    ui.rect(id).position(X(x), Y(y)).size(S(w), S(h)).radius(rad)
+                        .states(kTransparent, t.colors.hover, t.colors.primarySoftBg)
+                        .onClick(std::move(cb));
+                };
+                const auto goManage = [this] { dirMenuOpen_ = false; pendingScrollToDirs_ = true; openSettings(); };
+                ui_kit::cardPanel(ui, "term.empty.card", cx, cy, W, H, t.sizes.radiusLarge, t);
+                ui.rect("term.empty.icon.bg").position(X(200), Y(24)).size(S(40), S(40)).radius(t.sizes.radius).color(t.colors.primarySoftBg);
+                G("term.empty.icon", kFaTerminal, 200, 24, 40, 40, 18, t.colors.primary);
+                ui.text("term.empty.title").position(X(24), Y(80)).size(S(392), S(22))
+                    .text("没有终端会话").fontSize(S(19)).fontWeight(600).color(t.colors.textPrimary)
+                    .horizontalAlign(eui::HorizontalAlign::Center).verticalAlign(eui::VerticalAlign::Center);
+                ui.text("term.empty.guide").position(X(24), Y(110)).size(S(392), S(18))
+                    .text(n == 0 ? "还没有常用目录，新会话将在主目录打开" : "选择常用目录开始，或直接新建会话")
+                    .fontSize(S(13)).color(t.colors.textSecondary).horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center);
+                // 主按钮取代旧「+ 新建会话」文字链：同视口唯一主色块，语义＝工具栏「＋」左段
+                ui_kit::button(ui, "term.empty.new", "新建会话", ui_kit::ButtonLevel::Primary,
+                               X(140), Y(144), S(160), S(40), t,
+                               {.onClick = [this, ctrl, settingsPtr] {
+                                   (void)startNewSession(*ctrl, *settingsPtr); }});
+                if (n == 0) {  // 变体①：主按钮 + 教育入口，无目录段/页脚
+                    T("term.empty.caption", 24, 192, 392, 16, "主目录会话与其他目录行为一致",
+                      12, 400, &t.colors.textTertiary, eui::HorizontalAlign::Center);
+                    R("term.empty.addDir.hit", 140, 216, 160, 28, t.sizes.radiusSmall, goManage);
+                    T("term.empty.addDir", 140, 216, 160, 28, "添加常用目录…", 13, 400, nullptr,
+                      eui::HorizontalAlign::Center);
+                } else {
+                ui.rect("term.empty.divider").position(X(24), Y(200)).size(S(392), 1).color(t.colors.borderMuted);  // 列表区上缘
+                T("term.empty.dirs.title", 24, 213, 120, 16, "常用目录", 12, 600, &t.colors.textSecondary,
+                  eui::HorizontalAlign::Left);
+                R("term.empty.dirs.manage.hit", 316, 211, 100, 20, t.sizes.radiusSmall, goManage);
+                T("term.empty.dirs.manage", 316, 213, 100, 16, "管理常用目录…", 12, 400, nullptr,
+                  eui::HorizontalAlign::Right);
+                const std::string home = platform::terminal::homeDir();
+                const auto measure = [](const std::string& x) { return ui_kit::cachedTextWidth(x, core::theme::scaled(13), 400); };
+                for (int i = 0; i < r; i++) {
+                    const float ry = 233.0f + 36.0f * static_cast<float>(i);
+                    const bool more = n > 3 && i == 2;
+                    const std::string id = more ? "term.empty.dirs.more" : "term.empty.dirs.row." + std::to_string(i);
+                    const std::string path = more ? "" : settings.startupDirs[i];
+                    const bool isDef = !more && startupDirPathEqual(settings.startupDir, path);
+                    // 存在性只在实际点击时验：每帧查 FS 会把空态变成 IO 泵
+                    R(id, 24, ry, 392, 36, t.sizes.radiusSmall, [this, ctrl, path, more] {
+                        if (more) dirMenuOpen_ = true;
+                        else if (!workDirUsableForSpawn(path))
+                            toast_.show("", "目录不存在或不可进入", ui_kit::ToastLevel::Error);
+                        else ctrl->startSessionAsyncAt(path);
                     });
+                    G(id + ".icon", more ? kFaEllipsis : kFaFolder, 36, ry, 16, 36, 14, t.colors.textTertiary);
+                    const float pw = isDef ? 296.0f : 344.0f;
+                    ui.text(id + (more ? ".label" : ".path")).position(X(60), Y(ry)).size(S(pw), S(36))
+                        .fontSize(S(13)).color(t.colors.textPrimary).maxWidth(S(pw))
+                        .overflow(core::TextOverflow::Ellipsis).verticalAlign(eui::VerticalAlign::Center)
+                        .text(more ? "查看全部 " + std::to_string(n) + " 个目录…"
+                                   : elidedPathForDisplay(path, home, S(pw), measure));
+                    if (!isDef) continue;
+                    ui.rect(id + ".badge").position(X(364), Y(ry + 9)).size(S(40), S(18))
+                        .radius(t.sizes.radiusPill).color(t.colors.primarySoftBg);
+                    T(id + ".badge.label", 364, ry + 9, 40, 18, "默认", 12, 400, &t.colors.primaryText,
+                      eui::HorizontalAlign::Center);
+                }
+                const float fy = 245.0f + 36.0f * static_cast<float>(r);
+                R("term.empty.home.hit", 24, fy - 2, 200, 20, t.sizes.radiusSmall, [ctrl] { ctrl->startSessionAsyncAt(""); });
+                T("term.empty.home", 24, fy, 200, 16, "在主目录新建", 12, 400, nullptr,
+                  eui::HorizontalAlign::Left);
+                T("term.empty.shortcut", 216, fy, 200, 16,
+                  core::platform_info::shortcutModifierLabel() + "T 新建会话", 12, 400,
+                  &t.colors.textTertiary, eui::HorizontalAlign::Right);
+                }  // else（变体②：≥1 常用目录）
             }
-
             // 层 6.5（bug406）：后台建会话骨架——会话已占位、句柄未就绪，先给一行文案；
             // 就绪后状态转 Running 本层自然消失，失败转层 7 覆盖卡。
             if (act != nullptr && act->state == SessionState::Starting) {
@@ -1615,11 +1686,11 @@ GridLayout TerminalPage::compose(
                     const float menuH = dirMenuHeight(n);
                     DirMenuGeometry mg;
                     if (sessionCount == 0) {
-                        // 空态锚点 = 链接上方居中（§5 空态行）
-                        const float linkY =
-                            gridTop + bodyH * 0.5f - 60.0f + 24.0f + 8.0f + 12.0f;
+                        const int r = std::min(n, 3);
+                        const float cardH = core::theme::scaled(281.0f + 36.0f * r);
+                        const float cardBottom = gridTop + (bodyH - cardH) * 0.5f + cardH;
                         mg = dirMenuGeometryAbove(screen.width, screen.height,
-                                                  screen.width * 0.5f, linkY, menuH);
+                                                  screen.width * 0.5f, cardBottom, menuH);
                     } else {
                         mg = dirMenuGeometry(screen.width, screen.height, rightX + newBtnW,
                                              menuH);
@@ -1787,7 +1858,8 @@ GridLayout TerminalPage::compose(
                                 }
                                 for (auto it = victims.rbegin(); it != victims.rend(); ++it) {
                                     const Session* vs = ctrl->at(*it);
-                                    if (vs != nullptr && stateNeedsCloseConfirm(vs->state)) {
+                                    // bug512：判「shell 下有无子进程」，空会话不拦
+                                    if (vs != nullptr && stateNeedsCloseConfirm(*vs)) {
                                         requestCloseConfirm(*it); // 首个在跑的交给确认卡
                                         break;
                                     }

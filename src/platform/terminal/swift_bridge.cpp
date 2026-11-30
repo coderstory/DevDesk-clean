@@ -10,10 +10,32 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+
+#include <unistd.h>
 
 namespace platform {
 
 namespace {
+// need513 回退开关：false = 完全不注入提示符 overlay（行为回到 2026-11-29 之前）。
+// 本卡不做 UI 开关（老板只要结果），需要撤时改这里一处重编即可。
+constexpr bool kTrimPromptHostname = true;
+
+constexpr const char* kOverlayDirPrefix = "devdesk-zsh-prompt-";
+
+// 单引号包裹（含内嵌单引号），与 platform::terminal 的 mac 脚本转义同一规则。
+std::string zshQuote(const std::string& text) {
+    std::string out = "'";
+    for (const char c : text) {
+        if (c == '\'') out += "'\\''";
+        else out += c;
+    }
+    out += '\'';
+    return out;
+}
 // 与 Swift BridgeLimits（640 列 × 240 行）镜像同值（bug508）；改一侧必须同改另一侧。
 constexpr int32_t kMaxCols = 640;
 constexpr int32_t kMaxRows = 240;
@@ -93,6 +115,110 @@ std::string resolveSpawnWorkDir(const std::string& workDir) {
     return home ? std::string(home) : std::string();
 }
 
+namespace {
+
+// 会话内抹 `%n@%m` 的 zsh 片段（overlay .zshrc 尾部）。三处细节都是实测踩出来的：
+// 1. 只抹精确的 `%n@%m` / `%n@%M`：老板报的默认形态（zsh 内置默认 PROMPT、
+//    oh-my-zsh robbyrussell/agnoster 都是 `%n@%m`）；其余主题（纯 `%m`、纯目录）不动。
+// 2. 前导空格收掉：`%n@%m %1~` 抹完留 ` %1~`，不收就是提示符顶格缩进一格。
+// 3. precmd 钩子必挂：多数主题在 precmd 里重算 PROMPT（git 分支段），只抹一次会在
+//    下一条命令后复原。钩子幂等（每次 precmd 都对当前 PROMPT 重抹），函数名带
+//    __devdesk_ 前缀，避免与用户函数撞。
+constexpr const char* kTrimSnippet =
+    "\n"
+    "__devdesk_trim_prompt_hostname() {\n"
+    "  emulate -L zsh\n"
+    "  local p=${PROMPT//'%n@%m'/}\n"
+    "  p=${p//'%n@%M'/}\n"
+    "  while [[ $p == ' '* ]]; do p=${p# }; done\n"
+    "  PROMPT=$p\n"
+    "}\n"
+    "__devdesk_trim_prompt_hostname\n"
+    "autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd __devdesk_trim_prompt_hostname\n";
+
+// 用户 rc 转发段。路径在写入时以 zsh 单引号烘焙成常量，overlay 文件不依赖任何 env
+//（$HOME 可能被用户 rc 改写，源文件的绝对路径必须固定）。
+std::string forwardUserRc(const std::string& realZdotDir, const char* fileName) {
+    const std::string path = realZdotDir + "/" + fileName;
+    return "[[ -f " + zshQuote(path) + " ]] && source " + zshQuote(path) + "\n";
+}
+
+} // namespace
+
+std::string zshPromptOverlayDir() {
+    const char* tmp = std::getenv("TMPDIR");
+    std::string base = (tmp && tmp[0] == '/') ? tmp : "/tmp";
+    if (!base.empty() && base.back() == '/') base.pop_back();
+    // 进程级固定目录：会话反复 spawn 不累积临时目录（进程退出后由系统清 TMPDIR）。
+    return base + "/" + kOverlayDirPrefix + std::to_string(::getpid());
+}
+
+ZshPromptOverlay planZshPromptOverlay(const std::string& executable,
+                                      const std::string& realZdotDir,
+                                      const std::string& overlayDir) {
+    ZshPromptOverlay plan;
+    if (!kTrimPromptHostname) return plan;           // 回退开关关 → 空方案
+    if (realZdotDir.empty() || overlayDir.empty()) return plan;
+    // 只对 zsh 做：Windows pwsh 的提示符是另一套语法（prompt 函数 + ANSI），
+    // 本卡不改；bash/sh 的提示符来自 PS1 且各自读的 rc 不同，一并不动。
+    const std::string base = std::filesystem::path(executable).filename().string();
+    if (base != "zsh") return plan;
+
+    plan.zdotDir = overlayDir;
+
+    // .zshenv：登录 shell 与每个子 zsh 都会读，转发用户 .zshenv 即可（不碰 PROMPT）。
+    // 转发后再把 ZDOTDIR 钉回 overlay：极少数用户 .zshenv 会自设 ZDOTDIR，一旦生效
+    // zsh 就会去读真 .zshrc 而跳过本 overlay（抹 hostname 整段失效）。
+    // ZDOTDIR 的最终复原放在 .zshrc 开头（那时 overlay .zshrc 已定位完毕）。
+    plan.zshenv = forwardUserRc(realZdotDir, ".zshenv") +
+                  "export ZDOTDIR=" + zshQuote(overlayDir) + "\n";
+
+    // .zshrc 分四段，顺序都是实测踩出来的：
+    // 1. ZDOTDIR 先复原成用户真值——用户 rc 里常读 $ZDOTDIR 推导插件/历史路径，
+    //    让它看到临时 overlay 会出怪问题；此时 .zshrc 已定位完，改回不影响加载。
+    // 2. 修 HISTFILE：zsh 启动时按 ZDOTDIR 派生默认历史路径，overlay 是临时的，
+    //    直接沿用会让会话历史写进临时目录并在退出后丢掉（实测确认）。只在用户
+    //    没自定义 HISTFILE（或它被指到 overlay）时才改，不覆盖用户设置。
+    // 3. 转发用户 .zshrc：颜色 / git 分支 / alias 等配置全保留。
+    // 4. 抹 @hostname + 挂 precmd 钩子（必须在最后：用户 rc 会设 PROMPT）。
+    plan.zshrc =
+        "export ZDOTDIR=" + zshQuote(realZdotDir) + "\n"
+        "if [[ -z ${HISTFILE:-} || ${HISTFILE} == " + zshQuote(overlayDir) + "* ]]; then\n"
+        "  HISTFILE=" + zshQuote(realZdotDir + "/.zsh_history") + "\n"
+        "fi\n" +
+        forwardUserRc(realZdotDir, ".zshrc") + kTrimSnippet;
+    return plan;
+}
+
+ZshPromptOverlay resolveZshPromptOverlay(const std::string& executable) {
+    const char* zdot = std::getenv("ZDOTDIR");
+    std::string real = (zdot && zdot[0] == '/') ? std::string(zdot) : std::string();
+    if (real.empty()) {
+        const char* home = std::getenv("HOME");
+        if (home && home[0] == '/') real = home;
+    }
+    ZshPromptOverlay plan = planZshPromptOverlay(executable, real, zshPromptOverlayDir());
+    if (plan.zdotDir.empty()) return plan;
+    // 写盘失败 → 降级为空方案（提示符维持原样，绝不阻塞 spawn）。
+    return applyZshPromptOverlay(plan) ? plan : ZshPromptOverlay{};
+}
+
+bool applyZshPromptOverlay(const ZshPromptOverlay& overlay) {
+    if (overlay.zdotDir.empty()) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(overlay.zdotDir, ec);
+    if (ec) return false;
+    const auto writeOne = [&](const char* name, const std::string& body) {
+        std::ofstream f(std::filesystem::path(overlay.zdotDir) / name,
+                        std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f << body;
+        f.flush();
+        return static_cast<bool>(f);
+    };
+    return writeOne(".zshenv", overlay.zshenv) && writeOne(".zshrc", overlay.zshrc);
+}
+
 std::unique_ptr<SwiftBridgeSession> SwiftBridgeSession::spawn(
     const std::string& shell, int rows, int cols, const std::string& workDir) {
     auto s = std::unique_ptr<SwiftBridgeSession>(new SwiftBridgeSession());
@@ -107,8 +233,14 @@ std::unique_ptr<SwiftBridgeSession> SwiftBridgeSession::spawn(
         LOG_WARN("Terminal bridge: spawn 尺寸超快照上限，已钳制到 " +
                  std::to_string(grid.cols) + "x" + std::to_string(grid.rows));
     }
-    s->impl_ = std::make_unique<Impl>(
-        CortaBridge::CortaBridgeSession::spawnInteractive(shell, grid.rows, grid.cols, dirArg));
+    // need513：zsh 提示符去 @hostname——ZDOTDIR 指临时 overlay（overlay 里 source 用户
+    // rc 再抹 `%n@%m`）。非 zsh / 开关关 / 写盘失败 → 空方案 = 原样 spawn。
+    const ZshPromptOverlay overlay = resolveZshPromptOverlay(shell);
+    const OptString zdotArg = overlay.zdotDir.empty()
+                                  ? OptString::none()
+                                  : OptString::some(swift::String(overlay.zdotDir));
+    s->impl_ = std::make_unique<Impl>(CortaBridge::CortaBridgeSession::spawnInteractive(
+        shell, grid.rows, grid.cols, dirArg, zdotArg));
     if (s->impl_->session.isNone()) return nullptr;
     return s;
 }
@@ -174,6 +306,13 @@ bool SwiftBridgeSession::exited(int32_t* exitCode) const {
     if (st.getPhase() != 1) return false;
     *exitCode = st.getExitCode();
     return true;
+}
+
+// bug512：关闭确认要「shell 之下有没有后代进程」，先要 shell 自身 pid。Corta 的
+// PTY.processIdentifier 就是被 spawn 的 shell（POSIX_SPAWN_SETSID，同时是会话/组 id）。
+std::int64_t SwiftBridgeSession::childPid() const {
+    if (!impl_ || impl_->session.isNone()) return -1;
+    return impl_->session.getSome().childPid();
 }
 
 bool SwiftBridgeSession::takeBell() {

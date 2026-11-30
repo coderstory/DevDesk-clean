@@ -737,6 +737,13 @@ public:
         return core::Result<void>::ok();
     }
 
+    // bug512：shell 自身 pid（ConPTY 子进程），供关闭确认查「之下有无后代进程」。
+    // 契约同基类：仅 Running 期间有意义；终止后返回 -1（pid 可能被复用）。
+    std::int64_t childPid() const override {
+        if (terminated_.load(std::memory_order_relaxed)) return -1;
+        return task_ != nullptr ? task_->pid : -1;
+    }
+
     // 关停（P1-2③）：UI 线程只做移交与触发，全链有界序列（树杀→排空→Close→join→
     // 关句柄，技术卡 §3.2 坑②③⑦）在后台 worker 执行，立即返回不冻结。
     void terminate() override {

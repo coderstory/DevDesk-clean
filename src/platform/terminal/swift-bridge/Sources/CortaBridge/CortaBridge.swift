@@ -81,16 +81,19 @@ public final class CortaBridgeSession: @unchecked Sendable {
 
     /// spawn 失败返回 nil（F-07 失败卡消息面：错误经 lastSpawnError 读取）。
     /// workingDirectory：会话启动目录（need328）；nil = 上游默认 cwd 行为。
+    /// environment：子进程环境；nil = 上游默认（`ChildEnvironment.default()`，已按
+    /// SECURITY §4.3 剥掉终端相关变量）。need513 走 ZDOTDIR overlay 时只多一个键。
     public convenience init?(
         executable: String, arguments: [String] = [], rows: Int32, cols: Int32,
-        workingDirectory: String? = nil
+        workingDirectory: String? = nil, environment: [String: String]? = nil
     ) {
         let size = TerminalSize(
             rows: UInt16(max(rows, 1)), columns: UInt16(max(cols, 1)))
         let session: TerminalSession
         do {
             session = try TerminalSession(
-                executable: executable, arguments: arguments, size: size,
+                executable: executable, arguments: arguments,
+                environment: environment ?? ChildEnvironment.default(), size: size,
                 workingDirectory: workingDirectory)
         } catch {
             CortaBridgeSession.errorBox.lock.lock()
@@ -114,12 +117,22 @@ public final class CortaBridgeSession: @unchecked Sendable {
 
     /// 交互 shell 入口（DevDesk 集成用）。核心语义：executable 自身即 argv0，
     /// arguments 只放额外参数（实测传 [executable] 会把二进制当脚本执行 → 127）。
+    /// zdotDir（need513）：非 nil 时把子进程 ZDOTDIR 指过去（临时 overlay 目录，
+    /// 内含 source 用户 rc 再抹提示符 @hostname 的 .zshrc）。nil = 原样不注入。
     public static func spawnInteractive(
-        executable: String, rows: Int32, cols: Int32, workingDirectory: String? = nil
+        executable: String, rows: Int32, cols: Int32, workingDirectory: String? = nil,
+        zdotDir: String? = nil
     ) -> CortaBridgeSession? {
-        CortaBridgeSession(
+        guard let zdotDir else {
+            return CortaBridgeSession(
+                executable: executable, arguments: [], rows: rows, cols: cols,
+                workingDirectory: workingDirectory)
+        }
+        var environment = ChildEnvironment.default()
+        environment["ZDOTDIR"] = zdotDir
+        return CortaBridgeSession(
             executable: executable, arguments: [], rows: rows, cols: cols,
-            workingDirectory: workingDirectory)
+            workingDirectory: workingDirectory, environment: environment)
     }
 
     /// C++ 侧便捷口：shell 命令串（zsh -f -c，无交互/无 prompt，测试与 POC 用）。
@@ -316,6 +329,13 @@ public final class CortaBridgeSession: @unchecked Sendable {
         stopped = true
         lock.unlock()
         session.stop()
+    }
+
+    /// shell 自身（PTY 子进程）pid（bug512）。Corta 的 `PTY.processIdentifier` 就是
+    /// 被 spawn 的 shell（POSIX_SPAWN_SETSID：同时是会话/进程组 id）。关闭确认据此
+    /// 查「shell 之下有无后代进程」。用 `session.pty` 而非再造一条 spawn 通道。
+    public func childPid() -> Int64 {
+        Int64(session.pty.processIdentifier)
     }
 
     /// 合并唤醒（审计 P3-D）：pending 未消费前不再 enqueue，读线程风暴只产生一个主队列 block。

@@ -8,6 +8,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <libproc.h>
+#endif
+
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -165,6 +170,28 @@ core::Result<void> terminateTree(std::int64_t pid) {
 bool isAlive(std::int64_t pid) {
     if (pid <= 1) return false;
     return ::kill(static_cast<pid_t>(pid), 0) == 0;
+}
+
+bool hasDescendantProcesses(std::int64_t pid) {
+#if defined(__APPLE__)
+    if (pid <= 1) return false;
+    // 直接子进程非空就足以下结论：任何后代链都必经至少一个直接子进程，所以不必
+    // 递归下钻（省掉整棵树遍历）。空提示符的 shell 一个子进程都没有。
+    // libproc 约定同 Corta PTY+ForegroundProgram：buffer 按字节给，返回 pid 个数。
+    std::vector<pid_t> buf(64, 0);
+    const int n = ::proc_listchildpids(static_cast<pid_t>(pid), buf.data(),
+                                      static_cast<int>(buf.size() * sizeof(pid_t)));
+    if (n <= 0) return false;
+    const int take = std::min(n, static_cast<int>(buf.size()));
+    for (int i = 0; i < take; ++i) {
+        if (buf[static_cast<size_t>(i)] > 1) return true;
+    }
+    return false;
+#else
+    // Linux 等其它 POSIX：本批无实现（需另读 /proc 树），fail-open 不拦用户。
+    (void)pid;
+    return false;
+#endif
 }
 
 } // namespace platform::process_host
