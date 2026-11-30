@@ -23,7 +23,7 @@ namespace platform::file_association {
 enum class AssocState { Ours, Others, Unknown };
 
 // 登记参数（注入缝）：ProgId 名与目标扩展名清单可替换。生产 = DevDesk.notepad +
-// core::notepad 全清单（26 项）；单测必须用 testConfig()（DevDeskTest.notepad +
+// core::notepad 全清单（24 项）；单测必须用 testConfig()（DevDeskTest.notepad +
 // .mdtest/.notepadtest）——用例禁触开发机真实关联登记（测试红线：防用例劫持
 // 真实用户级关联）。
 struct AssocConfig {

@@ -11,11 +11,11 @@
 
 namespace np = core::notepad;
 
-// 清单全量 26 项逐项命中（含 .cc/.cxx/.hpp/.tsx/.mjs/.cjs/.jsx/.yml/.toml/
+// 清单全量 24 项逐项命中（含 .cc/.cxx/.hpp/.tsx/.mjs/.cjs/.jsx/.yml/.toml/
 // .ini/.sql/.xml 长尾）——清单加项而判据漏判时此处必红。
-REGISTER_TEST(notepad_file_types_list_hits, "notepad_file_types: 清单 26 项逐项命中", {
+REGISTER_TEST(notepad_file_types_list_hits, "notepad_file_types: 清单 24 项逐项命中", {
     const std::vector<std::string_view>& exts = np::notepadExtensions();
-    DOCTEST_CHECK_EQ(exts.size(), static_cast<size_t>(26));
+    DOCTEST_CHECK_EQ(exts.size(), static_cast<size_t>(24));
     for (const std::string_view ext : exts) {
         DOCTEST_CHECK_MESSAGE(np::isNotepadExtension("file" + std::string(ext)),
                               "清单项未被判据命中: " + std::string(ext));
@@ -97,5 +97,21 @@ REGISTER_TEST(notepad_file_types_md_in_assoc_list, "notepad_file_types: md 两�
         if (ext == ".md" || ext == ".markdown") mdInList = true;
     }
     DOCTEST_CHECK(mdInList);
+    return true;
+})
+
+// html/htm 必须成对移除：两者在 macOS 共用 UTI public.html，运行时按
+// contentType 写默认处理器，留其一会把整组 html 关联写回。
+REGISTER_TEST(notepad_file_types_html_removed, "notepad_file_types: html/htm 已移出清单，.ts 保留", {
+    for (const std::string_view ext : np::notepadExtensions()) {
+        DOCTEST_CHECK(ext != ".html");
+        DOCTEST_CHECK(ext != ".htm");
+    }
+    DOCTEST_CHECK_FALSE(np::isNotepadExtension("a.html"));
+    DOCTEST_CHECK_FALSE(np::isNotepadExtension("a.htm"));
+    DOCTEST_CHECK_FALSE(np::isNotepadExtension("index.HTML"));
+    DOCTEST_CHECK_FALSE(np::isNotepadExtension("page.Htm"));
+    DOCTEST_CHECK_TRUE(np::isNotepadExtension("a.ts"));
+    DOCTEST_CHECK_TRUE(np::isNotepadExtension("app.TS"));
     return true;
 })

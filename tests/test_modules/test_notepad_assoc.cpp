@@ -225,7 +225,7 @@ REGISTER_TEST(notepad_assoc_card_height_lines, "notepad_assoc: 文字档卡高�
 })
 
 // ── F-18：生产/测试配置多扩展形状（单一真源 + 测试红线隔离）──
-REGISTER_TEST(notepad_assoc_config_shape, "notepad_assoc: production/test 配置形状（26 扩展含 .md；test 双隔离扩展）", {
+REGISTER_TEST(notepad_assoc_config_shape, "notepad_assoc: production/test 配置形状（24 扩展含 .md；test 双隔离扩展）", {
     const auto prod = platform::file_association::productionConfig();
     DOCTEST_CHECK_EQ(prod.progId, std::string("DevDesk.notepad"));
     DOCTEST_CHECK_EQ(prod.extensions.size(), core::notepad::notepadExtensions().size());

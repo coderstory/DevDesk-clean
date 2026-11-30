@@ -7,7 +7,7 @@
 // notification_macos.mm）。
 // 架构红线：版本→API 路径唯一权威 = file_association_api_map.h（纯逻辑单测
 // 钉死），@available 仅编译期可用性守卫，运行期判定收敛本单文件。
-// 多扩展写入策略（12+ 批量）：26 项逐个 await 确认框最坏 26×1.5s 挂死 UI →
+// 多扩展写入策略（12+ 批量）：24 项逐个 await 确认框最坏 24×1.5s 挂死 UI →
 // 全部先 fire + dispatch_group 聚合，单次 1.5s 总预算等待，随后统一回查判定
 //（超时未回调 = 确认框待用户操作，交回查如实呈现）。
 // mac 侧扩展豁免（.ts）：系统 UTI = public.mpeg-2-transport-stream（视频，

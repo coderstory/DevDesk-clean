@@ -16,7 +16,7 @@ inline const std::vector<std::string_view>& notepadExtensions() {
     static const std::vector<std::string_view> kExtensions = {
         ".md",     ".markdown", ".json", ".txt", ".yaml", ".yml", ".toml",
         ".log",    ".ini",      ".js",   ".mjs", ".cjs",  ".jsx", ".ts",
-        ".tsx",    ".css",      ".html", ".htm", ".xml",  ".sql", ".py",
+        ".tsx",    ".css",      ".xml",  ".sql", ".py",
         ".cpp",    ".cc",       ".cxx",  ".h",   ".hpp",
     };
     return kExtensions;
