@@ -12,6 +12,7 @@
 
 #include "module_wallpaper/core/arbiter.h"
 #include "module_wallpaper/core/availability.h"
+#include "module_wallpaper/core/fda_alert.h"
 #include "module_wallpaper/core/folder_policy.h"
 #include "module_wallpaper/core/image_library.h"
 #include "module_wallpaper/core/presentation.h"
@@ -1652,5 +1653,71 @@ REGISTER_TEST(wallpaper_core_service_video_mem_cache_switch,
     service.setVideoMemCache(true);
     DOCTEST_CHECK_EQ(playerCallCount(*playerRaw, "load"), loadsBeforeImageSwitch);
     service.stop();
+    return true;
+})
+
+// ── debt#276：完全磁盘访问（FDA）授权失效提示节流 ──
+// 防：覆盖安装换二进制后 ad-hoc 签名身份变，TCC 旧授权条目对当前副本失效
+//（列表看着已授权、实际 EPERM）。启动探测命中必须**每次启动最多提示一次**——
+// 每帧重弹就把引导变成骚扰；探测为假不能消耗机会（否则真失效那次就不提示了）。
+REGISTER_TEST(wallpaper_core_fda_alert_gate,
+              "wallpaper core: FDA 提示节流闸（探测假不消耗/命中一次即锁/重置重武装）", {
+    wp::FdaAlertGate gate;
+    DOCTEST_CHECK(gate.armed());
+    // 探测为假：不放行、不消耗闸。
+    DOCTEST_CHECK_FALSE(gate.promptFor(false));
+    DOCTEST_CHECK(gate.armed());
+    // 命中：放行一次、然后锁死（同一次启动内再命中也不放行）。
+    DOCTEST_CHECK(gate.promptFor(true));
+    DOCTEST_CHECK_FALSE(gate.armed());
+    DOCTEST_CHECK_FALSE(gate.promptFor(true));
+    DOCTEST_CHECK_FALSE(gate.promptFor(false));
+    // 重新武装（= 下次进程启动 / 测试注入新探测）后可再放行一次。
+    gate.reset();
+    DOCTEST_CHECK(gate.armed());
+    DOCTEST_CHECK(gate.promptFor(true));
+    DOCTEST_CHECK_FALSE(gate.promptFor(true));
+    return true;
+})
+
+REGISTER_TEST(wallpaper_core_service_fda_alert_once,
+              "wallpaper core: 服务启动探测 FDA 失效只置一次提示位并可 dismiss", {
+    test_support::TempDir dir("wallpaper_fda_alert");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+
+    int probeCalls = 0;
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    // 注入恒「失效」探测（不碰真实 TCC；探测只应在 start 内跑一次）。
+    service.setFdaProbeForTest([&probeCalls] {
+        ++probeCalls;
+        return true;
+    });
+
+    service.start();
+    DOCTEST_CHECK_EQ(probeCalls, 1);
+    DOCTEST_CHECK(service.snapshot().fdaAlert);  // 命中即置提示位
+
+    // dismiss 清可见位；再取快照不应回弹（闸已消耗，不重新置位）。
+    service.dismissFdaAlert();
+    DOCTEST_CHECK_FALSE(service.snapshot().fdaAlert);
+    DOCTEST_CHECK_EQ(probeCalls, 1);  // 取快照/清位都不重探
+
+    // stop→start 属同进程新一次启动：闸未重置不再置位（仍只提示一次）。
+    service.stop();
+    service.start();
+    DOCTEST_CHECK(probeCalls >= 1);
+    DOCTEST_CHECK_FALSE(service.snapshot().fdaAlert);
+    service.stop();
+
+    // 干净服务：探测为假时永不置位（宁漏勿扰）。
+    wp::WallpaperService clean;
+    clean.setSettingsPathForTest((dir.path / "w2.json").string());
+    clean.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    clean.setFdaProbeForTest([] { return false; });
+    clean.start();
+    DOCTEST_CHECK_FALSE(clean.snapshot().fdaAlert);
+    clean.stop();
     return true;
 })

@@ -5,6 +5,7 @@
 // 其它平台走 stub 恒 unknown，用例按平台分支）。真桌面 / 真播放归 probes。
 // REGISTER_TEST 描述串必须含 ASCII "wallpaper"（--filter 只认 ASCII）。
 #include "doctest.h"
+#include "test_support.h"  // ScopedEnv（跨平台环境变量作用域）
 
 #include "module_wallpaper/platform/fullscreen_geometry.h"
 #include "module_wallpaper/platform/image_fit_geometry.h"
@@ -288,6 +289,63 @@ REGISTER_TEST(wallpaper_macos_importer_source_no_access_distinguished,
     DOCTEST_CHECK_FALSE(missing.readable);
     DOCTEST_CHECK_FALSE(missing.noAccess);
     fs::remove_all(dir, ec);
+    return true;
+})
+
+// 防（debt#276）：FDA 授权失效探测——「存在但读不了」判 Denied、「不存在/非目录」
+// 判 NotApplicable（不再同一降级，避免把未建过的目录误报成授权失效）。
+// 用 chmod 000 的假目录注入，不依赖真实 TCC 状态（跑在 root 下 chmod 拦不住枚举时，
+// 那半断言条件化，不因环境假红）。
+REGISTER_TEST(wallpaper_macos_fda_probe_outcomes,
+              "wallpaper macOS: FDA 探测三态（可读=Ok / 拒绝=Denied / 不存在=NotApplicable）", {
+    namespace fs = std::filesystem;
+    using module::wallpaper::importer::FdaProbeOutcome;
+    using module::wallpaper::importer::probeFdaPath;
+    if (!module::wallpaper::importer::hanamiImportAvailable()) return true;  // stub 平台无此缝
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path() / "devdesk_fda_probe_fixture";
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    // 可读 = Ok。
+    DOCTEST_CHECK(probeFdaPath(dir.string()) == FdaProbeOutcome::Ok);
+    // 存在但枚举被拒 = Denied（chmod 000 模拟 TCC 拒绝；root 下枚举仍能成功则跳过）。
+    fs::permissions(dir, fs::perms::none, ec);
+    const FdaProbeOutcome denied = probeFdaPath(dir.string());
+    if (denied != FdaProbeOutcome::Ok) {
+        DOCTEST_CHECK_MESSAGE(denied == FdaProbeOutcome::Denied,
+                              "目录存在且枚举被拒应判 Denied（TCC）");
+    }
+    fs::permissions(dir, fs::perms::owner_all, ec);  // 恢复以便清理
+    // 不存在 / 空 / 非目录 = NotApplicable（不报警）。
+    DOCTEST_CHECK(probeFdaPath((dir / "not-created").string()) ==
+                  FdaProbeOutcome::NotApplicable);
+    DOCTEST_CHECK(probeFdaPath(std::string()) == FdaProbeOutcome::NotApplicable);
+    const fs::path file = dir / "plain.txt";
+    { std::ofstream out(file); out << "x"; }
+    DOCTEST_CHECK(probeFdaPath(file.string()) == FdaProbeOutcome::NotApplicable);
+    fs::remove_all(dir, ec);
+    return true;
+})
+
+// 防（debt#276）：检测函数对「全都不存在」的探测集返回 false（宁漏勿扰——不做无法
+// 判定的误报）。用 HOME 指向一个空的临时目录，三候选路径都不可判定。
+REGISTER_TEST(wallpaper_macos_fda_detect_none_applicable_no_alert,
+              "wallpaper macOS: FDA 检测在候选全缺失时不报警（宁漏勿扰）", {
+    namespace fs = std::filesystem;
+    if (!module::wallpaper::importer::hanamiImportAvailable()) return true;  // stub 平台恒 false
+    std::error_code ec;
+    const fs::path fakeHome = fs::temp_directory_path() / "devdesk_fda_empty_home";
+    fs::remove_all(fakeHome, ec);
+    fs::create_directories(fakeHome);
+    // 环境变量走 test_support::ScopedEnv（Windows=_putenv_s / POSIX=setenv，
+    // 且析构还原原值）——裸 ::setenv 在 Windows 交叉编译下编不过。
+    bool broken = false;
+    {
+        test_support::ScopedEnv homeEnv("HOME", fakeHome.string());
+        broken = module::wallpaper::importer::detectFullDiskAccessBroken();
+    }
+    fs::remove_all(fakeHome, ec);
+    DOCTEST_CHECK_FALSE(broken);
     return true;
 })
 

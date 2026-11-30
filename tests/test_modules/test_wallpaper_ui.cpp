@@ -1297,3 +1297,45 @@ REGISTER_TEST(wallpaper_ui_video_mem_cache_row,
     DOCTEST_CHECK(imageUi.find("wallpaper.cache.track") == nullptr);
     return true;
 })
+
+// 防（debt#276）：FDA 授权失效引导弹窗——命中快照才建；双动作（打开系统设置/知道了）
+// 都经 UiActions 出口且都在点击后 dismiss；本层不碰平台。文案说明「覆盖安装后需删掉
+// 重加」（bug275 口径），不得把原因写成「未安装」。
+REGISTER_TEST(wallpaper_ui_fda_alert_dialog,
+              "wallpaper_ui: FDA 授权失效引导弹窗（文案/打开系统设置/知道了即 dismiss）", {
+    int openSettingsCalls = 0;
+    int dismissCalls = 0;
+    wp::UiActions actions;
+    actions.openPrivacySettings = [&openSettingsCalls] { ++openSettingsCalls; };
+    actions.dismissFdaAlert = [&dismissCalls] { ++dismissCalls; };
+    wp::UiState state;
+    state.tab = 1;
+    wp::WallpaperSnapshot snapshot =
+        makeSnapshot(wp::WallpaperKind::Video, wp::Availability::Playing);
+    snapshot.fdaAlert = false;
+    // 未命中：不建弹窗节点。
+    {
+        eui::Ui ui;
+        composeFrame(ui, kPage1600x1000, snapshot, actions, state);
+        DOCTEST_CHECK(ui.find("wallpaper.dialog.fda.expired") == nullptr);
+    }
+    // 命中：建弹窗 + 文案要点。
+    snapshot.fdaAlert = true;
+    eui::Ui ui;
+    composeFrame(ui, kPage1600x1000, snapshot, actions, state);
+    DOCTEST_CHECK(ui.find("wallpaper.dialog.fda.expired") != nullptr);
+    const std::string body = elementText(ui, "wallpaper.dialog.fda.expired.body");
+    DOCTEST_CHECK_MESSAGE(contains(body, "完全磁盘访问"), body);
+    DOCTEST_CHECK_MESSAGE(contains(body, "重新添加"), body);  // 删掉重加口径
+    // 「打开系统设置」= 经 UiActions 出口 + 同时 dismiss（点完不再重弹）。
+    DOCTEST_REQUIRE(fireClick(ui, "wallpaper.dialog.fda.expired.confirm.bg"));
+    DOCTEST_CHECK_EQ(openSettingsCalls, 1);
+    DOCTEST_CHECK_EQ(dismissCalls, 1);
+    // 「知道了」= 只 dismiss。
+    eui::Ui ui2;
+    composeFrame(ui2, kPage1600x1000, snapshot, actions, state);
+    DOCTEST_REQUIRE(fireClick(ui2, "wallpaper.dialog.fda.expired.cancel.bg"));
+    DOCTEST_CHECK_EQ(openSettingsCalls, 1);
+    DOCTEST_CHECK_EQ(dismissCalls, 2);
+    return true;
+})
