@@ -27,7 +27,10 @@ using module::todo::obs::archiveAnimSnapshot;
 using module::todo::obs::setArchiveAnimProvider;
 
 constexpr const char* kDbPrefix = "devdesk_test_todoanim_";
-constexpr int kPollTimeoutMs = 2000;   // ≫ 动画上限 240ms；CI 慢机裕量
+// 动画上限 240ms；6 分片并发下 compose 单帧可达 20-50ms，2s 轮询余量曾被吃光
+// 而偶发超时（池 bug#47，2026-11-30 挂起审计）。放宽到 10s——真不收敛照样超，
+// 慢机不假红（AGENTS §五「耐心非阈值」）。
+constexpr int kPollTimeoutMs = 10000;
 
 // 卸槽守卫：任何退出路径（含断言 fail-fast 早退）都切断 provider 对已析构 module 的
 // 悬垂。必须先于任何断言构造（toggle_bridge 同款纪律）。
