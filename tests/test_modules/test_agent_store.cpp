@@ -11,6 +11,7 @@
 #include "module_agent/agent_store.h"
 #include "module_agent/agent_time_text.h"
 #include "module_agent/trigger_config.h"
+#include "core/app_config.h"
 #include "core/llm_endpoint.h"
 #include "core/tool.h"
 #include "platform/json.h"
@@ -499,5 +500,37 @@ REGISTER_TEST(agent_store_trigger_config_decode_rejects_malformed,
     auto extra = decodeTriggerConfig(R"({"cron":"* * * * *","tz":"UTC"})");
     DOCTEST_REQUIRE(extra.isOk());
     DOCTEST_CHECK_EQ(extra.value().cron, std::string("* * * * *"));
+    return true;
+})
+
+// 池428：显示 MCP 工具列表开关——①缺偏好=默认开且不写键；②关闭持久化、按任务隔离；③删任务清键。
+REGISTER_TEST(agent_store_show_mcp_tools_pref_default_and_persist,
+              "agent_store: 显示 MCP 工具开关默认开/隔离/持久化/删任务清键", {
+    test_support::TestDb tdb("agentstore", "mcp");
+    module::agent::AgentStore store(tdb.handle());
+    auto a = store.createTask("A", "g", "manual", "default", 10, false);
+    auto b = store.createTask("B", "g", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(a.isOk() && b.isOk());
+    const int64_t id = a.value();
+    const std::string key = "agent.show_mcp_tools:" + std::to_string(id);
+    // ① 缺键 = 默认开，且不写库；按任务隔离（只关 B，A 仍开）
+    DOCTEST_CHECK(store.getTaskShowMcpTools(id).value());
+    DOCTEST_CHECK_FALSE(core::appconfig::has(tdb.handle(), key).value());
+    DOCTEST_REQUIRE(store.setTaskShowMcpTools(b.value(), false).isOk());
+    DOCTEST_CHECK(store.getTaskShowMcpTools(id).value());
+    DOCTEST_CHECK_FALSE(store.getTaskShowMcpTools(b.value()).value());
+    // ② 显式关掉 → 落键；重开 store（模拟重启）仍 false
+    DOCTEST_REQUIRE(store.setTaskShowMcpTools(id, false).isOk());
+    DOCTEST_CHECK(core::appconfig::has(tdb.handle(), key).value());
+    module::agent::AgentStore reopened(tdb.handle());
+    DOCTEST_CHECK_FALSE(reopened.getTaskShowMcpTools(id).value());
+    DOCTEST_REQUIRE(store.setTaskShowMcpTools(id, true).isOk());   // 开回 true 也持久
+    DOCTEST_CHECK(store.getTaskShowMcpTools(id).value());
+    // 不存在的任务 → NotFound（不静默写孤儿键）
+    DOCTEST_CHECK(store.setTaskShowMcpTools(999999, false).isFail());
+    // ③ 删任务清键（先写关，删掉 → 键消失）
+    DOCTEST_REQUIRE(store.setTaskShowMcpTools(id, false).isOk());
+    DOCTEST_REQUIRE(store.deleteTask(id).isOk());
+    DOCTEST_CHECK_FALSE(core::appconfig::has(tdb.handle(), key).value());
     return true;
 })

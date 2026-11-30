@@ -438,6 +438,7 @@ void AgentModule::openNewTaskDialog() {
     editSlot_ = kModelSlotKeys[0];
     editIter_ = 10;
     editDestructive_ = false;
+    editShowMcpTools_ = true;   // 池428：新建缺省显示（既有行为即显示）
     // 上下文记忆与自动记录两字段已停读写（并入系统提示词；DB 列删除归 W6）
     // 新建时生成默认系统提示词（环境上下文：工作目录、git 分支、OS、架构）
     editSystemPrompt_ = buildDefaultSystemPrompt(
@@ -587,6 +588,7 @@ void AgentModule::openTaskEditor(int64_t taskId) {
     editSlot_ = r.modelSlot;
     editIter_ = r.maxIterations;
     editDestructive_ = r.allowDestructive;
+    editShowMcpTools_ = store_->getTaskShowMcpTools(r.id).valueOr(true);   // 池428 回填
     editSystemPrompt_ = r.systemPrompt;  // 编辑已有任务：保持用户现有值（不覆盖）
     editTriggerIdx_ = triggerIndexOf(r.triggerType);
     // 「闹钟」分支回填：按 once_at 格式化成同一份 YYYY-MM-DD HH:MM 文本；坏配置
@@ -724,6 +726,7 @@ void AgentModule::saveTaskDialog() {
         const std::string trimmed = trimCopy(editName_);
         return trimmed.empty() ? deriveTaskName(goal) : trimmed;
     }();
+    int64_t savedId = *editingTaskId_;
     if (editingTaskId_) {
         auto updated = store_->updateTask(*editingTaskId_, name, goal,
                                           triggerType, triggerConfig, editSlot_, iter,
@@ -742,6 +745,14 @@ void AgentModule::saveTaskDialog() {
             LOG_ERROR("Agent: 创建任务失败: " + created.errorMessage());
             return;
         }
+        savedId = created.value();
+    }
+    // 池428：显示开关走键值表（不在 agent_tasks 行里），两分支共用一次写；失败不静默
+    auto pref = store_->setTaskShowMcpTools(savedId, editShowMcpTools_);
+    if (pref.isFail()) {
+        editError_ = "保存显示开关失败：" + pref.errorMessage();
+        LOG_ERROR("Agent: 保存显示 MCP 工具开关失败: " + pref.errorMessage());
+        return;
     }
     closeTaskDialog();
     tasksDirty_ = true;
@@ -922,6 +933,7 @@ void AgentModule::refreshData() {
     // resident 的 trigger_config 不被 Scheduler 消费，挂了「一次性」也是永不生效的假承诺。
     // 坏配置不进表（decode 失败 → 0），那种任务已经有「配置异常」徽章，不该再挂限次标记
     taskRunLimits_.clear();
+    taskShowMcpTools_.clear();   // 池428 显示开关缓存随任务列表失效（懒填）
     for (const auto& task : tasks_) {
         if (task.triggerType != "schedule" && task.triggerType != "event") continue;
         auto cfg = decodeTriggerConfig(task.triggerConfig);

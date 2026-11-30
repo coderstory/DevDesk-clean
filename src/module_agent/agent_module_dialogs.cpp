@@ -1076,6 +1076,26 @@ void AgentModule::composeTaskDialog(
                              .height = 14.0f, .lineHeight = 14.0f});
                         // 自动记录开关已移除（W4 C3）：行为固定为开启，字段五处清链
                     }
+
+                    // 池428：MCP 工具列表显示开关（只影响详情页展示，与「安全」分开成独立行）
+                    {
+                        const float mcpY = safeY + kGroupTitleH + 70.0f;
+                        ui.text("agent.dialog.task.showmcp.label")
+                            .position(x0, mcpY).size(200.0f, core::theme::scaled(32.0f))
+                            .text("显示可用 MCP 工具列表")
+                            .fontSize(core::theme::scaled(12.0f))
+                            .lineHeight(core::theme::scaled(32.0f))
+                            .wrap(false).verticalAlign(eui::VerticalAlign::Center)
+                            .color(t.colors.textSecondary).build();
+                        ui_kit::wswitch(ui, "agent.dialog.task.showmcp", editShowMcpTools_,
+                                        x0 + 200.0f, mcpY + 4.0f, 44.0f, 24.0f, t,
+                                        [this](bool v) { editShowMcpTools_ = v; });
+                        ui_kit::drawDialogText(ui, "agent.dialog.task.showmcp.sub", w,
+                            "关闭后详情页不再展示该智能体可用的 MCP 工具",
+                            t.sizes.fontSizeSmall, t.colors.textTertiary,
+                            {.x = x0, .y = mcpY + 36.0f, .width = kContentW,
+                             .height = 14.0f, .lineHeight = 14.0f});
+                    }
                 }
             }
 

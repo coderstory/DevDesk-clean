@@ -8060,3 +8060,70 @@ REGISTER_TEST(agent_ui_task_dialog_shows_save_error,
     mod.onStop();
     return true;
 })
+
+// 池428：显示 MCP 工具列表开关——①step3 开关缺偏好回填=开；②关掉保存后详情「任务配置」
+// tab 的 MCP 区块整块退场（其余块不受影响）；③落库，重开模块（模拟重启）仍不渲染。
+REGISTER_TEST(agent_ui_show_mcp_tools_switch_hides_detail_block,
+              "agent_ui: 显示 MCP 工具开关默认开，关掉后详情页 MCP 区块不渲染且持久化", {
+    test_support::TestDb tdb("agentui", "showmcp");
+    test_support::FakeProfileSource profile;
+    ToolGuard guard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+    module::agent::AgentStore store(tdb.handle());
+    auto created = store.createTask("MCP 展示开关任务", "验证开关", "manual",
+                                    "default", 10, false);
+    DOCTEST_REQUIRE(created.isOk());
+    const std::string tid = std::to_string(created.value());
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+    // 打开详情并切到「任务配置」tab 再取一帧（点击只作用于下一帧，故分步 compose）
+    auto cfgTabUi = [&](module::agent::AgentModule& m, const char* pid) {
+        eui::Ui ui;
+        composeTo(ui, m, kScreen, (std::string(pid) + "a").c_str());
+        openDetailDialog(ui, m, tid);
+        composeTo(ui, m, kScreen, (std::string(pid) + "b").c_str());
+        clickId(ui, "agent.dialog.detail.nav.item.2.bg");
+        composeTo(ui, m, kScreen, (std::string(pid) + "c").c_str());
+        return ui;
+    };
+    // ① 默认（未写偏好）= 显示
+    {
+        eui::Ui ui = cfgTabUi(mod, "agent_ui_showmcp1");
+        DOCTEST_CHECK_MESSAGE(ui.find("agent.dialog.detail.config.body.mcp") != nullptr,
+                              "默认态应渲染可用 MCP 工具区块");
+    }
+    // ② 编辑 step3：track 默认开 → 点一次关掉并保存
+    eui::Ui e1;
+    composeTo(e1, mod, kScreen, "agent_ui_showmcp2a");
+    DOCTEST_REQUIRE(clickId(e1, "agent.dialog.detail.edit"));
+    eui::Ui e2;
+    composeTo(e2, mod, kScreen, "agent_ui_showmcp2b");
+    DOCTEST_REQUIRE(clickId(e2, "agent.dialog.task.step.3.bg"));
+    eui::Ui e3;
+    composeTo(e3, mod, kScreen, "agent_ui_showmcp2c");
+    const auto* track = e3.find("agent.dialog.task.showmcp.track");
+    DOCTEST_REQUIRE_MESSAGE(track != nullptr && track->onClick != nullptr,
+                            "step3 缺「显示可用 MCP 工具列表」开关");
+    track->onClick();
+    eui::Ui e4;
+    composeTo(e4, mod, kScreen, "agent_ui_showmcp2d");
+    DOCTEST_REQUIRE(clickId(e4, "agent.dialog.task.save.bg"));
+    DOCTEST_CHECK_FALSE(store.getTaskShowMcpTools(created.value()).value());
+    // ③ 重开模块（模拟重启）→ 偏好读回 false；详情 MCP 区块退场，系统提示词块仍在
+    mod.onStop();
+    {
+        module::agent::AgentModule mod2(deps);
+        mod2.onStart();
+        DOCTEST_CHECK_FALSE(mod2.taskShowsMcpTools(created.value()));
+        eui::Ui ui = cfgTabUi(mod2, "agent_ui_showmcp3");
+        DOCTEST_CHECK_MESSAGE(ui.find("agent.dialog.detail.config.body.mcp") == nullptr,
+                              "关掉开关后 MCP 工具区块必须整块退场");
+        DOCTEST_CHECK(ui.find("agent.dialog.detail.config.body.sysprompt") != nullptr);
+        mod2.onStop();
+    }
+    return true;
+})

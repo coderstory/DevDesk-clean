@@ -25,4 +25,16 @@ void AgentModule::requestNotificationAuthorizationOnce() {
     platform::notify::requestAuthorization();
 }
 
+// 池428：任务是否展示可用 MCP 工具列表。首次读一次键值表并记入 taskShowMcpTools_
+// （refreshData 清空失效）；缺键 = 默认显示（既有行为即显示）。
+bool AgentModule::taskShowsMcpTools(int64_t taskId) {
+    auto it = taskShowMcpTools_.find(taskId);
+    if (it != taskShowMcpTools_.end()) return it->second;
+    const bool show =
+        store_ == nullptr ? true
+                          : store_->getTaskShowMcpTools(taskId).valueOr(true);
+    taskShowMcpTools_[taskId] = show;
+    return show;
+}
+
 } // namespace module::agent

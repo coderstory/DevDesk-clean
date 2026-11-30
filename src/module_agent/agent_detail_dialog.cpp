@@ -38,6 +38,7 @@
 #include "module_agent/message_blocks.h"
 #include "module_agent/trigger_config.h"
 #include "module_agent/agent_ui_shared.h"
+#include "platform/tool_kit.h"   // 池428：MCP 对外命名（mcpToolName）单一真源
 
 namespace module::agent {
 
@@ -1283,6 +1284,18 @@ void AgentModule::composeTaskDetailDialog(
                     }
                 }
                 const std::string cfgBase = "agent.dialog.detail.config";
+                // 池428：可用 MCP 工具列表块（显示开关关掉 → 不进键也不渲染）。数据源
+                // = 「可用工具」同一份注册表快照；名字转 snake_case = MCP tools/list 对外名
+                std::optional<std::string> mcpToolsText;
+                if (cfgTask != nullptr && taskShowsMcpTools(cfgTask->id)) {
+                    ensureToolsCache(/*forceReload=*/false);
+                    std::string names;
+                    for (const auto& tool : toolsCache_) {
+                        if (!names.empty()) names += "、";
+                        names += platform::tool_kit::mcpToolName(tool.name);
+                    }
+                    mcpToolsText = names.empty() ? std::string("（暂无已注册工具）") : names;
+                }
                 components::scrollView(ui, cfgBase + ".scroll")
                     .position(cx, cy)
                     .size(cw, ch)
@@ -1299,6 +1312,10 @@ void AgentModule::composeTaskDetailDialog(
                                 std::to_string(
                                     cfgTask ? cfgTask->systemPrompt.size() : 0) +
                                 ".p" + std::to_string(problemV.size()) +
+                                // 池428：MCP 块有无 + 长度进键，开关/工具启停后重测
+                                ".m" + std::to_string(mcpToolsText
+                                                          ? mcpToolsText->size() + 1
+                                                          : 0) +
                                 ".f" + std::to_string(fsS))
                     .content([&](eui::Ui& f, float fw, float) {
                         // 单元格：stack 内 label(64) + value；网格列宽由调用方传入
@@ -1500,6 +1517,8 @@ void AgentModule::composeTaskDetailDialog(
                                             ? std::string("（未设置 · 将使用自动生成）")
                                             : cfgTask->systemPrompt)
                                      : std::string("—"));
+                        // 池428：可用 MCP 工具块（开关关掉 → mcpToolsText 为空即整块不渲染）
+                        if (mcpToolsText) cfgBlock("mcp", "可用 MCP 工具", *mcpToolsText);
                         // 只读口径：改配置走「编辑任务」（AI 起草也在编辑弹窗）
                         f.text(cfgBase + ".readonly.hint")
                             .size(fw, lhS)

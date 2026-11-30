@@ -13,6 +13,7 @@
 
 #include "core/logging.h"
 #include "core/time.h"
+#include "core/tool_result_budget.h"
 #include "module_agent/agent_store.h"
 #include "module_agent/message_blocks.h"
 #include "platform/json.h"
@@ -46,9 +47,9 @@ int64_t defaultNowMs() {
                std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-// 单条 tool_result text 硬上限 32KB（防长笔记+多迭代烧爆上下文致上游 400），按字节截断
-constexpr size_t kMaxToolResultBytes = 32 * 1024;
-const char* kTruncatedMarker = "\n[truncated]";
+// 单条 tool_result text 硬上限 32KB 与尾标：单一来源 core/tool_result_budget.h
+using core::kMaxToolResultBytes;
+using core::kToolResultTruncatedMarker;
 
 // platform::json 无对象数组 push 口径：每块 stringify 后逗号连接，parse 自检失败当场 abort
 platform::json::JsonValue parseArrayOrDie(const std::string& text,
@@ -103,7 +104,7 @@ std::string toolResultText(const std::string& contentJson) {
         // 切点可能落在多字节字符中间 → 回退到字符边界，否则拼出半个字（上游 400）
         size_t cut = kMaxToolResultBytes;
         while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
-        text = text.substr(0, cut) + kTruncatedMarker;
+        text = text.substr(0, cut) + kToolResultTruncatedMarker;
     }
     return text;
 }

@@ -1,7 +1,7 @@
 // 联网抓取工具 "net.fetch"：GET 一个 http/https URL，返回响应文本。
 //
-// 行为契约：仅 GET、仅 http/https、10 秒超时；响应文本按 32KB 截断（对齐
-// AgentLoop 的 kMaxToolResultBytes 上下文护栏——本工具在源头自截并计提示前缀/尾注
+// 行为契约：仅 GET、仅 http/https、10 秒超时；响应文本按 32KB 截断（复用
+// core/tool_result_budget.h 的 kMaxToolResultBytes 上下文护栏——本工具在源头自截并计提示前缀/尾注
 // 预算，保证喂回 LLM 的最终文本不超限）；Content-Type 非文本家族时前缀
 // 「二进制/非文本」提示。失败（超时/DNS/非 2xx）返回可读中文错误文本
 // （isError=true），不抛异常（全仓铁律，走 Result）。

@@ -8,6 +8,8 @@
 
 #include <sqlite3.h>  // sqlite3_last_insert_rowid
 
+#include "core/app_config.h"
+
 namespace module::agent {
 
 using core::ErrorCode;
@@ -91,6 +93,11 @@ Result<AgentTaskRow> taskRowFrom(const core::data::SqlRow& row) {
     t.allowDestructive = (allowDestr != 0);
     t.enabled = (enabled != 0);
     return Result<AgentTaskRow>::ok(std::move(t));
+}
+
+// 池428：显示开关的键名（app_config 命名空间前缀 + 任务 id，id 不可改故不复存任务名）
+std::string showMcpToolsKey(int64_t taskId) {
+    return "agent.show_mcp_tools:" + std::to_string(taskId);
 }
 
 } // namespace
@@ -232,6 +239,23 @@ Result<void> AgentStore::updateTask(int64_t id, const std::string& name,
     return Result<void>::ok();
 }
 
+Result<void> AgentStore::setTaskShowMcpTools(int64_t taskId, bool show) {
+    std::lock_guard<std::recursive_mutex> lock(db_.mutex());
+    auto task = getTask(taskId);   // 孤儿键会让「删了又建」复用 id 时继承旧偏好
+    if (task.isFail()) return propagate<void>(task);
+    return core::appconfig::set(db_, showMcpToolsKey(taskId), show ? "1" : "0");
+}
+
+Result<bool> AgentStore::getTaskShowMcpTools(int64_t taskId) {
+    std::lock_guard<std::recursive_mutex> lock(db_.mutex());
+    auto v = core::appconfig::get(db_, showMcpToolsKey(taskId));
+    if (v.isFail()) {
+        if (v.errorCode() == ErrorCode::NotFound) return Result<bool>::ok(true);
+        return propagate<bool>(v);
+    }
+    return Result<bool>::ok(v.value() != "0");
+}
+
 Result<void> AgentStore::setTaskEnabled(int64_t id, bool enabled) {
     std::lock_guard<std::recursive_mutex> lock(db_.mutex());
     auto st = db_.prepare(
@@ -300,6 +324,8 @@ Result<void> AgentStore::deleteTask(int64_t id) {
             return Result<void>::fail(ErrorCode::NotFound,
                                       "任务不存在：id=" + std::to_string(id));
         }
+        auto erased = core::appconfig::erase(db_, showMcpToolsKey(id));
+        if (erased.isFail()) return propagate<void>(erased);
         return Result<void>::ok();
     });
 }

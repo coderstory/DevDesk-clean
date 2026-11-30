@@ -464,6 +464,7 @@ void AgentModule::onStop() {
     tasks_.clear();
     latestRuns_.clear();
     taskRuns_.clear();
+    taskShowMcpTools_.clear();
     runSummaries_.clear();
     runSummariesError_.clear();
     runSummariesSeenVersionValid_ = false;

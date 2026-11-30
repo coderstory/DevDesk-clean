@@ -1,13 +1,15 @@
 // NetFetchTool 实现：scheme 校验 → platform::http GET → 32KB 预算截断 → JSON 字符串回喂。
 //
-// 截断口径：上限与 agent_loop.cpp 的 kMaxToolResultBytes 同值（32KB）。contentJson
-// 用 JSON 字符串承载——AgentLoop::toolResultText 对 JSON 字符串原样透传，故本工具在
-// 源头把「提示前缀 + 正文 + 截断尾注」整体控制在预算内，loop 侧不再二切，LLM 拿到的
-// 就是完整可读文本。
+// 截断口径：上限复用 core/tool_result_budget.h 的 kMaxToolResultBytes（32KB，与
+// AgentLoop 同一常量）。contentJson 用 JSON 字符串承载——AgentLoop::toolResultText 对
+// JSON 字符串原样透传，故本工具在源头把「提示前缀 + 正文 + 截断尾注」整体控制在预算内，
+// loop 侧不再二切，LLM 拿到的就是完整可读文本。
 #include "net_fetch_tool.h"
 
 #include "platform/json.h"
 #include "platform/utf8.h"
+
+#include "core/tool_result_budget.h"
 
 #include <cctype>
 #include <cstdint>
@@ -24,8 +26,8 @@ using core::ToolArgs;
 using core::ToolResult;
 namespace pj = platform::json;
 
-// 单条响应文本硬上限（字节）：与 agent_loop.cpp 的 kMaxToolResultBytes 对齐
-constexpr size_t kMaxTextBytes = 32u * 1024u;
+// 单条响应文本硬上限（字节）：单一来源 core/tool_result_budget.h（与 AgentLoop 同值）
+using core::kMaxToolResultBytes;
 
 std::string toLower(std::string s) {
     for (char& c : s) {
@@ -191,8 +193,8 @@ Result<ToolResult> NetFetchTool::execute(const ToolArgs& args) {
         // 截断与否先按「较长前缀」的预算判定（保守），再定前缀文案——小体积二进制
         // 不该谎称「已截断」
         const std::string truncPrefix = "二进制/非文本，已截断\n";
-        const size_t budget = kMaxTextBytes > truncPrefix.size()
-                                  ? kMaxTextBytes - truncPrefix.size()
+        const size_t budget = kMaxToolResultBytes > truncPrefix.size()
+                                  ? kMaxToolResultBytes - truncPrefix.size()
                                   : 0;
         const bool cut = body.size() > budget;
         const std::string prefix = cut ? truncPrefix : "二进制/非文本\n";
@@ -202,13 +204,14 @@ Result<ToolResult> NetFetchTool::execute(const ToolArgs& args) {
     }
 
     // 文本：超预算时截断 + 尾注（尾注计入预算，最终文本恰好不超 32KB）
-    if (body.size() <= kMaxTextBytes) {
+    if (body.size() <= kMaxToolResultBytes) {
         return textResult(false, body);
     }
     const std::string note = "\n[net.fetch: 响应超过 32KB 已截断，原始 " +
                              std::to_string(resp.body.size()) + " 字节]";
-    const size_t budget = kMaxTextBytes > note.size() ? kMaxTextBytes - note.size()
-                                                      : 0;
+    const size_t budget = kMaxToolResultBytes > note.size()
+                              ? kMaxToolResultBytes - note.size()
+                              : 0;
     const size_t cut = utf8BoundaryBack(body, budget);
     return textResult(false, body.substr(0, cut) + note);
 }

@@ -144,6 +144,8 @@ public:
     // 闹钟时间草稿（YYYY-MM-DD HH:MM，本地时区）：与 cron 同款测试缝
     void setEditOnceDraft(const std::string& text);
     void setDialogIterDraft(int iter);
+    // 测试缝（池428）：任务详情页是否展示可用 MCP 工具列表（缺偏好 = 默认 true）
+    bool taskShowsMcpTools(int64_t taskId);
     // 测试缝：兜底轻查询已执行次数（节流断言用——同窗口多帧只允许一次轻查询）
     int64_t runFallbackChecksForTest() const { return runFallbackChecks_; }
     // 测试缝（debt541）：通知队列待发条数——worker 线程创建失败时断言「留队不丢」
@@ -383,6 +385,8 @@ private:
     // 列表徽章与详情摘要的展示依据，同样随 refreshData 算一次。manual / resident 不入表
     // ——它们的 trigger_config 不被 Scheduler 消费，挂「一次性」徽章等于骗人
     std::map<int64_t, int> taskRunLimits_;
+    // 池428 显示 MCP 工具列表偏好懒缓存（refreshData 清空；缺 id 判定侧再读，缺键=true）
+    std::map<int64_t, bool> taskShowMcpTools_;
     // 详情弹窗 run 列表（每任务最近 5 次，refreshData 装载）
     std::map<int64_t, std::vector<AgentRunRow>> taskRuns_;
     std::optional<int64_t> detailTaskId_;           // 非空 = 弹窗打开
@@ -434,6 +438,8 @@ private:
     int editTriggerIdx_ = 0;      // 0=手动 1=定时 2=常驻 3=事件 4=每天 5=闹钟（kTriggerKeys 下标）
     int editIter_ = 10;
     bool editDestructive_ = false;
+    // 池428：编辑弹窗草稿「显示可用 MCP 工具列表」（缺偏好回填 = true）
+    bool editShowMcpTools_ = true;
     // 运行次数上限草稿（0 = 不限次数，缺省；>0 = 最多 N 次）。UI 目前只提供 1
     //（「只跑一次」开关），但草稿是整数：手改库/将来放开 N 次时编辑态能原样回写，
     // 不会被开关压回 1（往返不丢数据）

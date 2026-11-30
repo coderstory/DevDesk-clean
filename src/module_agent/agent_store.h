@@ -84,6 +84,10 @@ public:
                             bool allowDestructive,
                             const std::string& systemPrompt = "");
     Result<void> setTaskEnabled(int64_t id, bool enabled);   // 不存在 → NotFound
+    // 池428 显示 MCP 工具列表开关：落 app_config（只影响详情页一块展示，不必动 agent_tasks
+    // 迁移白名单）；缺键 = 默认开（既有行为即显示）
+    Result<void> setTaskShowMcpTools(int64_t taskId, bool show);   // 不存在 → NotFound
+    Result<bool> getTaskShowMcpTools(int64_t taskId);              // 缺键 → true
     // 删任务并清全部运行痕迹：单事务三条显式 DELETE（messages 按 runs 子查询 → runs →
     // tasks），不把级联押在 FK CASCADE 的 pragma 状态上；id 不存在 → NotFound 且三表零变化
     Result<void> deleteTask(int64_t id);
