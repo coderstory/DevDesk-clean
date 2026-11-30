@@ -58,11 +58,15 @@ REGISTER_TEST(global_hotkey_forbidden_rules,
         static_cast<int>(eui::InputKey::F12)));
     DOCTEST_CHECK(globalHotkeyIsForbidden(
         kGlobalHotKeyModNone, static_cast<int>(eui::InputKey::F12)));
-    // 双平台：单修饰键（纯 Ctrl）与无修饰裸主键禁绑
+    // 双平台禁绑：单修饰键无主键（key 为修饰键本身 = 只按 Ctrl 无主键）
+    // 与无修饰裸主键；Ctrl+A（有主键且带修饰）是合法组合（VS Code 同惯例）
     DOCTEST_CHECK(globalHotkeyIsForbidden(
-        kGlobalHotKeyModControl, static_cast<int>(eui::InputKey::A)));
+        kGlobalHotKeyModControl,
+        static_cast<int>(eui::InputKey::LeftControl)));
     DOCTEST_CHECK(globalHotkeyIsForbidden(
         kGlobalHotKeyModNone, static_cast<int>(eui::InputKey::A)));
+    DOCTEST_CHECK_FALSE(globalHotkeyIsForbidden(
+        kGlobalHotKeyModControl, static_cast<int>(eui::InputKey::A)));
     // 合法组合放行：Ctrl+Alt+D / Cmd+Shift+D 等价位形
     DOCTEST_CHECK_FALSE(globalHotkeyIsForbidden(
         kGlobalHotKeyModControl | kGlobalHotKeyModAlt,
@@ -85,7 +89,8 @@ REGISTER_TEST(global_hotkey_combo_roundtrip,
          kGlobalHotKeyModControl | kGlobalHotKeyModShift},
         {"Ctrl+F", static_cast<int>(eui::InputKey::F),
          kGlobalHotKeyModControl},
-        {"Ctrl+Shift+Alt+Win+D", static_cast<int>(eui::InputKey::D),
+        // 固定修饰符序（实现：primary→Alt→Shift→Super）：Ctrl+Alt+Shift+Win
+        {"Ctrl+Alt+Shift+Win+D", static_cast<int>(eui::InputKey::D),
          kGlobalHotKeyModControl | kGlobalHotKeyModShift |
              kGlobalHotKeyModAlt | kGlobalHotKeyModSuper},
         {"Alt+1", static_cast<int>(eui::InputKey::Digit1),
@@ -167,6 +172,7 @@ REGISTER_TEST(global_hotkey_combo_from_key_event,
     DOCTEST_CHECK_EQ(globalHotkeyComboFromKeyEvent(ev), "Ctrl+Alt+D");
     // Ctrl+F → 「Ctrl+F」（terminal/md 绑定同形，让位判定按串匹配）
     ev.key = eui::InputKey::F;
+    ev.modifiers.alt = false;  // 上段 Ctrl+Alt+D 残留：清 Alt 再断言纯 Ctrl 组合
     DOCTEST_CHECK_EQ(globalHotkeyComboFromKeyEvent(ev), "Ctrl+F");
     // 无修饰裸主键（禁绑规则下不会全局注册；映射仍可产串用于让位判定对照）
     ev.modifiers.control = false;
