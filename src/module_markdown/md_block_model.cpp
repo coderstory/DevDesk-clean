@@ -502,4 +502,56 @@ size_t mdFindBlockByContent(const std::vector<MdBlock>& blocks, MdBlockKind kind
     return best;
 }
 
+MdPreviewMaterialization mdPreviewMaterializePrefix(
+    const std::string& text, const std::vector<MdBlock>& blocks, size_t maxBytes,
+    size_t maxBlocks) {
+    MdPreviewMaterialization out;
+    // 零预算 = 不物化（调用侧应把上限设成正常值；防御分支保证不越界）。
+    if (maxBytes == 0 || maxBlocks == 0) {
+        out.truncated = !blocks.empty();
+        return out;
+    }
+    out.blocks.reserve(std::min(blocks.size(), maxBlocks));
+    size_t used = 0;  // 已物化字节（前缀连续，恒等于 out.bytes）
+    bool truncated = false;
+    for (size_t k = 0; k < blocks.size(); ++k) {
+        if (out.blocks.size() >= maxBlocks) {
+            truncated = true;  // 块数预算耗尽，后续块不物化
+            break;
+        }
+        MdBlock b = blocks[k];
+        // 块区间连续覆盖全文，理论 start == used；防御脏输入按 start 取实际跨度。
+        const size_t spanStart = std::min(b.start, text.size());
+        const size_t spanEnd = std::min(b.end, text.size());
+        if (spanEnd <= spanStart) continue;  // 防御：空/倒序区间直接跳过（不破前缀）
+        size_t span = spanEnd - spanStart;
+        const size_t remaining = maxBytes - used;
+        if (span > remaining) {
+            // 单块本身超预算（巨长列表/围栏 = 一块）：截到剩余预算内。
+            span = remaining;
+            b.end = spanStart + span;
+            b.hash = mdBlockHash(
+                std::string_view(text).substr(spanStart, span));
+            b.stableId = -1;  // 截短块是新内容身份，不继承别人的 stableId
+            out.blocks.push_back(b);
+            used += span;
+            truncated = true;
+            break;
+        }
+        out.blocks.push_back(b);
+        used += span;
+        if (used >= maxBytes) {
+            truncated = true;  // 恰好用尽预算，后续块（若有）不物化
+            break;
+        }
+    }
+    out.bytes = used;
+    // 预算内吃完全部块且无剩余 → 未截断。块被跳过（防御空区间）不改变「全量」判断。
+    if (!truncated && out.blocks.size() < blocks.size()) {
+        truncated = true;
+    }
+    out.truncated = truncated;
+    return out;
+}
+
 } // namespace module::markdown

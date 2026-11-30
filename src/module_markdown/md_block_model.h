@@ -54,6 +54,26 @@ size_t mdFindBlockByContent(const std::vector<MdBlock>& blocks, MdBlockKind kind
 // kind 中文名（日志用）
 const char* mdBlockKindName(MdBlockKind kind);
 
+// bug514：预览单次物化预算。≥7MB 笔记整篇物化 → 上游 MarkdownDocument 展开体
+// 远超 2MB 单条缓存上限（每帧重 parse 整篇、大块反复 malloc/free 不归还 OS，
+// vmmap 实测 Malloc Large (empty) 85–98MB、RSS 244MB 平台期）。预览只物化前缀，
+// 超出部分由模块层折叠成一条提示；编辑区仍持全文。
+struct MdPreviewMaterialization {
+    std::vector<MdBlock> blocks;  // 前缀块（末块可能被截短，区间仍连续覆盖前缀）
+    bool truncated = false;       // true = 全文超出预算，blocks 只是前缀
+    size_t bytes = 0;             // blocks 覆盖的源码字节数（≤ maxBytes）
+};
+
+// 按「字节预算 + 块数预算」截取物化前缀（纯函数、O(块数)）：
+//   - 逐块累加 span；累计超 maxBytes 或块数达 maxBlocks 即停；
+//   - 单个块本身超预算（巨长列表/巨长围栏 = 一块）也会被截到剩余预算内，
+//     保证任何输入下物化字节 ≤ maxBytes（末块 hash 按截短后内容重算）；
+//   - maxBytes / maxBlocks 传 0 = 不物化（空 blocks + truncated=true，防御）。
+// 保持区间连续 [0, bytes)：与「逐块渲染 == 整篇渲染」不变式在预算段内一致。
+MdPreviewMaterialization mdPreviewMaterializePrefix(
+    const std::string& text, const std::vector<MdBlock>& blocks, size_t maxBytes,
+    size_t maxBlocks);
+
 // update 结果摘要（脏区间按新块序列下标，闭区间；无脏块 dirtyFirst=1 > dirtyLast=0）
 struct MdBlockUpdate {
     bool changed = false;

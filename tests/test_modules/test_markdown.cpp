@@ -9895,3 +9895,285 @@ REGISTER_TEST(md_close_last_tab_saves_dirty_editor,
     mod->onStop();
     return true;
 })
+
+// ─────────────────────────────────────────────────────────────────────
+// bug514（P1，内存专项实测）：≥7MB 笔记打开预览后 RSS 冲到 244MB 平台期，vmmap
+// 显示 Malloc Large (empty) 85–98MB 是「已释放未归还 OS」的大块——不是堆泄漏，
+// 是整篇 MarkdownDocument 展开体反复 malloc/free。修法：预览单次物化设字节/块数
+// 上限（超阈值折叠），编辑区仍持全文。判据用结构量（物化字节/块数），不写绝对
+// RSS 阈值（CI 波动必红）。
+// ─────────────────────────────────────────────────────────────────────
+
+namespace {
+// 造一篇 ≥targetBytes 的合法 markdown（段落/标题/列表/围栏混合，块数丰富）。
+std::string buildLargeMarkdown(size_t targetBytes) {
+    std::string doc;
+    doc.reserve(targetBytes + 4096);
+    int i = 0;
+    while (doc.size() < targetBytes) {
+        doc += "## 小节 ";
+        doc += std::to_string(i);
+        doc += "\n\n这是第 ";
+        doc += std::to_string(i);
+        doc += " 段正文，用于模拟真实笔记的行内 **粗体** 与 `代码`，"
+               "以及足够长的中文内容把单篇推到 7MB 以上量级。\n\n";
+        if (i % 17 == 3) {
+            doc += "```cpp\nint f" + std::to_string(i) + "() { return 1; }\n```\n\n";
+        }
+        if (i % 11 == 5) {
+            doc += "- 列表甲\n- 列表乙\n\n";
+        }
+        ++i;
+    }
+    return doc;
+}
+}  // namespace
+
+REGISTER_TEST(md_module_preview_materialize_cap_big_doc,
+              "markdown_module: ≥7MB 笔记预览只物化前缀（物化字节≤上限、块数≤上限、折叠提示）", {
+    // 7MB 源文 → 整篇物化展开体远超上游 2MB 单条缓存上限（每帧重 parse 整篇）。
+    const std::string big = buildLargeMarkdown(7 * 1024 * 1024);
+    DOCTEST_REQUIRE(big.size() >= 7 * 1024 * 1024);
+    test_support::MdHeadlessEnv env(kDirPrefix, "bigdoc", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "big.md", big));
+
+    // 期望口径 = 块模型（与实现同源）：全文块数 / 末块 stableId
+    module::markdown::MdBlockModel fullModel;
+    fullModel.update(big);
+    const auto& fullBlocks = fullModel.blocks();
+    DOCTEST_REQUIRE(fullBlocks.size() > 500);
+    const int lastFullStableId = fullBlocks.back().stableId;
+
+    std::unique_ptr<::core::Module> mod(create_markdown_module());
+    mod->onStart();
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+
+    frame("big1");
+    DOCTEST_REQUIRE(openFirstNote(ui));   // node.1 = big.md
+    frame("big2");
+    // Edit → Live → Split → Preview
+    DOCTEST_REQUIRE(cycleMode(mod.get()));
+    DOCTEST_REQUIRE(cycleMode(mod.get()));
+    DOCTEST_REQUIRE(cycleMode(mod.get()));
+    frame("big3");
+    DOCTEST_REQUIRE(ui.find("md.preview.scroll") != nullptr);
+    DOCTEST_CHECK(ui.find(kEditorInputId) == nullptr);   // 确在纯预览态
+
+    int64_t bytes = -1, blockCount = -1;
+    bool truncated = false;
+    module::markdown::mdPreviewMaterializationForTest(
+        mod.get(), &bytes, &truncated, &blockCount);
+
+    // ① 结构判据：物化字节 ≤ 上限（2MB），且远小于文档全长（7MB）
+    DOCTEST_CHECK(truncated);
+    DOCTEST_CHECK(bytes > 0);
+    DOCTEST_CHECK(bytes <= static_cast<int64_t>(module::markdown::kPreviewMaterializeMaxBytes));
+    DOCTEST_CHECK(bytes < static_cast<int64_t>(big.size()));
+    // ② 块数 ≤ 上限，且确实小于全文块数
+    DOCTEST_CHECK(blockCount > 0);
+    DOCTEST_CHECK(blockCount <= static_cast<int64_t>(module::markdown::kPreviewMaterializeMaxBlocks));
+    DOCTEST_CHECK(blockCount < static_cast<int64_t>(fullBlocks.size()));
+    // ③ 折叠提示在册（用户可感知「预览只显示前缀、全文在编辑区」）
+    DOCTEST_CHECK(ui.find("md.preview.trunc") != nullptr);
+    // ④ 前缀首块确实被渲染（证明预览并非空壳）
+    DOCTEST_CHECK(ui.find("md.preview.blk." +
+                         std::to_string(fullBlocks.front().stableId)) != nullptr);
+    // ⑤ 末块（远超前缀）不在树里 —— 整篇未物化
+    DOCTEST_CHECK(ui.find("md.preview.blk." +
+                         std::to_string(lastFullStableId)) == nullptr);
+    // 记录式证据（不作失败判据，避免 CI 波动假红）：物化量与元素树规模。修复前
+    // 整篇物化 = 7MB 文档全块进树；修复后只有前缀块（≈2MB 档）。
+    std::printf("[bug514] 文档 %zu 字节 / %zu 块 → 预览物化 = %lld 字节 / %lld 块"
+                "（树元素 %zu，折叠=%s）\n",
+                big.size(), fullBlocks.size(), static_cast<long long>(bytes),
+                static_cast<long long>(blockCount), ui.elementCount(),
+                truncated ? "是" : "否");
+
+    mod->onStop();
+    return true;
+})
+
+REGISTER_TEST(md_module_preview_materialize_small_noop,
+              "markdown_module: 小文档预览全量物化零回归（不截断、无折叠提示）", {
+    const std::string text =
+        "# 标题\n\n第一段正文。\n\n- 甲\n- 乙\n\n```cpp\nint x = 1;\n```\n";
+    test_support::MdHeadlessEnv env(kDirPrefix, "smalldoc", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "small.md", text));
+
+    module::markdown::MdBlockModel fullModel;
+    fullModel.update(text);
+    const auto& fullBlocks = fullModel.blocks();
+    DOCTEST_REQUIRE(fullBlocks.size() >= 3);
+
+    std::unique_ptr<::core::Module> mod(create_markdown_module());
+    mod->onStart();
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+
+    frame("s1");
+    DOCTEST_REQUIRE(openFirstNote(ui));
+    frame("s2");
+    DOCTEST_REQUIRE(cycleMode(mod.get()));   // → Live
+    DOCTEST_REQUIRE(cycleMode(mod.get()));   // → Split
+    DOCTEST_REQUIRE(cycleMode(mod.get()));   // → Preview
+    frame("s3");
+    DOCTEST_REQUIRE(ui.find("md.preview.scroll") != nullptr);
+
+    int64_t bytes = -1, blockCount = -1;
+    bool truncated = true;
+    module::markdown::mdPreviewMaterializationForTest(
+        mod.get(), &bytes, &truncated, &blockCount);
+
+    // 小文档零回归：不截断、物化字节 == 全长、块数 == 全量
+    DOCTEST_CHECK_FALSE(truncated);
+    DOCTEST_CHECK_EQ(bytes, static_cast<int64_t>(text.size()));
+    DOCTEST_CHECK_EQ(blockCount, static_cast<int64_t>(fullBlocks.size()));
+    // 无折叠提示（命中即误报回归）
+    DOCTEST_CHECK(ui.find("md.preview.trunc") == nullptr);
+    // 逐块都在（小文档全可见）
+    for (const auto& b : fullBlocks) {
+        DOCTEST_CHECK(ui.find("md.preview.blk." + std::to_string(b.stableId)) !=
+                      nullptr);
+    }
+
+    mod->onStop();
+    return true;
+})
+
+// bug514：预览物化前缀纯函数（mdPreviewMaterializePrefix）单测。治 ≥7MB 笔记预览
+// 后整篇物化 → RSS 244MB 平台期。判据全为结构量（字节/块数上限），不碰 RSS。
+namespace {
+// 造 ~8MB 段落文档（超 2MB 字节预算）
+std::string buildPrefixFixture(size_t targetBytes) {
+    std::string doc;
+    doc.reserve(targetBytes + 4096);
+    int i = 0;
+    while (doc.size() < targetBytes) {
+        doc += "## 小节 ";
+        doc += std::to_string(i);
+        doc += "\n\n这是第 ";
+        doc += std::to_string(i);
+        doc += " 段正文，用于模拟真实笔记填充到 8MB 量级的内容。\n\n";
+        ++i;
+    }
+    return doc;
+}
+}  // namespace
+
+REGISTER_TEST(md_preview_materialize_prefix_byte_cap,
+              "md_block_model: 预览物化前缀按字节预算截断（前缀连续、字节≤上限）", {
+    const std::string big = buildPrefixFixture(8 * 1024 * 1024);
+    const auto blocks = module::markdown::segmentMarkdownBlocks(big);
+    DOCTEST_REQUIRE(blocks.size() > 100);
+    constexpr size_t kMaxBytes = 2 * 1024 * 1024;
+    const auto mat = module::markdown::mdPreviewMaterializePrefix(
+        big, blocks, kMaxBytes, /*maxBlocks=*/16 * 1024);
+    DOCTEST_CHECK(mat.truncated);
+    DOCTEST_CHECK(mat.bytes <= kMaxBytes);
+    DOCTEST_CHECK(mat.bytes > 0);
+    DOCTEST_CHECK(mat.blocks.size() < blocks.size());
+    // 前缀连续覆盖 [0, bytes)
+    size_t expect = 0;
+    for (const auto& b : mat.blocks) {
+        DOCTEST_REQUIRE(b.start == expect);
+        DOCTEST_REQUIRE(b.end > b.start);
+        DOCTEST_REQUIRE(b.end <= big.size());
+        expect = b.end;
+    }
+    DOCTEST_CHECK_EQ(expect, mat.bytes);
+    return true;
+})
+
+REGISTER_TEST(md_preview_materialize_prefix_block_cap,
+              "md_block_model: 预览物化块数预算单独生效（字节未满也截断）", {
+    std::string doc;
+    for (int i = 0; i < 50; ++i) doc += "# h" + std::to_string(i) + "\n\n";
+    const auto blocks = module::markdown::segmentMarkdownBlocks(doc);
+    DOCTEST_REQUIRE(blocks.size() >= 50);
+    const auto mat = module::markdown::mdPreviewMaterializePrefix(
+        doc, blocks, /*maxBytes=*/1 << 20, /*maxBlocks=*/10);
+    DOCTEST_CHECK(mat.truncated);
+    DOCTEST_CHECK_EQ(mat.blocks.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK(mat.bytes < doc.size());
+    size_t expect = 0;
+    for (const auto& b : mat.blocks) {
+        DOCTEST_REQUIRE(b.start == expect);
+        expect = b.end;
+    }
+    DOCTEST_CHECK_EQ(expect, mat.bytes);
+    return true;
+})
+
+REGISTER_TEST(md_preview_materialize_prefix_huge_block,
+              "md_block_model: 单块超预算截到剩余额度（区间连续、hash 按截短内容重算）", {
+    std::string doc = "```text\n";
+    while (doc.size() < 3 * 1024 * 1024) doc += "1234567890\n";
+    doc += "```\n\ntail para\n";
+    const auto blocks = module::markdown::segmentMarkdownBlocks(doc);
+    DOCTEST_REQUIRE(!blocks.empty());
+    DOCTEST_REQUIRE(blocks[0].end > 1024 * 1024);
+    constexpr size_t kMaxBytes = 1024 * 1024;
+    const auto mat = module::markdown::mdPreviewMaterializePrefix(
+        doc, blocks, kMaxBytes, 16 * 1024);
+    DOCTEST_CHECK(mat.truncated);
+    DOCTEST_CHECK(mat.bytes <= kMaxBytes);
+    DOCTEST_REQUIRE(mat.blocks.size() == 1);
+    DOCTEST_CHECK_EQ(mat.blocks[0].start, static_cast<size_t>(0));
+    DOCTEST_CHECK_EQ(mat.blocks[0].end, kMaxBytes);
+    DOCTEST_CHECK_EQ(mat.blocks[0].hash,
+                     module::markdown::mdBlockHash(
+                         std::string_view(doc).substr(0, kMaxBytes)));
+    return true;
+})
+
+REGISTER_TEST(md_preview_materialize_prefix_small_noop,
+              "md_block_model: 小文档全量物化不截断（零回归）", {
+    const std::string small =
+        "# T\n\npara one\n\n- a\n- b\n\n> quote\n\n```cpp\nint x;\n```\n";
+    const auto blocks = module::markdown::segmentMarkdownBlocks(small);
+    const auto mat = module::markdown::mdPreviewMaterializePrefix(
+        small, blocks, 2 * 1024 * 1024, 16 * 1024);
+    DOCTEST_CHECK_FALSE(mat.truncated);
+    DOCTEST_CHECK_EQ(mat.bytes, small.size());
+    DOCTEST_REQUIRE(mat.blocks.size() == blocks.size());
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        DOCTEST_CHECK_EQ(mat.blocks[i].kind, blocks[i].kind);
+        DOCTEST_CHECK_EQ(mat.blocks[i].start, blocks[i].start);
+        DOCTEST_CHECK_EQ(mat.blocks[i].end, blocks[i].end);
+        DOCTEST_CHECK_EQ(mat.blocks[i].hash, blocks[i].hash);
+        DOCTEST_CHECK_EQ(mat.blocks[i].stableId, blocks[i].stableId);
+    }
+    return true;
+})
+
+REGISTER_TEST(md_preview_materialize_prefix_zero_budget,
+              "md_block_model: 零预算返回空且标截断（防御不越界）", {
+    const std::string doc = "# T\n\npara\n";
+    const auto blocks = module::markdown::segmentMarkdownBlocks(doc);
+    DOCTEST_CHECK(module::markdown::mdPreviewMaterializePrefix(doc, blocks, 0, 8)
+                      .truncated);
+    DOCTEST_CHECK(module::markdown::mdPreviewMaterializePrefix(doc, blocks, 0, 8)
+                      .blocks.empty());
+    DOCTEST_CHECK(module::markdown::mdPreviewMaterializePrefix(doc, blocks, 1024, 0)
+                      .truncated);
+    DOCTEST_CHECK(module::markdown::mdPreviewMaterializePrefix(doc, blocks, 1024, 0)
+                      .blocks.empty());
+    return true;
+})

@@ -8,6 +8,7 @@
 
 #include <algorithm>  // std::clamp / std::min（need550 选区反查与矩形裁剪）
 #include <cmath>    // std::floor（区间→rect 行切分）
+#include <cstdio>   // std::snprintf（bug514 折叠提示文案 / 帧耗时日志）
 #include <utility>  // std::move（check-std-includes：不靠传递包含）
 
 namespace module::markdown {
@@ -211,6 +212,9 @@ void MarkdownModule::drawPreviewColumn(eui::Ui& ui,
 
         const components::MarkdownStyle style =
             scaledPreviewStyle(componentTheme);
+        // bug514：本帧物化判定先于任何显示域查询（选区矩形 / 命中反查 / 折叠提示都
+        // 读 previewTruncated_/previewMaterializedBytes_）；同修订幂等零成本。
+        ensurePreviewMaterialized();
 
         // 滚动位置来源：Split = 跟随时同步编辑区、手滚后取记账值；Preview = previewOffset_
         float scrollOffset = previewOffset_;
@@ -307,6 +311,7 @@ void MarkdownModule::drawPreviewColumn(eui::Ui& ui,
                 // 选区高亮：文档系矩形（与渲染同源的整篇显示码点域）先按本帧一次
                 // 算出，再在 afterHitOverlay 里按块裁剪成块局部坐标绘制——半透明
                 // 叠在文字上，不消费命中。rev 不符（Split 编辑过）即视为无选区。
+                // bug514：显示域取预览渲染域（截断时 = 前缀文本），避免整篇物化。
                 std::vector<MdHitRect> selRects;
                 size_t selCp0 = 0, selCp1 = 0;
                 if (previewSelHasText_ && previewSelRev_ == editorTextRev_ &&
@@ -314,8 +319,9 @@ void MarkdownModule::drawPreviewColumn(eui::Ui& ui,
                                     &selCp0, &selCp1)) {
                     for (const auto& hr :
                          components::MarkdownBuilder::
-                             hitRectsForDisplayRangeDoc(editorText_, contentWidth,
-                                                        style, selCp0, selCp1)) {
+                             hitRectsForDisplayRangeDoc(previewRenderText(),
+                                                        contentWidth, style,
+                                                        selCp0, selCp1)) {
                         selRects.push_back(MdHitRect{hr.x, hr.y, hr.w, hr.h});
                     }
                 }
@@ -352,9 +358,45 @@ void MarkdownModule::drawPreviewColumn(eui::Ui& ui,
             .build();
         // 直写实例 offset 只在纯预览态（滚轮已同值回写，push 幂等）。双栏不推：
         // 同步落地由 .offset(scrollOffset) 声明值跳变负责（declared 变才跳），
-        // 每帧推 setScrollOffset 会在手滚帧把滚轮位移弹回同步值（bug546 根因）。
+        // 每帧 setScrollOffset 会在手滚帧把滚轮位移弹回同步值（bug546 根因）。
         if (mode_ == ViewMode::Preview) {
             ui.setScrollOffset("md.preview.scroll", scrollOffset);
+        }
+        // bug514：物化被截断 → 列底叠一条提示（说明预览只显示前缀、全文仍在
+        // 编辑区）。绝对定位在滚动区之上、列内右下，不占滚动内容高度。
+        if (previewTruncated_) {
+            const float noticeH = 40.0f;
+            const float noticeW = std::min(pvW, 460.0f);
+            const float noticeX = pvX + (pvW - noticeW) * 0.5f;
+            const float noticeY = pvY + pvH - noticeH - 12.0f;
+            ui.stack("md.preview.trunc")
+                .position(noticeX, noticeY)
+                .size(noticeW, noticeH)
+                .zIndex(11)
+                .content([&] {
+                    ui.rect("md.preview.trunc.bg")
+                        .size(noticeW, noticeH)
+                        .color(ui_kit::cardSurface(t))
+                        .radius(t.sizes.radiusSmall)
+                        .border(1.0f, t.colors.borderDefault)
+                        .build();
+                    char buf[256];
+                    std::snprintf(
+                        buf, sizeof(buf),
+                        "笔记较大，预览仅显示前 %zu KB（全文共 %zu KB）；"
+                        "编辑区仍为完整全文",
+                        previewMaterializedBytes_ / 1024,
+                        editorText_.size() / 1024);
+                    ui.text("md.preview.trunc.text")
+                        .position(12.0f, 10.0f)
+                        .size(noticeW - 24.0f, core::theme::scaled(20.0f))
+                        .text(buf)
+                        .fontSize(t.sizes.fontSizeSmall)
+                        .lineHeight(core::theme::scaled(20.0f))
+                        .color(t.colors.textSecondary)
+                        .build();
+                })
+                .build();
         }
     }).build();
 }
@@ -377,8 +419,9 @@ std::string mdPreviewSelectionText(const std::string& source, size_t anchorCp,
 size_t MarkdownModule::previewSelHitCp(size_t blockIndex,
                                        const components::MouseEvent& ev) const {
     if (previewSelWidth_ <= 1.0f) return 0;
+    // bug514：反查域与渲染域同源（截断时 = 前缀文本），防止把整篇 displayText 物化。
     const auto hit = components::MarkdownBuilder::displayCpForPoint(
-        editorText_, previewSelWidth_, previewSelStyle_,
+        previewRenderText(), previewSelWidth_, previewSelStyle_,
         std::clamp(ev.x, 0.0f, previewSelWidth_),
         syncMap_.blockTopY(blockIndex) + ev.y);
     return hit.ok ? hit.cp : 0;
@@ -418,7 +461,8 @@ void MarkdownModule::previewSelRelease(size_t blockIndex,
 }
 
 std::string MarkdownModule::previewSelText() const {
-    return mdPreviewSelectionText(editorText_, previewSelAnchorCp_,
+    // bug514：选择域与渲染域同源（截断时 = 前缀文本，不物化整篇 displayText）。
+    return mdPreviewSelectionText(previewRenderText(), previewSelAnchorCp_,
                                   previewSelFocusCp_);
 }
 
@@ -432,12 +476,15 @@ void MarkdownModule::drawBlockFlow(eui::Ui& ui,
     if (blockModel_.text() != editorText_) {
         blockModel_.update(editorText_);  // 防御：理论不可达
     }
-    // 几何表重建留在委托侧（键控用编辑器成员态 editorText_/editorTextRev_）；
+    // bug514：块域按预算取前缀（Live 态全文，Preview/Split 前缀）。块源码直接从
+    // 整篇 editorText_ 取：前缀块区间索引整篇（无前缀文本拷贝），与几何表同源。
+    const std::vector<MdBlock>& docBlocks = previewRenderBlocks();
+    // 几何表重建留在委托侧（键控用编辑器成员态 editorTextRev_）；
     // Preview/Live 态是唯一重建点，渲染核只读表值。
     rebuildSyncMap(contentWidth, style);
     MdBlockFlowDeps deps{
-        blockModel_.blocks(),
-        blockModel_.text(),
+        docBlocks,
+        editorText_,
         previewCodeCache_,
         syncMap_,
         previewHover_,
@@ -1395,20 +1442,75 @@ void MarkdownModule::rebuildSyncMap(float width, const components::MarkdownStyle
     if (mode_ != ViewMode::Live) {
         syncMap_.clearBlockOverride();
     }
+    // bug514：预览几何表只覆盖物化前缀（Live 态仍是全文）。块高与预览布局同源。
+    // 块源码直接从整篇 editorText_ 取：前缀块区间本就索引整篇（无额外拷贝，2MB
+    // 前缀副本只在显示域路径按需构建），几何结果与按前缀文本测高逐项一致。
+    const std::vector<MdBlock>& docBlocks = previewRenderBlocks();
     syncMap_.rebuild(
-        editorText_, blockModel_.blocks(), editorTextRev_, width,
+        editorText_, docBlocks, editorTextRev_, width,
         style.blockGap,
         [this, width, &style](const MdBlock& b) {
-            // 与预览逐块渲染同一份块源码/宽度/style ⇒ 测量与预览布局同源。
             return components::MarkdownBuilder::estimateHeight(
                 editorText_.substr(b.start, b.end - b.start), width, style);
         });
 }
 
+// bug514：预览单次物化上限（治 ≥7MB 笔记整篇物化 → RSS 244MB 平台期）。根因不是
+// 堆泄漏，而是整篇 MarkdownDocument 展开体反复 malloc/free 后大块不归还 OS
+//（vmmap Malloc Large (empty) 85–98MB）。预算内物化前缀，超出折叠成一条提示；
+// 编辑区仍持全文，保存/搜索/全文复制不受影响。按 editorTextRev_ 缓存：同修订
+// 跨帧零成本，编辑后才重算（前缀扫描 O(前缀块数)，与文档长度解耦）。
+void MarkdownModule::ensurePreviewMaterialized() {
+    if (previewMaterializedRev_ == editorTextRev_) return;  // 同修订零成本
+    previewMaterializedRev_ = editorTextRev_;
+    if (blockModel_.text() != editorText_) {
+        blockModel_.update(editorText_);  // 防御：理论不可达（setEditorText 已更新）
+    }
+    const MdPreviewMaterialization mat = mdPreviewMaterializePrefix(
+        editorText_, blockModel_.blocks(), kPreviewMaterializeMaxBytes,
+        kPreviewMaterializeMaxBlocks);
+    previewTruncated_ = mat.truncated;
+    previewMaterializedBytes_ = mat.bytes;
+    if (mat.truncated) {
+        previewBlocks_ = mat.blocks;  // 前缀块副本（只读渲染用，stableId 沿用）
+        LOG_INFO("预览物化上限: 文档 " + std::to_string(editorText_.size()) +
+                 " 字节 → 只物化前缀 " +
+                 std::to_string(previewMaterializedBytes_) + " 字节 / " +
+                 std::to_string(previewBlocks_.size()) + " 块（其余折叠）");
+    } else {
+        previewBlocks_.clear();
+    }
+    previewPrefixText_.clear();  // 显示域副本懒构建（见 previewRenderText）
+    previewDisplayTextRev_ = ~0ull;
+}
+
+const std::vector<MdBlock>& MarkdownModule::previewRenderBlocks() {
+    if (mode_ == ViewMode::Live) return blockModel_.blocks();  // 实时态不设上限
+    ensurePreviewMaterialized();
+    return previewTruncated_ ? previewBlocks_ : blockModel_.blocks();
+}
+
+const std::string& MarkdownModule::previewRenderText() const {
+    // Live 态 / 未截断 = 整篇引用（零额外拷贝）。截断 = 前缀副本：仅「显示域」
+    // 路径（选区矩形 / 命中反查 / 选区取文）需要它把显示码点域钳在前缀内，
+    // 避免整篇 displayText 物化；懒构建 + 按修订缓存（一次点击/拖选付一次）。
+    // const 语义：显示域查询不该触发物化判定——物化状态由本帧渲染先行写入；
+    // 若修订未物化（理论上不可达），退回整篇（安全侧，绝不物化错误前缀）。
+    if (mode_ == ViewMode::Live) return editorText_;
+    if (previewMaterializedRev_ != editorTextRev_) return editorText_;
+    if (!previewTruncated_) return editorText_;
+    if (previewDisplayTextRev_ != editorTextRev_) {
+        previewPrefixText_.assign(editorText_, 0, previewMaterializedBytes_);
+        previewDisplayTextRev_ = editorTextRev_;
+    }
+    return previewPrefixText_;
+}
+
 void MarkdownModule::handlePreviewBlockClick(eui::Ui& ui, size_t blockIndex, float localY) {
     if (mode_ == ViewMode::Preview || editorText_.empty()) return;
+    const std::vector<MdBlock>& clickBlocks = previewRenderBlocks();
     const MdPreviewJump jump = mdResolvePreviewJump(
-        editorText_, blockModel_.blocks(), syncMap_, blockIndex, localY);
+        editorText_, clickBlocks, syncMap_, blockIndex, localY);
     if (!jump.ok) return;
     auto& st =
         ui.state<components::input_detail::InputModel::InputState>(kEditorInputId);
@@ -1422,7 +1524,7 @@ void MarkdownModule::handlePreviewBlockClick(eui::Ui& ui, size_t blockIndex, flo
     LOG_INFO("预览块点击: 块#" + std::to_string(jump.blockIndex) +
              " stableId=" + std::to_string(jump.stableId) +
              " kind=" +
-             mdBlockKindName(blockModel_.blocks()[jump.blockIndex].kind) +
+             mdBlockKindName(clickBlocks[jump.blockIndex].kind) +
              " → 编辑器行 " + std::to_string(jump.targetLine + 1));
 }
 
@@ -1452,7 +1554,17 @@ void MarkdownModule::jumpToHeading(eui::Ui& ui, size_t outlineIndex,
     const MdHeading& h = outline_[outlineIndex];
     activeOutlineIdx_ = static_cast<int>(outlineIndex);
     if (mode_ == ViewMode::Preview) {
+        // bug514：预览只物化前缀；标题在前缀之外 → 滚到前缀底（而非把 0..byteOffset
+        // 整段 reparse 物化，那正是要避免的整篇物化路径）。
+        if (previewRenderBlocks().empty() ||
+            (previewTruncated_ && h.byteOffset > previewMaterializedBytes_)) {
+            previewOffset_ = syncMap_.totalHeight();
+            syncPreviewOnEnter_ = false;
+            return;
+        }
         const float width = lastPvContentWidth_;
+        // 标题在前缀内（上面已挡住越界）：直接量整篇 [0,byteOffset)，与预览物化
+        // 同源（前缀块区间索引整篇），不触发显示域前缀副本的懒构建。
         previewOffset_ = components::MarkdownBuilder::estimateHeight(
             editorText_.substr(0, h.byteOffset), width,
             scaledPreviewStyle(componentTheme));
@@ -1472,6 +1584,25 @@ void MarkdownModule::jumpToHeading(eui::Ui& ui, size_t outlineIndex,
     st.dragAnchor = st.cursor;
     st.hasPreferredCursorX = false;
     st.followCaret = true;
+}
+
+// bug514：预览物化预算实测（声明/理由见 markdown_module_test_seam.h）。只读、
+// 无副作用；须在渲染过一帧预览后调用（物化缓存按 editorTextRev_ 懒算）。
+// static_cast 前提同 mdSetPollIntervalMsForTest：入口只来自 create_markdown_module()。
+void mdPreviewMaterializationForTest(::core::Module* mod, int64_t* bytesOut,
+                                     bool* truncatedOut,
+                                     int64_t* blockCountOut) {
+    if (mod == nullptr) return;
+    auto* self = static_cast<MarkdownModule*>(mod);
+    self->ensurePreviewMaterialized();  // 保证判定与帧内同源（同修订幂等）
+    if (bytesOut != nullptr) {
+        *bytesOut = static_cast<int64_t>(self->previewMaterializedBytes_);
+    }
+    if (truncatedOut != nullptr) *truncatedOut = self->previewTruncated_;
+    if (blockCountOut != nullptr) {
+        *blockCountOut =
+            static_cast<int64_t>(self->previewRenderBlocks().size());
+    }
 }
 
 } // namespace module::markdown

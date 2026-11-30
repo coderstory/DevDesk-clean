@@ -30,4 +30,15 @@ void mdSetPollIntervalMsForTest(::core::Module* mod, int64_t ms);
 // 「输入未变 → 跨帧零重建」与「折叠/列表重载 → 恰好重建一次」的增量路径断言用。
 int64_t mdTreeRowsBuildCountForTest(::core::Module* mod);
 
+// bug514：预览物化预算实测（只读，无副作用）。渲染一帧预览后调用：
+//   bytesOut     = 预览几何表/块流实际物化的源码字节数（未截断时 = 文档全长）；
+//   truncatedOut = 是否触发上限折叠；
+//   blockCountOut= 预览实际物化的块数（截断时 = 前缀块数）。
+// 判据口径 = 结构量（不写绝对 RSS 阈值，CI 波动免疫）：构造 ≥7MB 笔记断言
+// bytesOut ≤ kPreviewMaterializeMaxBytes 且 truncatedOut == true；小笔记断言
+// truncatedOut == false 且 bytesOut == 文档全长（零回归）。
+void mdPreviewMaterializationForTest(::core::Module* mod, int64_t* bytesOut,
+                                     bool* truncatedOut,
+                                     int64_t* blockCountOut);
+
 } // namespace module::markdown

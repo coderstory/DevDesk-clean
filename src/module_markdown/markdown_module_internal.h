@@ -273,6 +273,15 @@ inline ViewMode nextMode(ViewMode m) {
 constexpr float kTextColumnInsetX = 8.0f;
 // kPreviewColumnWidth(760) 已废（池 bug#4：预览列宽改随窗宽自适应，2026-11-11 拍板）
 
+// bug514：预览单次物化预算（治 ≥7MB 笔记预览后 RSS 244MB 平台期）。
+// 根因不是堆泄漏而是「整篇 MarkdownDocument 展开体」反复 malloc/free 后大块不归还
+// OS（vmmap Malloc Large (empty) 85–98MB）。预览只物化前缀，超出部分折叠提示；
+// 编辑区仍持全文（保存/搜索不受限）。预算按 Debug 稳态 live heap 25–32MB 定：
+// 2MB 源码 → 展开体 ≈10–15MB，加 GPU 表面 145MB 仍在 220MB 红线内。
+// 2MB 源码对正常笔记（<1MB）零影响；16MB 块数上限防「大量小块」膨胀展开索引。
+constexpr size_t kPreviewMaterializeMaxBytes = 2 * 1024 * 1024;
+constexpr size_t kPreviewMaterializeMaxBlocks = 16 * 1024;
+
 // 池130：tab 带只压正下方列（编辑/实时/纯预览）顶部，树列恒满高。
 // 池164（设计 2026-11-03 全局参数卡 F4）：带高随全站 wtab 小档
 //（ui_kit::kWtabSmallHeight；池167 TAB 放大调该常量后本带自动跟随，不写死）；
@@ -488,6 +497,10 @@ public:
     // 开私有访问，不给测试留后门集合。
     friend void mdSetPollIntervalMsForTest(::core::Module* mod, int64_t ms);
     friend int64_t mdTreeRowsBuildCountForTest(::core::Module* mod);
+    friend void mdPreviewMaterializationForTest(::core::Module* mod,
+                                               int64_t* bytesOut,
+                                               bool* truncatedOut,
+                                               int64_t* blockCountOut);
 
 
     void onStart() override ;
@@ -824,6 +837,16 @@ private:
 
     // 几何表按需重建（键未变 = 零成本；变了只对 memo 未命中的块付 estimateHeight）。
     void rebuildSyncMap(float width, const components::MarkdownStyle& style) ;
+
+    // bug514：预览物化前缀（预算见 kPreviewMaterializeMaxBytes/MaxBlocks）。
+    // ensurePreviewMaterialized 按 editorTextRev_ 缓存一次；Live 态不设上限（编辑区
+    // 仍持全文），非 Live（Preview/Split 预览列）只把前缀块交给几何表与块流渲染。
+    void ensurePreviewMaterialized() ;
+    const std::vector<MdBlock>& previewRenderBlocks() ;
+    // 预览只读显示域文本：截断时 = 前缀副本（懒构建，避免选择/命中等路径把整篇
+    // displayText 物化），未截断 = 整篇 editorText_ 引用（小文档零额外拷贝）。
+    // const + mutable memo：显示域查询不改逻辑状态，只填前缀副本缓存。
+    const std::string& previewRenderText() const ;
 
     // 预览块点击 → 编辑器光标定位 + 聚焦（mdResolvePreviewJump 反查行首字节）。
     // 行内列不映射：预览与编辑器布局不同源，行首是唯一无歧义落点。
@@ -1315,6 +1338,17 @@ private:
 
     // 块级元素模型（预览逐块增量渲染的键控源）
     MdBlockModel blockModel_;
+
+    // bug514：预览物化前缀缓存（键 = editorTextRev_）。invalidate 点在 setEditorText
+    //（唯一文本写点）：rev 变化即重算；同 rev 跨帧零成本复用（含 truncation 判定）。
+    std::vector<MdBlock> previewBlocks_;      // 前缀块（未截断时 = blockModel_.blocks()）
+    // 截断时的前缀文本副本（懒构建，显示域用）。mutable：显示域查询（const 选区
+    // 取文/命中反查）需要构建这份 memo，属逻辑常量缓存。
+    mutable std::string previewPrefixText_;
+    uint64_t previewMaterializedRev_ = ~0ull; // 哨兵：首帧必 miss
+    mutable uint64_t previewDisplayTextRev_ = ~0ull;  // 前缀副本对应修订（懒构建键）
+    bool previewTruncated_ = false;
+    size_t previewMaterializedBytes_ = 0;     // 已物化字节（诊断/测试缝）
 
     // 预览代码块高亮（CodeFence 块自绘的脏块缓存）
     MdPreviewCodeCache previewCodeCache_;
