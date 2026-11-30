@@ -16,6 +16,7 @@
 
 ## 登记簿
 
+- 2026-11-30 | 调研 | 全局快捷键系统外部事实（need 556 第一环） — Win 冲突注册即知（1409/1419，winerror.h 一手）；mac 跨 app 冲突注册期不可机器检测（Carbon 仅同进程，kEventHotKeyExclusive 例外，SDK 头文件一手）；录制控件无需新上游能力（input.h:262 onKeyEvent 先于内置编辑透传 + input_types.h:46-72 KeyModifiers 六字段齐）；热键缝=唯一新上游能力，API 草图与 PM 输入要点见报告 | docs/superpowers/research/2026-11-30-global-hotkey-research.md
 - 2026-11-26 | 调研 | 待办模块现状调研（九路合并，只读，基线 dev 1f70a5ce；经审计修订） — 完善项 44 条（减法 3 / P1 8 / P2 18 / P3 15），开发项原判过三问门 5（审计后无黄标 2、标黄 3）、原判黄标 3、不过 1、淘汰 5、作废 1，需老板裁决 12 问；台账 3 条已交付未核账、标签全删已裁决未立项；性能耗时零实测 | docs/research/2026-11-26-todo-module-research.md
 - 2026-11-26 | 调研 | 待办模块外部参照（业界口径 / 开源参照点 / EUI-NEO 能力可行性；经审计修订） — 业界 15 个关注面有 13 个精读来源；commit 级参照 13 仓（17 个可用参照行）；框架有 timePicker 未接入、无全局快捷键；R4「智能体写待办工具」因 6 工具已存在而作废 | docs/research/2026-11-26-todo-oss-reference.md
 - 2026-11-24 | 审计 | need#490 网页终端威胁模型与验证方案 — 资产 12 项、攻击者 10 类、可执行验证 V1–V11（抓包/回环拒绝/票据撤销/令牌复用/限流/Host-Origin）；结论：防被动嗅探，不防主动 MITM、本机同用户进程、有权限扩展；残余风险 12 条，V1–V11 本次未运行 | docs/security/2026-11-24-need490-threat-model.md
