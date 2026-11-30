@@ -11,28 +11,33 @@
 #   （随 app 数据根约定；gdb 里手动 `symbol-file <该文件>` 加载——Windows PE 无 build-id 自动回链）。
 #
 # 用法：
-#   bash scripts/install-win-debug.sh [--target DIR] [--no-launch]
+#   bash scripts/install-win-debug.sh [--target DIR] [--no-launch] [--no-strip]
 #   默认 target=%LOCALAPPDATA%\Programs\DevDesk；源 = <仓库>/build/DevDesk.exe（Debug 内循环产物）。
+#   --no-strip：安装未 strip 的 Debug exe（符号留在 exe 内，体积大；排障/本机调试用）。
 #   演练：--target <临时目录> --no-launch；真装机由收口节点主会话统一执行。
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="$(cygpath -u "$LOCALAPPDATA")/Programs/DevDesk"
 LAUNCH=1
+NO_STRIP=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --target) TARGET="$(cygpath -u "$2")"; shift 2 ;;
         --no-launch) LAUNCH=0; shift ;;
-        *) echo "[错误] 未知参数 $1（支持 --target DIR / --no-launch）"; exit 2 ;;
+        --no-strip) NO_STRIP=1; shift ;;
+        *) echo "[错误] 未知参数 $1（支持 --target DIR / --no-launch / --no-strip）"; exit 2 ;;
     esac
 done
 
+if [ "$NO_STRIP" -eq 0 ]; then
 if ! command -v strip >/dev/null 2>&1 || ! command -v objcopy >/dev/null 2>&1; then
     # MSYS2 工具链（strip/objcopy 所在），环境线索 env#2
     export PATH="/d/software/msys64/mingw64/bin:$PATH"
 fi
 command -v strip >/dev/null 2>&1 || { echo "[错误] 找不到 strip（需 MSYS2 MinGW64 binutils）"; exit 2; }
 command -v objcopy >/dev/null 2>&1 || { echo "[错误] 找不到 objcopy（需 MSYS2 MinGW64 binutils）"; exit 2; }
+fi
 
 EXE_SRC="$REPO_ROOT/build/DevDesk.exe"
 [ -f "$EXE_SRC" ] || { echo "[错误] 找不到构建产物 ${EXE_SRC}，先跑 bash scripts/build-test-run.sh --dev"; exit 1; }
@@ -53,7 +58,7 @@ size_mb() { awk -v b="$1" 'BEGIN { printf "%.1fMB", b / 1048576 }'; }
 STRIP_COPY="$REPO_ROOT/build/DevDesk.stripped.exe"
 STRIP_HASH="$REPO_ROOT/build/DevDesk.stripped.sha256"
 FAST_COPY=0
-if [ -f "$STRIP_COPY" ] && [ -f "$STRIP_HASH" ] && [ -f "$SYMBOLS_DIR/DevDesk.exe.debug" ] \
+if [ "$NO_STRIP" -eq 0 ] && [ -f "$STRIP_COPY" ] && [ -f "$STRIP_HASH" ] && [ -f "$SYMBOLS_DIR/DevDesk.exe.debug" ] \
    && grep -qF "DevDesk.stripped.exe" "$STRIP_HASH" \
    && (cd "$REPO_ROOT/build" && sha256sum -c DevDesk.stripped.sha256 >/dev/null 2>&1); then
     FAST_COPY=1
@@ -63,7 +68,12 @@ echo "[1/6] 停止运行中的 DevDesk…"
 taskkill //F //IM DevDesk.exe >/dev/null 2>&1 || echo "  无运行实例"
 sleep 1
 
-if [ "$FAST_COPY" -eq 1 ]; then
+if [ "$NO_STRIP" -eq 1 ]; then
+    echo "[2/6] --no-strip：直接拷贝 Debug exe（符号留在 exe 内，体积更大）"
+    mkdir -p "$TARGET"
+    cp -f "$EXE_SRC" "$EXE_DST"
+    echo "[3/6] 跳过 objcopy/strip/debuglink（刻意保留调试符号）"
+elif [ "$FAST_COPY" -eq 1 ]; then
     echo "[2/6] 命中构建期 strip 副本（源+副本清单哈希全验）→ 直接拷贝（debt193 装机提速，秒级）"
     mkdir -p "$TARGET"
     cp -f "$STRIP_COPY" "$EXE_DST"
@@ -151,11 +161,16 @@ fi
 echo "[5/6] 生成 sha256 清单…"
 ( cd "$TARGET" && find . -type f ! -name install-manifest-sha256.txt -print0 \
     | sort -z | xargs -0 sha256sum > install-manifest-sha256.txt )
-sha256sum "$SYMBOLS_DIR/DevDesk.exe.debug" > "$SYMBOLS_DIR/DevDesk.exe.debug.sha256"
+sha256sum "$SYMBOLS_DIR/DevDesk.exe.debug" > "$SYMBOLS_DIR/DevDesk.exe.debug.sha256" 2>/dev/null || \
+    echo "  [提示] 未生成符号文件清单（--no-strip 或符号缺席，符号在 exe 内）"
 
 echo "[6/6] 完成。"
-echo "  exe：$(size_mb "$(stat -c%s "$EXE_SRC")") → $(size_mb "$(stat -c%s "$EXE_DST")")"
-echo "  符号：$(size_mb "$(stat -c%s "$SYMBOLS_DIR/DevDesk.exe.debug")") @ ${SYMBOLS_DIR}"
+if [ "$NO_STRIP" -eq 1 ]; then
+    echo "  exe：$(size_mb "$(stat -c%s "$EXE_SRC")")（未 strip，符号保留在 exe 内）"
+else
+    echo "  exe：$(size_mb "$(stat -c%s "$EXE_SRC")") → $(size_mb "$(stat -c%s "$EXE_DST")")"
+    echo "  符号：$(size_mb "$(stat -c%s "$SYMBOLS_DIR/DevDesk.exe.debug")") @ ${SYMBOLS_DIR}"
+fi
 echo "  清单：${TARGET}/install-manifest-sha256.txt"
 
 if [ "$LAUNCH" -eq 1 ]; then
