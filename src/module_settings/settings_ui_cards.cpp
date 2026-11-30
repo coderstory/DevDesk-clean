@@ -1117,13 +1117,20 @@ void drawReminderCard(const CardDrawArgs& args) {
                                 swW, swH, t, on);
             };
             const float row1Y = narrow ? 80.0f : 64.0f;
-            drawSwitchRow(id + ".popup", "上线提醒弹窗", row1Y,
-                          in.cfg.releaseReminderPopup,
-                          [f = a.applyReminderPopup](bool v) { f(v); });
+            // 两行分随各自模块开关：模块关则该行不建，可见行自上顺排（卡高不变）
+            float rowY = row1Y;
+            if (moduleEnabled(in.cfg, kModuleIdRelease)) {
+                drawSwitchRow(id + ".popup", "上线提醒弹窗", rowY,
+                              in.cfg.releaseReminderPopup,
+                              [f = a.applyReminderPopup](bool v) { f(v); });
+                rowY += 44.0f;
+            }
             // 行距 16（行盒 28 + 16 = pitch 44）；卡高 = 行 2 底 + 16 下边距
-            drawSwitchRow(id + ".fs", "调度全屏弹窗", row1Y + 44.0f,
-                          in.cfg.fullscreenPopup,
-                          [f = a.applyFullscreenPopup](bool v) { f(v); });
+            if (moduleEnabled(in.cfg, kModuleIdSchedule)) {
+                drawSwitchRow(id + ".fs", "调度全屏弹窗", rowY,
+                              in.cfg.fullscreenPopup,
+                              [f = a.applyFullscreenPopup](bool v) { f(v); });
+            }
         })
         .build();
 }

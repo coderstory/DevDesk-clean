@@ -140,16 +140,16 @@ const CardSpec kCardSpecs[] = {
     // MCP 配置卡：排在代理卡后；模块关 → 整卡隐藏（不占高度）。
     {kTabGeneral, "settings.card.mcp", kModuleIdMcp, CardHeightKind::McpCard,
      0.0f, false, /*half=*/false, &drawMcpCard, nullptr},
-    // 网页访问卡（need#490 W6）：独立「网页访问」tab 全宽全程显示（服务未装配
-    // 也不隐藏，卡内以「服务未装配」故障占位降级）。独立 tab 而非并入通用 tab：
-    // 卡高 > 四 tab 最小窗零滚动预算，并入会破既有零滚动守卫。
+    // 网页访问卡（need#490 W6）：独立「网页访问」tab 全宽卡，tab 随终端开关显隐
+    //（settingTabGate）；服务未装配也不隐藏，卡内以「服务未装配」故障占位降级。
+    // 独立 tab 而非并入通用 tab：卡高 > 四 tab 最小窗零滚动预算，并入会破
+    // 既有零滚动守卫。
     {kTabWebAccess, "settings.card.web_access", nullptr, CardHeightKind::WebAccess,
      0.0f, false, /*half=*/false, &drawWebAccessCard, nullptr},
     {kTabModules, "settings.card.modules", nullptr, CardHeightKind::ModulesGrid,
      0.0f, false, /*half=*/false, &drawModulesCard, nullptr},
-    // 提醒弹窗卡（need260 设计 §7：模块 tab 半宽配对左卡，与 md 关联卡成对，
-    // flushHalfPair 现机制直接生效、行高 = max 对内卡高）。无模块门控：开关
-    // 语义是 release 行为而非模块启停，release 关时卡保留。
+    // 提醒弹窗卡（模块 tab 半宽配对左卡）：两行分随 release / schedule 开关，
+    // 皆关则整卡不建——2026-12-01 老板指令：提醒类设置跟随各自模块的启停。
     {kTabModules, "settings.card.reminder", nullptr, CardHeightKind::Fixed,
      kReminderCardHeight, false, /*half=*/true, &drawReminderCard, nullptr},
     // 「记事本文件关联」卡（F-18，need263 批 4 棒 B，接管退役的 md 关联卡）：
@@ -1743,7 +1743,11 @@ public:
                                 constexpr float kTabPadH = 16.0f;  // S2.2 水平内边距
                                 constexpr float kTabGap = 4.0f;    // S2.2 Tab 间距
                                 float tabX = 0.0f;
+                                // 选中页被开关隐藏（配置在页外被改）时回落到通用页，
+                                // 避免无高亮 tab 却渲染其卡区。
+                                settingsTab_ = resolveSettingTab(settingsTab_, cfg_);
                                 for (int i = 0; i < kSettingTabCount; ++i) {
+                                    if (!settingTabVisible(i, cfg_)) continue;
                                     // B6：量宽必须用**渲染同字号**（wtab 内部走 scaled），
                                     // 否则放大档标签比盒宽 → 溢到邻枚上（转写文字量宽与排版差同因）
                                     const float tabW =
@@ -2292,6 +2296,10 @@ private:
             }
             if (spec.gate != nullptr && !moduleEnabled(cfg_, spec.gate)) {
                 continue;  // 模块关 → 整卡隐藏（不显示故障态）
+            }
+            // 提醒弹窗卡两行分属 release / schedule：皆关才整卡不建（gate 列只容单键）
+            if (spec.draw == &drawReminderCard && !reminderCardVisible(cfg_)) {
+                continue;
             }
             if (spec.half && narrowHalfStack) {
                 // 窄窗（review 260 P2-2）：半宽卡改全宽单列上下堆叠，间距 16

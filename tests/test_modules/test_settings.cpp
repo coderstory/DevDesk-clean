@@ -109,6 +109,31 @@ bool clickSettingsTab(::core::Module& mod, const eui::Screen& screen,
     return true;
 }
 
+// 无头 compose 一次后查元素是否在树（tab 显隐 / 卡行显隐断言用）。
+bool hasSettingsElement(::core::Module& mod, const eui::Screen& screen,
+                        const std::string& id) {
+    eui::Ui ui;
+    ui.begin("settings_has_element");
+    mod.compose(ui, screen);
+    ui.end();
+    return ui.find(id) != nullptr;
+}
+
+// 模块卡开关锚 = 模块 id（settings.card.modules.sw.<moduleId>.track）：真走
+// applyModuleEnabled → cfg_ 落库；须停在模块 tab 才有该 hit 区。
+bool clickModuleSwitch(::core::Module& mod, const eui::Screen& screen,
+                       const char* moduleId) {
+    eui::Ui ui;
+    ui.begin("settings_switch_click");
+    mod.compose(ui, screen);
+    ui.end();
+    const auto* track = ui.find(
+        std::string("settings.card.modules.sw.") + moduleId + ".track");
+    if (track == nullptr || track->onClick == nullptr) return false;
+    track->onClick();
+    return true;
+}
+
 // 设置页的代理运行面经 core 只读服务定位器取。用例把自己 setGlobal 的 service 用
 // **生产同一个适配器**（core::GlobalClaudeProxyService，转发到 global()）暴露给定位器，
 // 生产 / 测试走同一条取用路径。RAII：作用域结束自动注销，fail-fast 提前 return 也不留
@@ -5103,6 +5128,127 @@ REGISTER_TEST(settings_min_window_tabs_zero_scroll,
                     std::to_string(viewport->frame.height));
         }
     }
+
+    mod->onStop();
+    return true;
+})
+
+// 网页终端 tab 跟随终端开关、同步 tab 跟随 Markdown 开关：关 → tab 不建（无 hit 区），
+// 开 → 恢复。全程走真实开关点击（applyModuleEnabled → cfg_ 落库），不手改配置。
+REGISTER_TEST(settings_tabs_follow_module_switch,
+              "settings: 网页终端/同步 tab 跟随所属模块开关（关→不建 hit，开→恢复）", {
+    namespace ms = module::settings;
+    test_support::TestEnv env(kCfgPrefix, "tabgate", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "tabgate_cfg"));
+    // 桥不接接收方：只验 tab 显隐，不验 onModuleToggled 的副作用
+    app::toggle::setToggleHandler(nullptr);
+
+    eui::Screen screen;
+    screen.width = 1000.0f;
+    screen.height = 600.0f;
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    auto hasTab = [&](int tab) {
+        return hasSettingsElement(
+            *mod, screen, "settings.tabs." + std::to_string(tab) + ".hit");
+    };
+
+    // 默认配置终端 / Markdown 均启用 → 五枚 tab 全建（钉前提，否则下面的「恢复」是空话）
+    DOCTEST_REQUIRE(hasTab(ms::kTabWebAccess));
+    DOCTEST_REQUIRE(hasTab(ms::kTabSync));
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
+
+    // 终端关 → 网页终端 tab 消失，同步 tab 不受牵连
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdTerminal));
+    DOCTEST_CHECK_FALSE(hasTab(ms::kTabWebAccess));
+    DOCTEST_REQUIRE(hasTab(ms::kTabSync));
+
+    // Markdown 关 → 同步 tab 消失；恒显示的三枚仍在
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdMarkdown));
+    DOCTEST_CHECK_FALSE(hasTab(ms::kTabSync));
+    DOCTEST_CHECK_FALSE(hasTab(ms::kTabWebAccess));
+    DOCTEST_REQUIRE(hasTab(ms::kTabGeneral));
+    DOCTEST_REQUIRE(hasTab(ms::kTabModules));
+    DOCTEST_REQUIRE(hasTab(ms::kTabLog));
+
+    // 终端开 → 网页终端 tab 恢复；同步仍随 Markdown 关着
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdTerminal));
+    DOCTEST_CHECK(hasTab(ms::kTabWebAccess));
+    DOCTEST_CHECK_FALSE(hasTab(ms::kTabSync));
+
+    // 选中页回落（纯函数）：此刻库内 = 终端开 / Markdown 关
+    const ms::SettingsConfig now =
+        ms::SettingsStore(::core::appDatabase()).load();
+    DOCTEST_REQUIRE(ms::moduleEnabled(now, ms::kModuleIdTerminal));
+    DOCTEST_CHECK_FALSE(ms::moduleEnabled(now, ms::kModuleIdMarkdown));
+    DOCTEST_CHECK(ms::resolveSettingTab(ms::kTabSync, now) == ms::kTabGeneral);
+    DOCTEST_CHECK(ms::resolveSettingTab(ms::kTabWebAccess, now) ==
+                  ms::kTabWebAccess);
+    DOCTEST_CHECK(ms::resolveSettingTab(ms::kTabLog, now) == ms::kTabLog);
+
+    // Markdown 开回 → 同步 tab 恢复
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdMarkdown));
+    DOCTEST_CHECK(hasTab(ms::kTabSync));
+
+    mod->onStop();
+    return true;
+})
+
+// 提醒弹窗卡两行分随各自模块开关：关 release → 「上线提醒弹窗」行不建、另一行仍在；
+// 反向关 schedule 同理；两行皆关 → 整卡不建（卡容器不在树）。默认配置两模块皆开，
+// 两行俱全 = 卡高与行数不变。
+REGISTER_TEST(settings_reminder_card_rows_follow_module_switch,
+              "settings: 提醒弹窗卡两行分随 release/schedule 开关（皆关整卡不建）", {
+    namespace ms = module::settings;
+    test_support::TestEnv env(kCfgPrefix, "remindergate", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "remindergate_cfg"));
+    // 桥不接接收方：只验卡行显隐，不验 onModuleToggled 的副作用
+    app::toggle::setToggleHandler(nullptr);
+
+    eui::Screen screen;
+    screen.width = 1000.0f;
+    screen.height = 600.0f;
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
+    auto has = [&](const char* id) {
+        return hasSettingsElement(*mod, screen, id);
+    };
+    auto cardVisible = [&] {
+        return ms::reminderCardVisible(
+            ms::SettingsStore(::core::appDatabase()).load());
+    };
+    const char* cardId = "settings.card.reminder";
+    const char* popupRow = "settings.card.reminder.popup.sw.track";
+    const char* fsRow = "settings.card.reminder.fs.sw.track";
+
+    // 默认配置 release / schedule 皆启用 → 卡与两行俱全
+    DOCTEST_REQUIRE(has(cardId));
+    DOCTEST_REQUIRE(has(popupRow));
+    DOCTEST_REQUIRE(has(fsRow));
+
+    // 关 release → 上线提醒行不建，调度全屏行仍在，卡还在
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdRelease));
+    DOCTEST_CHECK_FALSE(has(popupRow));
+    DOCTEST_REQUIRE(has(fsRow));
+    DOCTEST_REQUIRE(has(cardId));
+
+    // 反向：release 开回、schedule 关 → 调度全屏行不建，上线提醒行在
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdRelease));
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
+    DOCTEST_REQUIRE(has(popupRow));
+    DOCTEST_CHECK_FALSE(has(fsRow));
+    DOCTEST_REQUIRE(has(cardId));
+    DOCTEST_CHECK(cardVisible());
+
+    // 两行皆关 → 整卡不建（卡容器不在树）
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdRelease));
+    DOCTEST_CHECK_FALSE(has(cardId));
+    DOCTEST_CHECK_FALSE(has(popupRow));
+    DOCTEST_CHECK_FALSE(has(fsRow));
+    DOCTEST_CHECK_FALSE(cardVisible());
 
     mod->onStop();
     return true;

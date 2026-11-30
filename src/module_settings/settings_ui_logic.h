@@ -81,6 +81,27 @@ inline constexpr int kTabLog = 2;
 inline constexpr int kTabSync = 3;
 // need#490 W6：网页访问独立专区 tab（并入通用 tab 会破最小窗零滚动预算）。
 inline constexpr int kTabWebAccess = 4;
+// tab 的模块门控（nullptr = 恒显示）：网页终端 ← 终端开关，同步 ← Markdown 开关。
+inline const char* settingTabGate(int tab) {
+    if (tab == kTabWebAccess) return kModuleIdTerminal;
+    if (tab == kTabSync) return kModuleIdMarkdown;
+    return nullptr;
+}
+// 门控模块未启用 → 整 tab 不建；下标不压缩（settingsTab_ 与卡注册表按
+// kSettingTabLabels 下标寻址，缺位 tab 只是不画）。
+inline bool settingTabVisible(int tab, const SettingsConfig& cfg) {
+    const char* gate = settingTabGate(tab);
+    return gate == nullptr || moduleEnabled(cfg, gate);
+}
+// 选中页落在被隐藏的 tab 上时回落到通用页，不留「无高亮 tab 却渲染其卡区」。
+inline int resolveSettingTab(int selected, const SettingsConfig& cfg) {
+    return settingTabVisible(selected, cfg) ? selected : kTabGeneral;
+}
+// 提醒弹窗卡两行分属 release / schedule：两者皆关才整卡不建（gate 列只容单键）。
+inline bool reminderCardVisible(const SettingsConfig& cfg) {
+    return moduleEnabled(cfg, kModuleIdRelease) ||
+           moduleEnabled(cfg, kModuleIdSchedule);
+}
 // kTabProjectCards（需-11 第 5 tab）已于 2026-11-04 bug189 移除 UI 入口（见上）。
 // 2026-11-01 统一：tab 栏高跟 ui_kit::kWtabHeight（全站页面级 tab 单一高度）
 inline constexpr float kSettingsTabHeight = ui_kit::kWtabHeight;  // tab 栏高
