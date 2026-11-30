@@ -26,10 +26,12 @@
 #include "module_terminal/terminal_search.h"
 #include "module_terminal/terminal_settings.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 // app:: 层实现随 dsl_app_impl.h 自给（glfw_app_main.cpp 只编进主程序）；
@@ -110,6 +112,7 @@ public:
         handle->frame.cells.assign(
             static_cast<size_t>(24) * 80,
             platform::TerminalCell{'x', 0, 0, 0, 1});
+        if (cjkLine) fillCjkLine(handle->frame);
         last = handle.get();
         return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(
             std::move(handle));
@@ -118,12 +121,29 @@ public:
     const char* unavailableReason() const override { return nullptr; }
 
     InteractionFakeHandle* last = nullptr;
+    bool cjkLine = false;
+
+    // 首行「中文█░▒▓」，光标紧随末字形；宽字形后补 width=0 占位格（桥接格契约）。
+    static void fillCjkLine(platform::TerminalFrame& f) {
+        const uint32_t line[] = {0x4E2D, 0, 0x6587, 0, 0x2588, 0x2591, 0x2592, 0x2593};
+        for (size_t col = 0; col < 8; ++col) {
+            platform::TerminalCell& c = f.cells[col];
+            c.cp = line[col];
+            c.width = line[col] == 0 ? 0 : ((col == 0 || col == 2) ? 2 : 1);
+        }
+        f.cursorRow = 0;
+        f.cursorCol = 8;
+    }
 };
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
     auto args = probe::parseProbeArgs(argc, argv);
+    bool cjkEvidence = false;
+    for (int i = 1; i < argc; ++i) {
+        cjkEvidence = cjkEvidence || std::string(argv[i]) == "--cjk-shades";
+    }
     if (!probe::initializeWindowBackend()) return 1;  // 无显示环境已在内部 exit(77)
     auto window = probe::makeWindow("term_interaction_probe", args.windowW,
                                     args.windowH);
@@ -138,6 +158,7 @@ int main(int argc, char* argv[]) {
     terminal::TerminalPage page;
     terminal::SessionController controller;
     InteractionFakeBackend backend;
+    backend.cjkLine = cjkEvidence;
     controller.setBackend(&backend);
     controller.startSession();
     terminal::TerminalSettings settings;
@@ -173,17 +194,40 @@ int main(int argc, char* argv[]) {
     probe::click(window, runtime, cx, cy);
     composeFrame();
 
+    // --cjk-shades：证据帧变体——网格已聚焦时落图，之后照常跑 R/S/M/C。光标 1100ms
+    // 阶跃闪烁，暗半周期不入树，等到亮半周期再截。
+    if (cjkEvidence) {
+        for (int i = 0; i < 3 && uiPtr->find("term.cursor") == nullptr; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1150));
+            composeFrame();
+        }
+        const core::dsl::Element* cur = uiPtr->find("term.cursor");
+        check(cur != nullptr, "E0 光标入树（term.cursor）");
+        if (cur != nullptr) {
+            std::cout << "E1 term.cursor 逻辑帧 x=" << cur->frame.x << " y=" << cur->frame.y
+                      << " w=" << cur->frame.width << " h=" << cur->frame.height
+                      << "（cellW=" << layout.cellW << " cellH=" << layout.cellH << "）\n";
+        }
+        bool capOk = true;
+        if (!probe::captureIfRequested(args, window, runtime, &capOk) || !capOk) {
+            check(false, "E2 证据截图落盘");
+        }
+        args.screenshotPath.clear();
+    }
+
     // ── R. 标签改名失焦提交（池#516）：双击 / 右键菜单「重命名」两入口同款断言 ──
     // renamingTab_ 私有且无测试访问器 → 以「改名框不再入树」代理编辑态已清；
     // 标题直读会话。光标落点属 input 内部语义，故只断言标题已变且含注入串。
     const char* kRenameHit = "term.tab.rename.hit";
+    // 失焦点击逐次换格并避开网格中心：同格且间隔 <0.4s 会被 clickStreak_ 计成双击选区，
+    // M 段右键随即走「有选区即复制」分支，term.ctx 不入树。
     const auto commitOnBlur = [&](const char* entry, const std::string& before,
-                                  const char* typed) {
+                                  const char* typed, float blurY) {
         check(uiPtr->isFocused(kRenameHit),
               std::string("R2 ") + entry + "：改名框已获焦点（requestFocus 生效）");
         probe::queueText(window, runtime, typed);
         composeFrame();
-        probe::click(window, runtime, cx, cy);  // 点空白处：焦点落回 term.input
+        probe::click(window, runtime, cx, blurY);  // 点空白处：焦点落回 term.input
         composeFrame();
         const auto* s0 = controller.at(0);
         const std::string after = s0 != nullptr ? s0->title : std::string();
@@ -210,7 +254,7 @@ int main(int argc, char* argv[]) {
         const bool hit = uiPtr->find(kRenameHit) != nullptr;
         check(hit, "R1 双击：改名框入树（term.tab.rename.hit）");
         if (hit) {
-            commitOnBlur("双击", before, "RENAME_DBL");
+            commitOnBlur("双击", before, "RENAME_DBL", cy + 3.0f * layout.cellH);
         } else {
             dumpIdsContaining(*uiPtr, "term.tab");
         }
@@ -237,7 +281,7 @@ int main(int argc, char* argv[]) {
             const bool hit = uiPtr->find(kRenameHit) != nullptr;
             check(hit, "R6 右键重命名：改名框入树（term.tab.rename.hit）");
             if (hit) {
-                commitOnBlur("右键重命名", before, "RENAME_CTX");
+                commitOnBlur("右键重命名", before, "RENAME_CTX", cy + 6.0f * layout.cellH);
             } else {
                 dumpIdsContaining(*uiPtr, "rename");
             }
