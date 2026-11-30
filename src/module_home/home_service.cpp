@@ -239,4 +239,16 @@ core::Result<LastCallRate> HomeService::getLastCallRate() {
     return core::Result<LastCallRate>::ok(out);
 }
 
+core::Result<bool> HomeService::isWorkspaceEmpty() {
+    // 判据（need365）：笔记/待办/Claude 配置三张主表**全表**为 0 才算零数据。
+    // 一个 SQL 取三表之和（一次往返）；刻意不用「今日」口径——昨天建的笔记也是数据。
+    // 长尾模块（agent/memory/mcp…）不参与：主表有数据即说明用户已上手。
+    auto n = countBySql(
+        "SELECT (SELECT COUNT(*) FROM markdown_index) + "
+        "(SELECT COUNT(*) FROM todo_tasks) + "
+        "(SELECT COUNT(*) FROM claude_profiles) AS n");
+    if (n.isFail()) return core::propagate<bool>(n);
+    return core::Result<bool>::ok(n.value() == 0);
+}
+
 } // namespace module::home

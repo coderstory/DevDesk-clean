@@ -61,6 +61,10 @@ public:
     // output_tokens > 0」；速率单源 core/call_rate.h。无此行 → hasValue=false（非错误）。
     core::Result<LastCallRate> getLastCallRate();
 
+    // need365：工作区是否完全无数据（笔记 / 待办 / Claude 配置三张主表全空）。
+    // 判据用「全表计数」而非首页「今日」口径——昨天建的笔记同样是「有数据」。
+    core::Result<bool> isWorkspaceEmpty();
+
 private:
     core::data::SqliteDb& db_;
 

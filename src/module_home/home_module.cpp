@@ -15,8 +15,11 @@
 #include "toast_notice_bridge.h"  // need270：点已关停模块卡片时投递应用级提示
 #include "home_anim_bridge.h"     // need506：档位/减动效态查询
 #include <ui_kit/home_anim.h>     // need506：三档绘制
+#include <ui_kit/button.h>        // need365：首启引导的步骤按钮
 #include <ui_kit/card.h>
 #include <ui_kit/jelly.h>  // need301③ 统计卡果冻时间线（手写缝）
+#include <core/platform/platform.h>  // need365：关闭引导后唤醒一帧，立即消失
+#include <core/render/text.h>       // need365：引导按钮文字实测宽
 
 #include <eui/dsl.h>
 
@@ -337,6 +340,80 @@ const char* actionButtonElementId(ActionKind kind) {
     return "home.act.unknown";
 }
 
+// need365 首启引导（池 need#365 / 用户面审计 P1-02「零数据 14 模块平铺 + 一堆 0」）。
+// 形态选 A（顶部「开始使用」卡）：零数据是暂时态，卡随数据出现自然退场；整页替换
+// 会让统计卡首帧迟到（与 need270「统计是事实」冲突），弹窗要模态层属大改版。
+// 关闭键落 app_config，命名沿 notepad.* 点分习惯。
+constexpr const char* kOnboardDismissedKey = "home.onboarding.dismissed";
+
+// 三步骤入口表（复用 kActionButtons 的「常量表 + 迭代」范式）。
+struct OnboardStepRow {
+    const char* id;
+    const char* label;
+    ::core::PageId target;
+    const char* payload;
+};
+constexpr OnboardStepRow kOnboardSteps[] = {
+    {"home.onboard.step.note",   "记一条笔记",  ::core::PageId::Markdown,    "action:new_note"},
+    {"home.onboard.step.todo",   "加一个待办",  ::core::PageId::Todo,        "action:new_task"},
+    {"home.onboard.step.claude", "配置 Claude", ::core::PageId::ClaudeProxy, ""},
+};
+
+// 卡高随字号档派生（130%/85% 都成立：行盒同缩，否则放大档文字被裁）。
+float onboardCardHeight() {
+    return core::theme::scaled(18.0f + 24.0f + 4.0f + 18.0f + 12.0f + 36.0f + 16.0f);
+}
+
+// 引导卡：标题 600 / 明细 400（两档字重制）。节点 id 契约：
+// `home.onboard`（stack）/`.bg`/`.title`/`.sub`/`.step.*`.bg/`.skip`.bg。
+void drawOnboardingCard(eui::Ui& ui, const core::theme::Tokens& t, float w,
+                        std::function<void(::core::PageId, const char*)> onStep,
+                        std::function<void()> onDismiss) {
+    const std::string id = "home.onboard";
+    const float pad = core::theme::scaled(18.0f), titleH = core::theme::scaled(24.0f);
+    const float subH = core::theme::scaled(18.0f), btnH = core::theme::scaled(36.0f);
+    const float skipW = core::theme::scaled(52.0f);
+    const float bwMin = core::theme::scaled(96.0f);
+    const float padX2 = core::theme::scaled(ui_kit::kButtonPaddingX * 2.0f);
+    const float contentW = std::max(0.0f, w - pad * 2.0f);
+    const float titleW = std::max(0.0f, contentW - skipW);
+    const float subY = pad + titleH + core::theme::scaled(4.0f);
+    const float rowY = subY + subH + core::theme::scaled(12.0f);
+    ui.stack(id).size(w, onboardCardHeight()).content([&] {
+        // 卡面走全站卡片基准（玻璃填充 + 1px 描边 + 阴影），与统计卡同材质。
+        ui_kit::cardPanel(ui, id + ".bg", 0.0f, 0.0f, w, onboardCardHeight(),
+                          t.sizes.radiusOverlay, t);
+        ui.text(id + ".title").position(pad, pad).size(titleW, titleH)
+            .text("开始使用 DevDesk").fontSize(core::theme::scaled(16.0f))
+            .lineHeight(titleH).fontWeight(600).color(t.colors.textPrimary)
+            .maxWidth(titleW).overflow(core::TextOverflow::Ellipsis).build();
+        // 明细行：文案即产品定位（新用户不看文档也知道这软件干什么）
+        ui.text(id + ".sub").position(pad, subY).size(contentW, subH)
+            .text("本地优先的开发者桌面工具集 · 三步上手")
+            .fontSize(core::theme::scaled(13.0f)).lineHeight(subH).fontWeight(400)
+            .color(t.colors.textSecondary).maxWidth(contentW)
+            .overflow(core::TextOverflow::Ellipsis).build();
+        float x = pad;
+        for (const auto& step : kOnboardSteps) {
+            // 钮宽按实测文字宽 + 左右留白，随字号档自然变宽（130% 不溢出）。
+            const float bw = std::max(
+                bwMin, core::TextPrimitive::measureTextWidth(
+                           step.label, {}, core::theme::scaled(14.0f), 400) + padX2);
+            ui_kit::ButtonOptions o;
+            const char* payload = step.payload;
+            // 按值捕获 onStep（need338）：回调在 compose 返回后才被事件层调用。
+            o.onClick = [onStep, target = step.target, payload] { onStep(target, payload); };
+            ui_kit::button(ui, step.id, step.label, ui_kit::ButtonLevel::Secondary,
+                           x, rowY, bw, btnH, t, o);
+            x += bw + core::theme::scaled(12.0f);
+        }
+        ui_kit::ButtonOptions d;
+        d.onClick = std::move(onDismiss);
+        ui_kit::button(ui, id + ".skip", "跳过", ui_kit::ButtonLevel::Text,
+                       w - pad - skipW, pad, skipW, titleH, t, d);
+    }).build();
+}
+
 } // namespace
 
 class HomeModule : public ::core::Module {
@@ -361,6 +438,9 @@ public:
         }
         service_ = std::make_unique<HomeService>(*db);
         refreshStats();
+        // need365：读「引导已跳过」标记（键不存在 = 首次打开）
+        auto dismissed = core::appconfig::get(*db, kOnboardDismissedKey);
+        onboardDismissed_ = dismissed.isOk() && dismissed.value() == "1";
     }
 
     void onStop() override {
@@ -390,6 +470,9 @@ public:
             LOG_ERROR("Home 仪表盘数据加载失败: " + statsError_);
         }
         refreshLastRate();
+        // need365：零数据判据（三表全空）；查询失败按「非零数据」处理，库坏了不弹引导
+        auto empty = service_->isWorkspaceEmpty();
+        workspaceEmpty_ = empty.isOk() && empty.value();
     }
 
     // 最近一次成功调用的速率（独立于 getStats）：失败不拖垮整页也不静默，单独记 lastRateError_
@@ -456,6 +539,9 @@ public:
                 if (moduleRegistered(btn.module)) ++actCount;
             }
             const bool hasActions = actCount > 0;
+            // need365：首启引导卡的可见性 = 工作区零数据 且 用户未跳过。
+            const bool showOnboard = workspaceEmpty_ && !onboardDismissed_;
+            const float onboardH = showOnboard ? onboardCardHeight() : 0.0f;
             const float statBaseH = 96.0f * core::theme::fontScale();
             // 卡片网格列数（need268）：按可用宽反推，窄窗自动减列、超宽屏最多 5 列。
             // ⚠ 列宽必须按**网格容量**算，不能按可见卡数算——后者会让少卡时每卡
@@ -468,9 +554,10 @@ public:
                 hasStats ? (statBaseH * static_cast<float>(statRows) +
                             cardGap * static_cast<float>(statRows - 1))
                          : 32.0f;
-            const int childCount = 2 + (hasActions ? 1 : 0);
+            const int childCount = 2 + (hasActions ? 1 : 0) + (showOnboard ? 1 : 0);
             const float baseContentH =
                 40.0f + statsBlockH +   // 上下内边距 0（批L 顶格+贴底），左右 pad 不占高
+                onboardH +
                 gap * static_cast<float>(childCount - 1) +
                 (hasActions ? 44.0f + kHomeActionsBottomMargin : 0.0f);
             // 顶距 32→0（批L）：高度向内边距为 0，基准里旧 32 顶距已不存在
@@ -550,6 +637,28 @@ public:
                             .build();
                     })
                     .build();
+
+                // need365 引导卡：页头下方、统计卡之上（新用户第一眼看到「从哪开始」）
+                if (showOnboard) {
+                    drawOnboardingCard(
+                        ui, t, contentW,
+                        [this](::core::PageId target, const char* payload) {
+                            navigateTo(target, payload ? payload : "");
+                        },
+                        [this] {
+                            onboardDismissed_ = true;
+                            if (auto* db = ::core::appDatabase()) {
+                                auto w = core::appconfig::set(
+                                    *db, kOnboardDismissedKey, "1");
+                                if (w.isFail()) {
+                                    LOG_ERROR(std::string("Home: 写引导跳过标记失败: ") +
+                                              w.errorMessage());
+                                }
+                            }
+                            // 落库后即刻唤醒一帧，不依赖下次用户输入才消失。
+                            ::core::platform::requestUiUpdate();
+                        });
+                }
 
                 const bool ok = statsLoaded_;
                 auto num = [&ok](int64_t v) {
@@ -843,6 +952,9 @@ private:
     std::unique_ptr<HomeService> service_;
     DashboardStats stats_;
     bool statsLoaded_ = false;
+    // need365：工作区零数据（三张主表全空）+ 用户已跳过引导。两者都为真才建引导卡。
+    bool workspaceEmpty_ = false;
+    bool onboardDismissed_ = false;
     std::string statsError_;
     // A-7：智能体工具写待办 → 置脏，compose 首步重查（handler 可能来自工具线程，只碰原子）。
     std::atomic<bool> todoChangedDirty_{false};

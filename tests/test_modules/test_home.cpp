@@ -1005,3 +1005,59 @@ REGISTER_TEST(home_stat_card_jelly_whole_stack_layer,
     }
     return true;
 })
+
+// need365 首启引导（形态 A：首页顶部「开始使用」卡）。零数据判据单源
+// HomeService::isWorkspaceEmpty（笔记/待办/Claude 配置三表全表为 0）。
+REGISTER_TEST(home_onboarding_gate,
+              "Home 首启引导: 零数据可见（两档字重+三步骤）/ 有数据隐藏 / 跳过重启不复现", {
+    // 一次「启动」= 新模块实例 onStart + compose 到无头树；返回树供断言。
+    auto launch = [](const char* tag, float fs = 1.0f) {
+        core::theme::setFontScale(fs);
+        std::unique_ptr<::core::Module> mod(create_home_module());
+        mod->onStart();
+        eui::Ui ui;
+        eui::Screen screen{1200.0f, 720.0f};
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+        mod->onStop();
+        core::theme::setFontScale(1.0f);  // 复位进程级全局态
+        return ui;
+    };
+    test_support::TestEnv env(kDbPrefix, "onboard", true);
+    {   // ① 零数据：可见 + 两档字重 + 三步骤 + 跳过；统计卡仍在（叠加非替换）
+        auto ui = launch("home_onboard_empty");
+        DOCTEST_REQUIRE(ui.find("home.onboard") != nullptr);
+        DOCTEST_CHECK_EQ(ui.find("home.onboard.title")->fontWeight, 600);
+        DOCTEST_CHECK_EQ(ui.find("home.onboard.sub")->fontWeight, 400);
+        for (const char* id : {"home.onboard.step.note.bg", "home.onboard.step.todo.bg",
+                               "home.onboard.step.claude.bg", "home.onboard.skip.bg"})
+            DOCTEST_CHECK(ui.find(id) != nullptr);
+        DOCTEST_CHECK(ui.find("home.stat.notes") != nullptr);
+        // 两档字号：85% / 130% 卡都在、按钮不越出卡右边（scaled() 派生几何成立）
+        for (float fs : {0.85f, 1.3f}) {
+            auto uiS = launch("home_onboard_scale", fs);
+            const auto* card = uiS.find("home.onboard");
+            const auto* claude = uiS.find("home.onboard.step.claude");
+            DOCTEST_REQUIRE_MESSAGE(card && claude, "字号档缺节点");
+            DOCTEST_CHECK_MESSAGE(
+                claude->frame.x + claude->frame.width <= card->frame.x + card->frame.width + 1.0f,
+                "字号档 " + std::to_string(fs) + " 步骤按钮越出卡右缘");
+        }
+        // ② 点跳过 → 落库；新实例重读（= 重启）→ 不再出现
+        ui.find("home.onboard.skip.bg")->onClick();
+        auto got = core::appconfig::get(env.db->db(), "home.onboarding.dismissed");
+        DOCTEST_REQUIRE_MESSAGE(got.isOk(), "跳过标记未落库");
+        DOCTEST_CHECK_EQ(got.value(), std::string("1"));
+        DOCTEST_CHECK(launch("home_onboard_restart").find("home.onboard") == nullptr);
+    }
+    {   // ③ 有数据（一条笔记）→ 隐藏；先清跳过标记，隔离「零数据 gate」本身
+        DOCTEST_REQUIRE(env.db->db().exec(
+            "INSERT INTO markdown_index (path,title,size_bytes,modified_at,created_at)"
+            " VALUES ('a.md','A',1,100,100)").isOk());
+        (void)core::appconfig::erase(env.db->db(), "home.onboarding.dismissed");
+        DOCTEST_CHECK(launch("home_onboard_data").find("home.onboard") == nullptr);
+    }
+    return true;
+})
