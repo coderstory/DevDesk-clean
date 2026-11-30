@@ -45,6 +45,8 @@ add_executable(devdesk_tests
     test_core/test_window_geometry.cpp
     test_core/test_tool_registry.cpp
     test_core/test_mcp_tool_registry.cpp
+    # need#392：tool_result 32KB 预算单一来源（防再漂契约）
+    test_core/test_tool_result_budget.cpp
     test_core/test_file_perms.cpp
     test_core/test_atomic_write.cpp
     test_core/test_db_backup.cpp
@@ -177,6 +179,8 @@ add_executable(devdesk_tests
     # memory_search MCP 工具（F-01/F-02/F-04/F-05/F-06）：假检索器 + 局部注册表，
     # schema/参数/降级四态/截断/注册往返/持久化往返
     test_modules/test_memory_mcp_search_tool.cpp
+    # need260：记忆修剪/管理（列举虚拟化有界 / 单删 / 批删 / 全清强确认）
+    test_modules/test_memory_admin.cpp
     test_modules/test_agent_ui.cpp
     test_modules/test_agent_detail_layout.cpp
     test_modules/test_agent_system_prompt.cpp
@@ -238,6 +242,8 @@ add_executable(devdesk_tests
     test_modules/test_settings.cpp    test_modules/test_terminal_input_router.cpp
     test_modules/test_terminal_keyencoder.cpp
     test_modules/test_terminal_controller.cpp
+    # need#511：零会话空态三变体 + 进页不建会话 + ⌘T
+    test_modules/test_terminal_empty_state.cpp
     test_modules/test_terminal_metrics.cpp
     test_modules/test_terminal_links.cpp
     test_modules/test_terminal_settings.cpp
@@ -271,6 +277,8 @@ add_executable(devdesk_tests
     test_modules/test_todo_due_watcher.cpp
     # need455 每小时整点数据库备份：跨点触发/不足一小时不备/保留份数裁剪/开关/失败路径
     test_modules/test_db_backup_watcher.cpp
+    # need382（B 档）通知收件箱：同事件去重/多源汇入排序/已读状态/容量淘汰/扫描器双源
+    test_modules/test_notice_inbox.cpp
     test_modules/test_mcp_protocol.cpp
     test_modules/test_mcp_tools_builtin.cpp
     test_modules/test_mcp_html_to_markdown.cpp

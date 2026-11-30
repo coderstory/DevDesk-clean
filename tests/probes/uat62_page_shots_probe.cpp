@@ -34,6 +34,8 @@
 #include "core/module_interface.h"
 #include "core/router.h"
 #include "core/theme.h"
+#include "core/app_config.h"   // bug503：种 themeMode/theme（settings 是运行时主题所有者）
+#include "core/database.h"     // ::core::appDatabase()（种配置前取连接）
 #include "module_settings/settings_config.h"  // applyWindowVisuals（窗口效果档）
 #include "module_settings/settings_ui_logic.h"  // kSettingTabCount（B6 分 tab 落图）
 
@@ -216,6 +218,28 @@ int main(int argc, char* argv[]) {
     // 数据隔离（探针默认空状态）：空笔记目录 + 已迁移空库注册 appDatabase +
     // 关笔记目录 git 自动提交。全模块 onStart 吃这份空底座，不触真实用户数据。
     test_support::MdHeadlessEnv mdEnv("uat62shots_", "shots", "shots.db");
+
+    // bug503：主题档必须同时写进 settings 配置（themeMode/theme 双写），不能只靠
+    // 进程级 core::theme::setDark()。settings 模块是运行时主题所有者：onStart 与
+    // onPageEnter 都按 cfg_.themeMode 重新解析并 setDark/setLight——空库默认
+    // themeMode="auto"，在本机（浅色系统）解析成 light，会把探针的暗档全局冲掉。
+    // 表现：settings 页及其后所有页（含 5 个 settings 子 tab、about）实拍为亮色，
+    // 暗页判据（非白占比 < 5%）正确报红——判据没错，是探针没把亮暗意图交给
+    // settings。显式种下档位后 onStart/onPageEnter 解析结果与探针一致，不再互相覆盖。
+    // 同时消除了「浅色档依赖宿主机系统主题」的隐性不确定（暗系统机上浅色批会变暗）。
+    if (auto* db = ::core::appDatabase()) {
+        const char* mode = app::g_uat62Dark ? "dark" : "light";
+        for (const char* key : {"config.json:themeMode",
+                                "config.json:theme"}) {
+            auto wrote = core::appconfig::set(
+                *db, key, std::string("\"") + mode + "\"");
+            if (wrote.isFail()) {
+                std::cerr << "uat62_page_shots: 种主题配置失败 " << key << ": "
+                          << wrote.errorMessage() << "\n";
+                return 5;
+            }
+        }
+    }
 
     // 14 行真模块：实例来自 kModuleRegistry 表内工厂，注册序 = 表序 = 侧边栏序
     //（分组父项/不支持壁纸的平台工厂返回 nullptr，registerModule 对 nullptr 幂等跳过）
