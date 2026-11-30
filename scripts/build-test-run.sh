@@ -32,6 +32,7 @@
 #                 CI 全局 PROBES=0 的运行里要单编某个 probe 时用（配 --target，
 #                 如字体度量汇交步）。开关变化复用下方「probe 开关漂移 → 补一次
 #                 configure」机制，后续不带它的运行自动重配回去，无需清缓存
+#   DEVDESK_LLD=0  回退 BFD 链接器（默认 Windows 优先 lld；need#552）
 #   --target X   只编单个目标（透传 cmake --build --target X）。单编形态只保证
 #                 该目标在位，必须搭配 --no-test（测试段产物不完整，硬失败拒绝跑）
 #   --verify-app-str S   仅 --install 后生效（macOS）：装完对已装二进制
@@ -202,6 +203,11 @@ fi
 LINKER_ARGS=()
 DESIRED_LINKER_TYPE=""
 if [ "$DEVDESK_OS" = "windows" ]; then
+  # 回退开关（need#552）：DEVDESK_LLD=0 → 显式 BFD（lld 异常/排查链接问题时用）
+  if [ "${DEVDESK_LLD:-1}" = "0" ]; then
+    LINKER_ARGS=(-DCMAKE_LINKER_TYPE=BFD)
+    DESIRED_LINKER_TYPE="BFD"
+  else
   # 取版本：管道失败（cmake 不在 PATH）时置空，走 BFD 分支，不因 set -e/pipefail 静默退出。
   CMAKE_VER="$(cmake --version 2>/dev/null | sed -n '1s/^cmake version \([0-9][0-9.]*\).*$/\1/p' || true)"
   LINKER_TYPE_OK=0
@@ -214,6 +220,7 @@ if [ "$DEVDESK_OS" = "windows" ]; then
   else
     LINKER_ARGS=(-DCMAKE_LINKER_TYPE=BFD)
     DESIRED_LINKER_TYPE="BFD"
+  fi
   fi
 fi
 
