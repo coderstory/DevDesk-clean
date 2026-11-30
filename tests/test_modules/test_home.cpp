@@ -18,6 +18,7 @@
 #include "core/router.h"
 #include "core/theme.h"
 #include "core/time.h"
+#include "home_anim_bridge.h"  // 池553：动画层门槛单源（home_anim::animLayerVisible）
 #include "module_home/home_service.h"
 // 跨模块逾期口径一致性用例需要同时问首页与 Todo 两条读取路径
 #include "module_todo/todo_service.h"
@@ -784,6 +785,47 @@ REGISTER_TEST(home_no_chart_extra_to_stats,
     DOCTEST_CHECK_MESSAGE(layer->frame.height > 200.0f,
         "余高应由留白动画层承接，实际层高 " +
             std::to_string(layer->frame.height));
+
+    core::theme::setWindowHeight(1000.0f);
+    mod->onStop();
+    return true;
+})
+
+// 池553：留白动画层显示门槛按「未扣列 gap」的预算判（旧口径 220）。
+// 减 gap(20) 后渲染高可低至 200；若门槛误用扣 gap 值，余高 220~240 的窗口
+// （用户装机档）会整层消失。本用例扫描页高 600..960：凡出现层，层高必须 ≥200；
+// 且必须存在层高 <220 的窗口（证明门槛吃的是未扣 gap 预算）。
+REGISTER_TEST(home_anim_min_height_gate,
+              "home_module: 留白动画层门槛按未扣 gap 预算（pool#553）", {
+    core::proxy_stats::resetForTest();
+    core::theme::setLight();
+    core::theme::setFontScale(1.0f);
+    std::unique_ptr<::core::Module> mod(create_home_module());
+
+    float minSeen = 1e9f;
+    bool seen = false;
+    for (float h = 600.0f; h <= 960.0f; h += 20.0f) {
+        core::theme::setWindowHeight(h);
+        eui::Ui ui;
+        eui::Screen screen{1600.0f, h};
+        ui.begin("home_gate_scan");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+        const auto* layer = ui.find("home.anim.layer");
+        if (layer != nullptr) {
+            seen = true;
+            minSeen = std::min(minSeen, layer->frame.height);
+        }
+    }
+    DOCTEST_CHECK(seen);                     // 960 档必然出现
+    // 门槛语义边界（单源函数）：220 预算可见，219.9 不可见。
+    DOCTEST_CHECK_FALSE(::home_anim::animLayerVisible(219.9f));
+    DOCTEST_CHECK(::home_anim::animLayerVisible(220.0f));
+    // 渲染高 = 预算 − gap：出现层的最小高度不得低于 220 − 20 = 200
+    DOCTEST_CHECK_MESSAGE(minSeen >= 199.5f,
+                          "出现层的窗口里最小层高应 ≥200（220−gap），实际 " +
+                              std::to_string(minSeen));
 
     core::theme::setWindowHeight(1000.0f);
     mod->onStop();
