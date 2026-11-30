@@ -33,6 +33,11 @@ float cellXOf(const platform::TerminalCell* row, int cols, int col, float cellW)
 // cell 区间 [colBegin, colEnd) 的像素宽（同上口径）。
 float cellSpanOf(const platform::TerminalCell* row, int cols, int colBegin, int colEnd, float cellW);
 
+// 可复用纯函数（doctest 直测，bug516 ②）：文本段右缘对齐网格所需字距——
+// (网格宽 span − 自然 advance) / 字形数，两向都摊；纯 ASCII 段不测量、恒 0。
+float segmentLetterSpacing(const std::string& text, float span, const std::string& fontFamily,
+                           float fontSize);
+
 // ANSI indexed 0-15 → 设计 §3.3 主题色（darkTheme 选套）；非 indexed/rawValue 透传不在此表。
 core::Color ansiIndexedColor(int index, bool darkTheme);
 
@@ -45,7 +50,8 @@ struct CellColor {
 CellColor decodeCellColor(uint32_t raw, bool darkTheme, bool isForeground);
 
 // bug244（clue103 行业口径）：框线/块字符程序矢量自绘分类器。true = 该码点走矩形
-// 精确填充（U+2500-257F 单/重/双线族 + 半行线、U+2580-259F 八分/四分/阴影块）；
+// 精确填充（U+2500-257F 单/重/双线族 + 半行线、U+2580-259F 八分/四分块；阴影块
+// 2591-2593 走字体字形——横条纹近似看着是横线不是网点灰，bug516 ④）；
 // false = 落回字体字形（圆角框线 256D-2570、对角线 2571-2573、虚线族、单双混合族
 // 不入表——画错比不画更糟）。doctest 直测。
 bool isVectorGlyphCp(uint32_t cp);

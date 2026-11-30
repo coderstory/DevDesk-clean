@@ -1,5 +1,8 @@
 // tests/test_modules/test_terminal_metrics.cpp
 // cell 度量纯函数单测（need241 字体改造）：取整/clamp/估算回落 + 列几何。
+#include <cmath>
+
+#include "core/render/text.h"
 #include "doctest.h"
 #include "module_terminal/terminal_grid_widget.h"
 #include "module_terminal/terminal_metrics.h"
@@ -43,6 +46,47 @@ REGISTER_TEST(terminalMetricsFromAdvance,
     const TerminalCellMetrics m5 = metricsFromAdvance(7.8f, 16.9f, 0.0f);
     DOCTEST_CHECK(!m5.valid);
     DOCTEST_CHECK(m5.cellW == 0.0f);
+    return true;
+})
+
+REGISTER_TEST(terminalSegmentLetterSpacing,
+              "terminal metrics: 段字距把文本右缘拉回 cellXOf(colEnd)（bug516 ②）+ 阴影块退出矢量自绘（bug516 ④）", {
+    namespace pt = platform;
+    // 行：[杭 2][占位 0][州 2][占位 0][a 1][b 1]，cellW=8 → x=0、span=48、cellXOf(6)=48
+    pt::TerminalCell row[6];
+    row[0].cp = 0x676D; row[0].width = 2;
+    row[1].cp = 0;      row[1].width = 0;
+    row[2].cp = 0x5DDE; row[2].width = 2;
+    row[3].cp = 0;      row[3].width = 0;
+    row[4].cp = 'a';    row[4].width = 1;
+    row[5].cp = 'b';    row[5].width = 1;
+    constexpr float kCellW = 8.0f;
+    const std::string text = terminal::rowSliceText(row, 6, 0, 6);  // 杭州ab，占位格不进文本
+    const float x = terminal::cellXOf(row, 6, 0, kCellW);
+    const float span = terminal::cellSpanOf(row, 6, 0, 6, kCellW);
+    const float spacing = terminal::segmentLetterSpacing(text, span, "monospace", 13.0f);
+    const float right =
+        x + core::TextPrimitive::measureTextWidth(text, "monospace", 13.0f, 400, spacing);
+    DOCTEST_CHECK(std::fabs(right - terminal::cellXOf(row, 6, 6, kCellW)) <= 0.5f);
+
+    // 公式钉死（与字体无关）：字距 = (span − 自然 advance) / 字形数，拉宽与压回两个方向。
+    const float natural = core::TextPrimitive::measureTextWidth(text, "monospace", 13.0f, 400);
+    const float stretch = terminal::segmentLetterSpacing(text, 100.0f, "monospace", 13.0f);
+    DOCTEST_CHECK(std::fabs(stretch - (100.0f - natural) / 4.0f) <= 0.01f);
+    const float squeeze = terminal::segmentLetterSpacing(text, 10.0f, "monospace", 13.0f);
+    DOCTEST_CHECK(std::fabs(squeeze - (10.0f - natural) / 4.0f) <= 0.01f);
+    DOCTEST_CHECK(squeeze < 0.0f);
+
+    // 纯 ASCII 段：不测量、恒 0（即便 span 与 advance 毫无关系）
+    DOCTEST_CHECK(terminal::segmentLetterSpacing("abc", 999.0f, "monospace", 13.0f) == 0.0f);
+
+    // bug516 ④：阴影块不再矢量自绘（留在文本 run 走字体字形）；其余块元素保持自绘
+    DOCTEST_CHECK(!terminal::isVectorGlyphCp(0x2591));
+    DOCTEST_CHECK(!terminal::isVectorGlyphCp(0x2592));
+    DOCTEST_CHECK(!terminal::isVectorGlyphCp(0x2593));
+    DOCTEST_CHECK(terminal::isVectorGlyphCp(0x2588));
+    DOCTEST_CHECK(terminal::isVectorGlyphCp(0x2580));
+    DOCTEST_CHECK(terminal::isVectorGlyphCp(0x259C));
     return true;
 })
 
@@ -96,14 +140,14 @@ REGISTER_TEST(terminalBoxGlyphGridGeometry,
     DOCTEST_CHECK_EQ(terminal::cellXOf(row, 5, 4, kCellW), 4.0f * kCellW);
     DOCTEST_CHECK_EQ(terminal::cellSpanOf(row, 5, 0, 2, kCellW), 2.0f * kCellW);
 
-    // 矢量自绘分类器：单/重/双框线 + 半行线 + 八分/四分/阴影块 = true
+    // 矢量自绘分类器：单/重/双框线 + 半行线 + 八分/四分块 = true
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x2500));  // ─
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x250C));  // ┌
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x254B));  // ╋ 重
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x256C));  // ╬ 双
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x2575));  // ╵ 半行
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x2588));  // █
-    DOCTEST_CHECK(terminal::isVectorGlyphCp(0x2591));  // ░
+    DOCTEST_CHECK(!terminal::isVectorGlyphCp(0x2591));  // ░ 阴影块 ░▒▓ 走字体字形
     DOCTEST_CHECK(terminal::isVectorGlyphCp(0x259E));  // ▞ 四分
     // 不入表（画错比字体更糟）：圆角/对角线/虚线/单双混合/普通字符
     DOCTEST_CHECK(!terminal::isVectorGlyphCp(0x256D));  // ╭ 圆角

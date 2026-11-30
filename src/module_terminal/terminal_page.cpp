@@ -1276,7 +1276,8 @@ GridLayout TerminalPage::compose(
                                             // （TAB 惯例）。onClick 依赖「press/release 同目标 +
                                             // 未发生过位移」，手势链上任一环节抢走都不触发；按下
                                             // 路径不依赖 release，单击切换稳定。双击改名语义不变。
-                                            .onPress([this, ctrl, i, scale = screen.scale](
+                                            .onPress([this, ctrl, i, scale = screen.scale,
+                                                      uiPtr = &ui](
                                                          const eui::PointerEvent& ev,
                                                          const eui::Rect&) {
                                                 tabDragStartX_ =
@@ -1294,6 +1295,8 @@ GridLayout TerminalPage::compose(
                                                     renamingTab_ = i;
                                                     const Session* st = ctrl->at(i);
                                                     renameText_ = st ? st->title : std::string();
+                                                    // 改名框下帧才入树：聚焦请求挂起，下次 compose 帧末按 id 消费（池#516）
+                                                    uiPtr->requestFocus("term.tab.rename.hit");
                                                     return;
                                                 }
                                                 ctrl->setActive(i);
@@ -1403,6 +1406,11 @@ GridLayout TerminalPage::compose(
                                     });
                             }
                             if (renamingTab_ == i) {
+                                // 提交单源：Enter 与失焦共用，失焦=提交（池#516 老板定）
+                                const auto commitRename = [this, ctrl, i] {
+                                    ctrl->setSessionTitle(i, renameText_);
+                                    renamingTab_ = -1;
+                                };
                                 components::input(ui, "term.tab.rename")
                                     .position(x, 0.0f)
                                     .size(w, kTabH)
@@ -1411,11 +1419,12 @@ GridLayout TerminalPage::compose(
                                     .fontSize(titleFs)
                                     .theme(core::theme::componentTokens(t))
                                     .onChange([this](const std::string& v) { renameText_ = v; })
-                                    .onEnter([this, ctrl, i]() {
-                                        ctrl->setSessionTitle(i, renameText_);
-                                        renamingTab_ = -1;
-                                    })
+                                    .onEnter(commitRename)
                                     .onCancel([this]() { renamingTab_ = -1; })
+                                    .onFocus([this, i, commitRename](bool f) {
+                                        // 回调按帧重建：过期闭包不得二次提交
+                                        if (!f && renamingTab_ == i) commitRename();
+                                    })
                                     .build();
                             }
                             x += w + kTabGap;
@@ -1838,7 +1847,7 @@ GridLayout TerminalPage::compose(
                     .autoWidth()
                     .items({"重命名", "关闭其他", "关闭右侧"})
                     .theme(core::theme::componentTokens(t))
-                    .onSelect([this, ctrl](int index) {
+                    .onSelect([this, ctrl, uiPtr = &ui](int index) {
                         ctxTabMenuOpen_ = false;
                         const int from = ctxTab_;
                         if (from < 0 || from >= ctrl->count()) return;
@@ -1847,6 +1856,8 @@ GridLayout TerminalPage::compose(
                                 renamingTab_ = from;
                                 const Session* st = ctrl->at(from);
                                 renameText_ = st ? st->title : std::string();
+                                // 同双击入口：改名框下帧才入树，聚焦请求挂起到 compose 帧末消费（池#516）
+                                uiPtr->requestFocus("term.tab.rename.hit");
                                 break;
                             }
                             case 1:  // 关闭其他

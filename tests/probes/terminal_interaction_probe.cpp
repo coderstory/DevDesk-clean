@@ -4,7 +4,7 @@
 // 与 terminal_scrollbar_probe 同款：离屏 compose 真 TerminalPage + Fake 终端后端
 // + 真 GLFW 窗口 + Runtime 事件队列注入，断言元素树而非像素。
 //
-// 覆盖三条事实（id 由实现固定，实现见 terminal_page.cpp / terminal_search.cpp）：
+// 覆盖四条事实（id 由实现固定，实现见 terminal_page.cpp / terminal_search.cpp）：
 //   S 搜索条（池#365）：网格聚焦后注入 Cmd/Ctrl+F → term.search.bar 出现；
 //     宽 376（kPad+200+kPad+2×26+72+28+kPad）、右缘距页宽 12；四个子元素在位。
 //     键注入走 runtime 队列（core::queueKeyInput → pollOnce 派发到 focused 元素），
@@ -14,6 +14,8 @@
 //     菜单恰 3 项（复制 / 清屏 / 搜索）。
 //   C 关闭确认卡（M2 Task 3）：TerminalPage::requestQuitConfirm() 公开入口置位 →
 //     term.confirm.card 380×168、水平居中（左右边距差 ≤1px）、ok/cancel 等宽。
+//   R 标签改名失焦提交（池#516）：双击 / 右键菜单「重命名」两入口进入改名 →
+//     注入文本 → 点网格空白 → 改名框退出且会话标题已写入（失焦=提交）。
 //
 // 退出码：0 全过 / 1 有失败 / 77 无显示环境（probe_harness 金丝雀直接 exit 77）。
 #include "probes/probe_harness.h"
@@ -170,6 +172,79 @@ int main(int argc, char* argv[]) {
     const float cy = kH * 0.5f;
     probe::click(window, runtime, cx, cy);
     composeFrame();
+
+    // ── R. 标签改名失焦提交（池#516）：双击 / 右键菜单「重命名」两入口同款断言 ──
+    // renamingTab_ 私有且无测试访问器 → 以「改名框不再入树」代理编辑态已清；
+    // 标题直读会话。光标落点属 input 内部语义，故只断言标题已变且含注入串。
+    const char* kRenameHit = "term.tab.rename.hit";
+    const auto commitOnBlur = [&](const char* entry, const std::string& before,
+                                  const char* typed) {
+        check(uiPtr->isFocused(kRenameHit),
+              std::string("R2 ") + entry + "：改名框已获焦点（requestFocus 生效）");
+        probe::queueText(window, runtime, typed);
+        composeFrame();
+        probe::click(window, runtime, cx, cy);  // 点空白处：焦点落回 term.input
+        composeFrame();
+        const auto* s0 = controller.at(0);
+        const std::string after = s0 != nullptr ? s0->title : std::string();
+        check(uiPtr->find("term.tab.rename") == nullptr,
+              std::string("R3 ") + entry + "：点别处后改名框退出（编辑态归 -1）");
+        check(after != before && after.find(typed) != std::string::npos,
+              std::string("R4 ") + entry + "：失焦已提交（标题含注入串；实测=" + after +
+                  "）");
+    };
+
+    // 入口①双击：同一 tab 两次左键（onPress 自判 dt<0.4s）
+    const core::dsl::Element* tabTitle = uiPtr->find("term.tab.0.title");
+    check(tabTitle != nullptr, "R0 标签在位（term.tab.0.title）");
+    if (tabTitle != nullptr) {
+        const float tx = tabTitle->frame.x + tabTitle->frame.width * 0.5f;
+        const float ty = tabTitle->frame.y + tabTitle->frame.height * 0.5f;
+        const auto* s0 = controller.at(0);
+        const std::string before = s0 != nullptr ? s0->title : std::string();
+        probe::click(window, runtime, tx, ty);
+        composeFrame();
+        probe::click(window, runtime, tx, ty);
+        composeFrame();
+        composeFrame();  // 聚焦请求在 compose 帧末消费：多泵一帧兼容派发先后序
+        const bool hit = uiPtr->find(kRenameHit) != nullptr;
+        check(hit, "R1 双击：改名框入树（term.tab.rename.hit）");
+        if (hit) {
+            commitOnBlur("双击", before, "RENAME_DBL");
+        } else {
+            dumpIdsContaining(*uiPtr, "term.tab");
+        }
+    } else {
+        dumpIdsContaining(*uiPtr, "term.tab");
+    }
+
+    // 入口②右键菜单「重命名」：tab 右键 → term.tabctx → 点第 0 项
+    tabTitle = uiPtr->find("term.tab.0.title");
+    if (tabTitle != nullptr) {
+        const float tx = tabTitle->frame.x + tabTitle->frame.width * 0.5f;
+        const float ty = tabTitle->frame.y + tabTitle->frame.height * 0.5f;
+        const auto* s0 = controller.at(0);
+        const std::string before = s0 != nullptr ? s0->title : std::string();
+        probe::click(window, runtime, tx, ty, core::PointerButton::Right);
+        composeFrame();
+        const core::dsl::Element* item = uiPtr->find("term.tabctx.level.0.item.0");
+        check(item != nullptr, "R5 标签右键菜单在位（term.tabctx.level.0.item.0）");
+        if (item != nullptr) {
+            probe::click(window, runtime, item->frame.x + item->frame.width * 0.5f,
+                         item->frame.y + item->frame.height * 0.5f);
+            composeFrame();
+            composeFrame();
+            const bool hit = uiPtr->find(kRenameHit) != nullptr;
+            check(hit, "R6 右键重命名：改名框入树（term.tab.rename.hit）");
+            if (hit) {
+                commitOnBlur("右键重命名", before, "RENAME_CTX");
+            } else {
+                dumpIdsContaining(*uiPtr, "rename");
+            }
+        } else {
+            dumpIdsContaining(*uiPtr, "tabctx");
+        }
+    }
 
     // ── S. 搜索条：Cmd/Ctrl+F 注入（runtime 键事件队列 → focused 元素）──
     // macOS 快捷键 = super，Windows = control；两标志同置跨平台稳定。

@@ -115,7 +115,7 @@ bool boxArmsPlan(uint32_t cp, BoxArms& a) {
     }
 }
 
-// 块元素族：八分块（U+2580-2595）+ 四分块（U+2596-259F）+ 阴影块条纹近似
+// 块元素族：八分块（U+2580-2595）+ 四分块（U+2596-259F）；阴影块 ░▒▓ 走字体字形（bug516 ④）
 bool boxFillPlan(uint32_t cp, GlyphRect* out, int& n) {
     n = 0;
     if (cp == 0x2588) { out[n++] = {0.0f, 0.0f, 1.0f, 1.0f}; return true; }     // █ 全块
@@ -133,20 +133,6 @@ bool boxFillPlan(uint32_t cp, GlyphRect* out, int& n) {
     }
     if (cp == 0x2590) { out[n++] = {0.5f, 0.0f, 0.5f, 1.0f}; return true; }     // ▐ 右半
     if (cp == 0x2595) { out[n++] = {0.875f, 0.0f, 0.125f, 1.0f}; return true; } // ▕ 右 1/8
-    if (cp == 0x2591) {  // ░ 浅阴影（横条纹确定性图案，≈25% 覆盖）
-        out[n++] = {0.0f, 0.125f, 1.0f, 0.125f};
-        out[n++] = {0.0f, 0.625f, 1.0f, 0.125f};
-        return true;
-    }
-    if (cp == 0x2592) {  // ▒ 中阴影（≈50%）
-        for (float ry : {0.125f, 0.375f, 0.625f, 0.875f}) out[n++] = {0.0f, ry, 1.0f, 0.125f};
-        return true;
-    }
-    if (cp == 0x2593) {  // ▓ 深阴影（≈75%）
-        for (float ry : {0.0f, 0.125f, 0.25f, 0.5f, 0.625f, 0.75f})
-            out[n++] = {0.0f, ry, 1.0f, 0.125f};
-        return true;
-    }
     // 四分块（UL/UR/LL/LR 组合）
     const bool ul = (cp == 0x2598 || cp == 0x2599 || cp == 0x259A || cp == 0x259B || cp == 0x259C);
     const bool ur = (cp == 0x259B || cp == 0x259C || cp == 0x259D || cp == 0x259E || cp == 0x259F);
@@ -365,6 +351,21 @@ bool rowTraceWorthy(const platform::TerminalCell* row, int cols) {
     return false;
 }
 
+float segmentLetterSpacing(const std::string& text, float span, const std::string& fontFamily,
+                           float fontSize) {
+    int glyphs = 0;
+    bool nonAscii = false;
+    for (char ch : text) {
+        const auto byte = static_cast<unsigned char>(ch);
+        if (byte >= 0x80) nonAscii = true;
+        if ((byte & 0xC0) != 0x80) glyphs++;  // UTF-8 首字节 = 一个码点 = EUI 一个字形
+    }
+    // 纯 ASCII 段零测量：等宽字体下 advance 本就贴格，且这是绝大多数行。
+    if (!nonAscii || glyphs == 0) return 0.0f;
+    const float gap = span - core::TextPrimitive::measureTextWidth(text, fontFamily, fontSize, 400);
+    return (gap > 0.5f || gap < -0.5f) ? gap / static_cast<float>(glyphs) : 0.0f;
+}
+
 float cellXOf(const platform::TerminalCell* row, int cols, int col, float cellW) {
     if (row == nullptr) {
         // 无行数据（空帧/滚动态兜底）：按半角折算，不贴 0
@@ -454,10 +455,13 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                                                  const core::Color& segColor) {
                     if (colEnd <= colBegin) return;
                     const float x = cellXOf(cells, drawCols, colBegin, cellW);
-                    const float w =
-                        std::max(cellSpanOf(cells, drawCols, colBegin, colEnd, cellW), 1.0f);
+                    const float span = cellSpanOf(cells, drawCols, colBegin, colEnd, cellW);
+                    const float w = std::max(span, 1.0f);
                     std::string text = rowSliceText(cells, drawCols, colBegin, colEnd);
                     if (text.empty()) return;
+                    // bug516 ②：段内字形按字体真实 advance 流排 ≠ 网格列宽 → 段右缘与
+                    // cellXOf(colEnd) 错位、光标前留缝。用字距把差值均摊到每个字形（可负）。
+                    const float letterSpacing = segmentLetterSpacing(text, span, fontFamily_, fontSize_);
                     // CellTrace（bug244 临时诊断，总量≤60 条）：含 CJK/框线行逐段
                     // 对照——x/advance/segW/width 四值区分取整累积/非等宽回退/宽字折算
                     static int cellTraceN = 0;
@@ -485,6 +489,7 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         .fontFamily(fontFamily_)
                         .fontSize(fontSize_)
                         .color(segColor)
+                        .letterSpacing(letterSpacing)
                         .build();
                 };
                 for (const RowRun& r : rowRuns(cells, drawCols, darkTheme)) {
