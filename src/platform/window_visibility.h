@@ -1,6 +1,6 @@
 // src/platform/window_visibility.h
 // 主窗口可见态查询（平台无关接口）：实现按平台拆文件
-// （_win = EnumWindows 捕获 HWND + IsIconic/IsWindowVisible 原生查询；
+// （_win = EnumWindows 捕获 HWND + IsIconic/IsWindowVisible + DWMWA_CLOAKED；
 //  _macos = 当前 GLFW 上下文窗口的 GLFW_ICONIFIED/GLFW_VISIBLE + NSWindow
 //  occlusionState（bug#218：锁屏/完全遮挡判不可见）），
 // 业务代码（app_sidebar 动态背景门控）零平台宏。
@@ -30,5 +30,18 @@ namespace platform::window_visibility {
 // （nullptr——glfwInit 前 / 无 GL 上下文 / SDL2 后端）按 true 降级；
 // 将来 EUI-NEO 若暴露主窗句柄，只需改 _macos.cpp 的取句柄一行。
 bool mainWindowVisible();
+
+// 原生事实 → 可见裁定（纯函数，无平台依赖，全平台可无头单测）。
+// 三个入参都是**已解析好的布尔**，本函数只做合取，不碰任何系统 API：
+//   iconified   ：最小化（Windows IsIconic / macOS GLFW_ICONIFIED）
+//   windowShown ：未隐藏到托盘（Windows IsWindowVisible / macOS GLFW_VISIBLE）
+//   systemHidden：被系统判定为「肉眼看不见」（Windows DWMWA_CLOAKED!=0 /
+//                 macOS occlusionState 缺 visible 位）
+// 任一条件成立即判不可见。查询本身失败时各平台按 fail-open 把对应入参置
+// false（不冒充「不可见」），故本函数不含失败路径。
+inline bool visibleFromNativeFlags(bool iconified, bool windowShown,
+                                   bool systemHidden) {
+    return !iconified && windowShown && !systemHidden;
+}
 
 } // namespace platform::window_visibility

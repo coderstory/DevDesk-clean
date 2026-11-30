@@ -43,6 +43,8 @@ add_executable(devdesk_tests
     test_core/test_time.cpp
     test_core/test_window_layout.cpp
     test_core/test_window_geometry.cpp
+    # bug#228：主窗可见态裁定的纯逻辑（visibleFromNativeFlags，含 cloak 归一入参）
+    test_platform/test_window_visibility.cpp
     test_core/test_tool_registry.cpp
     test_core/test_mcp_tool_registry.cpp
     # need#392：tool_result 32KB 预算单一来源（防再漂契约）

@@ -141,7 +141,9 @@ if(WIN32)
     #   CLSID_FileOperation / IID_IFileOperationProgressSink 作 MinGW64 保底导出口
     #   （initguid.h 已在本 TU 定义，两者互为冗余，need356）
     # iphlpapi：net_interfaces_win.cpp 的 GetAdaptersAddresses（need:490 W1）
-    set(DEVDESK_WIN_SYSTEM_LIBS ws2_32 crypt32 shell32 advapi32 shlwapi version ole32 uuid iphlpapi)
+    # dwmapi：window_visibility_win.cpp 的 DwmGetWindowAttribute（DWMWA_CLOAKED，
+    #   bug#228：被系统 cloak 的窗口判不可见）
+    set(DEVDESK_WIN_SYSTEM_LIBS ws2_32 crypt32 shell32 advapi32 shlwapi version ole32 uuid iphlpapi dwmapi)
 endif()
 
 target_link_libraries(devdesk_platform
