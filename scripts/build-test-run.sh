@@ -1244,6 +1244,15 @@ if ! bash scripts/check-toolguard-braces.sh; then
   exit 1
 fi
 
+# 3b-4b. 跨文档一致性（debt#494）：文档写死的测试总数/模块数/侧栏宽/最小窗/快捷键
+# modifier/代码行号引用 vs 真值源（运行日志、app_registry.h、app_sidebar.h、main.cpp）。
+# 纯静态、秒级；无运行日志时按「以运行为准」声明判定，CI 无 history 也安全。
+echo "── 文档一致性守卫 ──"
+if ! bash scripts/check-docs-consistency.sh; then
+  echo "❌ 文档一致性守卫失败（见上方 文件:行；改文档对齐代码，或删掉写死的数字改「以运行为准」）"
+  exit 1
+fi
+
 # 3b-5. 守卫自检。这一段跑的**不是**代码，是上面那些守卫**自己** —— 它回答的是前面所有段
 # 都回答不了的问题：「这些守卫现在还活着吗？」
 # 必须接进链里的理由：这几道守卫都带 --self-test，不接进链就全是手动点的 —— 某道守卫被改
@@ -1256,14 +1265,15 @@ fi
 # 本段**故意放在所有真守卫之后**：代码真的有问题时先报代码问题，别让自检噪音盖住它。
 echo "── 守卫自检（验证上面各守卫自己没坏，非你的代码问题）──"
 SELF_TEST_FAIL=0
-# 自检计数随开关动态：链内 6 道 +（DEVDESK_EUI_API_CHECK=1 时）check-eui-neo-version
-_GUARD_SELF_COUNT=6
+# 自检计数随开关动态：链内 7 道 +（DEVDESK_EUI_API_CHECK=1 时）check-eui-neo-version
+_GUARD_SELF_COUNT=7
 for _guard in check-module-isolation \
                check-no-secret-storage \
                check-probe-skip-gate \
                check-std-includes \
                check-no-glass \
-               check-toolguard-braces; do
+               check-toolguard-braces \
+               check-docs-consistency; do
   if ! bash "scripts/${_guard}.sh" --self-test; then
     echo "❌ 守卫自检失败：scripts/${_guard}.sh --self-test —— 这是**守卫自己**坏了（判据退化成恒真或变异没生效），不是代码问题" >&2
     SELF_TEST_FAIL=1
@@ -1272,8 +1282,8 @@ done
 # check-eui-neo-version 的自检与其真守卫（0b 段）同门：默认跳过（几十个 TU 的编译探测
 # 太贵），DEVDESK_EUI_API_CHECK=1 时才自检它。
 if [ "${DEVDESK_EUI_API_CHECK:-0}" = "1" ]; then
-  # 链内 6 道 + check-eui-neo-version = 实际跑 7 道
-  _GUARD_SELF_COUNT=7
+  # 链内 7 道 + check-eui-neo-version = 实际跑 8 道
+  _GUARD_SELF_COUNT=8
   if ! bash scripts/check-eui-neo-version.sh --eui-dir "$EUI_DIR" --self-test; then
     echo "❌ 守卫自检失败：scripts/check-eui-neo-version.sh --self-test —— 同样是守卫自己坏了" >&2
     SELF_TEST_FAIL=1

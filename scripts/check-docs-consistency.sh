@@ -80,8 +80,11 @@ DOCS="AGENTS.md CLAUDE.md README.md docs/USER_GUIDE.md docs/UI-UX-DESIGN.md GLOS
 # ---------- A. 测试用例总数 ----------
 # 输出：最近一次运行日志路径（stdout 首行）+ Total 值（次行）；找不到返回 1
 find_latest_run_log() {
+    # 排除 build/testtmp/shard-run-*/：分片日志只含 1/N 子集的行数，拿它当「最近一次运行」
+    # 会把合法文档判红（分片总和不等于全量 Total）。evidence/ 归档与整跑日志优先。
     local f latest=""
-    for f in $(find "$ROOT/evidence" "$ROOT/build" -type f -name '*.log' 2>/dev/null); do
+    for f in $(find "$ROOT/evidence" "$ROOT/build" -type f -name '*.log' 2>/dev/null \
+               | grep -v '/testtmp/' ); do
         grep -q 'Total:' "$f" 2>/dev/null || continue
         if [ -z "$latest" ] || [ "$f" -nt "$latest" ]; then latest="$f"; fi
     done
