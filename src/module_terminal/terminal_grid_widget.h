@@ -28,6 +28,15 @@ std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool da
 // 可复用纯函数（doctest 直测）：行内一段 cell 区间拼 UTF-8（run 文本组装）。
 std::string rowSliceText(const platform::TerminalCell* row, int cols, int colBegin, int colEnd);
 
+// run 内的文本段（列区间半开）：宽字/半角换类处切段。字距是整段均摊，同段字形只有
+// 同宽类时亏空才落到亏空的字上（与半角/尾随空格同段即被稀释）；宽字占位格跟随 lead
+// （连续中文不拆，bug248），矢量自绘格不进段。
+struct TextSegment {
+    int colBegin = 0;
+    int colEnd = 0;
+};
+std::vector<TextSegment> textSegments(const platform::TerminalCell* row, int colBegin, int colEnd);
+
 // 可复用纯函数（doctest 直测）：列 → 像素 x（前缀宽和；宽字 ×2cellW）；越界行按半角折算。
 float cellXOf(const platform::TerminalCell* row, int cols, int col, float cellW);
 // cell 区间 [colBegin, colEnd) 的像素宽（同上口径）。

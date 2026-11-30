@@ -1,6 +1,7 @@
 // tests/test_modules/test_terminal_metrics.cpp
 // cell 度量纯函数单测（need241 字体改造）：取整/clamp/估算回落 + 列几何。
 #include <cmath>
+#include <cstdio>
 
 #include "core/render/text.h"
 #include "doctest.h"
@@ -50,7 +51,7 @@ REGISTER_TEST(terminalMetricsFromAdvance,
 })
 
 REGISTER_TEST(terminalSegmentLetterSpacing,
-              "terminal metrics: 段字距把文本右缘拉回 cellXOf(colEnd)（bug516 ②）+ 阴影块退出矢量自绘（bug516 ④）", {
+              "terminal metrics: 段字距把文本右缘拉回 cellXOf(colEnd)（bug516 ②）+ 宽/半角切段逐字贴格（bug516 返修）+ 阴影块退出矢量自绘（bug516 ④）", {
     namespace pt = platform;
     // 行：[杭 2][占位 0][州 2][占位 0][a 1][b 1]，cellW=8 → x=0、span=48、cellXOf(6)=48
     pt::TerminalCell row[6];
@@ -68,6 +69,51 @@ REGISTER_TEST(terminalSegmentLetterSpacing,
     const float right =
         x + core::TextPrimitive::measureTextWidth(text, "monospace", 13.0f, 400, spacing);
     DOCTEST_CHECK(std::fabs(right - terminal::cellXOf(row, 6, 6, kCellW)) <= 0.5f);
+
+    // bug516 返修（真机形态）：`~ % ` + 24 个「呃」+ 尾随真空格铺满整行（同色 = 一个 run）。
+    // 字距按段均摊：宽字若与半角/空格同段，24×2.6px 亏空摊到 134 个字形上只剩 0.47px/字。
+    // 逐字形断言落点（真实整形 advance + 字距）== 所在列 cellXOf，不拿段宽自证。
+    pt::TerminalCell line[80];
+    for (int c = 0; c < 80; c++) line[c] = {' ', 0, 0, 0, 1};
+    for (int c = 0; c < 4; c++) line[c].cp = static_cast<uint32_t>("~ % "[c]);
+    for (int k = 0; k < 24; k++) {
+        line[4 + 2 * k] = {0x5443, 0, 0, 0, 2};
+        line[5 + 2 * k] = {0, 0, 0, 0, 0};
+    }
+    const float cellW = terminal::terminalCellMetrics(13.0f, "monospace").cellW;
+    const auto segments = terminal::textSegments(line, 0, 80);
+    DOCTEST_CHECK(segments.size() == 3);  // `~ % ` | 呃×24 | 尾随空格
+    int offGrid = 0;
+    for (const terminal::TextSegment& seg : segments) {
+        const std::string text = terminal::rowSliceText(line, 80, seg.colBegin, seg.colEnd);
+        const float x = terminal::cellXOf(line, 80, seg.colBegin, cellW);
+        const float spacing = terminal::segmentLetterSpacing(
+            text, terminal::cellSpanOf(line, 80, seg.colBegin, seg.colEnd, cellW), "monospace", 13.0f);
+        const auto metrics = core::TextPrimitive::measureTextMetrics(text, "monospace", 13.0f, 400, spacing);
+        int col = seg.colBegin;
+        int glyph = 0;
+        for (std::size_t byte = 0; byte < text.size(); ++byte) {
+            if ((static_cast<unsigned char>(text[byte]) & 0xC0) == 0x80) continue;  // UTF-8 续字节
+            while (line[col].cp == 0) ++col;                                      // 跳过占位格
+            std::size_t stop = 0;
+            while (stop < metrics.byteIndices.size() && metrics.byteIndices[stop] != static_cast<int>(byte)) ++stop;
+            const float glyphX = x + (stop < metrics.caretX.size() ? metrics.caretX[stop] : -1.0e9f);
+            const float want = terminal::cellXOf(line, 80, col, cellW);
+            const bool onGrid = std::fabs(glyphX - want) <= 0.5f;
+            if (!onGrid && offGrid < 4) {
+                std::printf("  [bug516] seg[%d,%d) spacing=%.3f glyph#%d col=%d x=%.2f want=%.2f\n",
+                            seg.colBegin, seg.colEnd, spacing, glyph, col, glyphX, want);
+            }
+            offGrid += onGrid ? 0 : 1;
+            ++col;
+            ++glyph;
+        }
+    }
+    DOCTEST_CHECK(offGrid == 0);
+    // bug248 契约不破：连续中文仍在一个节点，只在宽/半角换类处切。
+    const auto split = terminal::textSegments(row, 0, 6);
+    DOCTEST_CHECK(split.size() == 2 &&
+                  terminal::rowSliceText(row, 6, split[0].colBegin, split[0].colEnd) == "杭州");
 
     // 公式钉死（与字体无关）：字距 = (span − 自然 advance) / 字形数，拉宽与压回两个方向。
     const float natural = core::TextPrimitive::measureTextWidth(text, "monospace", 13.0f, 400);

@@ -21,6 +21,7 @@
 #include "probes/probe_harness.h"
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（链接需要）
 
+#include "core/render/text.h"
 #include "module_terminal/terminal_page.h"
 #include "module_terminal/terminal_session_controller.h"
 #include "module_terminal/terminal_search.h"
@@ -92,12 +93,13 @@ public:
     void terminate() override {}
     bool exited(int32_t*) override { return false; }
     platform::TerminalFrame poll() override { return frame; }
-    int pendingGeneration() override { return 1; }
+    int pendingGeneration() override { return generation; }
     int scrollbackCount() override { return 0; }
     bool scrollbackLine(int, std::string&) override { return false; }
     bool selectionText(int, int, int, int, std::string&) override { return false; }
 
     platform::TerminalFrame frame;
+    int generation = 1;
 };
 
 class InteractionFakeBackend : public platform::TerminalBackend {
@@ -141,9 +143,13 @@ public:
 int main(int argc, char* argv[]) {
     auto args = probe::parseProbeArgs(argc, argv);
     bool cjkEvidence = false;
+    bool cjkTyping = false;
     for (int i = 1; i < argc; ++i) {
         cjkEvidence = cjkEvidence || std::string(argv[i]) == "--cjk-shades";
+        cjkTyping = cjkTyping || std::string(argv[i]) == "--cjk-typing";
     }
+    // --cjk-typing 复刻真机字体：app 内 "monospace" 由 JetBrainsMono 覆盖解析（main.cpp）。
+    if (cjkTyping) core::TextPrimitive::setDefaultMonospaceFontFile("JetBrainsMono-Regular.ttf");
     if (!probe::initializeWindowBackend()) return 1;  // 无显示环境已在内部 exit(77)
     auto window = probe::makeWindow("term_interaction_probe", args.windowW,
                                     args.windowH);
@@ -193,6 +199,102 @@ int main(int argc, char* argv[]) {
     const float cy = kH * 0.5f;
     probe::click(window, runtime, cx, cy);
     composeFrame();
+
+    // --cjk-typing：bug516 真机复现帧——`~ % ` 后逐字输入 24 个「呃」，行尾真空格铺满
+    // 整行（与真机同构：同色 = 一个 run）。帧像素回读量相邻「呃」字距与光标前空隙。
+    if (cjkTyping) {
+        platform::TerminalFrame& f = backend.last->frame;
+        const platform::TerminalFrame saved = f;
+        f.cells.assign(f.cells.size(), platform::TerminalCell{' ', 0, 0, 0, 1});
+        for (int i = 0; i < 4; ++i) {
+            f.cells[static_cast<std::size_t>(i)].cp = static_cast<uint32_t>("~ % "[i]);
+        }
+        for (int n = 1; n <= 24; ++n) {
+            f.cells[static_cast<std::size_t>(4 + 2 * (n - 1))] = platform::TerminalCell{0x5443, 0, 0, 0, 2};
+            f.cells[static_cast<std::size_t>(5 + 2 * (n - 1))] = platform::TerminalCell{0, 0, 0, 0, 0};
+            f.cursorRow = 0;
+            f.cursorCol = 4 + 2 * n;
+            ++backend.last->generation;  // 控制器只在代数变化时重新收割帧
+            composeFrame();
+        }
+        // 光标 1100ms 阶跃闪烁，暗半周期不入树：等到亮半周期。
+        for (int i = 0; i < 3 && uiPtr->find("term.cursor") == nullptr; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1150));
+            composeFrame();
+        }
+        const core::dsl::Element* seg = uiPtr->find("term.grid.row.0.run.0");
+        if (seg == nullptr || seg->text.find("\xE5\x91\x83") == std::string::npos) {
+            seg = uiPtr->find("term.grid.row.0.run.4");
+        }
+        const core::dsl::Element* cur = uiPtr->find("term.cursor");
+        check(seg != nullptr, "T0 含「呃」的文本节点入树");
+        if (seg != nullptr) {
+            const float fontSize = static_cast<float>(settings.fontSize);
+            std::cout << "T1 node=" << seg->id << " x=" << seg->frame.x << " span=" << seg->frame.width
+                      << " measure=" << core::TextPrimitive::measureTextWidth(seg->text, "monospace", fontSize, 400)
+                      << " letterSpacing=" << seg->letterSpacing
+                      << " right=" << (seg->frame.x + seg->frame.width)
+                      << "（font=" << core::TextPrimitive::resolveFontPath("monospace", 400)
+                      << " fontSize=" << fontSize << " cellW=" << layout.cellW << "）\n";
+            check(cur != nullptr && std::fabs(seg->frame.x + seg->frame.width - cur->frame.x) <= 0.5f,
+                  "T2 段右缘 == 光标列 cellXOf(colEnd)");
+        }
+        probe::FrameCapture capture(window);
+        std::vector<unsigned char> rgba;
+        int pw = 0;
+        int ph = 0;
+        if (!capture.ok() || !capture.readFrame(runtime, rgba, pw, ph, 16)) {
+            check(false, "T3 帧像素回读");
+        } else if (cur != nullptr) {
+            const float s = capture.scale();
+            const float cwd = layout.cellW * s;
+            const int x0 = static_cast<int>(cur->frame.x * s);  // 光标左缘 = cellXOf(52)
+            const int y0 = static_cast<int>(cur->frame.y * s) + 2;
+            const int y1 = static_cast<int>((cur->frame.y + cur->frame.height) * s) - 2;
+            const auto at = [&](int x, int y) { return &rgba[(static_cast<size_t>(y) * pw + x) * 4]; };
+            const unsigned char* bg = at(static_cast<int>(x0 + 2 * cwd), y0 + 2);
+            const auto ink = [&](int x) {
+                for (int y = y0; y < y1; ++y) {
+                    const unsigned char* p = at(x, y);
+                    for (int c = 0; c < 3; ++c) {
+                        const int diff = p[c] > bg[c] ? p[c] - bg[c] : bg[c] - p[c];
+                        if (diff > 30) return true;
+                    }
+                }
+                return false;
+            };
+            int right = x0 - 1;
+            while (right >= 0 && !ink(right)) --right;
+            const float gap = static_cast<float>(x0 - 1 - right) / s;
+            // 相邻「呃」起点间距 = 列墨迹剖面的自相关峰（同一字形周期重复）。
+            const int lo = static_cast<int>(x0 - 48 * cwd);
+            const int lagMax = static_cast<int>(2.05f * cwd);
+            int bestLag = 0;
+            long bestScore = -1;
+            for (int lag = static_cast<int>(1.55f * cwd); lag <= lagMax; ++lag) {
+                long score = 0;
+                for (int x = lo; x < x0 - lagMax; ++x) score += ink(x) && ink(x + lag) ? 1 : 0;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestLag = lag;
+                }
+            }
+            const float pitch = static_cast<float>(bestLag) / s;
+            std::cout << "T3 像素：scale=" << s << " 光标左缘(dev)=" << x0 << " 末字墨迹右缘(dev)=" << right
+                      << " 空隙=" << gap << " 逻辑px；相邻「呃」字距=" << pitch
+                      << " 逻辑px（名义 " << 2 * layout.cellW << "）\n";
+            check(gap <= layout.cellW, "T4 光标前空隙 ≤ 1 格（真机回归形态 ≈ 50 逻辑px）");
+            check(std::fabs(pitch - 2 * layout.cellW) <= 0.75f, "T5 相邻中文字距 == 2×cellW（±0.75）");
+        }
+        bool capOk = true;
+        if (!probe::captureIfRequested(args, window, runtime, &capOk) || !capOk) {
+            check(false, "T6 证据截图落盘");
+        }
+        args.screenshotPath.clear();
+        f = saved;
+        ++backend.last->generation;
+        composeFrame();
+    }
 
     // --cjk-shades：证据帧变体——网格已聚焦时落图，之后照常跑 R/S/M/C。光标 1100ms
     // 阶跃闪烁，暗半周期不入树，等到亮半周期再截。

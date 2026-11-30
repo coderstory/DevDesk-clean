@@ -343,6 +343,23 @@ std::string rowSliceText(const platform::TerminalCell* row, int cols, int colBeg
     return out;
 }
 
+std::vector<TextSegment> textSegments(const platform::TerminalCell* row, int colBegin, int colEnd) {
+    std::vector<TextSegment> out;
+    int start = -1;
+    for (int c = colBegin; c < colEnd; c++) {
+        const platform::TerminalCell& cell = row[c];
+        if (cell.cp == 0 && cell.width == 0) continue;  // 宽字占位格：跟随 lead
+        const bool vector = isVectorGlyphCp(cell.cp);
+        if (start >= 0 && (vector || (cell.width >= 2) != (row[start].width >= 2))) {
+            out.push_back(TextSegment{start, c});
+            start = -1;
+        }
+        if (start < 0 && !vector) start = c;
+    }
+    if (start >= 0) out.push_back(TextSegment{start, colEnd});
+    return out;
+}
+
 // CellTrace（bug244 临时诊断）：该行是否含 CJK/框线等非 ASCII（>0x7F）
 bool rowTraceWorthy(const platform::TerminalCell* row, int cols) {
     for (int c = 0; c < cols; c++) {
@@ -497,16 +514,15 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         r.defaultColor ? t.colors.textPrimary : r.color;
                     // 框线/块字符段拆分（bug244 ①）：矢量自绘码点从文本 run 中切出，
                     // 逐格矩形精确填充（宽度精确=cellW/2cellW，不走字体字形）
-                    int segStart = r.colBegin;
+                    for (const TextSegment& seg : textSegments(cells, r.colBegin, r.colEnd)) {
+                        emitTextSegment(seg.colBegin, seg.colEnd, segColor);
+                    }
                     for (int c = r.colBegin; c < r.colEnd; c++) {
                         if (!isVectorGlyphCp(cells[c].cp)) continue;
-                        emitTextSegment(segStart, c, segColor);
                         drawVectorGlyph(ui, id + ".bx." + std::to_string(c),
                                         cellXOf(cells, drawCols, c, cellW), 0.0f, cellW,
                                         cellH, cells[c].cp, segColor);
-                        segStart = c + 1;
                     }
-                    emitTextSegment(segStart, r.colEnd, segColor);
                 }
             })
             .build();
