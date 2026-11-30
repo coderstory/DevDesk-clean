@@ -541,13 +541,14 @@ REGISTER_TEST(memory_config_scroll_tail_group_reachable_when_expanded,
     return true;
 })
 
-// ── need:436：配置 tab 滚动两边界（默认窗矮内容不出滚动 / 展开后尾件可达）──
+// ── need:335：配置 tab 滚动两边界（默认窗矮内容不出滚动 / 展开后尾件可达）──
 // 无滚动缺陷已由 need:335（ae96cb3a）修复（contentKey 折叠态签名 +
 // contentHeightProvider 渲染真值供高）。本用例锁另一半验收口径——「内容不足
 // 不出滚动」，并覆盖 need:335 回归锁未包含的组 4（安装镜像源，bug476 新增）
 // 展开后的尾部可达性：供高若只到旧尾组，组 4 末行会滚不到。
+// 注：此前误标 need:436（池内 436 是终端 IME，与此无关），2026-11-30 纠正。
 REGISTER_TEST(memory_config_scroll_folded_fits_and_last_group_reachable,
-              "memory need:436: 配置 tab 默认窗全折叠内容不足不出滚动；组 4 展开后末行滚到底可达", {
+              "memory need:335: 配置 tab 默认窗全折叠内容不足不出滚动；组 4 展开后末行滚到底可达", {
     module::memory::MemoryModule mod;
     mod.setActiveViewForTest(module::memory::kViewConfig);
 
