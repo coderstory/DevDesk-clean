@@ -113,6 +113,31 @@ REGISTER_TEST(paths_claude_settings_dir_override,
     return true;
 })
 
+// debt250-9：claudeConfigFile() 直连单测——此前只有 claudeSettingsFile 有覆盖锁，
+// 「覆盖分支取父目录 + 固定 .claude.json」与「回落 home 默认 .claude.json」两条
+// 路径三平台无断言，靠反推耦合（parent_path）易漂。这里把两分支都钉死。
+REGISTER_TEST(paths_claude_config_file_override,
+              "paths: claudeConfigFile 覆盖分支取父目录+固定名，清空回落 home", {
+    const char* saved = std::getenv("DEVDESK_CLAUDE_CONFIG_DIR");
+    const std::string savedValue = saved ? saved : std::string();
+
+    const auto overrideDir = test_temp::tempPath("devdesk_claude_config_file_override");
+    test_support::setEnvVar("DEVDESK_CLAUDE_CONFIG_DIR", overrideDir.string());
+    const auto overridden = core::paths::claudeConfigFile();
+    // 覆盖分支：<env>/settings.json 的父目录 + 固定文件名 .claude.json
+    DOCTEST_CHECK_FALSE(overridden.empty());
+    DOCTEST_CHECK_EQ(normPath(overridden),
+                     normPath(overrideDir / ".claude.json"));
+
+    test_support::setEnvVar("DEVDESK_CLAUDE_CONFIG_DIR", "");
+    const auto fallback = core::paths::claudeConfigFile();
+    DOCTEST_CHECK_EQ(fallback.filename().string(), std::string(".claude.json"));
+    DOCTEST_CHECK(fallback.string().find(overrideDir.string()) == std::string::npos);
+
+    test_support::setEnvVar("DEVDESK_CLAUDE_CONFIG_DIR", savedValue);
+    return true;
+})
+
 // 取不到可执行文件路径时实现返回空 path，绝不用 cwd 冒充，所以「非空 + 绝对 + 存在」
 // 三条都断言；再用「目录里有测试二进制本体」反证返回的不是别的目录
 REGISTER_TEST(paths_executable_dir, "paths: executableDir = 当前可执行文件所在目录", {

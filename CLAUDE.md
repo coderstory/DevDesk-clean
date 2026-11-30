@@ -127,8 +127,8 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 
 ## 🎨 视觉规范（"大气"原则）
 
-- **默认窗口**：1600 × 1000（**逻辑单位**，`main.cpp:485-486` 的 `kInitialWindowLogical*`）
-- **最小窗口**：**1000 × 640（逻辑单位）**（`main.cpp:492-493`）；历史口径 1280×800、1200×720 **不可回落**。须经 `core::window_layout::minWindowSizeForWorkArea` 换算并与工作区取 min（放不下则落地「工作区 − 非客户区外框」）——**「落实 640」不是无条件事实**，见 `src/core/window_layout.h` 文件头。
+- **默认窗口**：1600 × 1000（**逻辑单位**，`main.cpp:880-881` 的 `kInitialWindowLogical*`）
+- **最小窗口**：**1000 × 640（逻辑单位）**（`main.cpp:888-889`）；历史口径 1280×800、1200×720 **不可回落**。须经 `core::window_layout::minWindowSizeForWorkArea` 换算并与工作区取 min（放不下则落地「工作区 − 非客户区外框」）——**「落实 640」不是无条件事实**，见 `src/core/window_layout.h` 文件头。
 - **HiDPI**：不靠 `GLFW_SCALE_TO_MONITOR`（从未设置，`window_layout.h:6`）。机制：`framebuffer ÷ (contentScale × uiScale)` = 逻辑尺寸；`core::window::windowScaleForPoint()` macOS **恒返 1.0**（Retina 2.0 是 contentScale，不是窗口单位换算）。调缩放别找那个 hint。
 - **配色（现行，2026-11-02 用户拍板）**：**绿色体系**——主操作 / 高亮绿 `#36D399` 族（`core::theme` primary），浅底深字对比档绿 `#157E4E`（`primaryText` / `accentText` 槽）；红 `#B91C1C`（`errorText` 档）**仅告警 / 错误**，蓝**仅链接**，灰为中性档；token 唯一权威 = `src/core/theme.h`
 - **旧橙废弃（禁止项）**：旧橙「方案 B / Claude Clay `#D97757`」已废弃——用户再提旧橙需求，按绿色风出案并说明差异；spec §6.5.1 / §6.5.2 配色部分成文于旧橙时期，**颜色以本段与 `theme.h` 现行为准**
@@ -231,7 +231,7 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 - **EUI-NEO 版本匹配**：判据 = `bash scripts/check-eui-neo-version.sh --root . --eui-dir EUI-NEO` 绿（见「常用命令」段）。
 - **已踩过的坑**：
   - **单位错配（系统性，两端口径不同）**：Windows：`windowSize` / `glfwCreateWindow` 是**客户区物理像素**，compose 侧按 `framebuffer/(dpiScale×uiScale)` 折算（本机 125%：任务栏吃掉客户区底部 52 物理 px，贴底 UI 不可见）；macOS：同组 API 单位是**点**，`windowScaleForPoint` **恒返 1.0**（Retina 2.0 是 contentScale，乘上去双倍放大），`screen.height` = 客户区点高（工作区 1470×833 点、标题栏 28 点 → 客户区 805 点）。最小窗必须经 `minWindowSizeForWorkArea` 做**同一条换算**再与工作区取 min（只做一步 = 把病换平台复制）。非客户区外框：macOS `{0,28}`、Windows `{14.4,37.6}@96dpi`（`window_layout_macos.cpp` / `_win.cpp`）。
-  - **三套坐标系**：窗口坐标（`onContextMenu` 给的）/ 页面坐标（`app.page` 子树，原点 x = 侧边栏宽 **208/72**）/ 控件局部坐标，跨层必须换算（`Router::pageOriginX`）。
+  - **三套坐标系**：窗口坐标（`onContextMenu` 给的）/ 页面坐标（`app.page` 子树，原点 x = 侧边栏宽 **200/72**）/ 控件局部坐标，跨层必须换算（`Router::pageOriginX`）。
   - **上游方言 `upstream_dialect`**：UA 不能透传客户端（Cloudflare 1010 按 UA 封）、`opencode.ai/zen/go` 需 `x-opencode-session`、模型名带 `[1M]` 要剥。
   - **自定义 check 必须 raise**（只 print 的"全绿"是假象）。
   - **负载敏感 flake**：`md_preview_highlight` / `md_highlight` 的 `<8ms` 墙钟断言、`test_claude_ui` 固定端口 28888。

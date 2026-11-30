@@ -972,6 +972,11 @@ void McpPageModule::toggleClaudeInstall() {
             file, "http://127.0.0.1:" + std::to_string(live.port) + "/mcp");
     }
     ccError_ = r.isFail() ? r.errorMessage() : std::string();
+    if (r.isFail()) {
+        // debt250-5：toggle 失败此前无日志，现场只在 hint 槽（窄且 Ellipsis 截断，
+        // 含路径的 errorMessage 必丢尾）；补 LOG_WARN 留全量（同文件注册失败先例）。
+        LOG_WARN("MCP: 向 Claude Code 安装/卸载失败: " + ccError_);
+    }
     // 审计 P1-4：写入成功 ≠ 立即生效（Claude Code 启动时读配置）——就地提示重启
     if (r.isOk() && !ccState_.installed) {
         ccNotice_ = "已写入，重启 Claude Code 后生效";
@@ -1016,6 +1021,10 @@ void McpPageModule::toggleZcodeInstall() {
             file, "http://127.0.0.1:" + std::to_string(live.port) + "/mcp");
     }
     zcError_ = r.isFail() ? r.errorMessage() : std::string();
+    if (r.isFail()) {
+        // debt250-5：同 Claude 行——toggle 失败补留痕（hint 槽窄 + Ellipsis 截断）。
+        LOG_WARN("MCP: 向 ZCode 安装/卸载失败: " + zcError_);
+    }
     // 写入成功 ≠ 立即生效（ZCode 启动时读配置，D3 裁决）——就地提示重启
     if (r.isOk() && !zcState_.installed) {
         zcNotice_ = "已写入，重启 ZCode 后生效";

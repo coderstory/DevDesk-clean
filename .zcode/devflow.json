@@ -1,6 +1,6 @@
 {
   "maxConcurrentSubagents": 5,
-  "peakWindowEnabled": true,
+  "peakWindowEnabled": false,
   "poolDir": "docs/pool/",
   "setupVersion": "0.39.0",
   "features": [
