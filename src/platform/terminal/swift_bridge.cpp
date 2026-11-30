@@ -320,6 +320,20 @@ bool SwiftBridgeSession::takeBell() {
     return impl_->session.getSome().takeBell();
 }
 
+bool SwiftBridgeSession::takeClipboardWrite(std::string& out) {
+    if (!impl_ || impl_->session.isNone()) return false;
+    // Corta 的 OSC 串上限 Parser.maxStringLength=4096，解码后文本必然 < 4096；8K 缓冲留余量。
+    // （平台中立上限 kOsc52MaxBytes 由 VtermCore 侧对 win/libvterm 生效，此处受核心更严的
+    //  4096 约束。）超限理论上不发生，返回 false 即本条丢弃、不阻塞后续。
+    char buf[8192];
+    if (!impl_->session.getSome().takeClipboardWrite(
+            reinterpret_cast<uint8_t*>(buf), sizeof buf)) {
+        return false;
+    }
+    out.assign(buf, ::strlen(buf));
+    return true;
+}
+
 int32_t SwiftBridgeSession::pendingGeneration() const {
     if (impl_->session.isNone()) return 0;
     return impl_->session.getSome().pendingGeneration();

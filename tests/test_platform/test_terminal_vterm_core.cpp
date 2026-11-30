@@ -269,3 +269,91 @@ REGISTER_TEST(vtermOscTitleAndBell,
     DOCTEST_CHECK_EQ(bells, 1);
     return true;
 })
+
+namespace {
+
+// 测试用 base64 编码（RFC 4648 标准字母表 + '=' 填充），只服务 OSC 52 用例。
+std::string base64Encode(const std::string& in) {
+    static const char* kTable =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    size_t i = 0;
+    while (i + 3 <= in.size()) {
+        const uint32_t v = (uint32_t(uint8_t(in[i])) << 16) |
+                           (uint32_t(uint8_t(in[i + 1])) << 8) | uint32_t(uint8_t(in[i + 2]));
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out.push_back(kTable[(v >> 6) & 0x3F]);
+        out.push_back(kTable[v & 0x3F]);
+        i += 3;
+    }
+    const size_t rem = in.size() - i;
+    if (rem == 1) {
+        const uint32_t v = uint32_t(uint8_t(in[i])) << 16;
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out += "==";
+    } else if (rem == 2) {
+        const uint32_t v = (uint32_t(uint8_t(in[i])) << 16) |
+                           (uint32_t(uint8_t(in[i + 1])) << 8);
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out.push_back(kTable[(v >> 6) & 0x3F]);
+        out += '=';
+    }
+    return out;
+}
+
+} // namespace
+
+REGISTER_TEST(vtermOsc52ClipboardWrite,
+              "terminal vterm: OSC 52 写方向 base64 解码进剪贴板队列（need#490）", {
+    platform::VtermCore core(24, 80);
+    std::string reply;
+    // ESC ] 52 ; c ; <b64> ST ——"hello world"
+    const std::string seq = "\x1b]52;c;" + base64Encode("hello world") + "\x1b\\";
+    core.feed(reinterpret_cast<const uint8_t*>(seq.data()),
+              static_cast<int32_t>(seq.size()), &reply);
+    std::string copied;
+    DOCTEST_REQUIRE(core.takeClipboardWrite(copied));
+    DOCTEST_CHECK_EQ(copied, "hello world");
+    DOCTEST_CHECK(!core.takeClipboardWrite(copied)); // 队列已空
+    // 写方向不回话（不能让流文本回流到子进程）
+    DOCTEST_CHECK(reply.empty());
+    return true;
+})
+
+REGISTER_TEST(vtermOsc52OversizeRejected,
+              "terminal vterm: OSC 52 超 100KB payload 被整条丢弃（need#490 防炸弹）", {
+    platform::VtermCore core(24, 80);
+    std::string reply;
+    // 解码后 100KB+1 的 'A'；base64 后远超上限 → 整条作废，不入队。
+    const std::string big(platform::kOsc52MaxBytes + 1, 'A');
+    const std::string seq = "\x1b]52;c;" + base64Encode(big) + "\x1b\\";
+    core.feed(reinterpret_cast<const uint8_t*>(seq.data()),
+              static_cast<int32_t>(seq.size()), &reply);
+    std::string copied;
+    DOCTEST_CHECK(!core.takeClipboardWrite(copied));
+    // 超限不影响后续正常写入
+    const std::string ok = "\x1b]52;c;" + base64Encode("after") + "\x1b\\";
+    core.feed(reinterpret_cast<const uint8_t*>(ok.data()),
+              static_cast<int32_t>(ok.size()), &reply);
+    DOCTEST_REQUIRE(core.takeClipboardWrite(copied));
+    DOCTEST_CHECK_EQ(copied, "after");
+    return true;
+})
+
+REGISTER_TEST(vtermOsc52ReadRefused,
+              "terminal vterm: OSC 52 读方向（查询）被拒、不回话（need#490 安全红线）", {
+    DOCTEST_CHECK(!platform::kAllowOsc52Read); // 策略常量默认关闭
+    platform::VtermCore core(24, 80);
+    std::string reply;
+    const std::string query = "\x1b]52;c;?\x1b\\";
+    core.feed(reinterpret_cast<const uint8_t*>(query.data()),
+              static_cast<int32_t>(query.size()), &reply);
+    std::string copied;
+    DOCTEST_CHECK(!core.takeClipboardWrite(copied)); // 不入队
+    DOCTEST_CHECK(reply.empty());                    // 不把剪贴板回给程序
+    return true;
+})

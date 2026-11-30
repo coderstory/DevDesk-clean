@@ -5,6 +5,7 @@
 // 键盘→VT 字节编码在 module 层（terminal_keyencoder），不在此接口。
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,6 +15,23 @@
 #include "core/result.h"
 
 namespace platform {
+
+// ---- OSC 52 剪贴板策略（need#490，平台中立单源）----
+// 读方向（程序索取系统剪贴板）默认**关闭**：剪贴板常含密码/令牌，放开等于任何能向终端
+// 输出的程序（含 ssh 远端、tmux 会话）都能静默取走本机秘密。业界通行做法是拒绝；本卡
+// 只实现写方向（程序 → 系统剪贴板）。两端解析层的 query 回调均不接/恒拒（libvterm 侧
+// 注册 nullptr；Corta 侧核心自带 SECURITY §6 拒绝），平台层也无剪贴板读取能力——即便把
+// 本开关改成 true 也不会泄漏；真要开须新增读取能力并另行安全评审。
+constexpr bool kAllowOsc52Read = false;
+// 写方向 base64 解码后的字节上限（防 base64 炸弹）。100KB 覆盖 tmux/vim 常规复制。
+//
+// ⚠ 实际生效面不对称（2026-11-30 跨平台审计 A 项，勿误读为两端同口径）：
+//   - Windows/libvterm：本常量即真实上限，超限整条丢弃。
+//   - macOS/Corta：本常量**不生效**——上限由 Corta 核心的
+//     `Parser.maxStringLength = 4096` 决定（约 4KB），且超长时该条被静默丢弃
+//     （OSC 52 无 ack，用户无感知）。Corta 是第三方便携 4KB 系硬编码，改它属上游改动。
+//   要拉齐只有两条路：改 Corta 上游，或在本层对 mac 也做 100KB 缓冲再交 Corta（当前未做）。
+constexpr std::size_t kOsc52MaxBytes = 100 * 1024;
 
 struct TerminalSize {
     int rows = 0;
@@ -73,6 +91,10 @@ public:
     // M2 Task 6：OSC 0/2 标题与 bell（默认空实现 = 该平台后端未接）
     virtual std::string title() const { return {}; }
     virtual uint32_t bellCount() const { return 0; }
+    // OSC 52 写方向排空（need#490）：程序发起的剪贴板写入已由后端排好队，一次取一条
+    // （false=队列空）。页面/控制器取走后调 clipboardCopyText 落系统剪贴板。
+    // 默认空实现 = 该后端未接（不产生写入）。
+    virtual bool takeClipboardWrite(std::string& out) { (void)out; return false; }
     // 自上次调用以来新增的 bell 次数（edge 语义；页面据此在标签上提示）。默认 0。
     virtual uint32_t takeBells() { return 0; }
     virtual void setOutputNotify(std::function<void()> notify) { (void)notify; }

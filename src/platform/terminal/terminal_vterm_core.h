@@ -13,6 +13,7 @@
 // widget 侧 ANSI/默认色→主题色映射零改动。
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <cstdint>
@@ -59,6 +60,11 @@ public:
     uint32_t bellCount() const;
     // bell 回调（feed 线程内同步调用；实现方不得反向调用本类避免重入死锁）
     void setBellHandler(std::function<void()> handler);
+
+    // OSC 52 写方向排空（UI 线程锁内取）：程序发起的剪贴板写入按到达顺序排队，
+    // 一次取一条（false=队列空）。超限/空/被 sanitize 成空的 payload 不入队。
+    // 读方向与所有应答一律拒绝（见 kAllowOsc52Read）；不入队也不回话。
+    bool takeClipboardWrite(std::string& out);
 
     // bracketed paste 模式（DECSET 2004 跟踪，feed 内平行小状态机——libvterm
     // 0.3.3 把该模式存在私有 state->mode.bracketpaste（state.c:861）不外露，

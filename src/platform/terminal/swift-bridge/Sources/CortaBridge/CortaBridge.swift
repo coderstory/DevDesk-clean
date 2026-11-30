@@ -208,6 +208,16 @@ public final class CortaBridgeSession: @unchecked Sendable {
         session.takeBell()
     }
 
+    /// OSC 52 写方向排空（need#490）：核心已解 base64 + 消毒并把待写文本排队
+    /// （Terminal.takeClipboardCopyRequest）。一次取一条，true=out 已写入 UTF-8。
+    /// 读方向由核心拒绝（SECURITY §6，query 永不回话），本桥不提供读取入口。
+    public func takeClipboardWrite(
+        _ out: UnsafeMutablePointer<UInt8>, capacity: Int32
+    ) -> Bool {
+        guard let request = session.takeClipboardCopyRequest() else { return false }
+        return Self.copyUTF8(request.text, to: out, capacity: capacity)
+    }
+
     // MARK: - 快照（主线程拉取）
 
     /// 拉取平铺缓冲。返回 false = 网格超 capacity（溢出契约，不部分拷贝）。

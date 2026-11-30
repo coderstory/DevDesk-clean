@@ -23,10 +23,37 @@ int bellScreenTramp(void* user);
 int screenResizeTramp(int rows, int cols, void* user);
 int pushlineTramp(int cols, const VTermScreenCell* cells, void* user);
 int poplineTramp(int cols, VTermScreenCell* cells, void* user);
+int selectionSetTramp(VTermSelectionMask mask, VTermStringFragment frag, void* user);
 void outputTramp(const char* s, size_t len, void* user);
 } // namespace
 
 namespace {
+
+// OSC 52 写方向安全红线（need#490）：读方向必须默认关闭——若把 kAllowOsc52Read 改成
+// true，本断言挡住构建，强制走「新增 platform 剪贴板读取能力 + 安全评审」的正路。
+static_assert(!kAllowOsc52Read, "OSC 52 读方向必须默认关闭（剪贴板可能含密码）");
+
+// 待写队列深度上限（镜像 Corta Performer.maximumPendingClipboardCopies=8）：超限丢最旧，
+// 防一次性灌入大量写入撑爆内存。
+constexpr std::size_t kMaxPendingClipboard = 8;
+
+// 剪贴板文本消毒：去掉 C0 控制符与 DEL（保留 \t \n \r）。剪贴板会流向其他程序，ESC 等
+// 控制字节可能关闭别家的 bracketed paste（Corta SECURITY §2.5 同口径）。
+// ⚠ 不删 0x80–0x9F：UTF-8 续字节落该区间，按字节删会截断多字节字符。
+std::string sanitiseClipboardText(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (const char ch : in) {
+        const unsigned char b = static_cast<unsigned char>(ch);
+        if (b == '\t' || b == '\n' || b == '\r') {
+            out.push_back(ch);
+            continue;
+        }
+        if (b < 0x20 || b == 0x7F) continue;
+        out.push_back(ch);
+    }
+    return out;
+}
 
 // Corta Color.rawValue kind（Color.swift：kind 高 8 位 + payload 低 24 位）
 constexpr uint32_t kColorKindDefault = 0u << 24;
@@ -128,6 +155,14 @@ struct VtermCore::Impl {
     std::string bpTail;
     // 鼠标模式字节级跟踪残留（未走完的 `ESC [ ? …` 候选序列，上限 64 字节）
     std::string mouseTail;
+    // ---- OSC 52 写方向（need#490）----
+    // libvterm 自行 base64 解码后按片回调 selectionSetImpl；这里累积分片、超限整条丢弃，
+    // 末端 sanitize 后入队（UI 线程 takeClipboardWrite 取走落系统剪贴板）。
+    std::string clipAccum;                // 当前 OSC 52 已解码字节累积
+    bool clipOverflow = false;            // 本序列已超 kOsc52MaxBytes → 整条作废
+    std::deque<std::string> pendingClipboardWrites;  // 待 UI 取走的文本（FIFO）
+    // libvterm 解码缓冲（每 state 独有；多会话并发须各自一份，不能 static）
+    char selectionBuf[4096] = {};
 
     ~Impl() {
         if (vt) vterm_free(vt);
@@ -168,6 +203,15 @@ struct VtermCore::Impl {
         vterm_screen_enable_altscreen(screen, 1);
         vterm_screen_set_damage_merge(screen, VTERM_DAMAGE_SCROLL);
         vterm_output_set_callback(vt, outputTramp, this);
+        // OSC 52 写方向（need#490）：注册 selection set 回调；query 恒 nullptr = 读方向
+        // 永不回话（libvterm 仅当 query 非空才应答）。解码缓冲用本 Impl 自有成员——
+        // 多会话（win 多标签）各自一份，不可 static（会跨会话串数据/竞态）。
+        static const VTermSelectionCallbacks selCbs = {
+            /* set   */ selectionSetTramp,
+            /* query */ nullptr,  // kAllowOsc52Read=false：读方向拒绝
+        };
+        vterm_state_set_selection_callbacks(state, &selCbs, this, selectionBuf,
+                                            sizeof selectionBuf);
         cells.assign(size_t(rows) * cols, TerminalCell{});
     }
 
@@ -386,6 +430,38 @@ struct VtermCore::Impl {
     void outputCbImpl(const char* s, size_t len) {
         if (currentReply) currentReply->append(s, len);
     }
+
+    // OSC 52 写方向分片回调（libvterm selection set）。libvterm 已解 base64：frag.str 为
+    // 解码后字节、initial=序列首片、final=序列末片。分片累积，超 kOsc52MaxBytes 整条作废
+    //（防炸弹）；末片 sanitize 后入队。空 payload 不入队（不允许程序清空剪贴板）。
+    void selectionCbImpl(VTermStringFragment frag) {
+        if (frag.initial) {
+            clipAccum.clear();
+            clipOverflow = false;
+        }
+        if (frag.str != nullptr && frag.len > 0) {
+            if (!clipOverflow &&
+                clipAccum.size() + frag.len > kOsc52MaxBytes) {
+                clipOverflow = true;
+                clipAccum.clear();
+            }
+            if (!clipOverflow) clipAccum.append(frag.str, frag.len);
+        }
+        if (!frag.final) return;
+        const bool overflowed = clipOverflow;
+        clipOverflow = false;
+        if (overflowed) {
+            clipAccum.clear();
+            return;
+        }
+        if (clipAccum.empty()) return;
+        std::string text = sanitiseClipboardText(clipAccum);
+        clipAccum.clear();
+        if (text.empty()) return;
+        if (pendingClipboardWrites.size() >= kMaxPendingClipboard)
+            pendingClipboardWrites.pop_front();
+        pendingClipboardWrites.push_back(std::move(text));
+    }
 };
 
 // ---- C 回调桥（libvterm 函数指针表只认 C 签名）----
@@ -417,6 +493,11 @@ int pushlineTramp(int cols, const VTermScreenCell* cells, void* user) {
 }
 int poplineTramp(int cols, VTermScreenCell* cells, void* user) {
     return static_cast<VtermCore::Impl*>(user)->poplineCbImpl(cols, cells);
+}
+int selectionSetTramp(VTermSelectionMask mask, VTermStringFragment frag, void* user) {
+    (void)mask;
+    static_cast<VtermCore::Impl*>(user)->selectionCbImpl(frag);
+    return 1;
 }
 void outputTramp(const char* s, size_t len, void* user) {
     static_cast<VtermCore::Impl*>(user)->outputCbImpl(s, len);
@@ -541,6 +622,15 @@ uint32_t VtermCore::bellCount() const {
 void VtermCore::setBellHandler(std::function<void()> handler) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->bellHandler = std::move(handler);
+}
+
+// OSC 52 写方向排空（UI 线程锁内取一条；与 feed 写队列同锁）
+bool VtermCore::takeClipboardWrite(std::string& out) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (impl_->pendingClipboardWrites.empty()) return false;
+    out = std::move(impl_->pendingClipboardWrites.front());
+    impl_->pendingClipboardWrites.pop_front();
+    return true;
 }
 
 bool VtermCore::bracketedPasteEnabled() const {

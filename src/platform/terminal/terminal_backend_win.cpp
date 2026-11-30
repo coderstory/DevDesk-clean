@@ -810,6 +810,12 @@ public:
 
     TerminalFrame poll() override { return vterm_ ? vterm_->snapshot() : TerminalFrame{}; }
 
+    // OSC 52 写方向（need#490）：程序发起的剪贴板写入由转译层排队，UI 线程逐条取出
+    // 落系统剪贴板（与 mac 后端同口径）。一次取一条，false=队列空。
+    bool takeClipboardWrite(std::string& out) override {
+        return vterm_ ? vterm_->takeClipboardWrite(out) : false;
+    }
+
     int pendingGeneration() override { return vterm_ ? vterm_->pendingGeneration() : 0; }
 
     int scrollbackCount() override { return vterm_ ? vterm_->scrollbackCount() : 0; }

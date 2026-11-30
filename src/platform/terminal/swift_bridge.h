@@ -83,6 +83,9 @@ public:
     std::int64_t childPid() const;
     // bell 边沿（Corta takeBell：一次一真）。M2 Task 6 补齐 mac 侧。
     bool takeBell();
+    // OSC 52 写方向排空（need#490）：核心已解 base64 + 消毒并排队，一次取一条
+    // （false=队列空）。读方向由核心拒绝（SECURITY §6），无读取入口。
+    bool takeClipboardWrite(std::string& out);
     int32_t pendingGeneration() const;
     int32_t scrollbackCount();
     bool scrollbackLineText(int32_t index, std::string& out);

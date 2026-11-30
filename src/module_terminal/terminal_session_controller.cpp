@@ -285,6 +285,14 @@ void SessionController::pollAll() {
         // bell 是边沿量：每次巡检都取，不受「本帧有无新输出」影响
         s.bells += s.handle->takeBells();
         if (static_cast<int>(si) == activeIndex_) s.bells = 0; // 正在看的会话不提示
+        // OSC 52 写方向（need#490）：程序发起的剪贴板写入不产生网格 damage（generation
+        // 不增），故与 bell 同口径每帧无条件排空——否则 win 侧永不 fallthrough 到 polish。
+        // 读方向恒拒（kAllowOsc52Read=false），后端无读取入口。
+        std::string copied;
+        while (s.handle->takeClipboardWrite(copied)) {
+            platform::clipboardCopyText(reinterpret_cast<const uint8_t*>(copied.data()),
+                                        static_cast<int32_t>(copied.size()));
+        }
         const int gen = s.handle->pendingGeneration();
         if (gen == s.lastGeneration) {
             // 已退出但帧未收割的面（generate 不再变的退出）也要补收割

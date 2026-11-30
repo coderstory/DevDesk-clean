@@ -68,11 +68,21 @@ public:
         return out;
     }
 
+    // OSC 52 写方向（need#490）：Corta 核心已解 base64 + 消毒并排队，一次取一条。
+    bool takeClipboardWrite(std::string& out) override {
+        return s_->takeClipboardWrite(out);
+    }
+
     bool exited(int32_t* exitCode) override { return s_->exited(exitCode); }
 
     // bug512：shell 自身 pid（关闭确认查「之下有无后代进程」）。退出后不再有意义
-    //（pid 可能被复用），故按 Exit 契约定界。
-    std::int64_t childPid() const override { return s_->childPid(); }
+    //（pid 可能被复用 → 查到别人的子进程 → 误弹关闭确认），故按 Exit 契约定界：
+    // exited 后一律 -1，与 Windows 侧 terminated_ 语义对齐（2026-11-30 跨平台审计 D 项）。
+    std::int64_t childPid() const override {
+        int32_t code = 0;
+        if (s_->exited(&code)) return -1;
+        return s_->childPid();
+    }
 
     TerminalFrame poll() override {
         TerminalFrame frame;
