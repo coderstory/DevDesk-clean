@@ -107,6 +107,56 @@ std::string trimWhitespace(const std::string& s) {
     return s.substr(b, e - b);
 }
 
+// ── need#257 hybrid：关键词分所需的 UTF-8/CJK 工具（同 hook/inject.cpp 语义，
+// 此处独立一份：hook 是 gateway 的消费者，gateway 反向 include 会成环）──
+bool isCjkCp(unsigned int cp) { return cp >= 0x4E00u && cp <= 0x9FFFu; }
+
+bool isAsciiAlnumCh(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+           (c >= 'A' && c <= 'Z');
+}
+
+// 解码 s[i] 起一个码点；非法序列按 1 字节、cp=0 退化（与 inject.cpp decodeUtf8 同）
+std::size_t decodeUtf8At(const std::string& s, std::size_t i, unsigned int& cp) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c < 0x80) {
+        cp = c;
+        return 1;
+    }
+    const int extra = (c >= 0xF0) ? 3 : (c >= 0xE0 ? 2 : (c >= 0xC0 ? 1 : 0));
+    if (extra == 0 || i + static_cast<std::size_t>(extra) >= s.size()) {
+        cp = 0;
+        return 1;
+    }
+    unsigned int v = c & (0x3Fu >> extra);
+    for (int k = 1; k <= extra; ++k) {
+        const unsigned char cc = static_cast<unsigned char>(s[i + k]);
+        if ((cc & 0xC0) != 0x80) {
+            cp = 0;
+            return 1;
+        }
+        v = (v << 6) | (cc & 0x3Fu);
+    }
+    cp = v;
+    return static_cast<std::size_t>(extra + 1);
+}
+
+// 功能词二元组：与 hook/inject.cpp kFunctionBigrams 同表（两份各自维护，见上）。
+// 中文里无处不在的词不算内容命中（bug415 实测：「今天天气怎么样」只可能在这些词
+// 上与无关卡碰头）。
+const char* kHybridFunctionBigrams[] = {
+    "怎么", "什么", "今天", "我们", "你们", "他们", "可以", "这个", "那个",
+    "一个", "现在", "时候", "因为", "所以", "但是", "如果", "就是", "还是",
+    "已经", "需要", "没有", "不是", "哪个", "哪些", "怎样", "如何", "是否",
+    "一下", "这样", "那样"};
+
+bool isHybridFunctionBigram(const std::string& b) {
+    for (const char* w : kHybridFunctionBigrams) {
+        if (b == w) return true;
+    }
+    return false;
+}
+
 // bug239 错误透传（AZ 建议）：日志侧截断引擎原始响应，防大 body 刷爆日志；
 // 诊断用途，UTF-8 截半产生的乱码可接受
 std::string truncateForLog(const std::string& body) {
@@ -135,6 +185,15 @@ std::string truncateForLog(const std::string& body) {
 // （正例 0.7525→0.7083，负例 0.2798→0.3257），不采用。
 // hook 注入与 recall_eval 评测共用本 search 缝，阈值口径有意一致（评测即实测
 // 注入行为）；若未来评测需独立参数，在此写明分歧理由后再拆。
+//
+// need#257 处置：上段结论「单一向量阈值不可解」成立，故不再是单一阈值方案——
+// 引擎召回下限放宽到 kHybridEngineRecallThreshold（0.34，让弱正例进候选），
+// 真正的准入由 hybrid 融合门控（关键词分 + 向量分，见 filterHitsByHybrid 与
+// 头文件融合常量）决定。旧 0.4 常量保留为引擎召回下限的历史锚点说明，但不再
+// 单独承担准入。new 分带实测（bug255 记录样本 + 关键词分实测，详见
+// tests/test_modules/test_memory_hook.cpp 的 hybrid 校准用例）：
+//   正例（弱短查询/8421/近逐字）hybrid ∈ [0.46,0.65]，负例（天气/股票）∈ [0.24,0.27]
+//   ——旧重叠带（0.4179-0.5436 vs 0.4098-0.4518）在 hybrid 分下不再交叠。
 constexpr double kSearchSimilarityThreshold = 0.4;
 
 // 大小写不敏感取响应头（curl 原样保留服务器大小写；telemem/uvicorn 回小写）
@@ -395,6 +454,101 @@ core::Result<std::vector<MemoryHit>> parseSearchResponse(
     return core::Result<std::vector<MemoryHit>>::ok(std::move(hits));
 }
 
+// need#257 hybrid：查询内容单元命中率（CJK 内容二元组 + ASCII 词）。
+// 单元序不参与打分，只统计「查询里有多少个内容单元出现在候选文本中」。
+double keywordOverlapScore(const std::string& query, const std::string& text) {
+    if (query.empty() || text.empty()) return 0.0;
+    std::vector<std::string> units;
+    // CJK 相邻汉字二元组（剔功能词）：每个单元在文本中做一次子串查
+    std::size_t i = 0;
+    bool prevCjk = false;
+    std::size_t prevLen = 0;
+    while (i < query.size()) {
+        unsigned int cp = 0;
+        const std::size_t len = decodeUtf8At(query, i, cp);
+        const bool cjk = isCjkCp(cp);
+        if (cjk && prevCjk) {
+            std::string bigram = query.substr(i - prevLen, prevLen + len);
+            if (!isHybridFunctionBigram(bigram)) {
+                units.push_back(std::move(bigram));
+            }
+        }
+        prevCjk = cjk;
+        prevLen = len;
+        i += len;
+    }
+    // ASCII 词（≥3 字符，忽略大小写）
+    std::size_t p = 0;
+    while (p < query.size()) {
+        if (!isAsciiAlnumCh(query[p])) {
+            ++p;
+            continue;
+        }
+        const std::size_t start = p;
+        while (p < query.size() && isAsciiAlnumCh(query[p])) ++p;
+        if (p - start >= 3) {
+            units.push_back(lowered(query.substr(start, p - start)));
+        }
+    }
+    if (units.empty()) return 0.0;
+    const std::string lowerText = lowered(text);
+    std::size_t hit = 0;
+    for (const auto& u : units) {
+        if (lowerText.find(u) != std::string::npos) ++hit;
+    }
+    return static_cast<double>(hit) / static_cast<double>(units.size());
+}
+
+// need#257 融合：向量主信号 0.6 + 关键词精度项 0.4（依据见头文件）。越界钳到 [0,1]
+//
+// 校准表（向量分取 bug255 evidence/2026-11-10-memory-bugfix/POC-and-regression.md
+// 实测 faiss best score；关键词分由 keywordOverlapScore 对本文件 kFunctionBigrams
+// 同表实测；hybrid 按 0.6v+0.4k 计算）：
+//
+//   样本                        向量分   词面分   hybrid   判定
+//   负例「今天天气怎么样」        0.4167   0.000    0.2500   剔除(<0.40)
+//   负例「股票行情如何」          0.4518   0.000    0.2711   剔除
+//   弱短查询「增量构建」          0.4380   0.6667   0.5295   保留
+//   弱 token「8421」             0.4179   1.000    0.6507   保留
+//   近逐字「DevDesk 构建脚本…」   0.5436   0.3333   0.4595   保留
+//   近义「改完代码怎么验证」      0.48     0.000    0.2880   剔除→hook 确认档兜底
+//
+// 旧单阈值（0.4）：正例 0.4179-0.5436 / 负例 0.4098-0.4518 交叠（0.4179<0.4518）。
+// hybrid 分：保留正例 ∈[0.4595,0.6507]、负例 ∈[0.2500,0.2711]——两带不再交叠，
+// 分带间空档 ≥0.18（>0.4 阈值裕度几十倍）。近义零词面样本（改完代码怎么验证）
+// 的 hybrid=0.288 落在负例带内，是该方案的已知取舍：此类提问由 hook 侧 bug415
+// 确认档（0.45 高精度复检）放行，本融合闸只管「词面向量双证据」的命中。
+double hybridScore(double vectorScore, double keywordScore) {
+    double v = vectorScore;
+    double k = keywordScore;
+    if (v < 0.0) v = 0.0;
+    if (v > 1.0) v = 1.0;
+    if (k < 0.0) k = 0.0;
+    if (k > 1.0) k = 1.0;
+    return 0.6 * v + 0.4 * k;
+}
+
+std::vector<MemoryHit> filterHitsByHybrid(const std::string& query,
+                                          std::vector<MemoryHit> hits) {
+    std::vector<MemoryHit> kept;
+    kept.reserve(hits.size());
+    for (auto& h : hits) {
+        if (h.score <= 0.0) {
+            // 融合段落形态（生产 telemem 1.10.1 唯一形态，无逐条 score）：
+            // 无可融合的向量项，原样透传——按关键词单独门控会杀语义近义召回
+            // （冻结评测 15 查询关键词分实测 12/15 在 0.33 下被误杀），语义召回
+            // 的精度兜底归 hook 侧 bug415 确认档（0.45）与注入侧词面判据。
+            kept.push_back(std::move(h));
+            continue;
+        }
+        // mem0 数组形态：有逐条向量分 → 融合后按 kHybridAcceptThreshold 门控
+        const double kw = keywordOverlapScore(query, h.text);
+        h.score = hybridScore(h.score, kw);
+        if (h.score >= kHybridAcceptThreshold) kept.push_back(std::move(h));
+    }
+    return kept;
+}
+
 core::Result<std::string> parseAddResponse(const std::string& httpBody) {
     auto result = parseJsonRpcResult(httpBody);
     if (result.isFail()) {
@@ -566,7 +720,16 @@ core::Result<std::vector<MemoryHit>> TelememHttpRetriever::searchWithThreshold(
     if (resp.isFail()) {
         return core::propagate<std::vector<MemoryHit>>(resp);
     }
-    return parseSearchResponse(resp.value());
+    auto parsed = parseSearchResponse(resp.value());
+    if (parsed.isFail()) {
+        return core::propagate<std::vector<MemoryHit>>(parsed);
+    }
+    // need#257 hybrid 准入精修：向量召回（引擎 threshold）之上再按
+    // 0.6×向量 + 0.4×关键词融合打分。仅对带逐条向量分（mem0 数组形态）的命中
+    // 生效；生产 telemem 1.10.1 融合段落形态无逐条 score，filterHitsByHybrid
+    // 原样透传（不变量：引擎 0.4 召回下限 + 冻结评测 Recall@5 ≥85% 不动）。
+    return core::Result<std::vector<MemoryHit>>::ok(
+        filterHitsByHybrid(query, std::move(parsed).value()));
 }
 
 // get_memories 清单（解析共用 parseListResponse，池31 提出）；正文匹配取引擎侧

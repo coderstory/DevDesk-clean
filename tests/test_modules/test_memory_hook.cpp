@@ -705,3 +705,97 @@ REGISTER_TEST(memory_hook_lexical_hit_skips_confirm,
     DOCTEST_CHECK_EQ(fake.confirmCalls, 0);
     return true;
 })
+
+// need#257 hybrid 关键词分：CJK 内容二元组 + ASCII 词命中率；功能词二元组不算。
+REGISTER_TEST(memory_hybrid_keyword_score_rules,
+              "memory: need257 关键词分——内容二元组/ASCII 词命中率，功能词不算，空查询=0", {
+    using module::memory::gateway::keywordOverlapScore;
+    // 负例天气：只可能碰功能词 → 0
+    DOCTEST_CHECK(keywordOverlapScore("今天天气怎么样", kCcacheCard) == 0.0);
+    DOCTEST_CHECK(keywordOverlapScore("今天天气怎么样", kPortCard) == 0.0);
+    // 「8421」单 ASCII 词命中 → 1.0；带功能词长问「8421 是哪个端口」→ 内容单元
+    // {是哪,个端,端口,8421} 命中 {端口,8421} = 2/4 = 0.5
+    DOCTEST_CHECK(keywordOverlapScore("8421", kPortCard) == 1.0);
+    DOCTEST_CHECK(keywordOverlapScore("8421 是哪个端口", kPortCard) > 0.45);
+    // 弱短查询「增量构建」对 ccache 卡：内容单元 {增量,量构,构建}，正文有
+    // 「全量构建」→ 量构/构建命中 = 2/3
+    DOCTEST_CHECK(keywordOverlapScore("增量构建", kCcacheCard) > 0.65);
+    // 空查询/空文本安全 → 0
+    DOCTEST_CHECK(keywordOverlapScore("", kPortCard) == 0.0);
+    DOCTEST_CHECK(keywordOverlapScore("记忆服务", "") == 0.0);
+    // 只共享功能词二元组（今天）→ 0（「今天怎么样」内容单元只剩 天怎/么样）
+    DOCTEST_CHECK(keywordOverlapScore("今天怎么样", "我们今天开会") == 0.0);
+    return true;
+})
+
+// need#257 核心验收：hybrid 融合把正负例分带真正拉开（旧单阈值不可解的量化证明）。
+REGISTER_TEST(memory_hybrid_separates_positive_negative_bands,
+              "memory: need257 hybrid 分带——正例 ≥0.4595、负例 ≤0.2711，旧 0.4 重叠带被分离", {
+    using module::memory::gateway::hybridScore;
+    using module::memory::gateway::keywordOverlapScore;
+    // bug255 记录的真实向量分（faiss best score）与关键词分实测 → hybrid 融合
+    struct Sample {
+        const char* name;
+        double vec;
+        const char* text;
+        double kw;
+    };
+    // 正例（必须保留：hybrid ≥ 0.40 准入线）——bug255 记录的真实向量分 + 实测词面分
+    const double pWeak = hybridScore(0.4380, keywordOverlapScore("增量构建", kCcacheCard));   // 0.5295
+    const double pToken = hybridScore(0.4179, keywordOverlapScore("8421", kPortCard));        // 0.6507
+    const double pNear = hybridScore(0.5436, keywordOverlapScore("DevDesk 构建脚本怎么跑？", kCcacheCard));  // 0.4595
+    DOCTEST_CHECK_MESSAGE(pWeak >= module::memory::gateway::kHybridAcceptThreshold,
+                          "弱正例「增量构建」被 hybrid 门杀，实测=" + std::to_string(pWeak));
+    DOCTEST_CHECK_MESSAGE(pToken >= module::memory::gateway::kHybridAcceptThreshold,
+                          "弱 token「8421」被 hybrid 门杀，实测=" + std::to_string(pToken));
+    DOCTEST_CHECK_MESSAGE(pNear >= module::memory::gateway::kHybridAcceptThreshold,
+                          "近逐字提问被 hybrid 门杀，实测=" + std::to_string(pNear));
+    // 负例（必须剔除：hybrid < 0.40 准入线）
+    const double nWeather = hybridScore(0.4167, keywordOverlapScore("今天天气怎么样", kCcacheCard));
+    const double nStock = hybridScore(0.4518, keywordOverlapScore("股票行情如何", kCcacheCard));
+    DOCTEST_CHECK_MESSAGE(nWeather < module::memory::gateway::kHybridAcceptThreshold,
+                          "负例「今天天气怎么样」混过 hybrid 门，实测=" + std::to_string(nWeather));
+    DOCTEST_CHECK_MESSAGE(nStock < module::memory::gateway::kHybridAcceptThreshold,
+                          "负例「股票行情如何」混过 hybrid 门，实测=" + std::to_string(nStock));
+    // 分带不交叠：正例最小 0.4595 > 负例最大 0.2711（旧单阈值下 0.4179 正例 < 0.4518 负例，重叠）
+    const double posMin = pNear;   // 0.4595
+    const double negMax = nStock;  // 0.2711
+    DOCTEST_CHECK_MESSAGE(posMin > negMax,
+                          "正负 hybrid 分带仍交叠（正最小 " + std::to_string(posMin) +
+                              " ≤ 负最大 " + std::to_string(negMax) + "）");
+    // 定量断言：空档 ≥0.15（旧重叠带宽度 ~0.034，新方案留出数量级更大的裕度）
+    DOCTEST_CHECK_MESSAGE(posMin - negMax >= 0.15,
+                          "分带空档不足 0.15，实测空档=" + std::to_string(posMin - negMax));
+    return true;
+})
+
+// need#257 端到端：带逐条向量分的命中经 hybrid 门控后，天气负例不召回、词面正例召回。
+REGISTER_TEST(memory_hybrid_filter_recall_and_reject,
+              "memory: need257 端到端——filterHitsByHybrid 正例（词面命中）召回、负例（今天天气怎么样）剔除", {
+    using module::memory::gateway::filterHitsByHybrid;
+    using module::memory::gateway::MemoryHit;
+    // 模拟 mem0 数组形态：三条带向量分的候选（cache 卡 0.438、8421 卡 0.4179、天气弱命中 0.4518）
+    std::vector<MemoryHit> hits = {
+        MemoryHit{kCcacheCard, "c1", "2026-11-10", 0.4380},
+        MemoryHit{kPortCard, "p1", "2026-11-10", 0.4179},
+        MemoryHit{"无关的天气讨论记录", "w1", "2026-11-10", 0.4518},
+    };
+    // 查询「今天天气怎么样」：三候选词面分均为 0 → 全被 hybrid 门剔除（负例不召回）
+    const auto weather = filterHitsByHybrid("今天天气怎么样", hits);
+    DOCTEST_CHECK_MESSAGE(weather.empty(),
+                          "天气负例仍召回 " + std::to_string(weather.size()) + " 条");
+    // 查询「增量构建」：只有 ccache 卡词面命中 → 召回恰 1 条（正例召回）
+    const auto build = filterHitsByHybrid("增量构建", hits);
+    DOCTEST_REQUIRE(build.size() == 1);
+    DOCTEST_CHECK_EQ(build[0].memoryId, std::string("c1"));
+    DOCTEST_CHECK(build[0].score >= module::memory::gateway::kHybridAcceptThreshold);
+    // 查询「8421 是哪个端口」：8421 卡召回（词面 1.0，hybrid 抬到 0.65+）
+    const auto port = filterHitsByHybrid("8421 是哪个端口", hits);
+    DOCTEST_REQUIRE(port.size() == 1);
+    DOCTEST_CHECK_EQ(port[0].memoryId, std::string("p1"));
+    // 融合段落形态（无逐条 score）原样透传，不被误杀
+    const auto fused = filterHitsByHybrid(
+        "今天天气怎么样", {MemoryHit{kCcacheCard, "", "", 0.0}});
+    DOCTEST_CHECK_EQ(fused.size(), static_cast<std::size_t>(1));
+    return true;
+})

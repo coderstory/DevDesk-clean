@@ -32,7 +32,8 @@ class IMemoryRetriever {
 public:
     virtual ~IMemoryRetriever() = default;
 
-    // 检索：调用方给硬超时（hook 通道 ≤800ms）；失败 = Error，不抛异常
+    // 检索：调用方给硬超时（hook 通道 ≤800ms）；失败 = Error，不抛异常。
+    // need#257：本通道 = hybrid 检索（向量召回 + 关键词门控），融合口径见下方常量。
     virtual core::Result<std::vector<MemoryHit>> search(const std::string& query,
                                                         int limit,
                                                         int timeoutMs) = 0;
@@ -121,6 +122,40 @@ public:
     core::Result<std::int64_t> getMemoryVersion(
         const std::string& memoryId) override;
 };
+
+// ── need#257 hybrid 检索（向量分 + 关键词分融合，纯函数，单测钉住）─────────────
+// 背景（bug255 实测：正例 0.4179-0.4380 与负例 0.4098-0.4518 分数带重叠，单一阈值
+// 不可解）：关键词子串匹配补向量分短板——词面高度重合的查询（「增量构建」「8421」）
+// 靠关键词拉高，只碰功能词的负例（「今天天气怎么样」）关键词分 0 被压下去。
+//
+// 关键词分 = 查询内容单元在候选文本中的命中率（命中单元数 / 查询单元总数）：
+//   - CJK 相邻汉字二元组，剔除功能词二元组（同 hook/inject.cpp kFunctionBigrams；
+//     两份各自维护：hook 层是 gateway 的消费者，反向 include 会成环）；
+//   - ASCII 词（≥3 字符，忽略大小写）按子串命中计。
+// 返回 [0,1]；查询无内容单元 → 0。
+double keywordOverlapScore(const std::string& query, const std::string& text);
+
+// 融合分 = 0.6×向量分 + 0.4×关键词分。权重依据（bug255 实测样本反推，见
+// telemem_client.cpp 校准表）：向量是语义主信号须占主导（0.6）；关键词 0.4 足以把
+// 「向量 0.438 + 词面 2/3」的弱正例抬过 0.5、把「8421」词面 1.0 抬到 0.65，同时让
+// 纯负例（关键词 0）停在 0.6×0.45≈0.27——正负分带从重叠拉到互不交叠。
+double hybridScore(double vectorScore, double keywordScore);
+
+// 融合门控线：带逐条向量分（mem0 数组形态）的命中 hybridScore ≥ 0.40 才保留。
+// 注意：引擎召回下限仍是 0.4（mem0 search_memories 原生 threshold，见
+// telemem_client.cpp —— 该下限同时是 memory_e2e_probe S7「红烧肉」拦截断言的
+// 契约，不在此下调）。hybrid 在原召回之上做**准入精修**：零关键词的灰带命中
+// （向量 0.41-0.45、关键词 0 → hybrid ≈0.25-0.27）被剔除；关键词丰富的弱正例
+// （向量 0.438 + 词面 2/3 → hybrid 0.53）被保住——这是旧单阈值做不到的分差。
+// 融合段落形态（生产 telemem 1.10.1 唯一形态，无逐条 score）无法算向量项，
+// 原样透传（见 filterHitsByHybrid 注释：不可按关键词单独门控，否则杀语义召回）。
+inline constexpr double kHybridAcceptThreshold = 0.40;
+
+// hybrid 门控（纯函数，search 后处理与单测共用）：逐条算关键词分并融合/过滤。
+// 有 score 的命中改写 score = hybridScore 并按 kHybridAcceptThreshold 门控；
+// 融合段落（score==0，无逐条向量分）原样保留（保持原相对顺序）。
+std::vector<MemoryHit> filterHitsByHybrid(const std::string& query,
+                                          std::vector<MemoryHit> hits);
 
 // 响应解析纯函数（单测钉三层）：SSE 信封剥离 → JSON-RPC envelope（含嵌套
 // result.error / body.error 判错，同健康判据契约）→ content[] 逐条化：
