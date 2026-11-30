@@ -199,6 +199,11 @@ float pageContentWidth(float windowWidth) {
     return windowWidth - sidebarWidth();
 }
 
+// 展开态品牌 logo 边长 = 槽位可用空间（扣内边距后的宽高取小）的 70%，下限 40
+float expandedLogoSize(float slotW, float slotH) {
+    return std::max(40.0f, 0.7f * std::min(slotW, slotH));
+}
+
 // 常驻侧边栏：row(侧边栏, 页面内容)，列出 Router 全部已注册模块，当前页高亮，点击 navigateTo。
 // EUI-NEO components/sidebar 是右侧滑出抽屉，不适合常驻导航栏，故按 spec token 自绘
 void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
@@ -264,43 +269,33 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
     float brandNavGap = 28.0f;
     float gap = 4.0f;
     float itemH = ui_kit::kNavItemH;  // 40（正常/紧凑档）
-    float toggleSize = 34.6f;     // 2026-11-06 老板三轮实测：32→36→40（mac 观感仍偏小）
-    // 2026-11-25 老板令：面积缩小 25%（直径 ×0.866）→ 40→34.6
-    float toggleZoneH = 50.6f;    // 预留区随钮同步（钮径 + 上下各 8）
+    float toggleSize = 28.0f;  // 视觉钮径；热区 = 钮径外扩 4px，预留区不随钮缩
+    float toggleZoneH = 50.6f;  // 预留区（按钮在其内垂直居中后上提 4px）
     if (availH < 680.0f) {
         topPad = 12.0f;
         brandNavGap = 12.0f;
         gap = 2.0f;
         itemH = 36.0f;
-        toggleSize = 31.2f;       // 36 ×0.866（面积 -25%）
+        toggleSize = 25.0f;
         toggleZoneH = 47.2f;
     } else if (availH < 712.0f) {
         topPad = 16.0f;
         brandNavGap = 16.0f;
-        toggleSize = 31.2f;       // 36 ×0.866（面积 -25%）
+        toggleSize = 25.0f;
         toggleZoneH = 47.2f;
     }
-    // bug165（need241 设计 §9.3）：logo 随窗口自适应 = clamp(min(宽度档, 高度档),
-    // 40, 64)，手动折叠态（72px 带）追加上限 48。宽度档按窗口逻辑宽 W（本函数
-    // 的 screen 即 bodyScreen 全宽）：<1440→48 / 1440~1727→56 / ≥1728→64；高度
-    // 档沿用既有阈值作短窗钳制：<680→40 / 680~711→44 / ≥712 不设限（封顶交钳位
-    // 64）。解释偏离说明：设计表高度档顶值写 48，但 48 ≤ 宽度档下限 48 会让
-    // min 恒等高度档、宽度档成死代码，与同节「大屏 logo 诉求是 bug165 本意」
-    // 「钳 [40,64]」及老板「窗口拉大 logo 应自动变大」直接矛盾——按意图读法
-    // 正常档不设限；W<1440 与短窗结果与设计表完全一致，仅 W≥1440 且正常档时
-    // 为 56/64（即放大点）。
-    const float widthTier = screen.width >= 1728.0f   ? 64.0f
-                            : screen.width >= 1440.0f ? 56.0f
-                                                      : 48.0f;
-    // 高度档只作**极端矮窗**的保护（原 680/712 三档是导航行高的档位，logo 不该
-    // 跟着被压到 44——2026-11-06 老板实测「侧栏展开态 mac logo 仍很小」：
-    // 窗口 1470×737 → availH=697 落紧凑档 → min(56,44)=44，观感明显偏小）。
-    // 改为只保留极紧档兜底（availH<680 → 48），其余沿用宽度档：
-    //   W≥1728 → 64 / W≥1440 → 56 / 其他 → 48；矮窗最低 48 而非 44。
-    const float heightTier = availH < 680.0f ? 48.0f : 64.0f;
-    float logoSize = std::clamp(std::min(widthTier, heightTier), 40.0f, 64.0f);
-    if (collapsed) logoSize = std::min(logoSize, 48.0f);  // §9.3 折叠态上限
     const float padX = t.sizes.spacingLarge;
+    // 展开态 logo = 槽位可用空间的 70%：槽位宽 = 侧栏宽扣两侧 padX；槽位高 = 总高扣
+    // 上下留白、开关预留区、导航最少 4 行、品牌块上下呼吸位——矮窗随之收缩，导航
+    // 视口不被挤占。折叠带（72px）容不下，恒 48。
+    constexpr float kBrandBreathV = 16.0f;
+    constexpr float kMinNavRows = 4.0f;
+    const float logoSize =
+        collapsed ? 48.0f
+                  : expandedLogoSize(
+                        kWidth - padX * 2.0f,
+                        availH - topPad - brandNavGap - toggleZoneH -
+                            kMinNavRows * itemH - kBrandBreathV);
     constexpr float kIconW = 28.0f;
     constexpr float kItemInset = 12.0f;  // 内容距高亮条左缘内边距
 
@@ -309,7 +304,7 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
     // 呼吸位），本档 topPad/brandNavGap 相应 −4 补偿
     float brandH = 56.0f;
     if (logoSize >= 56.0f) {
-        brandH = logoSize + 16.0f;
+        brandH = logoSize + kBrandBreathV;
         topPad -= 4.0f;
         brandNavGap -= 4.0f;
     }
@@ -833,7 +828,8 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
             // ② mac 尺寸仍小 → toggleSize 三档再放大（见上方档位定义）。
             // ③ 非 hover 态要有阴影 → 常态给一层很淡的渲染阴影（非全无），
             //    hover 加深上浮，pressed 收起。
-            const float toggleY = availH - toggleZoneH + 4.0f;
+            const float toggleY = availH - toggleZoneH +
+                                  (toggleZoneH - toggleSize) * 0.5f - 4.0f;
             const float toggleX =
                 collapsed ? (kWidth - toggleSize) * 0.5f : padX + 8.0f;
             const bool toggleHovered = g_toggleHovered;

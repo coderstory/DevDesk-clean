@@ -90,6 +90,8 @@ void resetFluidPumpSourcesForTests();
 // 当前侧边栏宽度 / 模块内容区宽度（compose 布局与单测共用同一真值）
 float sidebarWidth();
 float pageContentWidth(float windowWidth);
+// 展开态品牌 logo 边长 = 槽位可用空间（扣内边距后的宽高取小）的 70%，下限 40
+float expandedLogoSize(float slotW, float slotH);
 
 // 侧边栏自绘（模块导航 + 折叠态图标栏 + 折叠开关按钮）
 void drawSidebar(eui::Ui& ui, const eui::Screen& screen);

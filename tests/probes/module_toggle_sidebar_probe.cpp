@@ -412,10 +412,8 @@ int main(int argc, char* argv[]) {
     app::setSidebarCollapsed(false, false);
     composeFrame();
 
-    // 6) B6 need172 v2：收缩按钮几何（直径按档 34.6/31.2 = 40/36 ×0.866 正圆 + 1px
-    //    常态描边 + 区 50.6/47.2 上偏 4px 定位 + 热区外扩 4px；2026-11-06 bug146
-    //    dd0f28db 定稿，2026-11-25 老板令面积缩 25% 5185a18e 同步下缩）+ 真点击切换
-    //    侧栏宽度 + hover 一次性粒子 v2
+    // 6) 收缩按钮几何（直径按档 28/25 正圆 + 1px 常态描边 + 区 50.6/47.2 内垂直
+    //    居中后上提 4px + 热区外扩 4px）+ 真点击切换侧栏宽度 + hover 一次性粒子
     //（12 颗 / 4~6px / 0.75 / 800ms+延迟 0~80ms；迸发/自止/重触发）。
     //    hover 驱动走热区 onHoverChanged 手调（锁屏机无真实指针 move 注入；与真指针
     //    共用同一接线，回调由 EUI 命中派发写入）。
@@ -432,9 +430,8 @@ int main(int argc, char* argv[]) {
         const bool tierNormal = availHActual >= 712.0f;
         // 2026-11-06 老板三轮实测定稿（bug146，dd0f28db）：正常档 32→36→40、
         // 紧凑/极紧 28→36；2026-11-25 老板令面积缩 25%（直径 ×0.866）→
-        // 40/36 同步下缩为 34.6/31.2，预留区 56/52 → 50.6/47.2（app_sidebar.cpp
-        // 同源档位，5185a18e）。
-        const float expToggleSize = tierNormal ? 34.6f : 31.2f;
+        // 钮径 28/25 与预留区 50.6/47.2 同源于 app_sidebar.cpp 档位。
+        const float expToggleSize = tierNormal ? 28.0f : 25.0f;
         const float expRadius = expToggleSize * 0.5f;
         const auto* toggle =
             ui != nullptr ? ui->find("app.sidebar.toggle") : nullptr;
@@ -446,20 +443,21 @@ int main(int argc, char* argv[]) {
             check(nearEq(toggle->radius, expRadius), "§6 按钮应正圆");
             check(nearEq(toggle->border.width, 1.0f),
                   "§6 常态应有 1px 圆框描边");
-            // 预留区内定位（bug146 dd0f28db）：toggleY = H − zone + 4（区内上偏
-            // 4px）→ 按钮底距侧栏底 = zone − 4 − 钮径 = 12（正常 50.6/紧凑 47.2 同值）
+            // 预留区内垂直居中后上提 4px：钮心 y = 侧栏底 − 区高一半 − 4
+            const float expZone = tierNormal ? 50.6f : 47.2f;
             const auto* sidebarEl = ui->find("app.sidebar");
             check(sidebarEl != nullptr &&
-                      nearEq(toggle->frame.y + toggle->frame.height + 12.0f,
-                             sidebarEl->frame.y + sidebarEl->frame.height),
-                  "§6 按钮应在预留区内（底距侧栏底 12px，dd0f28db）");
+                      nearEq(toggle->frame.y + toggle->frame.height * 0.5f,
+                             sidebarEl->frame.y + sidebarEl->frame.height -
+                                 expZone * 0.5f - 4.0f),
+                  "§6 按钮应在预留区内居中后上提 4px");
             // 热区 = 绘制区外扩 4px（§10.2）
             const auto* hot = ui->find("app.sidebar.toggle.hot");
             check(hot != nullptr, "§6 热区元素应存在");
             if (hot != nullptr) {
                 check(nearEq(hot->frame.width, expToggleSize + 8.0f) &&
                           nearEq(hot->frame.height, expToggleSize + 8.0f),
-                      "§6 热区应 42.6/39.2（绘制区外扩 4px，dd0f28db + 5185a18e）");
+                      "§6 热区应 36/33（绘制区外扩 4px）");
                 check(hot->onClick != nullptr, "§6 点击回调应在热区");
             }
             // 真点击（Press/Release 成对排队 → 下一帧消费）→ 侧栏 200→72。
@@ -472,7 +470,7 @@ int main(int argc, char* argv[]) {
                 const auto* folded =
                     ui != nullptr ? ui->find("app.sidebar.toggle") : nullptr;
                 const float expFoldX =
-                    (72.0f - expToggleSize) * 0.5f;  // 18.7（正常）/ 20.4（矮窗档）
+                    (72.0f - expToggleSize) * 0.5f;  // 22（正常）/ 23.5（矮窗档）
                 check(folded != nullptr &&
                           nearEq(folded->frame.x, expFoldX),
                       "§6 折叠态按钮应水平居中 ((72-尺寸)/2=" +
