@@ -21,6 +21,8 @@ add_library(devdesk_module_schedule STATIC
     todo_due_watcher.cpp
     # need455：每小时整点数据库备份（同一 tick 钩子，复用 db_backup 核心）
     db_backup_watcher.cpp
+    # need382（B 档）：统一通知收件箱（聚合 todo 到期 + 定时提醒）
+    notice_inbox.cpp
     # 波 S7a：系统定时只读来源接口 + 列表页 + 模块宿主
     schedule_provider.cpp
     schedule_ui_list.cpp

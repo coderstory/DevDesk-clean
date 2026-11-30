@@ -11,6 +11,7 @@
 #include "core/paths.h"
 #include "module_schedule/channel_registry.h"
 #include "module_schedule/db_backup_watcher.h"
+#include "module_schedule/notice_inbox.h"
 #include "module_schedule/schedule_engine.h"
 #include "module_schedule/schedule_provider.h"
 #include "module_schedule/schedule_store.h"
@@ -35,6 +36,8 @@ struct ScheduleModule::Impl {
     // 引擎 tick 钩子指向它们 → 必须先于引擎析构
     std::unique_ptr<TodoDueWatcher> dueWatcher;
     std::unique_ptr<DbBackupWatcher> dbBackupWatcher;
+    // need382：通知收件箱填充器（同一 tick 钩子，只汇入不投递）
+    std::unique_ptr<NoticeInboxWatcher> noticeWatcher;
     // 引擎持有 store 的 DB 连接与 channels 的引用，声明放最后 = 最先析构；
     // listUi 持有 engine->taskRegistry() 指针（编辑弹窗 run_task 下拉用），
     // 必须先于引擎析构 → 声明在 engine 之后。
@@ -84,10 +87,15 @@ void ScheduleModule::onStart() {
     // 小时备份挂同一泵（need455）：复用在线的 createBackup，失败只记日志
     impl_->dbBackupWatcher =
         std::make_unique<DbBackupWatcher>(::core::paths::sqliteDbFile());
+    // need382：通知聚合收件箱挂同一泵（进程级单例，模块开关不丢已收通知）
+    impl_->noticeWatcher =
+        std::make_unique<NoticeInboxWatcher>(*db, appNoticeInbox());
     impl_->engine->setTickHook([due = impl_->dueWatcher.get(),
-                                backup = impl_->dbBackupWatcher.get()](int64_t now) {
+                                backup = impl_->dbBackupWatcher.get(),
+                                notices = impl_->noticeWatcher.get()](int64_t now) {
         due->tick(now);
         backup->tick(now);
+        notices->tick(now);
     });
     impl_->listUi =
         std::make_unique<ScheduleListUi>(*impl_->store, *impl_->providers,
@@ -112,6 +120,7 @@ void ScheduleModule::onStop() {
     impl_->engine.reset();
     impl_->dueWatcher.reset();
     impl_->dbBackupWatcher.reset();
+    impl_->noticeWatcher.reset();
     impl_->listUi.reset();
     impl_->channels.reset();
     impl_->store.reset();

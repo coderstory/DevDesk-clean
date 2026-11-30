@@ -12,6 +12,7 @@
 #include "module_schedule/action_runner.h"
 #include "module_schedule/schedule_provider.h"
 #include "module_schedule/schedule_store.h"
+#include "module_schedule/notice_inbox.h"
 #include "module_schedule/schedule_ui_channels.h"
 #include "module_schedule/schedule_ui_edit.h"
 #include "module_schedule/schedule_ui_history.h"
@@ -145,6 +146,12 @@ public:
     const ui::ChannelManagerState& channelStateForTest() const {
         return channelState_;
     }
+
+    // ---- 通知中心（need382）----
+    void openNotices() { noticeOpen_ = true; }
+    bool noticesOpen() const { return noticeOpen_; }
+    // 未读条数（页头按钮角标消费；0 = 不显示角标）
+    int noticeUnreadCount() const;
     // 测试缝：直呼宿主动作（headless 用例不走绘制层）
     std::string channelCreateForTest(const std::string& kind,
                                      const std::string& name,
@@ -167,6 +174,9 @@ private:
     // 弹窗宿主装配：渠道选项（ChannelRegistry 注册键 + DB 行）与 taskKeys 在
     // 每次打开弹窗时刷新（注册只在启动装配段变化，刷新成本可忽略）。
     void refreshEditHost();
+    // 通知中心弹窗绘制（need382）：数据直读 appNoticeInbox 单例
+    void drawNoticesDialog(eui::Ui& ui, const eui::Screen& screen,
+                           const core::theme::Tokens& t);
     // 渠道管理内部：重读 schedule_channel 行 + 密钥存在性（返回错误串，空 = 成功）
     std::string reloadChannels();
     // 密钥写入 app_secrets（account = wecom.<行 id>；凭据纪律见 wecom.h）
@@ -186,6 +196,8 @@ private:
     // 通知渠道管理弹窗（need527）：schedule_channel 的唯一生产写入入口
     ui::ChannelManagerState channelState_;
     ui::ChannelManagerHost channelHost_;
+    // 通知中心弹窗（need382）：聚合收件箱（进程级单例）的查看入口
+    bool noticeOpen_ = false;
     int64_t pendingDeleteId_ = 0;          // 非 0 = 删除确认弹窗开着（开合唯一判据）
     std::string pendingDeleteName_;        // 确认弹窗正文用规则名（need300：不再兼开合标志）
     // ①need:300：删除钮当帧只收编辑弹窗，次帧 compose 头消费开确认——同帧

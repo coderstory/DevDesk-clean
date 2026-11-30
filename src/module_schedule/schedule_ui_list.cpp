@@ -12,6 +12,7 @@
 #include "module_schedule/schedule_engine.h"
 #include "platform/json.h"
 #include "ui_kit/button.h"
+#include "ui_kit/card.h"
 #include "ui_kit/dialog_form.h"
 #include "ui_kit/dialog_shell.h"
 #include "ui_kit/empty_state.h"
@@ -642,6 +643,81 @@ void ScheduleListUi::openChannels() {
     if (!err.empty()) channelState_.error = err;
 }
 
+int ScheduleListUi::noticeUnreadCount() const {
+    return module::schedule::appNoticeInbox().unreadCount();
+}
+
+// 通知中心弹窗（need382）：聚合收件箱查看入口。一行一条：未读圆点 + 标题 + 正文/来源
+// + 整行命中面（点未读行置已读）；底区第三动作「全部已读」。关闭态也常驻构建。
+void ScheduleListUi::drawNoticesDialog(eui::Ui& ui, const eui::Screen& screen,
+                                       const core::theme::Tokens& t) {
+    const auto themeTokens = core::theme::componentTokensWeChat(t);
+    const auto& items = appNoticeInbox().items();
+    const int unread = appNoticeInbox().unreadCount();
+    constexpr float kRowH = 52.0f, kGap = 6.0f, kDot = 8.0f, kPad = 12.0f;
+    const float contentH =
+        items.empty() ? 0.0f : static_cast<float>(items.size()) * (kRowH + kGap) - kGap;
+    ui_kit::DialogShellSpec shell;
+    shell.id = "schedule.notices.dialog";
+    shell.width = ui_kit::DialogWidth::Wide;
+    shell.height = std::clamp(ui_kit::dialogHeaderH() + std::max(contentH, 120.0f) + 12.0f +
+                                  ui_kit::dialogFooterH() + ui_kit::dialogContentBottomGap(),
+                              ui_kit::dialogMinH(), ui_kit::dialogMinH() + 360.0f);
+    shell.open = noticeOpen_;
+    shell.zIndex = 1200;
+    shell.title = "通知";
+    shell.cancel = {"关闭", [this] { noticeOpen_ = false; }};
+    if (unread > 0) shell.thirdAction = {"全部已读", [] { appNoticeInbox().markAllRead(); }};
+    shell.onOpenChange = [this](bool v) { noticeOpen_ = v; };
+    const eui::Color kNone{0.0f, 0.0f, 0.0f, 0.0f};
+    ui_kit::drawDialogShell(ui, screen, shell, t, themeTokens,
+                            [&](const ui_kit::DialogContentArea& area) {
+        if (items.empty()) {
+            ui_kit::emptyState(ui, "schedule.notices.empty",
+                               ui_kit::EmptyStateOptions{.message = "暂无通知，待办到期与定时提醒会汇聚到这里"},
+                               area.x, ui_kit::dialogHeaderH(), area.w, area.h, t);
+            return;
+        }
+        components::scrollView(ui, "schedule.notices.scroll")
+            .position(0.0f, ui_kit::dialogHeaderH())
+            .size(area.w + ui_kit::kDialogBodyInsetX, area.h)
+            .theme(themeTokens).scrollbarOverlay(true).gap(kGap)
+            .contentKey("sched.notices." + std::to_string(items.size()) + "." +
+                        std::to_string(unread))
+            .content([&](eui::Ui& inner, float cw, float) {
+                const float cardW = std::max(0.0f, cw - ui_kit::kDialogBodyInsetX);
+                const float textX = area.x + kPad + kDot + 10.0f;
+                const float textW = std::max(0.0f, area.x + cardW - textX - kPad);
+                float y = 0.0f;
+                for (std::size_t i = 0; i < items.size(); ++i) {
+                    const NoticeItem& it = items[i];
+                    const std::string id = "schedule.notices.row." + std::to_string(i);
+                    inner.rect(id + ".bg").position(area.x, y).size(cardW, kRowH)
+                        .radius(t.sizes.radius).border(1.0f, t.colors.borderDefault)
+                        .color(t.isDark ? t.colors.surfaceElevated : t.colors.background).build();
+                    if (!it.read) inner.rect(id + ".dot")
+                        .position(area.x + kPad, y + kRowH * 0.5f - kDot * 0.5f)
+                        .size(kDot, kDot).radius(kDot * 0.5f).color(t.colors.primary).build();
+                    inner.text(id + ".title").position(textX, y + 8.0f).size(textW, 18.0f)
+                        .text(it.title).fontSize(t.sizes.fontSizeSmall).lineHeight(18.0f)
+                        .fontWeight(it.read ? 400 : 600)
+                        .color(it.read ? t.colors.textSecondary : t.colors.textPrimary).build();
+                    inner.text(id + ".body").position(textX, y + 28.0f).size(textW, 16.0f)
+                        .text(it.body + "  ·  " + noticeSourceLabel(it.sourceKey))
+                        .fontSize(t.sizes.fontSizeSmall - 1.0f).lineHeight(16.0f)
+                        .color(t.colors.textTertiary).build();
+                    auto hit = inner.rect(id + ".hit").position(area.x, y).size(cardW, kRowH)
+                                   .states(kNone, kNone, kNone);
+                    if (!it.read) hit.cursor(core::CursorShape::Hand)
+                        .onClick([key = it.dedupeKey] { appNoticeInbox().markRead(key); });
+                    hit.build();
+                    y += kRowH + kGap;
+                }
+            })
+            .build();
+    });
+}
+
 std::string ScheduleListUi::channelCreateForTest(const std::string& kind,
                                                  const std::string& name,
                                                  const std::string& key) {
@@ -858,6 +934,7 @@ void ScheduleListUi::resetForTest() {
     assembly_ = ListAssembly{};
     historyState_ = ui::HistoryDrawerState{};
     editState_ = ui::EditDialogState{};
+    noticeOpen_ = false;
     activeTab_ = 0;
     pendingScrollReset_ = false;
     tabFadePending_ = false;
@@ -1245,8 +1322,8 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
             // 页头（池139：全站 kHeaderH=40、标题顶格自页 pad 20 起算，无写死顶距）
             ui.text("schedule.list.title")
                 .position(pad, headerY)
-                .size(std::max(0.0f, contentW - newBtnW - historyW * 2.0f -
-                                        core::theme::scaled(48.0f)), headerH)
+                .size(std::max(0.0f, contentW - newBtnW - historyW * 3.0f -
+                                        core::theme::scaled(96.0f + 64.0f)), headerH)
                 .text("定时")
                 .fontSize(t.sizes.fontSizeTitle)
                 .lineHeight(headerH)
@@ -1261,6 +1338,17 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                            ui_kit::ButtonLevel::Secondary, historyX,
                            headerY, historyW, ui_kit::kButtonHeight, t,
                            {[this] { openHistory(); }});
+            // 通知中心（need382）：聚合收件箱入口，未读>0 时按钮文案带条数。
+            const float noticesW = core::theme::scaled(96.0f);
+            const int unreadNotices = noticeUnreadCount();
+            const std::string noticesLabel =
+                unreadNotices > 0 ? "通知 " + std::to_string(unreadNotices) : "通知";
+            ui_kit::button(ui, "schedule.list.notices", noticesLabel,
+                           ui_kit::ButtonLevel::Secondary,
+                           historyX - core::theme::scaled(8.0f) - historyW -
+                               core::theme::scaled(8.0f) - noticesW,
+                           headerY, noticesW, ui_kit::kButtonHeight, t,
+                           {[this] { openNotices(); }});
             // 通知渠道（need527）：schedule_channel 的唯一生产写入入口。
             // 无渠道 = 提醒永远发不出去，故入口必须在页头常驻可达。
             ui_kit::button(ui, "schedule.list.channels", "渠道",
@@ -1460,6 +1548,9 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
 
     // 通知渠道管理弹窗（need527）
     ui::drawChannelManager(ui, screen, t, channelState_, channelHost_);
+
+    // 通知中心弹窗（need382）：聚合收件箱查看入口（关闭态也常驻构建）
+    drawNoticesDialog(ui, screen, t);
 }
 
 } // namespace module::schedule
