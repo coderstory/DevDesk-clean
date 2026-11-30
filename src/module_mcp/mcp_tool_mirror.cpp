@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "core/logging.h"
+#include "core/tool_result_budget.h"
 #include "platform/json.h"
 #include "platform/tool_kit.h"
 #include "platform/utf8.h"
@@ -13,9 +14,9 @@ namespace module::mcp {
 
 namespace {
 
-// 单条 tool_result text 硬上限，与 agent_loop.cpp:50 kMaxToolResultBytes 同值
-constexpr std::size_t kMaxToolResultBytes = 32 * 1024;
-constexpr const char* kTruncatedMarker = "\n[truncated]";
+// 单条 tool_result text 硬上限与尾标：单一来源 core/tool_result_budget.h
+//（与 agent_loop.cpp / net_fetch_tool.cpp 同一常量，防三处再漂）
+using core::kMaxToolResultBytes;
 
 // contentJson → text：与 agent_loop.cpp:78 toolResultText 同款形态（D-05 落定：语义
 // 与 AgentLoop 调用一致）。一处偏离：stringify fail 不 abort（HTTP worker 禁 abort），
@@ -50,7 +51,7 @@ std::string mapResultText(const std::string& contentJson) {
                (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
             --cut;
         }
-        text = text.substr(0, cut) + kTruncatedMarker;
+        text = text.substr(0, cut) + core::kToolResultTruncatedMarker;
     }
     return text;
 }

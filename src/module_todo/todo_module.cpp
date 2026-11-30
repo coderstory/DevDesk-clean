@@ -136,7 +136,7 @@ public:
         LOG_INFO("Todo 模块启动（" + std::to_string(columns_.size()) + " 列 / " +
                  std::to_string(tasks_.size()) + " 任务）");
         // C-17：冷启动自动归档的感知补偿（规则本体不动）。
-        // 清扫 = core::schema::archiveDoneTasksBeforeToday（启动迁移序先于本模块跑），
+        // 清扫 = core::schema::archiveDoneTasksBeforeToday（启动序列先于本模块跑），
         // 单事务内把命中任务的 archived_at 统一置为清扫时刻。模块可能在清扫后很久
         // 才被开启（>120s）——旧的「模块 onStart ±120s 窗口」会漏报，故按「今天被
         // 自动归档」的形态计数（见 countAutoArchivedToday）。
@@ -296,7 +296,7 @@ public:
     // C-17：自动归档清扫的落库形态 = 归档列 + archived_at 在「今天」+ 完成时间早于
     // 今天零点或未记完成时间（清扫判据就是 completed_at IS NULL OR < 当日零点，
     // 见 core::schema::archiveDoneTasksBeforeToday）。按形态计数而不是按「模块启动
-    // 时刻回看 120s」：清扫跑在进程启动迁移里，模块可能更晚才开启（关闭态→设置
+    // 时刻回看 120s」：清扫跑在进程启动序列里，模块可能更晚才开启（关闭态→设置
     // 里打开），窗口法会漏报。
     int countAutoArchivedToday() const {
         if (tasks_.empty()) return 0;

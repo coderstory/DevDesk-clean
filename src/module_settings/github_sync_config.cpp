@@ -417,14 +417,14 @@ core::Result<void> GithubSyncStore::importDatabase(const std::string& sql) {
                 }
             }
         }
-        // 导入把远端库的旧 schema 原样换进来：广播前补跑启动迁移（applySchema +
-        // 补列 + Todo 固定四列），否则本进程内 kind=NULL/自定义列要活到下次重启。
+        // 导入把远端库的 schema 原样换进来：广播前补跑 applySchema（只建缺表，不补列/
+        // 不升级老库——need#386 不做向后兼容），并重跑冷启动归档清扫。
         auto migrated = core::schema::migrate(*db_);
         if (migrated.isFail()) {
             ::core::event::bus().emit(::core::event::kDbImportEnd);
             return core::Result<void>::fail(
                 migrated.errorCode(),
-                "导入后数据库迁移失败：" + migrated.errorMessage());
+                "导入后数据库准备失败：" + migrated.errorMessage());
         }
         ::core::event::bus().emit(::core::event::kDbImported);
     }
