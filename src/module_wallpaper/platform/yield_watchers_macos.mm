@@ -491,6 +491,15 @@ public:
         return sampleFullscreen();
     }
 
+    // 锁屏采样（bug#498 兜底）：分布式解锁通知可能丢失，或早于会话字典翻转
+    //（Touch-ID 快速解锁实测），纯事件驱动会让 ScreenLocked 位永久挂着。
+    // 服务每秒调一次，与事件通道读同一判据 isScreenLocked()，结论必然一致。
+    bool pollScreenLocked(bool* locked) override {
+        if (locked == nullptr) return false;
+        *locked = isScreenLocked();
+        return true;
+    }
+
 private:
     std::shared_ptr<YieldState> state_;
     std::atomic<bool> started_{false};

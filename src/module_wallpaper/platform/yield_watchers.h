@@ -44,6 +44,15 @@ public:
     //   窗必须能触发让路，宿主层是 WS_CHILD 本就不会被枚举）。
     virtual bool pollOnBattery() = 0;
     virtual bool pollFullscreenOtherProcess() = 0;
+
+    // 锁屏采样通道（轮询兜底）。分布通知只当触发器，可能丢失或早于会话字典翻转而
+    // 误读成「仍在锁」——纯事件驱动会把 ScreenLocked 位永久挂着（bug#498）。
+    // 返回 true = 本次已写入 *locked（平台能采样锁屏态）；false = 本平台无此通道，
+    // 服务继续只信事件（Windows WTS 会话通知可靠，保持事件驱动不动）。
+    virtual bool pollScreenLocked(bool* locked) {
+        (void)locked;
+        return false;
+    }
 };
 
 // Windows 返回真实实现；其它平台返回 stub。

@@ -818,6 +818,14 @@ void WallpaperService::pollYieldWatchersLocked() {
     if (arbiter_.setSystemReason(HoldReason::Battery, onBattery, position)) {
         applyHoldDecisionLocked(nowLocked());
     }
+    // 锁屏兜底（bug#498）：macOS 只靠分布式通知，解锁通知丢失或早于会话字典翻转时
+    // ScreenLocked 位会永久挂着（播放不恢复、文案停在「屏幕已锁定」）。平台能采样时
+    // 每秒复核一次；不能采样（Windows WTS 可靠）返回 false，行为不变。
+    bool lockedNow = false;
+    if (yieldWatchers_->pollScreenLocked(&lockedNow) &&
+        arbiter_.setSystemReason(HoldReason::ScreenLocked, lockedNow, position)) {
+        applyHoldDecisionLocked(nowLocked());
+    }
 }
 
 void WallpaperService::handleDisplayChanged() {

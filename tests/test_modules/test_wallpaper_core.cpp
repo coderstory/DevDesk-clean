@@ -124,6 +124,13 @@ public:
     void stop() override { stopped_ = true; }
     bool pollOnBattery() override { return onBattery_.load(); }
     bool pollFullscreenOtherProcess() override { return fullscreen_.load(); }
+    // 锁屏采样通道（bug#498 兜底）：flags 关闭时返回 false（模拟无采样平台，
+    // 例如 Windows——只信可靠的事件通道）；打开后返回 locked_ 现值。
+    bool pollScreenLocked(bool* locked) override {
+        if (!sampleLock_.load()) return false;
+        if (locked != nullptr) *locked = locked_.load();
+        return true;
+    }
 
     void fireHold(wp::HoldReason reason, bool active) {
         if (hold_) hold_(reason, active);
@@ -133,6 +140,9 @@ public:
     }
     void setBattery(bool on) { onBattery_.store(on); }
     void setFullscreen(bool on) { fullscreen_.store(on); }
+    // 采样通道开关 + 采样值（bug#498：模拟 macOS 会话字典的真实锁屏态）。
+    void setScreenLockedSamplingEnabled(bool enabled) { sampleLock_.store(enabled); }
+    void setScreenLockedSample(bool locked) { locked_.store(locked); }
     bool started() const { return started_; }
     bool stopped() const { return stopped_; }
 
@@ -141,6 +151,8 @@ private:
     DisplayChangedCallback display_;
     std::atomic<bool> onBattery_{false};
     std::atomic<bool> fullscreen_{false};
+    std::atomic<bool> sampleLock_{false};
+    std::atomic<bool> locked_{false};
     bool started_ = false;
     bool stopped_ = false;
 };
@@ -1405,6 +1417,154 @@ REGISTER_TEST(wallpaper_core_service_yield_watchers,
     service.stop();
     service.stop();
     DOCTEST_CHECK(watchersRaw->stopped());
+    return true;
+})
+
+// 防（bug#498）：macOS 锁屏为**纯事件**驱动——解锁分布式通知一旦丢失、或早于会话
+// 字典 CGSSessionScreenIsLocked 翻转而被误读成「仍在锁」，ScreenLocked 位永久挂着：
+// 壁纸停在最后一帧、界面停留在「已暂停 · 屏幕已锁定」，只能手动重播。
+// 本用例钉住轮询兜底：平台能采样锁屏态时，600ms~1s 轮询窗口内必须自行恢复播放并
+// 把文案翻回播放中（两向断言：播放恢复 + 状态文案正确）。
+REGISTER_TEST(wallpaper_core_service_screen_unlock_falls_back_to_polling,
+              "wallpaper core: 解锁通知丢失时锁屏位靠轮询兜底解除并恢复播放", {
+    test_support::TempDir dir("wallpaper_service_unlock_poll");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    fs::create_directories(videoRoot);
+
+    auto player = std::make_unique<wp::NullPlayerBackend>();
+    wp::NullPlayerBackend* playerRaw = player.get();
+    auto watchers = std::make_unique<FakeYieldWatchers>();
+    FakeYieldWatchers* watchersRaw = watchers.get();
+
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setVideoScannerForTest([&videoRoot](const std::string&) {
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(videoRoot / "a.mp4").string()};
+        return result;
+    });
+    service.setYieldWatchersForTest(std::move(watchers));
+    service.setPlayerForTest(std::move(player));
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder 失败: " + error);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+
+    // 平台采样通道打开（macOS 语义：会话字典可读）。
+    watchersRaw->setScreenLockedSamplingEnabled(true);
+
+    // ① 锁屏：事件到达 + 采样读到「已锁」→ 暂停 + 原因位 + 文案。
+    playerRaw->clearCalls();
+    playerRaw->setPositionForTest(11.0f);
+    watchersRaw->setScreenLockedSample(true);
+    watchersRaw->fireHold(wp::HoldReason::ScreenLocked, true);
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return s.paused &&
+               s.systemHolds == wp::holdReasonBit(wp::HoldReason::ScreenLocked);
+    });
+    DOCTEST_CHECK(snapshot.paused);
+    DOCTEST_CHECK_EQ(snapshot.statusTitle, std::string("已暂停 · 屏幕已锁定"));
+    DOCTEST_CHECK(hasPauseCall(*playerRaw, true));
+
+    // ② 解锁但**通知丢失**：只把会话字典翻成「未锁」，不再投递 unlock 事件。
+    //    轮询兜底必须在 1s 拍 + 抖动内把位清掉并恢复播放（验收：2s 内）。
+    playerRaw->clearCalls();
+    watchersRaw->setScreenLockedSample(false);
+    snapshot = waitForSnapshot(
+        service, [](const wp::WallpaperSnapshot& s) { return !s.paused; },
+        /*timeoutMs=*/2500);
+    DOCTEST_CHECK_FALSE(snapshot.paused);
+    DOCTEST_CHECK_EQ(snapshot.systemHolds, static_cast<wp::HoldReasonSet>(0));
+    // 播放恢复：pause(false) + 回锚点 seek（断点续播语义）。
+    DOCTEST_CHECK(hasPauseCall(*playerRaw, false));
+    DOCTEST_CHECK(hasSeekCall(*playerRaw, 11.0f));
+    // 文案同步：不再显示「屏幕已锁定」，回到播放中。
+    DOCTEST_CHECK_EQ(snapshot.statusTitle, std::string("正在播放 · 单循环"));
+
+    // ③ 反向：事件先到但会话字典尚未翻转（解锁瞬间的陈旧读）——事件把位置成
+    //    「已锁」后，采样随后翻成「未锁」，同样必须自愈。
+    playerRaw->clearCalls();
+    playerRaw->setPositionForTest(23.0f);
+    watchersRaw->setScreenLockedSample(true);
+    watchersRaw->fireHold(wp::HoldReason::ScreenLocked, true);
+    snapshot = waitForSnapshot(service,
+                               [](const wp::WallpaperSnapshot& s) { return s.paused; });
+    DOCTEST_REQUIRE(snapshot.paused);
+    watchersRaw->setScreenLockedSample(false);
+    snapshot = waitForSnapshot(
+        service, [](const wp::WallpaperSnapshot& s) { return !s.paused; },
+        /*timeoutMs=*/2500);
+    DOCTEST_CHECK_FALSE(snapshot.paused);
+    DOCTEST_CHECK_EQ(snapshot.statusTitle, std::string("正在播放 · 单循环"));
+    DOCTEST_CHECK(hasSeekCall(*playerRaw, 23.0f));
+
+    service.stop();
+    return true;
+})
+
+// 防（bug#498 边界）：采样通道缺席的平台（Windows WTS 事件可靠）必须维持原状——
+// 只信事件，不得因缺采样而自行解除 ScreenLocked 位或反复抖动。
+REGISTER_TEST(wallpaper_core_service_screen_lock_event_only_without_sampling,
+              "wallpaper core: 无锁屏采样通道的平台维持纯事件驱动（不让位自愈误伤）", {
+    test_support::TempDir dir("wallpaper_service_unlock_event_only");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    fs::create_directories(videoRoot);
+
+    auto player = std::make_unique<wp::NullPlayerBackend>();
+    wp::NullPlayerBackend* playerRaw = player.get();
+    auto watchers = std::make_unique<FakeYieldWatchers>();
+    FakeYieldWatchers* watchersRaw = watchers.get();
+
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setVideoScannerForTest([&videoRoot](const std::string&) {
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(videoRoot / "a.mp4").string()};
+        return result;
+    });
+    service.setYieldWatchersForTest(std::move(watchers));
+    service.setPlayerForTest(std::move(player));
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder 失败: " + error);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+
+    // 采样通道保持关闭（pollScreenLocked 返回 false = 无此通道）。
+    playerRaw->clearCalls();
+    playerRaw->setPositionForTest(7.0f);
+    watchersRaw->fireHold(wp::HoldReason::ScreenLocked, true);
+    snapshot = waitForSnapshot(service,
+                               [](const wp::WallpaperSnapshot& s) { return s.paused; });
+    DOCTEST_REQUIRE(snapshot.paused);
+
+    // 越过两个完整轮询窗口（>1s）：无采样时不得自行解除。
+    std::this_thread::sleep_for(std::chrono::milliseconds(1300));
+    snapshot = service.snapshot();
+    DOCTEST_CHECK(snapshot.paused);
+    DOCTEST_CHECK(snapshot.systemHolds == wp::holdReasonBit(wp::HoldReason::ScreenLocked));
+
+    // 事件解除仍即时恢复（原事件通道不受影响）。
+    watchersRaw->fireHold(wp::HoldReason::ScreenLocked, false);
+    snapshot = waitForSnapshot(
+        service, [](const wp::WallpaperSnapshot& s) { return !s.paused; });
+    DOCTEST_CHECK_FALSE(snapshot.paused);
+    DOCTEST_CHECK(hasSeekCall(*playerRaw, 7.0f));
+
+    service.stop();
     return true;
 })
 
