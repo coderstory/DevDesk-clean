@@ -83,6 +83,14 @@ inline constexpr const char* kSql = R"(
         archived_at INTEGER,
         FOREIGN KEY (column_id) REFERENCES todo_columns(id) ON DELETE CASCADE
     );
+    -- 周期待办（need557）：period 独立成表——todo_tasks 一列不动（need#386 不做
+    -- 向后兼容），新表由 CREATE IF NOT EXISTS 在活库下次启动自动建出；老任务
+    -- 无行 = 无周期。行生命周期由 todo_service 同步维护（任务删除时删行，
+    -- SQLite FK 执行态未开启，不能依赖外键）。
+    CREATE TABLE IF NOT EXISTS todo_task_period (
+        task_id INTEGER PRIMARY KEY,
+        period INTEGER NOT NULL DEFAULT 0
+    );
 
     -- Claude 配置切换器
     -- models_config / extra_env 均为 JSON 文本列，空串 = 未配置：

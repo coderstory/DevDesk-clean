@@ -166,6 +166,15 @@ const char* prioritySegLabel(Priority p) {
     }
     return "?";
 }
+// 周期 segment 短文案（need557 三选）
+const char* periodSegLabel(Period p) {
+    switch (p) {
+        case Period::None: return "无";
+        case Period::Weekly: return "每周";
+        case Period::Monthly: return "每月";
+    }
+    return "?";
+}
 
 // 今天/明天的本地日历日 epoch（供截止快选；day 溢出由 mktime 归一）
 int64_t dayShiftEpoch(int dayOffset) {
@@ -180,7 +189,8 @@ int64_t dayShiftEpoch(int dayOffset) {
 // B-6：草稿判定 = 任意字段有值（含未回车的标签输入）。列归属不算草稿。
 bool NewTaskDialog::hasDraft() const {
     return !title.empty() || !description.empty() || priority != Priority::None ||
-           dueAt.has_value() || !tags.empty() || !tagInput.empty();
+           dueAt.has_value() || period != Period::None || !tags.empty() ||
+           !tagInput.empty();
 }
 
 // 遮罩/Esc 共用的关闭守卫：第一次只警告不关（状态条），第二次才真关。
@@ -208,6 +218,7 @@ void NewTaskDialog::submit(PopupStack& popups, const DialogHost& host) {
     if (!description.empty()) attrs.description = description;
     attrs.priority = priority;
     attrs.dueAt = dueAt;
+    attrs.period = period;
     const std::string err = host.createTask(col, text, attrs, tags);
     if (!err.empty()) {
         error = err;
@@ -216,16 +227,16 @@ void NewTaskDialog::submit(PopupStack& popups, const DialogHost& host) {
     popups.close(Popup::NewTask);
 }
 
-// 方案 A 富创建（UAT5 重设计，demo 最小档 640×470）：
-// 标题大输入（回车直接创建）→ 描述可选 → 优先级|截止 双列 segment → 标签行 →
-// 底部 hint + 取消|创建。元素 id 沿用旧契约（input/confirm/cancel/error），新字段
-// 用 .desc / .prio.N / .due.N / .tag.* 后缀。
+// 方案 A 富创建（UAT5 重设计，demo 最小档 640×470；need557 加周期行 → 最小档 640×510）：
+// 标题大输入（回车直接创建）→ 描述可选 → 优先级|截止 双列 segment → 周期（截止列下）→
+// 标签行 → 底部 hint + 取消|创建。元素 id 沿用旧契约（input/confirm/cancel/error），新字段
+// 用 .desc / .prio.N / .due.N / .period.N / .tag.* 后缀。
 void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                        const core::theme::Tokens& t, DialogSet& d,
                        const DialogHost& host) {
     const auto themeTokens = core::theme::componentTokensWeChat(t);
     const float w = elasticDialogW(screen.width, 640.0f);
-    const float h = 470.0f;
+    const float h = 510.0f;   // need557：周期行 +40
     const float innerW = w - ui_kit::kDialogBodyInsetX;   // 弹性：随窗口放缩
     const float x0 = ui_kit::kDialogInsetX;
 
@@ -341,7 +352,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                           });
                 const std::string pickLabel =
                     hasDue && d.newTask.dueChoice == DueChoice::Custom
-                        ? formatDue(d.newTask.dueAt.value())
+                        ? formatDueWd(d.newTask.dueAt.value())   // 带周几（need557）
                         : "选择…";
                 drawSegOp(ui, "todo.dialog.newtask.due.2",
                           col2X + (opW + kGap) * 2.0f, 232.0f, opW, 32.0f, pickLabel,
@@ -351,9 +362,26 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                               d.popups.open(Popup::DatePick);
                           });
             }
+            // 周期 segment 三选（need557）：无/每周/每月，随截止列下方（周期语义
+            // 依附截止日期）；落库走 NewTaskAttributes.period（独立表）。
+            drawFieldLabel(ui, "todo.dialog.newtask.periodlabel", col2X, 276.0f,
+                           120.0f, "周期", t);
+            {
+                constexpr float kGap = 6.0f;
+                const float opW = (colW - kGap * 2.0f) / 3.0f;
+                const Period periods[3] = {Period::None, Period::Weekly,
+                                           Period::Monthly};
+                for (int i = 0; i < 3; ++i) {
+                    drawSegOp(ui, "todo.dialog.newtask.period." + std::to_string(i),
+                              col2X + static_cast<float>(i) * (opW + kGap), 296.0f,
+                              opW, 32.0f, periodSegLabel(periods[i]),
+                              d.newTask.period == periods[i], t,
+                              [&d, p = periods[i]] { d.newTask.period = p; });
+                }
+            }
 
             // 标签：已选 chips（单行，放不下截断）+ 添加输入行
-            drawFieldLabel(ui, "todo.dialog.newtask.taglabel", x0, 280.0f, 120.0f,
+            drawFieldLabel(ui, "todo.dialog.newtask.taglabel", x0, 344.0f, 120.0f,
                            "标签", t);
             float chipX = x0;
             for (size_t ti = 0; ti < d.newTask.tags.size(); ++ti) {
@@ -361,7 +389,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 if (chipX + cw > w - x0) break;   // 单行不换行，放不下即截断
                 const std::string cid =
                     "todo.dialog.newtask.tag." + std::to_string(ti);
-                drawDialogChip(ui, cid, chipX, 300.0f, t, d.newTask.tags[ti],
+                drawDialogChip(ui, cid, chipX, 364.0f, t, d.newTask.tags[ti],
                                [&d, ti] {
                                    if (ti < d.newTask.tags.size()) {
                                        d.newTask.tags.erase(d.newTask.tags.begin() +
@@ -371,7 +399,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 chipX += cw + 8.0f;
             }
             const float tagInputY =
-                d.newTask.tags.empty() ? 300.0f : 336.0f;
+                d.newTask.tags.empty() ? 364.0f : 400.0f;
             components::input(ui, "todo.dialog.newtask.tag.input")
                 .position(x0, tagInputY)
                 .size(innerW, 34.0f)
@@ -387,7 +415,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
             // 内嵌红字错误行（校验/创建失败就地可见，弹窗不关）
             ui_kit::drawDialogText(ui, "todo.dialog.newtask.error", w, d.newTask.error,
                                    t.sizes.fontSizeSmall, t.colors.errorText,
-                                   {.y = 380.0f, .height = 16.0f, .lineHeight = 16.0f,
+                                   {.y = 444.0f, .height = 16.0f, .lineHeight = 16.0f,
                                     .skipIfEmpty = true});
 
             // 底部：hint 左 + 取消|创建 右（demo .dlgf）
@@ -731,7 +759,7 @@ void drawOverdueDialog(eui::Ui& ui, const eui::Screen& screen,
                                     .position(dueX, 10.0f)
                                     .size(kDueW, core::theme::scaled(20.0f))
                                     .text(task.dueAt.has_value()
-                                              ? formatDue(task.dueAt.value())
+                                              ? formatDueWd(task.dueAt.value())   // 带周几（need557）
                                               : "-")
                                     .fontSize(t.sizes.fontSizeSmall)
                                     .lineHeight(core::theme::scaled(20.0f))
@@ -769,6 +797,7 @@ void DetailDialog::reset(const Task& task) {
     description = task.description.value_or("");
     priority = task.priority;
     dueAt = task.dueAt;
+    period = task.period;   // need557 周期档位
     completed = task.completedAt.has_value();
     tags = task.tags;
     tagInput.clear();
@@ -786,6 +815,7 @@ bool DetailDialog::dirty(const std::vector<Task>& tasks) const {
            orig->description.value_or("") != description ||
            orig->priority != priority ||
            orig->dueAt != dueAt ||
+           orig->period != period ||
            orig->completedAt.has_value() != completed ||
            orig->tags != tags ||
            orig->docPath != docPath;
@@ -803,6 +833,7 @@ Task DetailDialog::collect(const std::vector<Task>& tasks) const {
     }
     updated.priority = priority;
     updated.dueAt = dueAt;
+    updated.period = period;   // need557 随全字段落库（service updateTask 同步独立表）
     // completed_at 是事实记录：完成态没变就保留原值，不得重写成 now。否则
     // 每次编辑都会把完成时间改成当下（显示错），且下次冷启动逃过自动归档
     //（archiveDoneTasksBeforeToday 判据 = completed_at < 今日零点）。
@@ -924,6 +955,7 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
     constexpr float kBlockTitleH = 54.0f;     // 标题输入 44 + 到描述标签 10 缝
     constexpr float kBlockDescH = 104.0f;     // 标签 16 + 4 缝 + textarea 72 + 12 缝
     constexpr float kBlockPrioH = 64.0f;      // 双列标签 16 + 4 缝 + segment 32 + 12 缝
+    constexpr float kBlockPeriodH = 64.0f;    // 周期块（need557）：标签 16 + 4 缝 + segment 32 + 12 缝
     constexpr float kBlockTagLabelH = 20.0f;  // 标签行标签 16 + 4 缝
     constexpr float kBlockTagInputH = 34.0f;  // 标签添加输入行（末块无尾缝）
     constexpr float kBlockDocH = 64.0f;       // 关联文档块（H31）：标签 16 + 4 缝 + 操作行 32 + 12 缝
@@ -948,8 +980,8 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
     }
     const float chipsBlockH = chipsBottomEst > 0.0f ? chipsBottomEst + 8.0f : 0.0f;
     const float contentH = kBlockTitleH + kBlockDescH + kBlockPrioH +
-                           kBlockTagLabelH + kBlockTagInputH + kBlockDocH +
-                           chipsBlockH;
+                           kBlockPeriodH + kBlockTagLabelH + kBlockTagInputH +
+                           kBlockDocH + chipsBlockH;
     const float h = std::max(0.0f,
                              std::min(contentTop + contentH +
                                           kContentGapAboveFooter + kFooterBtnH +
@@ -1234,7 +1266,7 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
                                     (colW - kGap * static_cast<float>(nOps - 1)) /
                                     static_cast<float>(nOps);
                                 const std::string pickLabel =
-                                    (hasDue ? formatDue(d.detail.dueAt.value())
+                                    (hasDue ? formatDueWd(d.detail.dueAt.value())   // 带周几（need557）
                                             : "选择日期…");
                                 drawSegOp(inner, "todo.dialog.detail.due.pick", col2X,
                                           20.0f, opW, 32.0f, pickLabel, hasDue, t,
@@ -1252,6 +1284,36 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
                                               "清除", false, t,
                                               ro ? std::function<void()>{}
                                                  : [&d] { d.detail.dueAt = std::nullopt; });
+                                }
+                            }
+                        })
+                        .build();
+
+                    // 周期 segment（need557）：无/每周/每月 三选，双列布局第二行
+                    inner.stack("todo.dialog.detail.scroll.period.w")
+                        .size(cw, kBlockPeriodH)
+                        .content([&] {
+                            drawFieldLabel(inner, "todo.dialog.detail.periodlabel",
+                                           x0, 0.0f, 120.0f, "周期", t);
+                            {
+                                constexpr float kGap = 6.0f;
+                                const float opW = (colW - kGap * 2.0f) / 3.0f;
+                                const Period periods[3] = {Period::None,
+                                                           Period::Weekly,
+                                                           Period::Monthly};
+                                for (int i = 0; i < 3; ++i) {
+                                    drawSegOp(inner,
+                                              "todo.dialog.detail.period." +
+                                                  std::to_string(i),
+                                              x0 + static_cast<float>(i) *
+                                                       (opW + kGap),
+                                              20.0f, opW, 32.0f,
+                                              periodSegLabel(periods[i]),
+                                              d.detail.period == periods[i], t,
+                                              ro ? std::function<void()>{}
+                                                 : [&d, p = periods[i]] {
+                                                       d.detail.period = p;
+                                                   });
                                 }
                             }
                         })

@@ -6,6 +6,7 @@
 #include "core/result.h"
 #include "core/sqlite_db.h"
 #include "core/str_util.h"
+#include "core/time.h"
 #include "platform/json.h"
 
 #include <cstring>
@@ -25,10 +26,58 @@ Priority intToPriority(int v) {
     return static_cast<Priority>(v);
 }
 
+Period intToPeriod(int v) {
+    // 值域检查 + 转换（枚举连续 None=0..Monthly=2）。越界 → None。
+    if (v < 0 || v > static_cast<int>(Period::Monthly)) return Period::None;
+    return static_cast<Period>(v);
+}
+
+// 月天数（含闰年 2 月）；nextPeriodDue 的月末钳制用，与 mktime 归一不同语义
+int daysInMonth(int year, int month) {
+    static constexpr int kDays[] = {31, 28, 31, 30, 31, 30,
+                                    31, 31, 30, 31, 30, 31};
+    if (month < 1 || month > 12) return 31;
+    if (month == 2 && (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0))) {
+        return 29;
+    }
+    return kDays[month - 1];
+}
+
 // LIKE 模式转义 % _ \（配合 SQL 的 ESCAPE '\'），防查询串里的通配符被当作元字符误命中
 using core::str::escapeLikePattern;
 
 } // namespace
+
+// 周期推进：本地日历日口径（与 ymdToEpoch 同族——正午 12 点经 mktime 归一后
+// 减回，避开 DST 切换日边界；weekly 的 d+7 溢出由 mktime 归一跨月）。
+// monthly 明确钳制而非溢出：次月无同日落月末（Todoist 惯例，票面裁决）。
+int64_t nextPeriodDue(int64_t dueEpoch, Period period) {
+    if (period == Period::None || dueEpoch <= 0) return dueEpoch;
+    std::tm tmv{};
+    core::time::localTime(static_cast<std::time_t>(dueEpoch), &tmv);
+    int year = tmv.tm_year + 1900;
+    int month = tmv.tm_mon + 1;
+    int day = tmv.tm_mday;
+    if (period == Period::Weekly) {
+        day += 7;
+    } else {  // Monthly
+        if (month == 12) {
+            ++year;
+            month = 1;
+        } else {
+            ++month;
+        }
+        const int dim = daysInMonth(year, month);
+        if (day > dim) day = dim;
+    }
+    std::tm next{};
+    next.tm_year = year - 1900;
+    next.tm_mon = month - 1;
+    next.tm_mday = day;
+    next.tm_hour = 12;  // 正午，避开 DST 切换日的边界
+    next.tm_isdst = -1;
+    return static_cast<int64_t>(std::mktime(&next)) - 12 * 3600;
+}
 
 TodoService::TodoService(core::data::SqliteDb& db) : db_(db) {
     // 固定四列全由 applySchema 的种子守卫保证（表非空不插）；旧库四列折算迁移已随
@@ -135,6 +184,9 @@ core::Result<Task> TodoService::parseTaskRow(const core::data::SqlRow& row) {
     t.title = titleResult.value();
     t.position = static_cast<int>(posResult.value());
     t.priority = intToPriority(static_cast<int>(priorityResult.value()));
+    // period 随 5 条查询 SELECT 的 COALESCE 恒非空（老库无周期行 → 0 = 无）
+    t.period = intToPeriod(
+        static_cast<int>(row.getInt64("period").valueOr(0)));
 
     if (!row.isNull("description")) {
         auto descResult = row.getString("description");
@@ -385,8 +437,8 @@ core::Result<void> TodoService::reorderColumns(const std::vector<int64_t>& ids) 
 
 core::Result<std::vector<Task>> TodoService::listTasks(int64_t columnId) {
     auto prep = db_.prepare(
-        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at "
-        "FROM todo_tasks WHERE column_id = ? ORDER BY position ASC");
+        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at, COALESCE(tp.period, 0) AS period "
+        "FROM todo_tasks LEFT JOIN todo_task_period tp ON tp.task_id = todo_tasks.id WHERE column_id = ? ORDER BY position ASC");
     if (prep.isFail()) {
         return core::propagate<std::vector<Task>>(prep);
     }
@@ -413,8 +465,8 @@ core::Result<std::vector<Task>> TodoService::listTasks(int64_t columnId) {
 
 core::Result<std::vector<Task>> TodoService::listAllTasks() {
     auto prep = db_.prepare(
-        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at "
-        "FROM todo_tasks ORDER BY column_id ASC, position ASC");
+        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at, COALESCE(tp.period, 0) AS period "
+        "FROM todo_tasks LEFT JOIN todo_task_period tp ON tp.task_id = todo_tasks.id ORDER BY column_id ASC, position ASC");
     if (prep.isFail()) {
         return core::propagate<std::vector<Task>>(prep);
     }
@@ -437,8 +489,8 @@ core::Result<std::vector<Task>> TodoService::listAllTasks() {
 
 core::Result<Task> TodoService::getTask(int64_t id) {
     auto prep = db_.prepare(
-        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at "
-        "FROM todo_tasks WHERE id = ?");
+        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at, COALESCE(tp.period, 0) AS period "
+        "FROM todo_tasks LEFT JOIN todo_task_period tp ON tp.task_id = todo_tasks.id WHERE id = ?");
     if (prep.isFail()) {
         return core::propagate<Task>(prep);
     }
@@ -546,6 +598,27 @@ core::Result<Task> TodoService::createTask(int64_t columnId, const std::string& 
         LOG_WARN("Todo: INSERT ... RETURNING 收尾 step 失败（行已写入，继续）: " +
                  drain.errorMessage());
     }
+    // 周期独立表落行：任务行与 period 行同函数顺序写（createTask 持锁，
+    // 无并发窗口；失败则本次创建整体失败，不留半态）
+    if (attrs.period != Period::None) {
+        auto periodPrep = db_.prepare(
+            "INSERT INTO todo_task_period (task_id, period) VALUES (?, ?)");
+        if (periodPrep.isFail()) {
+            return core::propagate<Task>(periodPrep);
+        }
+        auto& periodStmt = periodPrep.value();
+        if (auto r = periodStmt.bind(1, idVal.value()); r.isFail()) {
+            return core::propagate<Task>(r);
+        }
+        if (auto r = periodStmt.bind(2, static_cast<int64_t>(attrs.period));
+            r.isFail()) {
+            return core::propagate<Task>(r);
+        }
+        auto periodStep = periodStmt.step();
+        if (periodStep.isFail()) {
+            return core::propagate<Task>(periodStep);
+        }
+    }
 
     Task t;
     t.id = idVal.value();
@@ -553,6 +626,7 @@ core::Result<Task> TodoService::createTask(int64_t columnId, const std::string& 
     t.title = title;
     t.description = attrs.description;  // 回传值 = 刚落库的值，调用点无需再查一次
     t.priority = attrs.priority;
+    t.period = attrs.period;
     t.dueAt = attrs.dueAt;
     t.position = pos;
     t.tags = {};
@@ -605,6 +679,36 @@ core::Result<void> TodoService::updateTask(const Task& task) {
     if (sqlite3_changes(db_.handle()) == 0) {
         return core::Result<void>::fail(core::ErrorCode::NotFound, "任务不存在");
     }
+    // 周期行与内容同步（编辑表单全字段更新入口）：有周期 → upsert；无 → 清行。
+    // 注册表读侧一律 COALESCE 兜底，行缺失 = 无周期。
+    if (task.period != Period::None) {
+        auto periodPrep = db_.prepare(
+            "INSERT INTO todo_task_period (task_id, period) VALUES (?, ?) "
+            "ON CONFLICT(task_id) DO UPDATE SET period = excluded.period");
+        if (periodPrep.isFail()) {
+            return core::propagate<void>(periodPrep);
+        }
+        auto& periodStmt = periodPrep.value();
+        if (auto r = periodStmt.bind(1, task.id); r.isFail()) return r;
+        if (auto r = periodStmt.bind(2, static_cast<int64_t>(task.period));
+            r.isFail()) return r;
+        auto periodStep = periodStmt.step();
+        if (periodStep.isFail()) {
+            return core::propagate<void>(periodStep);
+        }
+    } else {
+        auto periodPrep = db_.prepare(
+            "DELETE FROM todo_task_period WHERE task_id = ?");
+        if (periodPrep.isFail()) {
+            return core::propagate<void>(periodPrep);
+        }
+        auto& periodStmt = periodPrep.value();
+        if (auto r = periodStmt.bind(1, task.id); r.isFail()) return r;
+        auto periodStep = periodStmt.step();
+        if (periodStep.isFail()) {
+            return core::propagate<void>(periodStep);
+        }
+    }
     return core::Result<void>::ok();
 }
 
@@ -618,6 +722,17 @@ core::Result<void> TodoService::deleteTask(int64_t id) {
     auto stepResult = stmt.step();
     if (stepResult.isFail()) {
         return core::propagate<void>(stepResult);
+    }
+    // 周期行随任务删除同步清理（FK 执行态未开启，不能依赖外键级联）
+    auto periodPrep = db_.prepare("DELETE FROM todo_task_period WHERE task_id = ?");
+    if (periodPrep.isFail()) {
+        return core::propagate<void>(periodPrep);
+    }
+    auto& periodStmt = periodPrep.value();
+    if (auto r = periodStmt.bind(1, id); r.isFail()) return r;
+    auto periodStep = periodStmt.step();
+    if (periodStep.isFail()) {
+        return core::propagate<void>(periodStep);
     }
     return core::Result<void>::ok();
 }
@@ -824,19 +939,69 @@ core::Result<void> TodoService::moveTask(int64_t taskId, int64_t toColumnId, int
 
 core::Result<void> TodoService::completeTask(int64_t id) {
     const int64_t now = nowEpochSeconds();
+    // 完成标记 + 下一期生成同一事务：生成失败整体回滚，不会出现「已完成但没生成」
+    // 的半态（周期待办完成 = 生成下一期，票面裁决）。
+    return db_.transaction([&]() -> core::Result<void> {
+        auto prep = db_.prepare(
+            "UPDATE todo_tasks SET completed_at = ?, updated_at = ? WHERE id = ?");
+        if (prep.isFail()) {
+            return core::propagate<void>(prep);
+        }
+        auto& stmt = prep.value();
+        if (auto r = stmt.bind(1, now); r.isFail()) return r;
+        if (auto r = stmt.bind(2, now); r.isFail()) return r;
+        if (auto r = stmt.bind(3, id); r.isFail()) return r;
+        auto stepResult = stmt.step();
+        if (stepResult.isFail()) {
+            return core::propagate<void>(stepResult);
+        }
+        if (sqlite3_changes(db_.handle()) == 0) {
+            return core::Result<void>::ok();  // 不存在的 id：沿用旧契约静默成功
+        }
+        return generateNextPeriod(id);
+    });
+}
 
-    auto prep = db_.prepare(
-        "UPDATE todo_tasks SET completed_at = ?, updated_at = ? WHERE id = ?");
-    if (prep.isFail()) {
-        return core::propagate<void>(prep);
+// 周期校验 + 下一期生成（completeTask 事务内调用；失败 = 已完成标记一并回滚）
+core::Result<void> TodoService::generateNextPeriod(int64_t id) {
+    auto taskR = getTask(id);   // 已完成行仍在，含 COALESCE 出的 period
+    if (taskR.isFail()) {
+        return core::propagate<void>(taskR);
     }
-    auto& stmt = prep.value();
-    if (auto r = stmt.bind(1, now); r.isFail()) return r;
-    if (auto r = stmt.bind(2, now); r.isFail()) return r;
-    if (auto r = stmt.bind(3, id); r.isFail()) return r;
-    auto stepResult = stmt.step();
-    if (stepResult.isFail()) {
-        return core::propagate<void>(stepResult);
+    const Task& t = taskR.value();
+    if (t.period == Period::None || !t.dueAt.has_value()) {
+        return core::Result<void>::ok();  // 无周期 / 无截止：仅关闭不生成
+    }
+    NewTaskAttributes attrs;
+    attrs.description = t.description;
+    attrs.priority = t.priority;
+    attrs.dueAt = nextPeriodDue(t.dueAt.value(), t.period);
+    attrs.period = t.period;
+    // 下一期落「待办」列（kind='todo' 语义列；缺失 = 数据异常，回滚不生成）
+    auto colPrep = db_.prepare(
+        "SELECT id FROM todo_columns WHERE kind = 'todo' ORDER BY id LIMIT 1");
+    if (colPrep.isFail()) {
+        return core::propagate<void>(colPrep);
+    }
+    auto colRows = colPrep.value().fetchAll();
+    if (colRows.isFail()) {
+        return core::propagate<void>(colRows);
+    }
+    if (colRows.value().empty()) {
+        return core::Result<void>::fail(core::ErrorCode::Internal,
+                                        "未找到 kind='todo' 列，周期任务无法生成下一期");
+    }
+    auto created = createTask(colRows.value()[0].getInt64("id").valueOr(0),
+                              t.title, attrs);
+    if (created.isFail()) {
+        return core::propagate<void>(created);
+    }
+    // tags / docPath 不走 NewTaskAttributes（服务签名不变），建后整字段补写
+    if (!t.tags.empty() || !t.docPath.empty()) {
+        Task next = created.value();
+        next.tags = t.tags;
+        next.docPath = t.docPath;
+        return updateTask(next);
     }
     return core::Result<void>::ok();
 }
@@ -864,8 +1029,8 @@ core::Result<std::vector<Task>> TodoService::search(const std::string& query) {
         return listAllTasks();
     }
     auto prep = db_.prepare(
-        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at "
-        "FROM todo_tasks "
+        "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at, COALESCE(tp.period, 0) AS period "
+        "FROM todo_tasks LEFT JOIN todo_task_period tp ON tp.task_id = todo_tasks.id "
         "WHERE title LIKE ? ESCAPE '\\' "
         "   OR (description IS NOT NULL AND description LIKE ? ESCAPE '\\') "
         "   OR (tags IS NOT NULL AND tags LIKE ? ESCAPE '\\') "
@@ -908,8 +1073,8 @@ core::Result<std::vector<Task>> TodoService::listOverdue() {
     // 逾期谓词单源：core/overdue.h 的 kWhereSql（与 HomeService::getStats 共用，改一处两边同步）
     const std::string sql =
         std::string(
-            "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at "
-            "FROM todo_tasks WHERE ") +
+            "SELECT id, column_id, title, description, priority, due_at, tags, doc_path, position, completed_at, archived_at, created_at, COALESCE(tp.period, 0) AS period "
+            "FROM todo_tasks LEFT JOIN todo_task_period tp ON tp.task_id = todo_tasks.id WHERE ") +
         core::overdue::kWhereSql + " ORDER BY due_at ASC";
     auto prep = db_.prepare(sql);
     if (prep.isFail()) {

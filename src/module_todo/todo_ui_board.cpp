@@ -1035,11 +1035,12 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
         chipX += kDocIconW + kDocIconGap;
     }
 
-    // 截止 chip：列宽无下限（≥6-7 列时 colW 跌破 130），固定 66px 会越出卡右缘——自适应剩余空间，放不下就跳过
+    // 截止 chip：列宽无下限（≥6-7 列时 colW 跌破 130），固定 66px 会越出卡右缘——自适应剩余空间，放不下就跳过。
+    // need557 起文案带周几（如 12-05 周五），宽度按文字估宽不再钉 66px
     if (task.dueAt.has_value()) {
-        const std::string dueText = formatDue(task.dueAt.value());
+        const std::string dueText = formatDueWd(task.dueAt.value());
         const float dueMaxW = std::max(0.0f, width - kCardChipPadRight - chipX);
-        const float dueW = std::min(66.0f, dueMaxW);
+        const float dueW = std::min(chipWidth(dueText), dueMaxW);
         if (dueW >= 24.0f) {
             pendingChips.push_back({id + ".due", dueW, dueText,
                                     overdueTint ? t.colors.errorText
@@ -1047,6 +1048,18 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
                                                        ? t.colors.warningText
                                                        : t.colors.textTertiary)});
             chipX += dueW + 6.0f;  // 自适应宽 + 6 间距
+        }
+    }
+    // 周期徽标（need557）：每周/每月 chip，绿字（primaryText 档），无截止的周期任务也显示
+    if (task.period != module::todo::Period::None) {
+        const char* periodText =
+            task.period == module::todo::Period::Weekly ? "每周" : "每月";
+        const float periodW = chipWidth(periodText);
+        const float avail = std::max(0.0f, width - kCardChipPadRight - chipX);
+        if (periodW <= avail) {
+            pendingChips.push_back({id + ".period", periodW, periodText,
+                                    t.colors.primaryText});
+            chipX += periodW + 6.0f;
         }
     }
 

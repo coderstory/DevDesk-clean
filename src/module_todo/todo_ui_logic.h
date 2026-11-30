@@ -504,6 +504,23 @@ inline std::string formatDue(int64_t epoch) {
     std::snprintf(buf, sizeof(buf), "%02d-%02d", tmv.tm_mon + 1, tmv.tm_mday);
     return std::string(buf);
 }
+// 周几名（tm_wday 约定 0=周日）；与 formatDue 同吃 localTime 的 tm_wday，时区口径一致
+inline const char* weekdayName(int wday) {
+    static constexpr const char* kNames[] = {"周日", "周一", "周二", "周三",
+                                             "周四", "周五", "周六"};
+    return kNames[wday];
+}
+// epoch 秒 → "MM-DD 周X"（截止日期带周几，need557）；<=0 → 空串
+inline std::string formatDueWd(int64_t epoch) {
+    if (epoch <= 0) return {};
+    std::time_t tt = static_cast<std::time_t>(epoch);
+    std::tm tmv{};
+    core::time::localTime(tt, &tmv);
+    char buf[24];
+    std::snprintf(buf, sizeof(buf), "%02d-%02d %s", tmv.tm_mon + 1, tmv.tm_mday,
+                  weekdayName(tmv.tm_wday));
+    return std::string(buf);
+}
 
 // 截止日着色口径（老板 2026-11-16）：按【自然日】比较，不按秒——
 // 「截止 16 号，今天 16 号」不算逾期，到 17 号才算。核心单源 core/overdue.h 同口径。

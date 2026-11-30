@@ -451,18 +451,21 @@ REGISTER_TEST(todo_ui_datepicker_default_today,
     mod->onStart();
 
     const std::time_t openedAt = std::time(nullptr);
-    int expY = 0, expM = 0, expD = 0;
+    int expY = 0, expM = 0, expD = 0, expW = 0;
     {
         std::tm tmv{};
         core::time::localTime(openedAt, &tmv);
         expY = tmv.tm_year + 1900;
         expM = tmv.tm_mon + 1;
         expD = tmv.tm_mday;
+        expW = tmv.tm_wday;
     }
     const std::string expDay = std::to_string(expD);
     const std::string expYear = std::to_string(expY);
-    char expectedDue[16];
-    std::snprintf(expectedDue, sizeof(expectedDue), "%02d-%02d", expM, expD);
+    char expectedDue[32];
+    // need557：segment 文案带周几（formatDueWd 同口径）
+    std::snprintf(expectedDue, sizeof(expectedDue), "%02d-%02d %s", expM, expD,
+                  module::todo::ui::weekdayName(expW));
 
     // ① 无 due：打开 → 滚轮停今天 → 不滚直接确定 → 表单 due = 今天
     {
@@ -569,15 +572,18 @@ REGISTER_TEST(todo_ui_datepicker_confirm_frame_independent,
     std::unique_ptr<::core::Module> mod(create_todo_module());
     mod->onStart();
 
-    int expM = 0, expD = 0;
+    int expM = 0, expD = 0, expW = 0;
     {
         std::tm tmv{};
         core::time::localTime(std::time(nullptr), &tmv);
         expM = tmv.tm_mon + 1;
         expD = tmv.tm_mday;
+        expW = tmv.tm_wday;
     }
-    char expectedDue[16];
-    std::snprintf(expectedDue, sizeof(expectedDue), "%02d-%02d", expM, expD);
+    char expectedDue[32];
+    // need557：segment 文案带周几（formatDueWd 同口径）
+    std::snprintf(expectedDue, sizeof(expectedDue), "%02d-%02d %s", expM, expD,
+                  module::todo::ui::weekdayName(expW));
 
     // ① 无 due：打开 → 仅打开帧 → 零帧直接确定 → due = 今天
     {
@@ -623,7 +629,8 @@ REGISTER_TEST(todo_ui_datepicker_confirm_frame_independent,
         frame.refresh();
         const auto* pickText = frame.ui.find("todo.dialog.detail.due.pick.text.normal");
         DOCTEST_REQUIRE(pickText != nullptr);
-        DOCTEST_CHECK_EQ(pickText->text, std::string("03-15"));
+        // 2027-03-15 = 周一（need557 起文案带周几）
+        DOCTEST_CHECK_EQ(pickText->text, std::string("03-15 周一"));
         DOCTEST_CHECK(pickText->text != std::string(expectedDue));  // 没被盖成今天
     }
 
@@ -658,7 +665,7 @@ REGISTER_TEST(todo_ui_newtask_dialog_plan_a,
         const auto* panel = f.ui.find("todo.dialog.newtask.panel");
         DOCTEST_REQUIRE(panel != nullptr);
         DOCTEST_CHECK(floatEq(panel->frame.width, 800.0f));   // max(640, 1600/2)
-        DOCTEST_CHECK(floatEq(panel->frame.height, 470.0f));  // demo 设计高
+        DOCTEST_CHECK(floatEq(panel->frame.height, 510.0f));  // demo 设计高（need557 加周期行 +40）
 
         Frame g(mod.get(), 1100.0f, 900.0f);   // 弹窗开态跨 Ui 仍在（状态在模块）
         g.ui.layout(1100.0f, 900.0f);
@@ -4109,15 +4116,16 @@ REGISTER_TEST(todo_ui_detail_panel_priority_tint,
 
 // UAT5 详情弹窗重设计几何钉值（弹性宽：1600 窗 → 800 = max(640, 窗口/2)）。
 // UAT6 增补：frame 高改内容驱动（上限仍 min(600, 窗−48)）；UAT6.2 H31 关联文档块
-// 入内容区后短内容 = 头 58 + 内容 340（54+104+64+20+34+64，末位 64 = 文档块
-// kBlockDocH）+ 缝 12 + 钮 34 + 底距 18 = 462——本用例即「短内容」钉值口径。
+// 与 need557 周期块先后入内容区后短内容 = 头 58 + 内容 404（54+104+64+64+20+34+64，
+// 第 2 个 64 = 周期块 kBlockPeriodH，末位 64 = 文档块 kBlockDocH）+ 缝 12 + 钮 34 +
+// 底距 18 = 526——本用例即「短内容」钉值口径。
 // 防的事故：① 弹性宽回退固定 640 → 面板宽断言红；② 双列回退单列长条 → 右列 x
 // 断言红；③ segment 选项不按列宽平分 → 钮宽/右缘断言红；④ 底部按钮带（取消|保存）
-// 被删除/移动按钮挤掉 → 保存钮位置断言红；⑤ 高度回退恒 600（不随内容）→ 462 断言红。
+// 被删除/移动按钮挤掉 → 保存钮位置断言红；⑤ 高度回退恒 600（不随内容）→ 526 断言红。
 // 几何断言走 layout 后的 frame 绝对坐标，再减面板原点换回弹窗内坐标（与 agent
 // 弹窗几何用例同口径）。
 REGISTER_TEST(todo_ui_detail_two_column_geometry,
-              "todo_ui: 详情弹窗重设计几何——弹性宽 800、内容驱动高 462 / 双列 x=408 / segment 平分列宽 / 底部 取消|保存", {
+              "todo_ui: 详情弹窗重设计几何——弹性宽 800、内容驱动高 526 / 双列 x=408 / segment 平分列宽 / 底部 取消|保存", {
     TestEnv env;
     DOCTEST_REQUIRE(env.ready);
     auto col = env.svc->createColumn("双列列");
@@ -4153,7 +4161,7 @@ REGISTER_TEST(todo_ui_detail_two_column_geometry,
     // 末位 64 = H31 关联文档块 kBlockDocH）
     // frame 高 = 头 58 + 内容 340 + 缝 12 + 钮 34 + 底距 18 = 462（上限 600 不触）
     DOCTEST_CHECK(floatEq(panel->frame.width, 800.0f));
-    DOCTEST_CHECK(floatEq(panel->frame.height, 462.0f));
+    DOCTEST_CHECK(floatEq(panel->frame.height, 526.0f));  // 短内容驱动高（need557 周期块 +64）
     {
         // 窄窗不缩：1100 窗 → 仍为最小档 640（demo px 是下限）
         Frame g(mod.get(), 1100.0f, 900.0f);
@@ -4236,19 +4244,19 @@ REGISTER_TEST(todo_ui_detail_two_column_geometry,
     DOCTEST_CHECK(clearBg->frame.x - px + clearBg->frame.width <=
                   kCol2X + kColW + 0.5f);
 
-    // ⑦ 标签区（无标签）：label y=280、输入行 y=300 h34
+    // ⑦ 标签区（无标签）：label y=344、输入行 y=364 h34（need557 周期块下沉 +64）
     const auto* tagInput = f.ui.find("todo.dialog.detail.tag.input");
     DOCTEST_REQUIRE(tagInput != nullptr);
-    DOCTEST_CHECK(floatEq(tagInput->frame.y - py, 300.0f));
+    DOCTEST_CHECK(floatEq(tagInput->frame.y - py, 364.0f));
     DOCTEST_CHECK(floatEq(tagInput->frame.height, 34.0f));
 
-    // ⑧ 底部：取消|保存 右对齐、钉 frame 底（y = frame 高 −18 −34 = 462−52 = 410
+    // ⑧ 底部：取消|保存 右对齐、钉 frame 底（y = frame 高 −18 −34 = 526−52 = 474
     // h34）；保存底 = 面板底 − 18（UAT6 前是 h−58 随请求高定位）
     const auto* saveBg = f.ui.find("todo.dialog.detail.save.bg");
     const auto* cancelBg = f.ui.find("todo.dialog.detail.cancel.bg");
     DOCTEST_REQUIRE(saveBg != nullptr);
     DOCTEST_REQUIRE(cancelBg != nullptr);
-    DOCTEST_CHECK(floatEq(saveBg->frame.y - py, 410.0f));
+    DOCTEST_CHECK(floatEq(saveBg->frame.y - py, 474.0f));
     DOCTEST_CHECK(floatEq(saveBg->frame.height, 34.0f));
     DOCTEST_CHECK(floatEq(saveBg->frame.x - px, 800.0f - 48.0f - 96.0f));
     DOCTEST_CHECK(floatEq(cancelBg->frame.x - px, 800.0f - 48.0f - 96.0f * 2.0f - 8.0f));
@@ -4379,11 +4387,11 @@ REGISTER_TEST(todo_ui_detail_content_scroll_when_tall,
     {
         Frame f(mod.get());
         f.ui.layout(1600.0f, 1000.0f);
-        // 内容驱动高（短内容）：462 = 58+340+12+34+18（内容含 H31 文档块 64），
-        // 视口 340 == 内容 340 精确贴合（scrollable 判定是严格 >）→ 不建滚动条
+        // 内容驱动高（短内容）：526 = 58+404+12+34+18（内容含 H31 文档块 64 + need557
+        // 周期块 64，视口 404 == 内容 404 精确贴合（scrollable 判定是严格 >）→ 不建滚动条
         const auto* shortPanel = f.ui.find("todo.dialog.detail.panel");
         DOCTEST_REQUIRE(shortPanel != nullptr);
-        DOCTEST_CHECK(floatEq(shortPanel->frame.height, 462.0f));
+        DOCTEST_CHECK(floatEq(shortPanel->frame.height, 526.0f));
         DOCTEST_CHECK(f.ui.find("todo.dialog.detail.scroll.scroll.track") == nullptr);
         DOCTEST_CHECK(f.ui.find("todo.dialog.detail.tag.input") != nullptr);
     }
@@ -6598,5 +6606,20 @@ REGISTER_TEST(todo_ui_archive_auto_announce,
         DOCTEST_CHECK(frame.ui.find("todo.toast.message") == nullptr);
         mod->onStop();
     }
+    return true;
+})
+REGISTER_TEST(todo_weekday_format,
+              "todo_ui: formatDueWd 周几显示（need557）", {
+    using module::todo::ui::ymdToEpoch;
+    using module::todo::ui::formatDueWd;
+    using module::todo::ui::weekdayName;
+    DOCTEST_CHECK_EQ(weekdayName(0), "周日");
+    DOCTEST_CHECK_EQ(weekdayName(6), "周六");
+    // 2026-11-30 = 周一；2026-12-05 = 周六（同一 localTime 时区口径）
+    DOCTEST_CHECK_EQ(formatDueWd(ymdToEpoch(2026, 11, 30)),
+                     std::string("11-30 周一"));
+    DOCTEST_CHECK_EQ(formatDueWd(ymdToEpoch(2026, 12, 5)),
+                     std::string("12-05 周六"));
+    DOCTEST_CHECK(formatDueWd(0).empty());
     return true;
 })

@@ -15,6 +15,13 @@ namespace module::todo {
 // 优先级（与 todo_tasks.priority INTEGER 字段映射）
 enum class Priority { None = 0, Low = 1, Medium = 2, High = 3 };
 
+// 周期档位（todo_task_period.period 独立表映射；0=无 1=每周 2=每月）
+enum class Period { None = 0, Weekly = 1, Monthly = 2 };
+
+// 下一期截止时刻（本地日历日口径）：每周 = due + 7 天；每月 = 下月同日，
+// 次月无该日则落月末（31 → 次月末，闰年 2-29 同理）；None / due<=0 → 原值
+int64_t nextPeriodDue(int64_t dueEpoch, Period period);
+
 struct Column {
     int64_t id;
     std::string title;
@@ -39,6 +46,7 @@ struct Task {
     // 关联的 Markdown 笔记相对路径（POSIX 分隔；UAT6.2 H31）。空串 = 未关联。
     // 只存路径键：文档改名/删除后靠存在性判定灰态，不自动解除。
     std::string docPath;
+    Period period = Period::None;        // 独立表 todo_task_period；无行 = 无（COALESCE 读侧兜底）
     int position = 0;
     std::optional<int64_t> completedAt;  // Unix 秒；std::nullopt = 未完成
     std::optional<int64_t> archivedAt;   // Unix 秒；std::nullopt = 未归档（进归档列时置当前时间戳，出归档列置 NULL）
@@ -54,6 +62,7 @@ struct NewTaskAttributes {
     std::optional<std::string> description;
     Priority priority = Priority::None;
     std::optional<int64_t> dueAt;  // Unix 秒
+    Period period = Period::None;  // 周期档位（落独立表 todo_task_period）
 };
 
 class TodoService {
@@ -127,6 +136,9 @@ private:
 
     // 计算某列新任务 position（MAX + 1）
     core::Result<int> nextTaskPosition(int64_t columnId);
+
+    // 完成时生成下一期（事务内调用；失败回滚已完成标记）——周期待办 + 有截止才生成
+    core::Result<void> generateNextPeriod(int64_t id);
 
     static core::Result<Column> parseColumnRow(const core::data::SqlRow& row);
 

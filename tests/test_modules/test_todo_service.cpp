@@ -1648,4 +1648,253 @@ REGISTER_TEST(todo_service_reload_cost_200_tasks,
     std::cout << "整板重读耗时: " << ms << " ms（220 任务 / 110 归档）\n";
     DOCTEST_CHECK(ms < 200.0);
     return true;
+})// ==================== need557 周期待办 ====================
+// 本地日历日 epoch 构造（与 todo_ui_logic.h ymdToEpoch 同款正午归一；测试
+// 两侧都用它，避免依赖系统时区以外的口径）
+namespace {
+int64_t epochOf(int year, int month, int day) {
+    std::tm tmv{};
+    tmv.tm_year = year - 1900;
+    tmv.tm_mon = month - 1;
+    tmv.tm_mday = day;
+    tmv.tm_hour = 12;
+    tmv.tm_isdst = -1;
+    return static_cast<int64_t>(std::mktime(&tmv)) - 12 * 3600;
+}
+} // namespace
+REGISTER_TEST(todo_period_next_due_math,
+              "TodoService: nextPeriodDue 每周/每月/月末钳制/闰年/跨年", {
+    using module::todo::Period;
+    using module::todo::nextPeriodDue;
+    // 每周：+7 天（含跨月/跨年）
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly),
+                     epochOf(2026, 12, 7));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 30), Period::Weekly),
+                     epochOf(2027, 1, 6));
+    // 每月：同日推进（次月有同日不钳制）
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 15), Period::Monthly),
+                     epochOf(2026, 4, 15));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2024, 2, 29), Period::Monthly),
+                     epochOf(2024, 3, 29));   // 闰 2-29 → 3 月有 29，不钳
+    // 月末钳制：次月无同日落月末
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2024, 1, 31), Period::Monthly),
+                     epochOf(2024, 2, 29));   // 闰年 2 月 29
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2025, 1, 31), Period::Monthly),
+                     epochOf(2025, 2, 28));   // 平年 2 月 28
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 31), Period::Monthly),
+                     epochOf(2026, 4, 30));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2025, 1, 30), Period::Monthly),
+                     epochOf(2025, 2, 28));   // 30 日 → 2 月无 30
+    // 跨年：12 月 → 次年 1 月
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 31), Period::Monthly),
+                     epochOf(2027, 1, 31));
+    // 无周期 / 无截止：原值返回
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::None),
+                     epochOf(2026, 11, 30));
+    DOCTEST_CHECK_EQ(nextPeriodDue(0, Period::Weekly), 0);
+    return true;
+})
+REGISTER_TEST(todo_period_complete_generates_next,
+              "TodoService: 完成周期待办 → 生成下一期（每周），原任务保持已完成", {
+    TestEnv env("period_complete_weekly");
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    const int64_t todoCol = cols.value()[0].id;   // kind='todo'（种子序）
+    const int64_t due = epochOf(2026, 11, 30);
+    module::todo::NewTaskAttributes attrs;
+    attrs.dueAt = due;
+    attrs.period = module::todo::Period::Weekly;
+    attrs.priority = module::todo::Priority::High;
+    attrs.description = "每周例会";
+    auto created = env.svc->createTask(todoCol, "周会", attrs);
+    DOCTEST_REQUIRE(created.isOk());
+    // 标签/文档关联走全字段更新补写（与表单创建路径同构）
+    {
+        module::todo::Task t = created.value();
+        t.tags = {"agenda"};
+        t.docPath = "notes/meeting.md";
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+    DOCTEST_REQUIRE(env.svc->completeTask(created.value().id).isOk());
+    auto tasks = env.svc->listAllTasks();
+    DOCTEST_REQUIRE(tasks.isOk());
+    DOCTEST_REQUIRE_EQ(tasks.value().size(), 2u);   // 原任务 + 下一期
+    const module::todo::Task* next = nullptr;
+    bool origCompleted = false;
+    for (const auto& t : tasks.value()) {
+        if (t.id == created.value().id) {
+            origCompleted = t.completedAt.has_value();
+        } else if (t.title == "周会") {
+            next = &t;
+        }
+    }
+    DOCTEST_CHECK(origCompleted);
+    DOCTEST_REQUIRE(next != nullptr);
+    DOCTEST_CHECK(!next->completedAt.has_value());             // 新条目未完成
+    DOCTEST_CHECK_EQ(next->period, module::todo::Period::Weekly);  // 周期复制
+    DOCTEST_CHECK_EQ(next->dueAt, epochOf(2026, 12, 7));       // due + 7 天
+    DOCTEST_CHECK_EQ(next->columnId, todoCol);                 // 落回待办列
+    DOCTEST_CHECK_EQ(next->priority, module::todo::Priority::High);
+    DOCTEST_CHECK_EQ(next->tags.size(), 1u);                   // 标签随迁
+    DOCTEST_CHECK_EQ(next->docPath, std::string("notes/meeting.md"));
+    return true;
+})
+REGISTER_TEST(todo_period_complete_monthly_clamp,
+              "TodoService: 完成每月周期（1-31）→ 下一期月末钳制落 2-29（闰年）", {
+    TestEnv env("period_complete_monthly");
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    module::todo::NewTaskAttributes attrs;
+    attrs.dueAt = epochOf(2024, 1, 31);
+    attrs.period = module::todo::Period::Monthly;
+    auto created = env.svc->createTask(cols.value()[0].id, "月末任务", attrs);
+    DOCTEST_REQUIRE(created.isOk());
+    DOCTEST_REQUIRE(env.svc->completeTask(created.value().id).isOk());
+    auto tasks = env.svc->listAllTasks();
+    DOCTEST_REQUIRE(tasks.isOk());
+    DOCTEST_REQUIRE_EQ(tasks.value().size(), 2u);
+    int64_t nextDue = 0;
+    for (const auto& t : tasks.value()) {
+        if (t.id != created.value().id) nextDue = t.dueAt.value_or(0);
+    }
+    DOCTEST_CHECK_EQ(nextDue, epochOf(2024, 2, 29));
+    return true;
+})
+REGISTER_TEST(todo_period_complete_no_due_closes_only,
+              "TodoService: 周期待办无截止 → 完成仅关闭不生成", {
+    TestEnv env("period_complete_no_due");
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    module::todo::NewTaskAttributes attrs;
+    attrs.period = module::todo::Period::Weekly;   // 有周期但无 due
+    auto created = env.svc->createTask(cols.value()[0].id, "无截止周期", attrs);
+    DOCTEST_REQUIRE(created.isOk());
+    DOCTEST_REQUIRE(env.svc->completeTask(created.value().id).isOk());
+    auto tasks = env.svc->listAllTasks();
+    DOCTEST_REQUIRE(tasks.isOk());
+    DOCTEST_REQUIRE_EQ(tasks.value().size(), 1u);   // 不生成
+    DOCTEST_CHECK(tasks.value()[0].completedAt.has_value());
+    return true;
+})
+REGISTER_TEST(todo_period_complete_none_no_generate,
+              "TodoService: 非周期待办完成 → 不生成（默认档位回归锚）", {
+    TestEnv env("period_complete_none");
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    module::todo::NewTaskAttributes attrs;
+    attrs.dueAt = epochOf(2026, 11, 30);
+    auto created = env.svc->createTask(cols.value()[0].id, "普通任务", attrs);
+    DOCTEST_REQUIRE(created.isOk());
+    DOCTEST_REQUIRE(env.svc->completeTask(created.value().id).isOk());
+    auto tasks = env.svc->listAllTasks();
+    DOCTEST_REQUIRE(tasks.isOk());
+    DOCTEST_REQUIRE_EQ(tasks.value().size(), 1u);
+    return true;
+})
+REGISTER_TEST(todo_period_update_sync_and_delete_cleanup,
+              "TodoService: updateTask 周期行同步 + deleteTask 周期行清理", {
+    TestEnv env("period_sync_delete");
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    auto created = env.svc->createTask(cols.value()[0].id, "周期同步");
+    DOCTEST_REQUIRE(created.isOk());
+    // 无周期创建 → 无行
+    {
+        auto p = env.db->db().prepare(
+            "SELECT COUNT(*) AS v FROM todo_task_period WHERE task_id = ?");
+        DOCTEST_REQUIRE(p.isOk());
+        DOCTEST_REQUIRE(p.value().bind(1, created.value().id).isOk());
+        auto rows = p.value().fetchAll();
+        DOCTEST_REQUIRE(rows.isOk());
+        DOCTEST_CHECK_EQ(rows.value()[0].getInt64("v").valueOr(-1), 0);
+    }
+    // 全字段更新开周期 → 行 upsert
+    {
+        module::todo::Task t = created.value();
+        t.period = module::todo::Period::Monthly;
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+    auto afterOn = env.svc->getTask(created.value().id);
+    DOCTEST_REQUIRE(afterOn.isOk());
+    DOCTEST_CHECK_EQ(afterOn.value().period, module::todo::Period::Monthly);
+    // 全字段更新关周期 → 行删除
+    {
+        module::todo::Task t = afterOn.value();
+        t.period = module::todo::Period::None;
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+    auto afterOff = env.svc->getTask(created.value().id);
+    DOCTEST_REQUIRE(afterOff.isOk());
+    DOCTEST_CHECK_EQ(afterOff.value().period, module::todo::Period::None);
+    {
+        auto p = env.db->db().prepare(
+            "SELECT COUNT(*) AS v FROM todo_task_period WHERE task_id = ?");
+        DOCTEST_REQUIRE(p.isOk());
+        DOCTEST_REQUIRE(p.value().bind(1, created.value().id).isOk());
+        auto rows = p.value().fetchAll();
+        DOCTEST_REQUIRE(rows.isOk());
+        DOCTEST_CHECK_EQ(rows.value()[0].getInt64("v").valueOr(-1), 0);
+    }
+    // 删除任务 → 周期行同步清理
+    {
+        module::todo::Task t = afterOff.value();
+        t.period = module::todo::Period::Weekly;
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+    DOCTEST_REQUIRE(env.svc->deleteTask(created.value().id).isOk());
+    {
+        auto p = env.db->db().prepare(
+            "SELECT COUNT(*) AS v FROM todo_task_period WHERE task_id = ?");
+        DOCTEST_REQUIRE(p.isOk());
+        DOCTEST_REQUIRE(p.value().bind(1, created.value().id).isOk());
+        auto rows = p.value().fetchAll();
+        DOCTEST_REQUIRE(rows.isOk());
+        DOCTEST_CHECK_EQ(rows.value()[0].getInt64("v").valueOr(-1), 0);
+    }
+    return true;
+})
+REGISTER_TEST(todo_period_legacy_db_autocreate,
+              "schema: 老库打开 → applySchema 自动建出 todo_task_period，默认无周期（need557）", {
+    auto path = test_support::tempDbPath(kDbPrefix, "period_legacy");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    {
+        auto r = core::Database::open(path);
+        DOCTEST_REQUIRE(r.isOk());
+        auto& db = r.value().db();
+        // 模拟 need557 之前的活库形态：周期表不存在
+        DOCTEST_REQUIRE(db.exec("DROP TABLE todo_task_period").isOk());
+        DOCTEST_REQUIRE(db.exec(
+            "INSERT INTO todo_tasks (column_id, title, priority, position, created_at, updated_at) "
+            "VALUES ((SELECT id FROM todo_columns WHERE kind = 'todo'), '老任务', 0, 0, 0, 0)").isOk());
+    }
+    {
+        auto r = core::Database::open(path);   // 启动路径 applySchema 重放
+        DOCTEST_REQUIRE(r.isOk());
+        auto& db = r.value().db();
+        auto countPeriod = [&db](const std::string& sql) -> int64_t {
+            auto p = db.prepare(sql);
+            if (p.isFail()) return -1;
+            auto rows = p.value().fetchAll();
+            if (rows.isFail() || rows.value().empty()) return -1;
+            return rows.value()[0].getInt64("v").valueOr(-1);
+        };
+        // 表被自动重建（CREATE IF NOT EXISTS 幂等）；老任务与任务行都在
+        DOCTEST_CHECK_EQ(
+            countPeriod("SELECT COUNT(*) AS v FROM pragma_table_info('todo_task_period') WHERE name = 'period'"),
+            1);
+        DOCTEST_CHECK_EQ(
+            countPeriod("SELECT COUNT(*) AS v FROM todo_task_period"), 0);
+        module::todo::TodoService svc(db);
+        auto tasks = svc.listAllTasks();
+        DOCTEST_REQUIRE(tasks.isOk());
+        DOCTEST_REQUIRE_EQ(tasks.value().size(), 1u);
+        DOCTEST_CHECK_EQ(tasks.value()[0].period, module::todo::Period::None);
+    }
+    return true;
 })
