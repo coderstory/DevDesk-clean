@@ -6,6 +6,8 @@
 #include <core/window/window_backend.h>  // setClipboardText（need298 矩阵 M12 复制全文）
 #include <ui_kit/dialog_shell.h>
 
+#include "module_memory/panel/memory_admin.h"
+
 namespace module::memory {
 
 void MemoryModule::composeEditDialog(eui::Ui& ui, const eui::Screen& screen,
@@ -477,6 +479,134 @@ void MemoryModule::composeFullTextDialog(eui::Ui& ui, const eui::Screen& screen,
                                     })
                                     .build();
                             });
+}
+
+// ── need260：记忆修剪/管理（列举 + 单删/批删/全清强确认）——全走既有引擎缝
+//（listAll = get_memories，setMemoryForgotten = delete_memory），列举虚拟化。
+void MemoryModule::refreshMemoryAdminList() {
+    gateway::TelememHttpRetriever engine;
+    auto items = engine.listAll(10000, 10000);
+    memorySel_.clear();
+    memoryAdminError_ = items.isFail() ? items.errorMessage() : std::string();
+    memoryItems_.clear();
+    if (items.isOk()) memoryItems_ = std::move(items.value());
+}
+// 单删 / 批删 / 全清共用：删完必刷新清单（选中集合随之清空）
+void MemoryModule::runMemoryDelete(const std::vector<std::string>& ids, bool wipeAll) {
+    gateway::TelememHttpRetriever engine;
+    auto r = wipeAll ? memory_admin::deleteAll(engine)
+                     : memory_admin::deleteMemories(engine, ids);
+    showToast(r.isFail() ? "删除失败" : "已删除",
+              r.isFail() ? r.errorMessage() : std::to_string(r.value()) + " 条记忆已删除（不可恢复）",
+              r.isFail());
+    refreshMemoryAdminList();
+}
+namespace {
+void drawMemoryAdminRow(eui::Ui& ui, const core::theme::Tokens& t,
+                        const gateway::MemoryListItem& it, const std::string& id,
+                        float cw, float rowH, bool checked,
+                        std::function<void()> onToggle, std::function<void()> onDel) {
+    const float pickY = (rowH - 18.0f) * 0.5f, textW = std::max(60.0f, cw - 196.0f);
+    ui_kit::cardPanel(ui, id + ".bg", 0.0f, 0.0f, cw, rowH, t.sizes.radiusSmall, t);
+    ui.rect(id + ".pick").position(12.0f, pickY).size(18.0f, 18.0f).radius(t.sizes.radiusSmall)
+        .color(checked ? t.colors.primary : t.colors.surface).onClick(std::move(onToggle))
+        .border(1.0f, checked ? t.colors.primary : t.colors.borderDefault).build();
+    ui.text(id + ".text").position(40.0f, 0.0f).size(textW, rowH).lineHeight(rowH)
+        .text(truncateByAdvance(it.text, textW, core::theme::scaled(12.5f)))
+        .fontSize(core::theme::scaled(12.5f)).verticalAlign(eui::VerticalAlign::Center)
+        .color(t.colors.textPrimary).build();
+    ui_kit::button(ui, id + ".del", "删除", ui_kit::ButtonLevel::Text, cw - 88.0f,
+                   (rowH - 28.0f) * 0.5f, 76.0f, 28.0f, t, {std::move(onDel)});  // 单条删除
+}
+}  // namespace
+void MemoryModule::composeMemoryAdminModal(eui::Ui& ui, const eui::Screen& screen,
+                                           const core::theme::Tokens& t,
+                                           const components::theme::ThemeColorTokens& ct) {
+    if (!memoryAdminOpen_) return;
+    const int count = static_cast<int>(memoryItems_.size());
+    ui_kit::DialogShellSpec shell;
+    shell.id = "memory.dialog.admin";
+    shell.width = ui_kit::DialogWidth::Wide;
+    shell.height = 480.0f;
+    shell.open = true;
+    shell.title = "管理记忆（" + std::to_string(count) + " 条）";
+    shell.cancel = {"关闭", [this] { memoryAdminOpen_ = false; }};
+    shell.confirm = {"删除所选", [this] {  // 选中集合 = 批删入口（单选同路径）
+        runMemoryDelete({memorySel_.begin(), memorySel_.end()}, false);
+    }};
+    shell.confirm.enabled = !memorySel_.empty();
+    shell.thirdAction = {"全清", [this] { memoryWipeInput_.clear(); memoryWipeOpen_ = true; }};
+    shell.dangerThird = true;  // 全清走强确认弹层，不直接删
+    shell.onOpenChange = [this](bool v) { if (!v) memoryAdminOpen_ = false; };
+    ui_kit::drawDialogShell(ui, screen, shell, t, ct, [&](const ui_kit::DialogContentArea& a) {
+        if (!memoryAdminError_.empty() || count == 0) {
+            ui.text("memory.dialog.admin.empty").position(a.x, a.y).size(a.w, 48.0f).wrap()
+                .text(memoryAdminError_.empty() ? std::string("引擎里暂无记忆")
+                                               : "列举失败：" + memoryAdminError_)
+                .fontSize(core::theme::scaled(12.0f)).lineHeight(core::theme::scaled(20.0f))
+                .color(memoryAdminError_.empty() ? t.colors.textSecondary : t.colors.errorText)
+                .build();
+            return;
+        }
+        // 虚拟列表：占位撑全高，只建可见窗口行（同 md 树 visibleTreeRowRange）
+        using core::theme::scaled;  // 本块行距/行高的缩放口径统一
+        const float pitch = scaled(memory_admin::kRowPitch), rowH = scaled(memory_admin::kRowHeight);
+        const float bodyH = static_cast<float>(count) * pitch - scaled(memory_admin::kRowGap);
+        components::scrollView(ui, "memory.dialog.admin.scroll")
+            .position(a.x, a.y).size(a.w, a.h).step(60.0f).theme(ct)
+            .gap(scaled(memory_admin::kRowGap)).offset(memoryAdminScroll_)
+            .composeOnScrollOffsetChange().onChange([this](float v) { memoryAdminScroll_ = v; })
+            .contentHeightProvider([bodyH](float, float) { return bodyH; })
+            .content([&](eui::Ui& inner, float cw, float vh) {
+                inner.stack("memory.dialog.admin.vspacer").size(cw, bodyH).build();
+                const auto range = memory_admin::visibleRowRange(
+                    memoryItems_.size(), memoryAdminScroll_, vh, pitch);
+                for (std::size_t i = range.first; i < range.second; ++i) {
+                    const auto& it = memoryItems_[i];
+                    const std::string id = "memory.dialog.admin.row." + std::to_string(i);
+                    const bool checked = memorySel_.count(it.id) > 0;
+                    inner.stack("memory.dialog.admin.slot." + std::to_string(i))
+                        .position(0.0f, static_cast<float>(i) * pitch)
+                        .ignoreLayout().size(cw, rowH).content([&] {
+                            drawMemoryAdminRow(inner, t, it, id, cw, rowH, checked,
+                                [this, mid = it.id, checked] {
+                                    if (checked) memorySel_.erase(mid);
+                                    else memorySel_.insert(mid);
+                                },
+                                [this, mid = it.id] { runMemoryDelete({mid}, false); });
+                        }).build();
+                }
+            }).build();
+    });
+    if (!memoryWipeOpen_) return;  // 全清强确认：二次弹层 + 逐字「清除」才武装
+    const bool armed = memory_admin::wipeArmed(memoryWipeInput_);
+    ui_kit::DialogShellSpec wipe;
+    wipe.id = "memory.dialog.wipe";
+    wipe.width = ui_kit::DialogWidth::Compact;
+    wipe.height = 290.0f;
+    wipe.open = true;
+    wipe.zIndex = 1200;  // 叠在管理弹层之上
+    wipe.title = "删除全部记忆？";
+    wipe.dangerConfirm = true;
+    wipe.cancel = {"取消", [this] { memoryWipeOpen_ = false; }};
+    wipe.confirm = {"确认全部删除", [this, armed] {
+        if (!armed) return;
+        memoryWipeOpen_ = false;
+        runMemoryDelete({}, true);
+    }, armed};
+    wipe.onOpenChange = [this](bool v) { if (!v) memoryWipeOpen_ = false; };
+    ui_kit::drawDialogShell(ui, screen, wipe, t, ct, [&](const ui_kit::DialogContentArea& a) {
+        ui.text("memory.dialog.wipe.body").position(a.x, a.y).size(a.w, core::theme::scaled(64.0f))
+            .wrap().text("将删除引擎中全部 " + std::to_string(memoryItems_.size()) +
+                         " 条记忆，操作不可恢复。如确定，请在下方输入「清除」二字。")
+            .fontSize(core::theme::scaled(13.0f)).lineHeight(core::theme::scaled(20.0f))
+            .color(t.colors.textSecondary).build();
+        components::input(ui, "memory.dialog.wipe.input").position(a.x, a.y + 72.0f)
+            .size(a.w, 40.0f).value(memoryWipeInput_).placeholder("输入：清除")
+            .fontSize(core::theme::scaled(14.0f)).theme(ct)
+            .onChange([this](const std::string& v) { memoryWipeInput_ = v; })
+            .onCancel([this] { memoryWipeOpen_ = false; }).build();
+    });
 }
 
 } // namespace module::memory

@@ -44,6 +44,7 @@ add_library(devdesk_module_memory STATIC
     panel/recall_eval_data.h
     panel/panel_state.cpp
     panel/panel_state.h
+    panel/memory_admin.h
     engine/telemem_config.cpp
     engine/telemem_config.h
     engine/python_locator.cpp

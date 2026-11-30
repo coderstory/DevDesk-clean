@@ -1121,12 +1121,12 @@ void MemoryModule::composeConfig(eui::Ui& ui, const core::theme::Tokens& t,
         }
     }
 
-    // ── 安全与隐私（常显组 ~200px，need:181 §4.3）：脱敏开关 + 数据目录 +
-    // 导出/清除；脱敏关闭态 warn 条常驻组内（安全关键不进折叠）──
+    // ── 安全与隐私（常显组，need:181 §4.3）：脱敏开关 + 数据目录 +
+    // 导出/管理/清除；脱敏关闭态 warn 条常驻组内（安全关键不进折叠）──
     {
         const bool gateOn = snap->gateEnabled;
         const float bodyH =
-            core::theme::scaled(gateOn ? 184.0f : 218.0f);
+            core::theme::scaled(gateOn ? 236.0f : 270.0f);
         groupBody(3, bodyH);
         float by = cy + 16.0f;
         // 脱敏行：switch + 状态词 + 一句说明；关闭走红色二次确认（现有 maskModal）
@@ -1205,6 +1205,15 @@ void MemoryModule::composeConfig(eui::Ui& ui, const core::theme::Tokens& t,
                        {[this] {
                            clearInput_.clear();
                            clearModalOpen_ = true;
+                       }});
+        // need260：引擎侧记忆修剪/管理（列举 + 单删/批删/全清），列表虚拟化
+        by += core::theme::scaled(48.0f);
+        ui_kit::button(ui, "memory.cfg.data.admin", "管理记忆…",
+                       ui_kit::ButtonLevel::Secondary, x + 16.0f, by, 220.0f, 40.0f, t,
+                       {[this] {
+                           memoryAdminOpen_ = true;
+                           memoryAdminScroll_ = 0.0f;
+                           refreshMemoryAdminList();
                        }});
         cy += bodyH + 8.0f;
     }
@@ -1295,7 +1304,7 @@ void MemoryModule::composeConfig(eui::Ui& ui, const core::theme::Tokens& t,
     ui.text("memory.cfg.foot")
         .position(x, cy + core::theme::scaled(4.0f))
         .size(w, core::theme::scaled(20.0f))
-        .text("引擎侧记忆清空需引擎列举接口（A 阶段未暴露），清除全部只清本机面板库。")
+        .text("「清除全部」只清本机面板库；引擎侧记忆请走「管理记忆…」逐条选择或全清（不可恢复）。")
         .fontSize(core::theme::scaled(11.0f))
         .lineHeight(core::theme::scaled(20.0f))
         .color(t.colors.textDisabled)

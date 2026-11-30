@@ -8,9 +8,11 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "core/module_interface.h"
 #include "core/tool.h"
+#include "module_memory/gateway/telemem_client.h"
 #include "module_memory/panel/panel_state.h"
 #include "ui_kit/toast.h"
 
@@ -93,6 +95,12 @@ private:
     void composeFullTextDialog(eui::Ui& ui, const eui::Screen& screen,
                                const core::theme::Tokens& t,
                                const components::theme::ThemeColorTokens& ct);
+    // need260：记忆修剪/管理（列举 + 单删/批删/全清强确认），走既有引擎缝
+    void composeMemoryAdminModal(eui::Ui& ui, const eui::Screen& screen,
+                                 const core::theme::Tokens& t,
+                                 const components::theme::ThemeColorTokens& ct);
+    void refreshMemoryAdminList();
+    void runMemoryDelete(const std::vector<std::string>& ids, bool wipeAll);
 
     void showToast(const std::string& title, const std::string& body,
                    bool error = false);
@@ -172,6 +180,15 @@ private:
     // bug476：安装镜像源输入草稿（onStart/保存后回显落盘值）
     std::string mirrorIndexInput_;
     std::string mirrorExtraInput_;
+
+    // need260 管理弹层（虚拟列表只建可见行；全清须逐字输入「清除」才武装）
+    bool memoryAdminOpen_ = false;
+    std::vector<gateway::MemoryListItem> memoryItems_;
+    std::set<std::string> memorySel_;
+    float memoryAdminScroll_ = 0.0f;
+    std::string memoryAdminError_;
+    bool memoryWipeOpen_ = false;
+    std::string memoryWipeInput_;
 };
 
 } // namespace module::memory

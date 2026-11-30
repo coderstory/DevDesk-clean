@@ -245,6 +245,7 @@ void MemoryModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     composeWizardModal(ui, screen, t, ct);
     composeEngineDetailModal(ui, screen, t, ct);
     composeFullTextDialog(ui, screen, t, ct);
+    composeMemoryAdminModal(ui, screen, t, ct);
 }
 
 // ── 视图 1：主控台 ──
