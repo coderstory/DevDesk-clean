@@ -4,9 +4,9 @@
 # [FAIL] 行 + Total/Passed/Failed 统计。
 # 用法：./scripts/build-test-run.sh [--clean] [--release] [--dev] [--no-test] [--no-run] [--install] [--filter 关键词] [--verify-app-str 字符串] [--probes-on] [--target 目标名] [--parallel-tests]
 #   测试并行（2026-11-27 老板令，默认开、无需开关）：doctest 按 --shard 分片并发
-#   （N=min(6,核数)，DEVDESK_TEST_SHARDS 覆写）；UI probe 走 ctest -j（并发
-#   min(6,核数)，DEVDESK_TEST_JOBS 覆写），每个探针独立进程 + pid 隔离数据根。
-#   --parallel-tests 兼容保留（已默认），--no-parallel-tests 可临时退回串行。
+#   （N=min(6,核数)，DEVDESK_TEST_SHARDS 覆写）；UI probe 默认**串行**（ctest -j1；
+#   2026-11-30 实测并发会让 wallpaper_*/notepad/todo_drag/jelly 抢桌面假红），
+#   DEVDESK_TEST_JOBS 可显式提速。--no-parallel-tests 可临时退回 doctest 串行。
 #   历史说明：--parallel-tests  doctest 段并行分片（need505）：N 片进程并发（N=DEVDESK_TEST_SHARDS，
 #                     默认 6），--shard=i/N 哈希分桶，每片独立进程=独立数据根；输出仍汇总
 #                     一行 Total，失败打「片 N：用例名」。默认关——CI 与现有调用方零变化；
@@ -785,10 +785,10 @@ fi
 # 进程/窗体/数据根）。probe 先起后台，doctest 跑完后再收 probe 结果。
 PROBE_PID=""; PROBE_LOG=""
 if [ "$RUN_TEST" = "1" ] && [ "$BUILD_PROBES" != "0" ] && [ -z "$FILTER" ]; then
-  _pncpu=$( (command -v sysctl >/dev/null 2>&1 && sysctl -n hw.ncpu) \
-           || (command -v nproc >/dev/null 2>&1 && nproc) || echo 6 ) 2>/dev/null
-  _pdef=$(( _pncpu < 6 ? _pncpu : 6 ))
-  PROBE_JOBS="${DEVDESK_TEST_JOBS:-$_pdef}"
+  # 2026-11-30：probe 默认串行。并发 6 时 7 条操纵真实桌面/窗体的探针
+  #（wallpaper_* / notepad / todo_drag / jelly）互相抢桌面 → 全量批次假红；
+  # 串行逐条全绿（实测 7/7）。需要提速可显式 DEVDESK_TEST_JOBS=N 覆盖。
+  PROBE_JOBS="${DEVDESK_TEST_JOBS:-1}"
   PROBE_LOG="$BUILD_DIR_ABS/testtmp/probes-$$.log"
   mkdir -p "$BUILD_DIR_ABS/testtmp"
   ( cd "$BUILD_DIR" && ctest -L probe -j "$PROBE_JOBS" --output-on-failure ) >"$PROBE_LOG" 2>&1 &
