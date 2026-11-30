@@ -211,6 +211,28 @@ bool pollUntil(int deadlineMs, int tickMs, const std::function<bool()>& pred) {
     }
 }
 
+// ASan/UBSan 独立档整机慢化 2-10×（家族先例 ci-asan-wallclock-flakes：窗口型用例
+// 专爆）。判定收在普通函数里（禁在 REGISTER_TEST 宏实参内写 #if）。
+bool agentUiSanitizedBuild() {
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
+    return true;
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__)
+    return true;
+#endif
+    return false;
+}
+
+// 慢化加宽的轮询 deadline（毫秒）：常规档原值、sanitize 档 ×5。deadline 语义是
+// 「耐心」不是「阈值」——真回归照样会把窗口耗完，只是慢 runner 不会假红。
+// [[maybe_unused]]：调用点全在 #ifdef _WIN32 分支内，非 Windows 构建下本函数无引用
+// （-Werror,-Wunused-function 会炸），保留是因为 Windows 侧要用。
+[[maybe_unused]] int agentUiWidenedMs(int baseMs) {
+    return agentUiSanitizedBuild() ? baseMs * 5 : baseMs;
+}
+
 // 按 UTF-8 字符边界逐字符送进 input 的 onTextInput（真实 input 事件路径）
 void typeInto(core::dsl::Element* hit, const std::string& text) {
     size_t i = 0;
@@ -3620,30 +3642,26 @@ REGISTER_TEST(agent_ui_run_failed_sends_system_notification,
                             "启动按钮未渲染/不可点");
 
     // 有界轮询至 run 落库 failed（bug161 后迁移不再入应用内队列，以库状态为迁移信号）；
-    // OS 发送为后台异步，落地等待在下方 spy 断言
-    bool failed = false;
+    // OS 发送为后台异步，落地等待在下方 spy 断言。
+    // 状态驱动 + 耐心上限（qa132 CI Windows 24416ms 红根治）：原实现是固定 1500 迭代 ×
+    // 10ms 的迭代封顶——CI 上每轮 compose 可达 20-50ms，等价墙钟远超名义 15s，且
+    // 迭代数在慢 runner 上与墙钟脱钩，红点只露总时长无法归因。改 pollUntil：条件是
+    // 库状态（failed 落库）成立即返回，deadline 是耐心上限（sanitize 档 ×5 加宽）。
     eui::Ui ui2;
-    for (int i = 0; i < 1500; ++i) {
+    const bool failed = pollUntil(agentUiWidenedMs(15000), 10, [&] {
         composeTo(ui2, mod, kScreen, "agent_ui_sysnotify_poll");
         auto runs = store.listRuns(taskId.value(), 1);
-        if (runs.isOk() && !runs.value().empty() &&
-            runs.value().front().status == "failed") {
-            failed = true;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_REQUIRE_MESSAGE(failed, "run 失败后 15s 内未落库 failed");
-    // M2：OS 发送已挪后台线程，落地异步——有界等待后取 acquire 配对再读 spy 字段；
-    // 窗口 1500 迭代（CI 慢化 2-10×，池203：8375ms 耗尽 500 预算的 flake 实证）
-    bool osSent = false;
-    for (int i = 0; i < 1500 && !osSent; ++i) {
-        // debt541：驱动装配层每帧路径——worker 创建失败时下一帧补建重试
+        return runs.isOk() && !runs.value().empty() &&
+               runs.value().front().status == "failed";
+    });
+    DOCTEST_REQUIRE_MESSAGE(failed, "run 失败后未在耐心窗口内落库 failed");
+    // M2：OS 发送已挪后台线程，落地异步——状态驱动轮询，spy 计数成立即返回；
+    // 每轮同时驱动装配层每帧路径（debt541：worker 创建失败时下一帧补建重试）。
+    const bool osSent = pollUntil(agentUiWidenedMs(15000), 10, [&] {
         mod.pollRunEnd();
-        osSent = spy.sendCalls.load(std::memory_order_acquire) >= 1;
-        if (!osSent) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_REQUIRE_MESSAGE(osSent, "OS 系统通知后台发送 15s 内未落地");
+        return spy.sendCalls.load(std::memory_order_acquire) >= 1;
+    });
+    DOCTEST_REQUIRE_MESSAGE(osSent, "OS 系统通知后台发送未在耐心窗口内落地");
     DOCTEST_CHECK_MESSAGE(spy.senderId != std::this_thread::get_id(),
                           "OS 系统通知在 UI 主线程发送（M2 后台化未生效）");
     DOCTEST_CHECK_EQ(spy.sendCalls.load(), 1);
@@ -4000,8 +4018,69 @@ REGISTER_TEST(agent_notify_worker_spawn_failure_retries,
     return true;
 })
 
-// debt541：队列多通知按迁移检测序（runId 升序）逐条投递；failed/limited 必响、
-// completed 静默、同一 runId 恰一次——用户可见语义与旧实现一致
+// bug211 失败面：run 线程创建失败（MinGW CreateThread 资源耗尽）不再只有 LOG_ERROR——
+// 用户点「启动」必须看见可见提示（「系统资源不足，任务执行未能启动，稍后重试」）。
+// 注入 1 次线程创建失败 → 点启动 → takeRunEndNotice 拉到该提示（装配层真实落点 =
+// app::showAppNotice toast），且任务未进入运行态（ActiveRun 占位已摘除）。
+REGISTER_TEST(agent_ui_run_thread_spawn_failure_shows_toast,
+              "agent_ui: run 线程创建失败 → 用户可见提示（takeRunEndNotice 拉到资源不足 toast）且不入运行态", {
+    test_support::TestDb tdb("agentui", "runspawnfail");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+    module::agent::AgentStore store(tdb.handle());
+    auto taskId = store.createTask("线程资源任务", "直接回复完成，不调用任何工具",
+                                    "manual", "default", 10, false);
+    DOCTEST_REQUIRE(taskId.isOk());
+    const std::string tid = std::to_string(taskId.value());
+
+    int64_t clockSec = 5000;
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    deps.schedulerNow = [&clockSec] { return clockSec; };
+    deps.http = [](const platform::http::Request&) {
+        return core::Result<platform::http::Response>::fail(
+            core::ErrorCode::Internal, "connection refused");
+    };
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+
+    eui::Ui ui;
+    composeTo(ui, mod, kScreen, "agent_ui_runspawnfail1");
+    DOCTEST_REQUIRE_MESSAGE(ui.find("agent.task." + tid + ".run.bg") != nullptr,
+                            "启动按钮未渲染");
+
+    // 注入 1 次线程创建失败（须在首次生效点击之前）：下一次真正走 startTask 的点击会
+    // 命中失败分支并投递可见提示；注入只消费一次，提示出现即返回，不会给后续真实
+    // 起 run 留机会（保证失败后 isTaskRunActive 断言不被后起 run 污染）
+    module::agent::failNextRunThreadSpawnsForTest(1);
+    bool noticed = false;
+    std::pair<std::string, std::string> toast;
+    noticed = pollUntil(agentUiWidenedMs(5000), 10, [&] {
+        composeTo(ui, mod, kScreen, "agent_ui_runspawnfail_poll");
+        (void)clickId(ui, "agent.task." + tid + ".run.bg");
+        if (auto n = mod.takeRunEndNotice()) {
+            toast = *n;
+            return true;
+        }
+        return false;
+    });
+    DOCTEST_REQUIRE_MESSAGE(noticed, "线程创建失败后未见应用级可见提示（失败面无 UI 出口）");
+    DOCTEST_CHECK_MESSAGE(toast.first.find("资源不足") != std::string::npos ||
+                              toast.second.find("资源不足") != std::string::npos,
+                          "提示文案未说明资源不足，实测 title=" + toast.first +
+                              " body=" + toast.second);
+    DOCTEST_CHECK_MESSAGE(toast.second.find("稍后重试") != std::string::npos,
+                          "提示文案未给「稍后重试」指引，实测: " + toast.second);
+    // 失败后不进入运行态：线程未起 → ActiveRun 已摘除
+    DOCTEST_CHECK_MESSAGE(!mod.isTaskRunActive(taskId.value()),
+                          "线程创建失败后任务仍处运行态（ActiveRun 占位未摘除）");
+
+    mod.onStop();
+    return true;
+})
 REGISTER_TEST(agent_notify_queue_order_and_silent_completed,
               "agent_ui: 通知队列保序投递（failed/limited 响、completed 静默、同 runId 恰一次）", {
     test_support::TestDb tdb("agentui", "notifyorder");

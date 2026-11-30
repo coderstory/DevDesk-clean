@@ -144,6 +144,8 @@ namespace {
 // 耗尽与 facade 失败分支）。生产路径恒 0，仅测试函数写入
 std::atomic<int> g_notifyWorkerSpawnFailInject{0};
 std::atomic<int> g_notifySendFailInject{0};
+// bug211：run 线程创建失败注入（模拟 MinGW CreateThread 资源耗尽）
+std::atomic<int> g_runThreadSpawnFailInject{0};
 
 // 发送失败（Result::fail）回队重试上限：facade 的「未受理」环境结果映射为 ok(Receipt)
 // 走旧口径不重试，这里只兜 Validation/Internal 这类失败——无限重试无收益且会长占队列
@@ -161,9 +163,45 @@ void failNextNotifySendsForTest(int count) {
     g_notifySendFailInject.store(count, std::memory_order_relaxed);
 }
 
+void failNextRunThreadSpawnsForTest(int count) {
+    g_runThreadSpawnFailInject.store(count, std::memory_order_relaxed);
+}
+
 size_t AgentModule::pendingNotifyCountForTest() {
     std::lock_guard<std::mutex> lock(notifyQueueMu_);
     return notifyQueue_.size();
+}
+
+size_t AgentModule::pendingNoticeCountForTest() {
+    std::lock_guard<std::mutex> lock(pendingNoticesMu_);
+    return pendingNotices_.size();
+}
+
+// bug211 线程创建失败的用户可见出口：此前只 LOG_ERROR，线程资源耗尽（MinGW
+// CreateThread 返回 NULL，std::thread 包装为 system_error）时用户完全无感——任务
+// 点「启动」什么也没发生、通知不发也没提示。失败面改为「日志 + 应用级 toast」：
+// 走与 app.notify 降级同一条 pendingNotices_ 队列（装配层每帧 takeRunEndNotice →
+// app::showAppNotice），UI 侧零新增通道。60s 同 kind 节流：serviceNotifyQueue 每帧
+// 重试创建 worker，持续失败会每帧调进来，不节流会刷屏。
+// now 取 deps_.schedulerNow 缝（测试可冻结）——与轮询闸同源，无额外时间依赖。
+void AgentModule::reportThreadSpawnFailure(const char* what,
+                                           const std::string& reason) {
+    const int64_t now = deps_.schedulerNow ? deps_.schedulerNow()
+                                           : core::time::nowUnix();
+    if (lastSpawnFailureNoticeSec_ != 0 &&
+        now - lastSpawnFailureNoticeSec_ < 60) {
+        return;   // 同 kind 60s 内已提示过，不再重复弹
+    }
+    lastSpawnFailureNoticeSec_ = now;
+    std::string body = std::string("系统资源不足，") + what +
+                       "未能启动，稍后重试";
+    if (!reason.empty()) body += "（" + reason + "）";
+    {
+        std::lock_guard<std::mutex> lock(pendingNoticesMu_);
+        pendingNotices_.emplace_back("系统资源不足", std::move(body));
+    }
+    LOG_ERROR(std::string("Agent: ") + what +
+              "线程创建失败，已向用户投递可见提示: " + reason);
 }
 
 // 通知出站队列每帧服务（debt541）：先排空投递记账（worker → notifiedRunIds_，去重账
@@ -196,6 +234,8 @@ bool AgentModule::ensureNotifyWorker() {
         if (!std::exchange(notifySpawnErrorLogged_, true)) {
             LOG_ERROR("Agent: 系统通知 worker 线程创建失败（测试注入），队列保留待下一帧重试");
         }
+        // bug211 失败面：日志之外给用户可见提示（队列保留重试语义不变）
+        reportThreadSpawnFailure("系统通知", "线程资源不足（测试注入）");
         return false;
     }
     try {
@@ -205,6 +245,7 @@ bool AgentModule::ensureNotifyWorker() {
             LOG_ERROR("Agent: 系统通知 worker 线程创建失败（队列保留待下一帧重试）: " +
                       std::string(e.what()));
         }
+        reportThreadSpawnFailure("系统通知", e.what());
         return false;
     }
     notifySpawnErrorLogged_ = false;
@@ -392,6 +433,19 @@ void AgentModule::startTask(int64_t taskId) {
         raw = runs_.back().get();
     }
     const AgentTaskRow taskRecord = *row;   // 值拷贝，线程不摸 tasks_
+    // bug211 测试缝：模拟 MinGW CreateThread 资源耗尽（线程未起，走与真实失败同一 catch 面）
+    if (g_runThreadSpawnFailInject.load(std::memory_order_relaxed) > 0) {
+        g_runThreadSpawnFailInject.fetch_sub(1, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(runsMu_);
+        for (auto it = runs_.begin(); it != runs_.end(); ++it) {
+            if (it->get() == raw) {
+                runs_.erase(it);
+                break;
+            }
+        }
+        reportThreadSpawnFailure("任务执行", "线程资源不足（测试注入）");
+        return;
+    }
     try {
         raw->thread = std::thread([this, raw, task = taskRecord] {
             // 生命周期由 onStop 的 join 先于 reset 保证；taskFromRow = store 行 → AgentTask 唯一映射
@@ -411,7 +465,9 @@ void AgentModule::startTask(int64_t taskId) {
             ::core::platform::requestUiUpdate();
         });
     } catch (const std::system_error& e) {
-        // 线程创建失败：摘除占位（线程未启动，无需 join），状态列不打「运行中」
+        // 线程创建失败：摘除占位（线程未启动，无需 join），状态列不打「运行中」。
+        // bug211 失败面：日志之外给用户可见提示——线程资源耗尽时「点启动什么都没发生」
+        // 是最坏的无感失败，现在至少有一条 toast 说明系统资源不足、稍后重试
         std::lock_guard<std::mutex> lock(runsMu_);
         for (auto it = runs_.begin(); it != runs_.end(); ++it) {
             if (it->get() == raw) {
@@ -420,6 +476,7 @@ void AgentModule::startTask(int64_t taskId) {
             }
         }
         LOG_ERROR(std::string("Agent: run 线程创建失败: ") + e.what());
+        reportThreadSpawnFailure("任务执行", e.what());
         return;
     }
     uiPolling_ = true;    // 状态列每帧跟进，直到全部 run 终止

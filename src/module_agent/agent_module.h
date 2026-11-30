@@ -83,6 +83,9 @@ void failNextNotifyWorkerSpawnsForTest(int count);
 // 测试缝（debt541）：让接下来 count 次通知发送直接返回 Result::fail（facade 正常内容
 // 不可达的失败分支）；worker 回队重试。生产路径零调用
 void failNextNotifySendsForTest(int count);
+// 测试缝（bug211）：让接下来 count 次 run 线程创建失败（模拟 MinGW CreateThread 资源
+// 耗尽）。失败面 = LOG_ERROR + 应用级 toast（经待发通知队列），不再只有日志。生产路径零调用
+void failNextRunThreadSpawnsForTest(int count);
 
 // 时长秒 → 紧凑中文 / 状态中文 / 各时间格式化已迁 module_agent/agent_time_text.h
 //（详情弹窗 P2，spec §11；本头文件不再声明时间文案 helper）。
@@ -150,6 +153,9 @@ public:
     int64_t runFallbackChecksForTest() const { return runFallbackChecks_; }
     // 测试缝（debt541）：通知队列待发条数——worker 线程创建失败时断言「留队不丢」
     size_t pendingNotifyCountForTest();
+    // 测试缝（bug211）：待发应用级通知条数（线程创建失败 UI 可见面的断言入口）；
+    // 不清队列（消费走 takeRunEndNotice），只读
+    size_t pendingNoticeCountForTest();
     // 测试缝：refreshData 已执行次数（常规轮询节流 / 双刷收敛断言用）
     int64_t refreshCountForTest() const { return refreshCount_; }
     // 测试缝：直接置页内轮询态（无头环境起不了 in-app run，双刷收敛路径需显式构造）
@@ -337,6 +343,10 @@ private:
     void stopNotifyWorker();
     // 终态迁移入队（refreshData 检测侧）：有界队列（超限丢最旧），入队后立即尝试起 worker
     void enqueueRunEndNotification(int64_t runId, std::string title, std::string body);
+    // bug211 线程创建失败的用户可见面：LOG_ERROR 之外把一条提示塞进待发应用级通知
+    // 队列（装配层每帧 takeRunEndNotice → app::showAppNotice toast）。reason 进正文；
+    // 同 kind 提示按 60s 节流，防帧驱动重试把同一句刷成 toast 洪泛
+    void reportThreadSpawnFailure(const char* what, const std::string& reason);
     // run 线程表：主线程写；mutex 为纵深防御（现调用点全在主线程）
     std::mutex runsMu_;
     std::vector<std::unique_ptr<ActiveRun>> runs_;
@@ -532,6 +542,11 @@ private:
 
     // 通知授权只请求一次（跨 onStop/onStart 也不重复弹框；系统对已决定状态本就幂等）
     bool notificationAuthorizationRequested_ = false;
+
+    // bug211 线程创建失败提示的节流账：上次投递时刻（unix 秒，0 = 从未投递）。
+    // serviceNotifyQueue 每帧重试创建 worker，持续失败时每帧都会走
+    // reportThreadSpawnFailure——不节流会把同一句 toast 刷成洪泛
+    int64_t lastSpawnFailureNoticeSec_ = 0;
 
     // 重入幂等守卫：double-onStart = no-op（防重复注册工具 / 重建服务）；未启动的 off = no-op
     bool started_ = false;
