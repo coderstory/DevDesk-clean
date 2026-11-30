@@ -244,6 +244,9 @@ add_executable(devdesk_tests
     test_modules/test_local_git_probe.cpp
     # F-18 记事本关联纯逻辑（接管退役 test_md_assoc_logic.cpp）
     test_modules/test_notepad_assoc.cpp
+    # need556 全局快捷键：注册表增删查/重名拒绝、禁绑规则（F12/单修饰/裸键）、
+    # 组合串解析/序列化 roundtrip、动作表恒 2 项 + 默认组合 = PRD §5.2 值断言
+    test_modules/test_global_hotkey.cpp
     test_modules/test_settings.cpp    test_modules/test_terminal_input_router.cpp
     test_modules/test_terminal_keyencoder.cpp
     test_modules/test_terminal_controller.cpp

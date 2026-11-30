@@ -11,6 +11,14 @@ std::string osName() {
 #endif
 }
 
+bool isApplePlatform() {
+#if defined(__APPLE__)
+    return true;
+#else
+    return false;
+#endif
+}
+
 std::string shortcutModifierLabel() {
 #if defined(__APPLE__)
     return "⌘";

@@ -8,6 +8,8 @@ namespace core::platform_info {
 
 std::string osName() { return "Windows"; }
 
+bool isApplePlatform() { return false; }
+
 std::string shortcutModifierLabel() { return "Ctrl"; }
 
 std::string archName() {

@@ -146,6 +146,12 @@ struct SettingsConfig {
     int windowRestoreWidth = 0;
     int windowRestoreHeight = 0;
     bool windowMaximized = false;
+    // 全局快捷键组合（need556 F12）：组合字符串（"Ctrl+Alt+D" 平台词表）或
+    // 空串 = 停用；键名平台后缀 = 跨平台隔离（Win 配置不污染 mac）。
+    std::string globalHotkeyWinToggleWindow;    // 显示/隐藏窗口（Win）
+    std::string globalHotkeyWinJumpTerminal;    // 直达终端（Win）
+    std::string globalHotkeyMacToggleWindow;    // 显示/隐藏窗口（mac）
+    std::string globalHotkeyMacJumpTerminal;    // 直达终端（mac）
     // 模块开关：home/settings 恒启用（sanitized 强制补齐）；agent 与 pet 默认关闭。
     std::vector<std::string> enabledModules = defaultEnabledModules();
     // 本配置已应用过的「新增默认启用模块」迁移版本（见 kModuleDefaultsVersion）：
@@ -216,7 +222,7 @@ public:
     // 与 load() 同源，但把「库未就绪 / 表不存在 / 单键读失败」如实报出（ErrorCode + 原因）。
     core::Result<SettingsConfig> loadChecked() const;
 
-    // 写入配置：全部顶层键（27 个）在一个事务里 UPSERT，并清掉本轮不再写出的旧键
+    // 写入配置：全部顶层键（31 个）在一个事务里 UPSERT，并清掉本轮不再写出的旧键
     //（UAT6 窗体记忆加 windowRestoreWidth/Height/windowMaximized 三键；动态背景
     // 批加 fluidBackgroundEnabled；默认模块迁移加 moduleDefaultsVersion；MCP 批
     // 加 mcpPort、mcpAllowDestructive（破坏性工具总开关）；池 bug246 加

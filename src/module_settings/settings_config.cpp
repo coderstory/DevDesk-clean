@@ -65,6 +65,11 @@ constexpr const char* kKeyAccentTheme = "accentTheme";
 constexpr const char* kKeyWindowRestoreWidth = "windowRestoreWidth";
 constexpr const char* kKeyWindowRestoreHeight = "windowRestoreHeight";
 constexpr const char* kKeyWindowMaximized = "windowMaximized";
+// need556：全局快捷键组合（平台后缀键 = 跨平台隔离）
+constexpr const char* kKeyGlobalHotkeyWinToggleWindow = "globalHotkeyWinToggleWindow";
+constexpr const char* kKeyGlobalHotkeyWinJumpTerminal = "globalHotkeyWinJumpTerminal";
+constexpr const char* kKeyGlobalHotkeyMacToggleWindow = "globalHotkeyMacToggleWindow";
+constexpr const char* kKeyGlobalHotkeyMacJumpTerminal = "globalHotkeyMacJumpTerminal";
 constexpr int kMaxWindowRestoreSide = 65535;
 
 // 合法模块 ID 清单（sanitized 过滤未知项；与 kModuleId* 一一对应）
@@ -633,6 +638,31 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
             v.errorCode(), v.errorMessage());
         if (v.value().isBool()) cfg.windowMaximized = v.value().asBool();
     }
+    // need556：全局快捷键组合串（键缺失 = 空串 = 未绑定，属合法默认）
+    if (auto raw = readRow(kKeyGlobalHotkeyWinToggleWindow); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyGlobalHotkeyWinToggleWindow), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isString()) cfg.globalHotkeyWinToggleWindow = v.value().asString();
+    }
+    if (auto raw = readRow(kKeyGlobalHotkeyWinJumpTerminal); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyGlobalHotkeyWinJumpTerminal), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isString()) cfg.globalHotkeyWinJumpTerminal = v.value().asString();
+    }
+    if (auto raw = readRow(kKeyGlobalHotkeyMacToggleWindow); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyGlobalHotkeyMacToggleWindow), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isString()) cfg.globalHotkeyMacToggleWindow = v.value().asString();
+    }
+    if (auto raw = readRow(kKeyGlobalHotkeyMacJumpTerminal); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyGlobalHotkeyMacJumpTerminal), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isString()) cfg.globalHotkeyMacJumpTerminal = v.value().asString();
+    }
     if (auto raw = readRow(kKeyAccentTheme); raw.isOk()) {
         auto v = parseRow(configKey(kKeyAccentTheme), raw.value());
         if (v.isFail()) return core::Result<SettingsConfig>::fail(
@@ -772,6 +802,15 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyWindowRestoreWidth, platform::json::makeInt(cfg.windowRestoreWidth)},
         {kKeyWindowRestoreHeight, platform::json::makeInt(cfg.windowRestoreHeight)},
         {kKeyWindowMaximized, platform::json::makeBool(cfg.windowMaximized)},
+        // need556：全局快捷键组合（空串 = 停用，字符串直接存取不 sanitize）
+        {kKeyGlobalHotkeyWinToggleWindow,
+         platform::json::makeString(cfg.globalHotkeyWinToggleWindow)},
+        {kKeyGlobalHotkeyWinJumpTerminal,
+         platform::json::makeString(cfg.globalHotkeyWinJumpTerminal)},
+        {kKeyGlobalHotkeyMacToggleWindow,
+         platform::json::makeString(cfg.globalHotkeyMacToggleWindow)},
+        {kKeyGlobalHotkeyMacJumpTerminal,
+         platform::json::makeString(cfg.globalHotkeyMacJumpTerminal)},
         {kKeyEnabledModules,
          platform::json::makeStringArray(cfg.enabledModules)},
         {kKeyModuleDefaultsVersion, platform::json::makeInt(cfg.moduleDefaultsVersion)},

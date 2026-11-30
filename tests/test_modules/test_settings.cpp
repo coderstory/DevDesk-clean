@@ -520,6 +520,37 @@ REGISTER_TEST(settings_save_load_roundtrip, "settings: save/load roundtrip", {
     return true;
 })
 
+// need556 F12：4 个平台隔离配置键持久化 roundtrip（值原样往返、空串 = 停用）。
+// F-2 修正：本期新增断言（键面 27→31），非更新现存用例。
+REGISTER_TEST(settings_global_hotkey_keys_roundtrip,
+              "settings: 全局快捷键 4 键 save/load roundtrip（need556）", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgGhk", true);
+    const auto path = test_support::tempConfigFile(kCfgPrefix, "ghk");
+    removeQuietly(path);
+    module::settings::SettingsStore store(::core::appDatabase());
+
+    module::settings::SettingsConfig cfg;
+    cfg.globalHotkeyWinToggleWindow = "Ctrl+Alt+D";
+    cfg.globalHotkeyWinJumpTerminal = "Ctrl+Alt+T";
+    cfg.globalHotkeyMacToggleWindow = "Cmd+Shift+D";
+    cfg.globalHotkeyMacJumpTerminal = "Cmd+Option+T";
+    DOCTEST_REQUIRE(store.save(cfg).isOk());
+
+    const auto loaded = store.load();
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyWinToggleWindow, "Ctrl+Alt+D");
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyWinJumpTerminal, "Ctrl+Alt+T");
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyMacToggleWindow, "Cmd+Shift+D");
+    DOCTEST_CHECK_EQ(loaded.globalHotkeyMacJumpTerminal, "Cmd+Option+T");
+    // 空串 = 停用（合法值，roundtrip 保留）
+    cfg.globalHotkeyWinJumpTerminal = "";
+    DOCTEST_REQUIRE(store.save(cfg).isOk());
+    const auto loaded2 = store.load();
+    DOCTEST_CHECK_EQ(loaded2.globalHotkeyWinJumpTerminal, "");
+    DOCTEST_CHECK_EQ(loaded2.globalHotkeyWinToggleWindow, "Ctrl+Alt+D");
+    removeQuietly(path);
+    return true;
+})
+
 REGISTER_TEST(settings_zero_days_permanent, "settings: 0 days = permanent retention", {
     // 配置落 app_config 表，生产代码经 core::appDatabase() 取连接；未注册则 save 一律失败。
     test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfg5", true);

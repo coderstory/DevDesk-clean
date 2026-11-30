@@ -10,6 +10,9 @@ namespace core::platform_info {
 // 操作系统名："Windows" / "macOS" / "Linux"
 std::string osName();
 
+// 是否 Apple 平台（热水键配置键平台选择用；实现按平台拆文件）
+bool isApplePlatform();
+
 // 系统架构名："x86_64" / "arm64" / "未知架构"
 std::string archName();
 

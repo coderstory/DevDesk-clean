@@ -71,6 +71,12 @@
 #include <core/render/text.h>
 #include <core/window/window_backend.h>
 
+// need556 全局快捷键：EUI-NEO 热键缝消费 + 应用内冲突域注册表（让位判定）
+#include <core/hotkey/global_hotkey.h>
+#include "core/global_hotkey_actions.h"
+#include "core/global_hotkey_registry.h"
+#include "core/platform_info.h"
+
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
@@ -1168,6 +1174,18 @@ const DslAppConfig& dslAppConfig() {
         .onOpenFile([](const std::string& path) { handleAppleEventOpenFile(path); })
         // EUI-NEO 只回调焦点元素未消费的按键（无逐组件 passthrough），转交 Router 派发
         .onKeyEvent([](const eui::KeyEvent& key) {
+            // need556 让位判定（F6）：组合已全局注册（应用内全局域）→ 直接消费
+            // 不转发页面绑定（mac monitor 不抢占模型下防双触发；Win 同口径）。
+            // 页面内绑定不算占用——只有用户配的全局动作才让位。
+            if (key.isDown()) {
+                const std::string combo =
+                    core::globalHotkeyComboFromKeyEvent(key);
+                if (!combo.empty() &&
+                    core::GlobalHotkeyRegistry::instance().isGlobalBound(
+                        combo)) {
+                    return;  // 全局动作已生效，页面内同组合不再触发
+                }
+            }
             // 编辑器聚焦时 Ctrl+B 已被消费（加粗），到这里一定是非编辑场景
             if (key.isDown() && key.modifiers.shortcut() &&
                 !key.modifiers.shift && !key.modifiers.alt &&
@@ -1178,6 +1196,39 @@ const DslAppConfig& dslAppConfig() {
             }
             if (auto* router = getRouter()) {
                 router->dispatchKeyEvent(key);
+            }
+        })
+        // need556 全局热键分发（F2/F3）：EUI-NEO 主循环 drain 后回调（主线程）。
+        // 按动作表反查 actionId → 窗口显隐 / 导航终端。
+        .onGlobalHotKey([](const core::hotkey::HotKey& hotkey) {
+            const std::string combo = core::globalHotkeyComboFromParts(
+                hotkey.modifiers, hotkey.key);
+            if (combo.empty()) return;
+            // 反查动作表：匹配任一已注册全局动作的执行体
+            for (std::size_t i = 0;
+                 i < core::kGlobalHotkeyActionCount; ++i) {
+                const auto& def = core::kGlobalHotkeyActions[i];
+                const std::string id = def.id;
+                auto& registry = core::GlobalHotkeyRegistry::instance();
+                const auto& globals = registry.activeGlobals();
+                if (globals.count(combo) == 0) continue;
+                if (globals.at(combo) != id) continue;
+                if (std::string(id) == "toggleWindow") {
+                    // F2：窗口显隐（复用 EUI-NEO requestShow / requestHide 通道）
+                    if (app::isMainWindowHidden()) {
+                        app::requestShow();
+                    } else {
+                        app::requestHide();
+                    }
+                    return;
+                }
+                if (std::string(id) == "jumpTerminal") {
+                    // F3：直达终端（模块开关关 = 不导航；unregister 已由 F8 联动做）
+                    if (auto* router = getRouter()) {
+                        router->navigateTo(core::PageId::Terminal);
+                    }
+                    return;
+                }
             }
         });
 

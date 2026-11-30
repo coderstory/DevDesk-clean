@@ -9,6 +9,8 @@
 
 #include "platform/file_association.h"
 
+#include "hotkey_card.h"  // HotkeyCardSnapshot（need556 快捷键卡快照）
+
 #include "settings_config.h"
 #include "settings_ui_logic.h"
 #include "project_card_store.h"
@@ -93,6 +95,9 @@ struct SettingsCardsIn {
     bool webPortFeedbackError = false;        // true = 红字
     bool webBindingConfirm = false;           // 删除绑定确认行展开
     bool webStarting = false;                 // 开关进行中（≤2s 文案）
+    // 快捷键卡快照（need556）：动作行状态 + 录制现场，模块 compose 逐帧装配；
+    // 置于结构尾避免破坏既有聚合初始化序（fixtures 按 cfg/proxyPortDraft/logTail…）
+    ::module::settings::HotkeyCardSnapshot hotkey;
 };
 
 // 卡片回写模块的回调（compose 每帧装配；lambda 只捕获 this → SBO 无堆分配）
@@ -148,6 +153,15 @@ struct SettingsCardActions {
     std::function<void()> requestRevokeBinding;       // 展开删除绑定确认
     std::function<void()> confirmRevokeBinding;       // 确认撤销验证器绑定
     std::function<void()> cancelRevokeBinding;        // 取消确认
+
+    // 快捷键卡回调（need556）：录制六态 + 冲突裁决 + 恢复默认 + F8 禁用联动
+    std::function<void(int)> hotkeyToggleRecord;      // 进入/退出录制（行下标）
+    std::function<void(int, const eui::KeyEvent&)> hotkeyRecordKey;  // 录制按键投喂
+    std::function<void(int)> hotkeyCancelRecord;      // 取消录制（Esc / 换个组合）
+    std::function<void(int)> hotkeyClearCombo;        // 清除该行动作组合
+    std::function<void()> restoreHotkeyDefaults;      // 恢复默认键位（写回 + 重注册）
+    std::function<void(int)> hotkeyDisabledRowTapped; // 禁用行点击（toast「模块已禁用」）
+    std::function<void(int)> hotkeyForceUse;          // 应用内冲突 [仍要使用] 覆盖
 };
 
 // 单卡绘制入参（注册表按序调用；签名统一，未用到的字段忽略）

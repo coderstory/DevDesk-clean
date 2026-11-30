@@ -21,6 +21,7 @@
 #include "notepad_assoc_card.h"   // drawNotepadAssocCard（F-18 开关行卡）
 #include "notepad_assoc_logic.h"  // 状态字四态 / 卡高契约 / 未生效摘要（F-18 判定）
 #include "web_access_card.h"      // drawWebAccessCard（need#490 W6 网页访问专区）
+#include "hotkey_card.h"          // drawHotkeyCard + 录制状态机（need556 快捷键卡）
 #include "platform/open_settings.h"  // oneClickAvailable（引导行卡高平台档）
 
 #include "core/claude_proxy_service.h"
@@ -31,6 +32,7 @@
 #include "core/paths.h"
 #include "core/service_locator.h"
 #include "core/theme.h"
+#include "core/platform_info.h"   // isApplePlatform（need556 热键配置键平台分流）
 #include "core/web_terminal_service.h"
 #include "core/tool.h"
 #include "core/component_theme.h"
@@ -57,6 +59,9 @@
 #include <ui_kit/wtab.h>
 
 #include <core/render/text.h>  // core::TextPrimitive::measureTextWidth
+
+// 全局快捷键（need556）：EUI-NEO 侧全局热键注册 API（模块层可依赖 EUI-NEO）。
+#include <core/hotkey/global_hotkey.h>
 
 #include <eui/dsl.h>
 
@@ -101,6 +106,7 @@ enum class CardHeightKind {
     NotepadAssoc, // 动态高（F-18）：状态字未生效时引导行有无 + 平台档（Win 按钮
                   // 行盒 28 / mac 文字行盒 16）→ compose 按四态算好传 notepadAssocH
     WebAccess,    // 网页访问卡（need#490 W6）：四态 + 删除确认行派生（webAccessCardHeight）
+    HotkeyCard,   // 快捷键卡（need556）：动作行数（恒 2）× 行高（提示槽展开 66）
 };
 
 struct CardSpec {
@@ -154,6 +160,11 @@ const CardSpec kCardSpecs[] = {
     {kTabModules, "settings.card.notepad_assoc", nullptr,
      CardHeightKind::NotepadAssoc,
      0.0f, false, /*half=*/true, &drawNotepadAssocCard, nullptr},
+    // 快捷键卡（need556）：模块 tab 全宽卡（录制六态行 + 提示槽，半宽放不下），
+    // 动态高（hotkeyCardHeightFor：动作行恒 2，行高按提示槽展开 48→66）；无模块
+    // 门控——热键是应用级能力，与模块开关分离（F8 联动在行内置灰，不藏整卡）。
+    {kTabModules, "settings.card.hotkey", nullptr, CardHeightKind::HotkeyCard,
+     0.0f, false, /*half=*/false, &drawHotkeyCard, nullptr},
     {kTabLog, "settings.card.log", nullptr, CardHeightKind::Fixed,
      kLogSettingsCardHeight, true, /*half=*/false, &drawLogCard, nullptr},
     // 数据库自动备份卡（need455）：固定高、单开关行；日志 tab 的查看卡是
@@ -277,6 +288,20 @@ public:
         // 日志 tail 首次装载同步做一次：首帧必须有值，异步首刷会闪一帧「暂无日志内容」。
         applyLogTail(readLogTailLines());
         refreshExternalState();
+        // need556 启动装配：登记应用内页面绑定清单 + 按持久化注册已生效全局热键
+        ::core::GlobalHotkeyRegistry::instance().seedPageBindings();
+        ensureHotkeyRows();
+        for (std::size_t i = 0; i < hotkeyRows_.size(); ++i) {
+            const std::string combo = hotkeyRows_[i].combo;
+            if (combo.empty()) continue;
+            if (registerHotkeyCombo(combo)) {
+                ::core::GlobalHotkeyRegistry::instance().bindGlobal(
+                    combo, hotkeyRows_[i].actionId);
+            } else {
+                LOG_WARN("Settings: 全局快捷键 " + combo +
+                         " 注册失败（占用），行保持显示待改");
+            }
+        }
     }
 
     void onStop() override {
@@ -320,6 +345,21 @@ public:
 
     // Ctrl+S：端口草稿非空且 ≠ 已应用端口 → applyProxyPort，否则重写配置 + 回显「已保存」。
     bool onKeyEvent(const eui::KeyEvent& key) override {
+        // need556 录制态兜底：键盘焦点不在组合框时（点击空白/切换焦点），
+        // 模块级 onKeyEvent 接住录制按键喂同一状态机（与组合框 onKeyEvent 同路）
+        if (hotkeyRecordingRow_ >= 0) {
+            const int rowIndex = hotkeyRecordingRow_;
+            auto& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+            if (key.isDown() && key.key == eui::InputKey::Escape) {
+                hotkeyCancelRecordImpl(rowIndex);
+                return true;
+            }
+            if (hotkeyCaptureFeed(row.capture, key)) {
+                row.pendingCombo.clear();
+                return true;
+            }
+            return false;
+        }
         if (key.action != eui::KeyAction::Press) {
             return false;
         }
@@ -710,6 +750,258 @@ public:
         setStatus((on ? "模块已开启：" : "模块已关闭：") + moduleId);
         LOG_INFO("Settings: 模块开关 " + moduleId + " → " +
                  (on ? "启用" : "关闭"));
+        // need556 F8：终端模块禁用联动——关 = unregister 其热键 + 行置灰；
+        // 开 = 重新注册（占用则红字提示，见 ensureHotkeyRows → onTerminalGatingChanged）
+        if (moduleId == kModuleIdTerminal) {
+            applyTerminalGatingHotkey(on);
+        }
+    }
+
+    // ── need556 全局快捷键：注册生命周期 / 录制六态 / 双域冲突 ──
+    // 组合 → 平台配置键（F12 键名平台后缀 + isApplePlatform 分流，零平台宏）
+    std::string& hotkeyConfigSlot(int rowIndex) {
+        return ::core::platform_info::isApplePlatform()
+                   ? (rowIndex == 0 ? cfg_.globalHotkeyMacToggleWindow
+                                    : cfg_.globalHotkeyMacJumpTerminal)
+                   : (rowIndex == 0 ? cfg_.globalHotkeyWinToggleWindow
+                                    : cfg_.globalHotkeyWinJumpTerminal);
+    }
+
+    // 当前平台的动作默认组合（PRD §5.2，动作表唯一取数源）
+    std::string hotkeyDefaultCombo(int rowIndex) {
+        const auto& def = ::core::kGlobalHotkeyActions[rowIndex];
+        return ::core::platform_info::isApplePlatform() ? def.defaultComboMac
+                                                        : def.defaultComboWin;
+    }
+
+    // 行快照幂等初始化（配置变更后调用：rows 重建但录制/提示态保留）
+    void ensureHotkeyRows() {
+        if (hotkeyRows_.size() == ::core::kGlobalHotkeyActionCount) {
+            return;
+        }
+        hotkeyRows_.clear();
+        hotkeyRecordingRow_ = -1;
+        for (std::size_t i = 0; i < ::core::kGlobalHotkeyActionCount; ++i) {
+            const auto& def = ::core::kGlobalHotkeyActions[i];
+            HotkeyCardRow row;
+            row.actionId = def.id;
+            row.displayName = def.displayName;
+            row.combo = hotkeyConfigSlot(static_cast<int>(i));
+            row.canClear = def.canClear;
+            row.moduleEnabled =
+                def.gatingKey == nullptr ||
+                moduleEnabled(cfg_, def.gatingKey);
+            hotkeyRows_.push_back(row);
+        }
+    }
+
+    // 实际注册（组合串 → core::hotkey::HotKey；注册失败返回 false）
+    bool registerHotkeyCombo(const std::string& combo) {
+        const auto parsed = ::core::globalHotkeyParseCombo(combo);
+        if (!parsed) return false;
+        const auto [mods, key] = *parsed;
+        if (::core::globalHotkeyIsForbidden(mods, key)) return false;
+        ::core::hotkey::HotKey hk;
+        hk.key = key;
+        hk.modifiers = mods;
+        return ::core::hotkey::registerHotKey(hk, nullptr);  // 占位注册，回调走 app 级
+    }
+
+    void unregisterHotkeyCombo(const std::string& combo) {
+        const auto parsed = ::core::globalHotkeyParseCombo(combo);
+        if (!parsed) return;
+        ::core::hotkey::HotKey hk;
+        hk.key = parsed->second;
+        hk.modifiers = parsed->first;
+        ::core::hotkey::unregisterHotKey(hk);
+    }
+
+    // 改动组合后同步：OS 注册 + 应用内全局域登记
+    void syncGlobalHotkeyRow(int rowIndex) {
+        auto& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+        // 本行动作 → 对应平台配置键（旧组合 = 当前落盘值）
+        const std::string oldCombo = hotkeyConfigSlot(rowIndex);
+        // 全量清场重注册（本行旧组合注销；其余行不动）：改动只有一行
+        const std::string combo = row.combo;
+        // 先注销旧组合（改绑 = 旧组合释放；清除 = 同样路径）
+        unregisterHotkeyCombo(oldCombo);
+        auto& registry = ::core::GlobalHotkeyRegistry::instance();
+        registry.unbindGlobal(oldCombo);
+        if (!combo.empty()) {
+            if (registerHotkeyCombo(combo)) {
+                registry.bindGlobal(combo, row.actionId);
+            } else {
+                // 注册失败（探测-注册间隙被抢占）：保持旧值 + 红字提示
+                row.combo = oldCombo;
+                row.hint = "注册失败：组合被占用，已保留原组合";
+                row.hintError = true;
+                row.hintBlocked = true;
+                row.pendingCombo.clear();
+            }
+        }
+        // 回写配置（空串 = 停用也写）
+        hotkeyConfigSlot(rowIndex) = row.combo;
+        persist();
+    }
+
+    // 录制读键（模块级 onKeyEvent 兜底入口；input 聚焦时事件已被组合框吞走）
+    void hotkeyRecordKeyImpl(int rowIndex, const eui::KeyEvent& key) {
+        if (rowIndex < 0 ||
+            rowIndex >= static_cast<int>(hotkeyRows_.size())) {
+            return;
+        }
+        if (hotkeyRecordingRow_ != rowIndex) return;
+        HotkeyCardRow& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+        if (key.isDown() && key.key == eui::InputKey::Escape) {
+            // Esc 取消回旧值
+            row.capturing = false;
+            row.capture = HotkeyCapture{};
+            row.pendingCombo.clear();
+            row.hint.clear();
+            hotkeyRecordingRow_ = -1;
+            return;
+        }
+        if (key.isDown() && key.key == eui::InputKey::Enter) {
+            // Enter 提交：禁绑 / 双域冲突 / 注册链
+            row.capture.mods = [&] {
+                uint32_t m = row.capture.mods;
+                if (key.modifiers.shortcut()) m |= core::kGlobalHotKeyModControl;
+                if (key.modifiers.alt) m |= core::kGlobalHotKeyModAlt;
+                if (key.modifiers.shift) m |= core::kGlobalHotKeyModShift;
+                if (key.modifiers.super) m |= core::kGlobalHotKeyModSuper;
+                return m;
+            }();
+            submitHotkeyCapture(rowIndex);
+            return;
+        }
+        if (key.isDown() && key.key == eui::InputKey::Backspace) {
+            // 退格：清主键回等待
+            row.capture.pendingKey = 0;
+            return;
+        }
+        // 其余键进状态机（修饰键刷新 / 主键捕获）
+        const bool consumed = hotkeyCaptureFeed(row.capture, key);
+        row.hint.clear();
+        row.pendingCombo.clear();
+        (void)consumed;
+    }
+
+    // 提交裁决链：禁绑 → 应用内域 → OS 域（isAvailable）→ 注册
+    void submitHotkeyCapture(int rowIndex) {
+        HotkeyCardRow& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+        const std::string combo = hotkeyCaptureComboText(row.capture);
+        if (combo.empty()) {
+            row.hint = "请先按下组合键";
+            row.hintError = true;
+            return;
+        }
+        const auto parsed = ::core::globalHotkeyParseCombo(combo);
+        if (!parsed) {
+            row.hint = "无效组合";
+            row.hintError = true;
+            return;
+        }
+        const auto [mods, key] = *parsed;
+        if (::core::globalHotkeyIsForbidden(mods, key)) {
+            row.hint = "该组合不可绑定（F12 或单修饰键/裸单键为系统保留）";
+            row.hintError = true;
+            row.pendingCombo.clear();
+            return;
+        }
+        // 应用内域冲突（页面绑定优先；再查已生效全局动作——自身旧组合放行）
+        const std::string oldCombo = hotkeyConfigSlot(rowIndex);
+        auto& registry = ::core::GlobalHotkeyRegistry::instance();
+        if (auto conflict = registry.findConflicting(combo);
+            conflict.has_value() && combo != oldCombo) {
+            row.pendingCombo = combo;   // [仍要使用] 覆盖入口
+            row.hint = "组合已被「" + *conflict + "」占用（应用内绑定）";
+            row.hintError = true;
+            row.hintBlocked = false;
+            return;
+        }
+        // OS 域探测（Win 探测法；探测即注销，TOCTOU 窗口由注册失败兜底）
+        ::core::hotkey::HotKey hk;
+        hk.key = key;
+        hk.modifiers = mods;
+        if (!::core::hotkey::isAvailable(hk)) {
+            row.hint = "组合已被其他应用占用（OS 域冲突）";
+            row.hintError = true;
+            row.hintBlocked = true;
+            row.pendingCombo.clear();
+            return;
+        }
+        // 通过：写入 + 注册 + 退出录制
+        row.combo = combo;
+        row.capturing = false;
+        row.capture = HotkeyCapture{};
+        row.pendingCombo.clear();
+        row.hint.clear();
+        hotkeyRecordingRow_ = -1;
+        syncGlobalHotkeyRow(rowIndex);
+    }
+
+    // [仍要使用]：应用内域覆盖（unbind 冲突页绑定 → 强制写入）
+    void hotkeyForceUseImpl(int rowIndex) {
+        if (rowIndex < 0 ||
+            rowIndex >= static_cast<int>(hotkeyRows_.size())) {
+            return;
+        }
+        HotkeyCardRow& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+        if (row.pendingCombo.empty()) return;
+        const std::string combo = row.pendingCombo;
+        ::core::GlobalHotkeyRegistry::instance().unbindGlobal(combo);
+        // 页面绑定域不摘（登记为「应用内绑定」的存在是为了提示；覆盖后同样
+        // 保留提示源——双绑定以全局生效为准）
+        row.combo = combo;
+        row.pendingCombo.clear();
+        row.hint.clear();
+        row.capturing = false;
+        row.capture = HotkeyCapture{};
+        hotkeyRecordingRow_ = -1;
+        syncGlobalHotkeyRow(rowIndex);
+    }
+
+    // 恢复默认：全部行写默认组合并重注册
+    void restoreHotkeyDefaultsImpl() {
+        for (std::size_t i = 0; i < hotkeyRows_.size(); ++i) {
+            HotkeyCardRow& row = hotkeyRows_[i];
+            row.combo = hotkeyDefaultCombo(static_cast<int>(i));
+            row.capture = HotkeyCapture{};
+            row.capturing = false;
+            row.hint.clear();
+            row.pendingCombo.clear();
+            syncGlobalHotkeyRow(static_cast<int>(i));
+        }
+        hotkeyRecordingRow_ = -1;
+        hotkeyCardHeight_ = hotkeyCardHeightFor(
+            HotkeyCardSnapshot{hotkeyRows_, -1, false});
+        persist();
+        setStatus("已恢复默认快捷键");
+    }
+
+    // F8 终端禁用联动：关 = unregister + 行置灰；开 = 重注册（占用红字）
+    void applyTerminalGatingHotkey(bool enabled) {
+        constexpr int kTerminalRow = 1;  // 动作表序：jumpTerminal
+        if (kTerminalRow >= static_cast<int>(hotkeyRows_.size())) {
+            ensureHotkeyRows();
+        }
+        HotkeyCardRow& row = hotkeyRows_[static_cast<std::size_t>(kTerminalRow)];
+        row.moduleEnabled = enabled;
+        if (enabled) {
+            if (!row.combo.empty() && !registerHotkeyCombo(row.combo)) {
+                row.hint = "组合已被「显示/隐藏窗口」占用，请重新录制或保持禁用";
+                row.hintError = true;
+            } else {
+                row.hint.clear();
+            }
+            ::core::GlobalHotkeyRegistry::instance().bindGlobal(
+                row.combo, row.actionId);
+        } else {
+            unregisterHotkeyCombo(row.combo);
+            ::core::GlobalHotkeyRegistry::instance().unbindGlobal(row.combo);
+            row.hint.clear();
+        }
+        persist();  // 终端门控已在 applyModuleEnabled 持久化，本处只搬行态
     }
 
     void persist() {
@@ -1730,7 +2022,77 @@ private:
         a.confirmRevokeBinding = [this] { confirmRevokeBinding(); };
         a.cancelRevokeBinding = [this] { webBindingConfirm_ = false; };
 
+        // need556 快捷键卡回调（录制六态 + 双域冲突 + 恢复默认 + F8 联动）
+        a.hotkeyToggleRecord = [this](int rowIndex) {
+            if (hotkeyRecordingRow_ == rowIndex) {
+                // 二次点击 = 取消（Esc 同路径）
+                hotkeyCancelRecordImpl(rowIndex);
+                return;
+            }
+            if (rowIndex < 0 ||
+                rowIndex >= static_cast<int>(hotkeyRows_.size())) {
+                return;
+            }
+            auto& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+            if (!row.moduleEnabled) {
+                setStatus("模块已禁用，先开启再录制");
+                return;
+            }
+            // 已有录制行先收走
+            if (hotkeyRecordingRow_ >= 0) {
+                hotkeyRows_[static_cast<std::size_t>(hotkeyRecordingRow_)]
+                    .capturing = false;
+            }
+            hotkeyRecordingRow_ = rowIndex;
+            row.capturing = true;
+            row.capture = HotkeyCapture{};
+            row.hint.clear();
+            row.pendingCombo.clear();
+        };
+        a.hotkeyRecordKey = [this](int rowIndex,
+                                   const eui::KeyEvent& key) {
+            hotkeyRecordKeyImpl(rowIndex, key);
+        };
+        a.hotkeyCancelRecord = [this](int rowIndex) {
+            hotkeyCancelRecordImpl(rowIndex);
+        };
+        a.hotkeyClearCombo = [this](int rowIndex) {
+            if (rowIndex < 0 ||
+                rowIndex >= static_cast<int>(hotkeyRows_.size())) {
+                return;
+            }
+            auto& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+            row.combo.clear();
+            row.pendingCombo.clear();
+            row.hint.clear();
+            syncGlobalHotkeyRow(rowIndex);
+        };
+        a.restoreHotkeyDefaults = [this] { restoreHotkeyDefaultsImpl(); };
+        a.hotkeyDisabledRowTapped = [this](int rowIndex) {
+            (void)rowIndex;
+            setStatus("模块已禁用，需先开启才可录制快捷键");
+        };
+        a.hotkeyForceUse = [this](int rowIndex) {
+            hotkeyForceUseImpl(rowIndex);
+        };
+
         return a;
+    }
+
+    // 取消录制（Esc / 换个组合 / 二次点击）：回旧值、清提示
+    void hotkeyCancelRecordImpl(int rowIndex) {
+        if (hotkeyRecordingRow_ != rowIndex) return;
+        if (rowIndex < 0 ||
+            rowIndex >= static_cast<int>(hotkeyRows_.size())) {
+            hotkeyRecordingRow_ = -1;
+            return;
+        }
+        auto& row = hotkeyRows_[static_cast<std::size_t>(rowIndex)];
+        row.capturing = false;
+        row.capture = HotkeyCapture{};
+        row.pendingCombo.clear();
+        row.hint.clear();
+        hotkeyRecordingRow_ = -1;
     }
 
     // 注册表卡高解析：Fixed = 表内常量；ProxyWarnings = 警告行数推导；FillRemainder = 剩余视口高。
@@ -1751,6 +2113,9 @@ private:
         case CardHeightKind::WebAccess:
             // need#490 W6：compose 按快照四态 + 删除确认行算好（roundFs 已含）
             return webAccessHeight_;
+        case CardHeightKind::HotkeyCard:
+            // need556：compose 按动作行快照（提示槽展开）算好，成员读回
+            return hotkeyCardHeight_;
         case CardHeightKind::FillRemainder:
             // UAT6 零滚动收口：日志 tab 的查看卡吃掉固定卡之后的剩余高。1000×640
             // 最小窗 100% 档 cardsH 424；前置 = 日志卡 144 + 数据备份卡 108
@@ -1787,8 +2152,7 @@ private:
         // logTail_ 保持原始不预过滤——过滤在装配期做，切档零额外磁盘 IO、下一帧立即生效；
         // 若在 readLogTailLines/applyLogTail 里过滤，切到低级别要重读磁盘才能看到更多行。
         auto filteredLogTail = filterLogTailByLevel(logTail_, parseLogLevel(cfg_.logLevel));
-        SettingsCardsIn in{cfg_, proxyPortDraft_,
-                           filteredLogTail};
+        SettingsCardsIn in{cfg_, proxyPortDraft_, filteredLogTail};
         in.logTailVersion = logTailVersion_;
         in.logViewScrollOffset = logViewScrollOffset_;
         in.takeoverManaged = takeoverManaged_;
@@ -1838,6 +2202,11 @@ private:
         in.webPortFeedbackError = webPortFeedbackError_;
         in.webBindingConfirm = webBindingConfirm_;
         in.webStarting = false;
+        // need556 快捷键卡：动作行快照（含录制现场/提示）+ 卡高派生
+        ensureHotkeyRows();
+        in.hotkey.rows = hotkeyRows_;
+        in.hotkey.recordingRow = hotkeyRecordingRow_;
+        hotkeyCardHeight_ = hotkeyCardHeightFor(in.hotkey);
         const SettingsCardActions a = cardActions();
         // 越界 tab（不可达）回落通用页
         const int tab = (settingsTab_ >= 0 && settingsTab_ < kSettingTabCount)
@@ -2172,6 +2541,10 @@ private:
     // 删除绑定确认态 + start/stop 失败原因（覆盖快照 error 槽）。
     ::core::WebAccessSnapshot webSnapshot_;
     float webAccessHeight_ = 0.0f;
+    // need556 快捷键卡：动作行快照（compose 每帧装配；录制/提示状态在此）+ 卡高
+    std::vector<HotkeyCardRow> hotkeyRows_;
+    float hotkeyCardHeight_ = 0.0f;
+    int hotkeyRecordingRow_ = -1;         // -1 = 无录制；否则 = rows 下标
     std::string webPortDraft_;
     std::string webPortFeedback_;
     bool webPortFeedbackError_ = false;
