@@ -24,13 +24,7 @@ namespace platform {
 // 本开关改成 true 也不会泄漏；真要开须新增读取能力并另行安全评审。
 constexpr bool kAllowOsc52Read = false;
 // 写方向 base64 解码后的字节上限（防 base64 炸弹）。100KB 覆盖 tmux/vim 常规复制。
-//
-// ⚠ 实际生效面不对称（2026-11-30 跨平台审计 A 项，勿误读为两端同口径）：
-//   - Windows/libvterm：本常量即真实上限，超限整条丢弃。
-//   - macOS/Corta：本常量**不生效**——上限由 Corta 核心的
-//     `Parser.maxStringLength = 4096` 决定（约 4KB），且超长时该条被静默丢弃
-//     （OSC 52 无 ack，用户无感知）。Corta 是第三方便携 4KB 系硬编码，改它属上游改动。
-//   要拉齐只有两条路：改 Corta 上游，或在本层对 mac 也做 100KB 缓冲再交 Corta（当前未做）。
+// 注：仅 Windows/libvterm 生效；mac 受 Corta Parser.maxStringLength=4096 限制约 4KB。
 constexpr std::size_t kOsc52MaxBytes = 100 * 1024;
 
 struct TerminalSize {

@@ -371,7 +371,7 @@ std::string windowEffectDegradedHint(const std::string& mode,
 void applyWindowVisuals(const std::string& mode) {
     // bug274 定标指纹（装机 --verify-app-str 校验串来源；每进程首调用记一条）
     static const bool s_bug274Calib = [] {
-        LOG_INFO("窗口效果定标 bug274：半透 clearColor 单层 0.72 / winbg 退役");
+        LOG_INFO("窗口效果定标 bug274：半透 clearColor 单层 0.80 / winbg 退役");
         return true;
     }();
     (void)s_bug274Calib;
