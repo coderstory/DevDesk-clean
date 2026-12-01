@@ -127,6 +127,8 @@ add_executable(devdesk_tests
     test_modules/test_md_live_edit.cpp
     test_modules/test_md_live_spike.cpp
     test_modules/test_md_preview_highlight.cpp
+    # need559：mermaid 预览分流模型层（分流/降级/缓存/块高缩放）
+    test_modules/test_md_mermaid.cpp
     test_modules/test_md_sync_map.cpp
     # 池369（P1）：md 模式 tab 切换冻结量化探针（编辑/实时/双栏/预览）
     test_modules/test_md_mode_switch_perf.cpp

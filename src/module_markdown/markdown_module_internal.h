@@ -37,6 +37,7 @@
 #include "md_keyboard.h"
 #include "md_line_scanner.h"
 #include "md_live_edit.h"
+#include "md_mermaid_render.h"
 #include "md_preview_highlight.h"
 #include "md_note_git.h"
 #include "md_sync_map.h"
@@ -455,6 +456,10 @@ struct LiveBlockCtx {
 //   hover:          hover 状态（核内 enter/leave/hovered 直读写）
 //   drawCodeBlock:  CodeFence 高亮自绘（编辑器注入成员函数实现；空 = CodeFence
 //                   走默认 markdown 渲染通路，不做高亮）
+//   mermaidCache:   mermaid 块缓存（need559；空 = mermaid 分流禁用，测试直驱核
+//                   保持旧行为）
+//   drawMermaidBlock: mermaid 块自绘（同 drawCodeBlock 注入模式；空/缓存空 = 恒走
+//                   高亮/默认通路，与降级面一致）
 struct MdBlockFlowDeps {
     const std::vector<MdBlock>& blocks;
     const std::string& docText;
@@ -466,6 +471,12 @@ struct MdBlockFlowDeps {
                        const components::MarkdownStyle& style, bool hovered,
                        const eui::Color& hoverTint)>
         drawCodeBlock;
+    MdMermaidCache* mermaidCache = nullptr;
+    std::function<void(eui::Ui& ui, const std::string& partId,
+                       const MdMermaidEntry& entry, float contentWidth,
+                       const components::MarkdownStyle& style, bool hovered,
+                       const eui::Color& hoverTint)>
+        drawMermaidBlock;
 };
 
 // （「区间→rect」几何解析原 mdResolveBlockRangeRect 已于 bug259-G 移除：近似行
@@ -750,6 +761,16 @@ private:
                               const components::MarkdownStyle& style,
                               bool hovered,
                               const eui::Color& hoverTint) ;
+
+    // mermaid 块预览自绘（need559）：md_mermaid_render 的重放器薄委托（成员注入
+    // 进 MdBlockFlowDeps.drawMermaidBlock；渲染核零 mermaid 细节）。
+    void drawMermaidBlock(eui::Ui& ui,
+                          const std::string& partId,
+                          const MdMermaidEntry& entry,
+                          float contentWidth,
+                          const components::MarkdownStyle& style,
+                          bool hovered,
+                          const eui::Color& hoverTint) ;
 
     // 实时态活动块输入
 
@@ -1352,6 +1373,9 @@ private:
 
     // 预览代码块高亮（CodeFence 块自绘的脏块缓存）
     MdPreviewCodeCache previewCodeCache_;
+
+    // 预览 mermaid 图块缓存（need559；语义同 previewCodeCache_）
+    MdMermaidCache mermaidCache_;
 };
 
 } // namespace module::markdown

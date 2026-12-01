@@ -15,6 +15,7 @@ add_library(devdesk_module_markdown STATIC
     md_block_model.cpp
     md_block_interact.cpp
     md_live_edit.cpp
+    md_mermaid_render.cpp
     md_preview_highlight.cpp
     md_sync_map.cpp
     md_note_git.cpp
@@ -34,4 +35,5 @@ target_link_libraries(devdesk_module_markdown PUBLIC
     devdesk_core
     devdesk_platform
     devdesk_ui_kit
+    imgui_rich_md_mermaid
 )

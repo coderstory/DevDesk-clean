@@ -493,6 +493,13 @@ void MarkdownModule::drawBlockFlow(eui::Ui& ui,
                const components::MarkdownStyle& st, bool hov,
                const eui::Color& tint) {
             drawPreviewCodeBlock(codeUi, partId, hl, w, st, hov, tint);
+        },
+        &mermaidCache_,
+        [this](eui::Ui& mmdUi, const std::string& partId,
+               const MdMermaidEntry& entry, float w,
+               const components::MarkdownStyle& st, bool hov,
+               const eui::Color& tint) {
+            drawMermaidBlock(mmdUi, partId, entry, w, st, hov, tint);
         }};
     mdDrawBlockFlowCore(ui, contentWidth, t, style, prefix, onBlockTap, deps,
                         hooks);
@@ -556,6 +563,24 @@ void mdDrawBlockFlowCore(eui::Ui& ui,
                             hooks.drawContent &&
                             hooks.drawContent(ui, k, b, wrapId, contentWidth,
                                               wrapH);
+                        // mermaid 分流（need559）：lang==mermaid 且 flowchart
+                        // parse+layout 成功 → 图自绘；非 mermaid / 失败 / 非
+                        // flowchart（erDiagram、sequence、gantt 等）→ 落到下方
+                        // 高亮路径（降级 = 回原路，现有行为零回归）。
+                        if (!contentDrawn &&
+                            b.kind == MdBlockKind::CodeFence &&
+                            deps.mermaidCache && deps.drawMermaidBlock) {
+                            const MdMermaidStyle mStyle = mdMermaidStyleFor(style, t);
+                            const MdMermaidEntry* m = mdMermaidCachedEntry(
+                                *deps.mermaidCache, b, deps.docText, mStyle);
+                            if (m && m->status == MdMermaidStatus::Ok) {
+                                activeCodeIds.push_back(b.stableId);
+                                deps.drawMermaidBlock(ui, wrapId + ".mmd", *m,
+                                                      contentWidth, style,
+                                                      hovered, hoverTint);
+                                contentDrawn = true;
+                            }
+                        }
                         if (!contentDrawn &&
                             b.kind == MdBlockKind::CodeFence &&
                             deps.drawCodeBlock) {
@@ -715,6 +740,9 @@ void mdDrawBlockFlowCore(eui::Ui& ui,
     // 缓存上界 = 全文档代码块数，会话内有界；setColors 主题切换仍整表作废。
     if (!culledFlow) {
         deps.codeCache.pruneActive(activeCodeIds);
+        if (deps.mermaidCache) {
+            deps.mermaidCache->pruneActive(activeCodeIds);  // 同款回收语义
+        }
     }
 }
 
@@ -1014,6 +1042,18 @@ void MarkdownModule::drawPreviewCodeBlock(eui::Ui& ui,
                 .build();
         })
         .build();
+}
+
+// need559：mermaid 块自绘薄委托——几何/命令重放细节全部在 md_mermaid_render.cpp，
+// 成员层只做注入（MdBlockFlowDeps.drawMermaidBlock）。
+void MarkdownModule::drawMermaidBlock(eui::Ui& ui,
+                          const std::string& partId,
+                          const MdMermaidEntry& entry,
+                          float contentWidth,
+                          const components::MarkdownStyle& style,
+                          bool hovered,
+                          const eui::Color& hoverTint) {
+    mdMermaidDrawBlock(ui, partId, entry, contentWidth, style, hovered, hoverTint);
 }
 
 std::string MarkdownModule::liveBlockText(const MdBlock& b) const {
@@ -1450,6 +1490,18 @@ void MarkdownModule::rebuildSyncMap(float width, const components::MarkdownStyle
         editorText_, docBlocks, editorTextRev_, width,
         style.blockGap,
         [this, width, &style](const MdBlock& b) {
+            // mermaid 块高 = 图高（与渲染重放同用 mdMermaidBlockHeight，同源
+            // 零漂移）；这里首次触发 parse+layout 入缓存，渲染核只读命中。
+            // 非 mermaid / 失败块维持上游估计（降级路径高度与原行为一致）。
+            if (b.kind == MdBlockKind::CodeFence) {
+                const MdMermaidStyle mStyle =
+                    mdMermaidStyleFor(style, core::theme::current());
+                const MdMermaidEntry* m = mdMermaidCachedEntry(
+                    mermaidCache_, b, editorText_, mStyle);
+                if (m && m->status == MdMermaidStatus::Ok) {
+                    return mdMermaidBlockHeight(*m, width, style);
+                }
+            }
             return components::MarkdownBuilder::estimateHeight(
                 editorText_.substr(b.start, b.end - b.start), width, style);
         });
