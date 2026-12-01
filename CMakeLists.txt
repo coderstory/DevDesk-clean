@@ -175,6 +175,26 @@ target_include_directories(libvterm PUBLIC ${CMAKE_SOURCE_DIR}/third_party/libvt
 # 诊断期 -g：libvterm 为 vendored C99 第三方，崩溃栈须能回溯源码行（稳定后可评估移除）
 target_compile_options(libvterm PRIVATE -g)
 
+# ---- vendored imgui_rich_md mermaid 后端（need559，池 doc 41 / 调研报告路线 A）----
+# third_party/imgui_rich_md_mermaid ← github pthom/imgui_rich_md tag v1.0.0（MIT）
+# 只取 mermaid 四文件 + 自写 imgui shim（imgui.h/imgui_shim.cpp：记录式命令流，
+# 见该目录 README）。纯 C++17 零 EUI 依赖、不套 devdesk_apply_warnings（-Werror
+# 只打自家 target，libvterm 同例）；C++17 显式降档（全局 20 对 vendor 过严）。
+# 位置约束：须在 add_subdirectory(src/module_markdown) 之前（其链接本目标），
+# 也须在 tests 之前（devdesk_tests 经模块传递链消费）。
+add_library(imgui_rich_md_mermaid STATIC
+    third_party/imgui_rich_md_mermaid/mermaid_parse.cpp
+    third_party/imgui_rich_md_mermaid/mermaid_layout.cpp
+    third_party/imgui_rich_md_mermaid/mermaid_draw.cpp
+    third_party/imgui_rich_md_mermaid/imgui_shim.cpp
+)
+set_target_properties(imgui_rich_md_mermaid PROPERTIES CXX_STANDARD 17)
+# PUBLIC include：module_markdown 的 md_mermaid_render.* 与测试需要 imgui.h /
+# mermaid_model.h（imgui.h 与 vendor 头同目录，quoted include 优先本目录解析）
+target_include_directories(imgui_rich_md_mermaid PUBLIC
+    ${CMAKE_SOURCE_DIR}/third_party/imgui_rich_md_mermaid
+)
+
 add_library(devdesk_terminal_vterm STATIC
     src/platform/terminal/terminal_vterm_core.cpp
 )
@@ -579,6 +599,18 @@ set(DEVDESK_ICON_SOURCES
     "${CMAKE_SOURCE_DIR}/assets/icon.png"
     "${CMAKE_SOURCE_DIR}/assets/icon-macos.png")
 set_property(TARGET DevDesk APPEND PROPERTY LINK_DEPENDS "${DEVDESK_ICON_SOURCES}")
+
+# 剔除框架 demo 资产（防搭车进装机包）：EUI-NEO assets 整树 bulk copy 会把框架
+# 演示程序（apps/promo）的配乐与插画一并拷进产物——assets/music/ 全目录与
+# Hard drive-rafiki.svg 在 DevDesk 全源码零引用，属纯搭车死重量（装机体积白涨）。
+# 顺序约束（反挪动）：同 target POST_BUILD 按定义顺序串行，本块必须在
+# eui_neo_configure_app() 的整树拷贝之后才有效——挪到其之前 = 先删后拷 = 白删。
+add_custom_command(TARGET DevDesk POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:DevDesk>/assets/music"
+    COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:DevDesk>/assets/Hard drive-rafiki.svg"
+    COMMENT "剔除框架 demo 资产（assets/music/ + Hard drive-rafiki.svg）"
+    VERBATIM
+)
 
 # 随包字体（need:132 字体统一线）：6 文件平铺 assets 根——EUI resolveFontFilePath
 # 只按 filename 在 exeDir/assets 等候选命中，assets 子目录不命中。DevDesk assets

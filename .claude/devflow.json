@@ -1,0 +1,11 @@
+{
+  "setupVersion": "0.43.0",
+  "processLevel": "lite",
+  "maxConcurrentSubagents": 8,
+  "poolDir": "docs/pool/",
+  "autoTestCapability": "off",
+  "guanceCapability": "off",
+  "webE2E": {
+    "mode": "off"
+  }
+}

@@ -1211,7 +1211,15 @@ fi
 # 边界：只验**编译**，且本机 clang+libc++ / CI GCC+libstdc++ 标准库不同 ⇒「本机编得过」推不
 # 出「CI 编得过」，DPAPI 等运行时行为更是验不到。
 echo "── Windows 交叉编译守卫 ──"
-if ! bash scripts/check-windows-cross-compile.sh; then
+# 门控（2026-11-30 用户拍板「做门控」，勿当漂移删除）：本守卫生于 macOS 开发期——
+# 当时本机编不了 Windows 代码，才用第二编译器逐文件 -fsyntax-only 近似预判 CI。
+# Windows 本机开发时，刚结束的真实构建已把全量源码真编真链，本守卫 = 同一件事做
+# 两遍（本机实测 15~40 分钟纯重复功）。只跳「Windows 本机且非 CI」；macOS 本机
+# （预判 CI 的唯一手段）与 CI（GITHUB_ACTIONS=true，独立第二遍真检查）保持全量。
+# 跳过必须出声，不静默。
+if [ "$DEVDESK_OS" = "windows" ] && [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+  echo "⏭ 跳过：Windows 本机非 CI——真实构建刚全量编链过一遍，交叉近似属重复功（macOS 本机与 CI 仍全量跑）"
+elif ! bash scripts/check-windows-cross-compile.sh; then
   echo "❌ Windows 交叉编译守卫失败（某个 Windows 源文件编不过；上方为 file:line + 错因）"
   exit 1
 fi

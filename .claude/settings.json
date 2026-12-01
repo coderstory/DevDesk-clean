@@ -1,18 +1,11 @@
 {
-  "enabledPlugins": {
-    "clangd-lsp@claude-plugins-official": true,
-    "superpowers@claude-plugins-official": true,
-    "claude-hud@claude-hud": true,
-    "cs-retro@x-rs-tools": true,
-    "devflow@dev-zcode-plugins": true
-  },
   "permissions": {
+    "deny": [
+      "Edit(docs/pool/pool.db)"
+    ],
     "ask": [
       "Bash(git push:*)",
       "Bash(claude plugin:*)"
-    ],
-    "deny": [
-      "Edit(docs/pool/pool.db)"
     ]
   },
   "hooks": {
@@ -22,8 +15,8 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Bash(git commit*)",
             "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" red-green",
+            "if": "Bash(git commit*)",
             "timeout": 15
           }
         ]
@@ -33,9 +26,29 @@
         "hooks": [
           {
             "type": "command",
-            "if": "Edit(src/**)",
             "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" plan-first",
+            "if": "Edit(src/**)",
             "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/pre-tool-use.sh\" bash-gate",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|mcp__.*(write|edit|patch|create).*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/pre-tool-use.sh\" path-gate",
+            "timeout": 10
           }
         ]
       }
@@ -57,20 +70,20 @@
         "hooks": [
           {
             "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" merge-tree",
             "if": "Bash(git merge*)",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" merge-tree",
             "timeout": 15
           },
           {
             "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" merge-tree",
             "if": "Bash(git pull*)",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" merge-tree",
             "timeout": 15
           },
           {
             "type": "command",
-            "if": "Bash(git rebase*)",
             "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/hooks/discipline-reminders.sh\" merge-tree",
+            "if": "Bash(git rebase*)",
             "timeout": 15
           }
         ]
@@ -100,5 +113,11 @@
         ]
       }
     ]
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "claude-hud@claude-hud": true,
+    "cs-retro@x-rs-tools": true,
+    "devflow@dev-zcode-plugins": true
   }
 }

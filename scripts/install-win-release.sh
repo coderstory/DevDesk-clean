@@ -62,6 +62,12 @@ echo "  哈希一致：${DST_H:0:16}…（$(size_mb "$(stat -c%s "$EXE_DST")")�
 echo "[3/7] 刷新 assets（rm + 全量拷）…"
 rm -rf "$TARGET/assets"
 cp -R "$REPO_ROOT/build-release/assets" "$TARGET/assets"
+# 搭车资产防回退断言（2026-11-30 拍板）：CMake 的 POST_BUILD 剔除规则若被删/失效
+# （框架整树拷贝反扑），这里必须红——静默回归等于装机包重新背死重量。
+if [ -e "$TARGET/assets/music" ] || [ -f "$TARGET/assets/Hard drive-rafiki.svg" ]; then
+    echo "[错误] 框架 demo 资产再现（assets/music 或 Hard drive-rafiki.svg）——CMake 剔除规则失效，中止装机"
+    exit 1
+fi
 # embedding 随包资产补解包（need:202 交付链）：已解包则 stamp 幂等跳过
 bash "$REPO_ROOT/scripts/unpack-memory-assets.sh" "$TARGET" || true
 
@@ -119,4 +125,11 @@ echo "  清单：${TARGET}/install-manifest-sha256.txt"
 if [ "$LAUNCH" -eq 1 ]; then
     echo "[重启] 启动装机副本…"
     ( cd "$TARGET" && cmd //c start "" "$(cygpath -w "$EXE_DST")" )
+    # 重启兜底检查（2026-11-30 拍板）：cmd start 从后台 shell 偶发静默失败（本日
+    # 实测一次：脚本成功走完但进程未起）。启动后短查进程，不在就出声提示手动拉起；
+    # 不判红——拷贝/校验已全部完成，缺的只是展示层。
+    sleep 3
+    if ! tasklist | grep -qi "DevDesk.exe"; then
+        echo "  [警告] 装机完成但 app 未自动起来——手动双击启动：${EXE_DST}"
+    fi
 fi

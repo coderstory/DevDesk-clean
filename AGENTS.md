@@ -147,3 +147,14 @@ main → module_*（Router 页面模块 + 独立子窗）
 | `.claude/settings.json` | Claude Code 侧适配（discipline-reminders / strategy-guard 等跨平台活 hook + 插件开关）。写死 Windows 路径的 ledger-guard.py / uat62-whip.py 死 hook 与 ponytail/code-modernization 启停对冲已于 2026-11-02 清理（备份 settings.json.bak-20261102） |
 
 插件源码 `~/dev/zcode-plugins/devflow`（另机 clone `coderstory/zcode-plugins`）；新项目初始化用插件的 `devflow-setup` skill。**改流程改插件，改约束改本文件 §一~§七。**
+
+## 十二、devflow 内建能力与宿主注记（setup 生成 0.43.0）
+
+- 接口级 E2E（`autoTestCapability`）：off——桌面 C++ 工程，无后端接口面
+- 前端 E2E（能力键 `webE2E`）：off——非前端工程，不启用
+- guance（`guanceCapability`）：off——无 rs 系服务日志面
+- 审计增强：功能完成后多轮深审（`audit` · pdca）；范围漂移 `code-reviewer` · scope-drift
+- 合并审计：不启用（非 Java 后端）
+- 池台账：`docs/pool/`（pool.db 已 git-ignore）；流程卡入池 docs 表，`doc_get` 取全文
+- Claude Code 侧接线：门禁 `.claude/hooks/pre-tool-use.sh`（bash-gate / path-gate，经 `.claude/settings.json` PreToolUse）；证据 wrapper `.claude/hooks/evidence-capture.sh`（归档 `evidence/`，已 git-ignore）
+- 宿主注记：派发角色用命名空间 `devflow:<role>`（裸名宿主找不到）；角色模型跑会话默认模型（插件 agent frontmatter 账号绑定串被忽略/回退，属预期）。`.zcode/` 侧同款接线服务 zcode CLI 宿主，两宿主并存互不影响

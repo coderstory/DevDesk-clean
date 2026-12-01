@@ -179,6 +179,7 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 - **N 个功能全部开发完毕后，只跑一次全量**：`bash scripts/build-test-run.sh`（doctest + probe + 守卫链）。一个开发批次只允许一次全量。
 - **全量之后的修复阶段只跑定向用例**：`--filter 用例名` 或 `--filter file:子串`，不再重复全量。
 - **例外**：发版/CI 门禁，或改动涉及构建接线/平台底座，才允许再加一次全量，并在汇报中写明原因。
+- **日常装机口径（2026-11-30 定稿）**：`bash scripts/build-test-run.sh --dev --release`（快路径：守卫链/测试/启动全跳）→ `bash scripts/install-win-release.sh`（覆盖装机 + 自动重启 + 搭车资产断言）。发版 / 交付里程碑前的装机必须先不带 `--dev` 完整跑一次再装。Windows 交叉编译守卫已平台门控（本机非 CI 跳过，macOS 本机与 CI 全量）。
 - **禁止直接调用 `cmake` / `cmake --build` / `ctest`**：构建与测试一律经 `scripts/build-test-run.sh`（UI probe 走既有 `ctest -L probe` 例外）；并发构建必须用 `scripts/with-build-lock.sh` 串行。
 
 ## 🤝 AI 协作与交付纪律（团队通用）
