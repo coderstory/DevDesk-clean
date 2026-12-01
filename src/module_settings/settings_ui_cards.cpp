@@ -278,8 +278,67 @@ void drawAppearanceCard(const CardDrawArgs& args) {
                         .build();
                 }, t);
 
-            // 降级提示 y（条件渲染——仅窗口效果不支持时显示）
-            const float hintY = effectRowY + rowH + roundFs(6.0f);
+            // 不透明度滑杆行（need560）：值域随当前档变——半透 [88,100] / 磨砂
+            // [30,100]（下限 = 对比度护栏锚，只许更不许透）；拖动实时生效（量化 1%
+            // 落 cfg 按档持久化 + applyWindowVisuals 重挂两层）。off 档渲染置灰说明
+            // 行保卡高恒定（行几何不随档位变，卡高公式不受档位影响）。
+            // 行盒 30 = 编辑器卡开关行同款（36 会破最小窗零滚动预算，见
+            // kAppearanceCardHeight 注释）。
+            const float opacityRowH = autostartRowHeight();
+            const float opacityRowY = effectRowY + rowH + roundFs(6.0f);  // 100% = 194
+            ui_kit::formRow(ui, id + ".opacity", "不透明度", formX, opacityRowY,
+                            formW, opacityRowH,
+                [&](eui::Ui& ui, float cx, float cy, float cw, float ch) {
+                    if (in.cfg.windowEffect != kWindowEffectTranslucent &&
+                        in.cfg.windowEffect != kWindowEffectFrosted) {
+                        ui.text(id + ".opacity.off")
+                            .position(cx, cy)
+                            .size(cw, ch)
+                            .text("关闭档无透明度可调")
+                            .fontSize(fs(12.0f))
+                            .lineHeight(ch)
+                            .color(t.colors.textTertiary)
+                            .build();
+                        return;
+                    }
+                    const bool frosted =
+                        in.cfg.windowEffect == kWindowEffectFrosted;
+                    const int minPct = frosted
+                                           ? kMinWindowFrostedOpacityPercent
+                                           : kMinWindowTranslucentOpacityPercent;
+                    const int pct = frosted
+                                        ? in.cfg.windowFrostedOpacityPercent
+                                        : in.cfg.windowTranslucentOpacityPercent;
+                    const float pctW = kFontScalePctLabelW;
+                    const float sliderW = cw - pctW - roundFs(8.0f);
+                    const float ratio =
+                        static_cast<float>(pct - minPct) /
+                        static_cast<float>(kMaxWindowOpacityPercent - minPct);
+                    ui.stack(id + ".opacity.wrap")
+                        .position(cx, cy)
+                        .size(cw, ch)
+                        .content([&] {
+                            ui_kit::slider(ui, id + ".opacity.slider", 0.0f, 0.0f,
+                                           sliderW, ch, ratio, t,
+                                [f = a.applyWindowOpacityPercent,
+                                 minPct](float v) {
+                                    f(windowOpacityPercentFromRatio(v, minPct));
+                                });
+                            ui.text(id + ".opacity.pct")
+                                .position(sliderW + roundFs(8.0f), 0.0f)
+                                .size(pctW, ch)
+                                .text(std::to_string(pct) + "%")
+                                .fontSize(fs(13.0f))
+                                .lineHeight(ch)
+                                .color(t.colors.textSecondary)
+                                .build();
+                        })
+                        .build();
+                }, t);
+
+            // 降级提示 y（条件渲染——仅窗口效果不支持时显示；恒空串 → 整行不建，
+            // 几何上排在滑杆行之下即可）
+            const float hintY = opacityRowY + opacityRowH + roundFs(6.0f);
             const std::string degraded = windowEffectDegradedHint(
                 in.cfg.windowEffect, app::activeWindowEffect());
             if (!degraded.empty()) {

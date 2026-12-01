@@ -462,10 +462,37 @@ public:
         if (index < 0 || index >= kWindowEffectPresetCount) return;
         cfg_.windowEffect = kWindowEffectPresets[index];
         persist();
-        applyWindowVisuals(cfg_.windowEffect);
+        applyWindowVisuals(cfg_);
         setStatus(std::string("窗口效果：") + kWindowEffectPresetLabels[index] +
                   "（即时生效）");
         LOG_INFO("Settings: 窗口效果 → " + cfg_.windowEffect);
+    }
+
+    // 窗口效果不透明度滑杆（当前档为半透/磨砂时拖动实时生效，按档各自持久化；
+    // off 档行渲染为置灰说明，action 不会被触发——双保险早退）。量化 1% 步进
+    //（照字号滑杆 fontScalePercentFromRatio 口径；字号拖拽期 5% 量化是字体栈
+    // 缓存容量的专项防御，本滑杆无逐档重建成本，1% 即可）。
+    void applyWindowOpacityPercent(int percent) {
+        if (cfg_.windowEffect != kWindowEffectTranslucent &&
+            cfg_.windowEffect != kWindowEffectFrosted) {
+            return;
+        }
+        const bool frosted = cfg_.windowEffect == kWindowEffectFrosted;
+        const int lo = frosted ? kMinWindowFrostedOpacityPercent
+                               : kMinWindowTranslucentOpacityPercent;
+        percent = std::clamp(percent, lo, kMaxWindowOpacityPercent);
+        int& slot = frosted ? cfg_.windowFrostedOpacityPercent
+                            : cfg_.windowTranslucentOpacityPercent;
+        if (percent == slot) return;
+        slot = percent;
+        // 实时生效：clearColor 纱当帧重绘、材质层经 EUI-NEO 主循环 revision 漏斗
+        // 下一帧重挂（同档位 setWindowEffect 会被去重，不能只依赖它）
+        applyWindowVisuals(cfg_);
+        persist();
+        setStatus(std::string("不透明度：") + std::to_string(percent) + "%（" +
+                  (frosted ? "磨砂" : "半透") + "档，实时生效）");
+        LOG_INFO("Settings: 窗口不透明度 → " + std::to_string(percent) + "%（" +
+                  cfg_.windowEffect + " 档）");
     }
 
     void applyRetentionPreset(int index) {
@@ -1949,6 +1976,9 @@ private:
         a.applyThemeMode = [this](int idx) { applyThemeMode(idx); };
         a.applyFontScalePercent = [this](int percent) { applyFontScalePercent(percent); };
         a.applyWindowEffect = [this](int idx) { applyWindowEffectPreset(idx); };
+        a.applyWindowOpacityPercent = [this](int percent) {
+            applyWindowOpacityPercent(percent);
+        };
         a.applyModuleEnabled = [this](const std::string& moduleId, bool on) {
             applyModuleEnabled(moduleId, on);
         };

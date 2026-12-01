@@ -41,6 +41,10 @@ constexpr const char* kKeyMcpPort = "mcpPort";
 // MCP 页「破坏性工具」开关：bool 直存；键缺失（存量库/旧版本升级）→ 默认关
 constexpr const char* kKeyMcpAllowDestructive = "mcpAllowDestructive";
 constexpr const char* kKeyWindowEffect = "windowEffect";
+// 两档不透明度滑杆（int 百分比直存；键缺失 = 存量库 → 默认值 = 固定值时代终点）
+constexpr const char* kKeyWindowTranslucentOpacity =
+    "windowTranslucentOpacityPercent";
+constexpr const char* kKeyWindowFrostedOpacity = "windowFrostedOpacityPercent";
 constexpr const char* kKeyEnabledModules = "enabledModules";
 // 默认模块清单迁移标记：键缺失 = 旧版本配置（见 kModuleDefaultsVersion）
 constexpr const char* kKeyModuleDefaultsVersion = "moduleDefaultsVersion";
@@ -270,6 +274,13 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
         out.windowEffect != kWindowEffectFrosted) {
         out.windowEffect = kWindowEffectOff;
     }
+    // 滑杆值域钳制（护栏：下限 = 最透可用值，见 settings_config.h 常量注释）
+    out.windowTranslucentOpacityPercent = std::clamp(
+        out.windowTranslucentOpacityPercent, kMinWindowTranslucentOpacityPercent,
+        kMaxWindowOpacityPercent);
+    out.windowFrostedOpacityPercent =
+        std::clamp(out.windowFrostedOpacityPercent, kMinWindowFrostedOpacityPercent,
+                   kMaxWindowOpacityPercent);
     if (out.accentTheme != "clay" && out.accentTheme != "purple" &&
         out.accentTheme != "pink" && out.accentTheme != "blue") {
         out.accentTheme = "clay";
@@ -311,21 +322,30 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
     return out;
 }
 
-// clearColor 纱（bug274 定标后 = 全窗唯一透出层）。旧口径是「窗口背景色层 × clearColor
-// 纱」两层串联叠加（UAT2 B 批 0.60/0.90→0.80/0.85；UAT3 C1 0.82；UAT6 真机两连
-// 0.82→0.85、标题栏拉平 0.85），用户仍报「半透/磨砂看不见桌面」——bug274 定案根因 =
-// macOS NSWindow backgroundColor 恒叠在 GL 之下，两层把透出压到 0.15×0.15≈2%。本批
-// 砍掉第二层（winbg 退役，见 windowEffectTitleBarAlpha），clearColor 成单层；
-// bug468 产品标「桌面透出 20%」→ α=0.80（半透档回归校准：0.72=28% 透出 → 20%）。
-// 对比度护栏复算（test_settings settings_window_effect_contrast_guard）：更不透明
-// 只会抬高对比度，两主题正文/次要文字仍 ≥ 4.5。
-float windowEffectAlpha(const std::string& mode) {
-    // 半透 0.80→0.88（2026-12-01 老板令「透明度太高看不清」：桌面透出 20%→12%，
-    // 对比度护栏只升不降）；磨砂纱 0.15→0.30（同令第二轮：主题色打底加实，材质仍
-    // 透出 70%；后续将改用户滑杆自调——池 #560）
-    if (mode == kWindowEffectTranslucent) return 0.88f;
-    if (mode == kWindowEffectFrosted) return 0.30f;
+// clearColor 纱 = 全窗唯一透出层（macOS NSWindow 背景层已退役；两层串联会把桌面
+// 透出压到个位数百分比，历轮定标史见 git log）。半透/磨砂 alpha 由 cfg 滑杆值
+// 驱动（无 cfg 版 = 默认 SettingsConfig，即滑杆默认值）：越界钳回值域——对比度
+// 护栏（test_settings settings_window_effect_contrast_guard）只保「更不透明」
+// 方向：更不透明只会抬高对比度（两主题正文/次要文字仍 ≥ 4.5:1），更透则塌破，
+// 故滑杆下限锚护栏测算过的最透可用值、上限 100 = 纱全实。
+float windowEffectAlpha(const std::string& mode, const SettingsConfig& cfg) {
+    if (mode == kWindowEffectTranslucent) {
+        return static_cast<float>(std::clamp(cfg.windowTranslucentOpacityPercent,
+                                             kMinWindowTranslucentOpacityPercent,
+                                             kMaxWindowOpacityPercent)) /
+               100.0f;
+    }
+    if (mode == kWindowEffectFrosted) {
+        return static_cast<float>(std::clamp(cfg.windowFrostedOpacityPercent,
+                                             kMinWindowFrostedOpacityPercent,
+                                             kMaxWindowOpacityPercent)) /
+               100.0f;
+    }
     return 1.0f;  // off / 未知值：实色
+}
+
+float windowEffectAlpha(const std::string& mode) {
+    return windowEffectAlpha(mode, SettingsConfig{});
 }
 
 float windowEffectTitleBarAlpha(const std::string& mode) {
@@ -339,10 +359,29 @@ float windowEffectTitleBarAlpha(const std::string& mode) {
 }
 
 float windowEffectThemeOpacity(const std::string& mode) {
+    return windowEffectThemeOpacity(mode, SettingsConfig{});
+}
+
+float windowEffectThemeOpacity(const std::string& mode,
+                               const SettingsConfig& cfg) {
     // 有效不透明度 = 1 − (1−标题栏α)(1−内容区α)；对无材质档精确成立，磨砂档不适用。
-    const float content = windowEffectAlpha(mode);
+    const float content = windowEffectAlpha(mode, cfg);
     const float bar = windowEffectTitleBarAlpha(mode);
     return 1.0f - (1.0f - bar) * (1.0f - content);
+}
+
+// 磨砂滑杆（%）→ 材质窗不透明度：两端锚 30%→240/255（下限态 = 材质叠加缺省值，
+// 桌面透出 6%）、100%→1.0；与磨砂纱同源线性单调（「磨砂更实」单一语义）。
+float windowEffectMaterialOpacity(int frostedOpacityPercent) {
+    const int clamped = std::clamp(frostedOpacityPercent,
+                                   kMinWindowFrostedOpacityPercent,
+                                   kMaxWindowOpacityPercent);
+    constexpr float kMaterialBase = 240.0f / 255.0f;
+    const float t =
+        static_cast<float>(clamped - kMinWindowFrostedOpacityPercent) /
+        static_cast<float>(kMaxWindowOpacityPercent -
+                           kMinWindowFrostedOpacityPercent);
+    return kMaterialBase + t * (1.0f - kMaterialBase);
 }
 
 core::platform::WindowEffect windowEffectRequest(const std::string& mode) {
@@ -376,7 +415,8 @@ std::string windowEffectDegradedHint(const std::string& mode,
     return {};
 }
 
-void applyWindowVisuals(const std::string& mode) {
+void applyWindowVisuals(const SettingsConfig& cfg) {
+    const std::string& mode = cfg.windowEffect;
     // bug274 定标指纹（装机 --verify-app-str 校验串来源；每进程首调用记一条）
     static const bool s_bug274Calib = [] {
         LOG_INFO("窗口效果定标 bug274：半透 clearColor 单层 0.80 / winbg 退役");
@@ -388,7 +428,7 @@ void applyWindowVisuals(const std::string& mode) {
     core::window_effect_state::setCurrent(mode);
     const core::theme::Tokens& theme = core::theme::current();
     const eui::Color& bg = theme.colors.background;
-    app::setClearColor(eui::Color{bg.r, bg.g, bg.b, windowEffectAlpha(mode)});
+    app::setClearColor(eui::Color{bg.r, bg.g, bg.b, windowEffectAlpha(mode, cfg)});
     // 标题栏底：同主题色独立 alpha；显式 customColor 避开 EUI-NEO 按 clearColor 推导的兜底（那条把两处 alpha 绑成同值）。
     const auto channel = [](float v) -> unsigned {
         const float c = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
@@ -403,6 +443,11 @@ void applyWindowVisuals(const std::string& mode) {
     // 非客户区，只能落一块静态底色，与窗体割裂）。
     appearance.extendContentIntoTitleBar = true;
     app::setTitleBarAppearance(appearance);
+    // 材质层不透明度统一按磨砂滑杆值下发（半透/off 档材质不在合成链，值 inert；
+    // 切回磨砂档时本漏斗重跑即取到当前滑杆值）。setter 只存值，重挂靠 EUI-NEO
+    // 主循环 revision 漏斗下一帧生效。
+    core::platform::setMaterialWindowOpacity(
+        windowEffectMaterialOpacity(cfg.windowFrostedOpacityPercent));
     // backdrop 请求下一帧应用；实际生效值经 activeWindowEffect() 回查、降级由设置页提示。
     app::setWindowEffect(windowEffectRequest(mode));
 }
@@ -595,6 +640,24 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
         if (v.isFail()) return core::Result<SettingsConfig>::fail(
             v.errorCode(), v.errorMessage());
         if (v.value().isString()) cfg.windowEffect = v.value().asString();
+    }
+    // 两档不透明度滑杆（键缺失 = 存量库 → 默认值；越界由 sanitized 钳回值域）
+    if (auto raw = readRow(kKeyWindowTranslucentOpacity); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyWindowTranslucentOpacity), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isNumber()) {
+            cfg.windowTranslucentOpacityPercent =
+                static_cast<int>(v.value().asInt());
+        }
+    }
+    if (auto raw = readRow(kKeyWindowFrostedOpacity); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyWindowFrostedOpacity), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isNumber()) {
+            cfg.windowFrostedOpacityPercent = static_cast<int>(v.value().asInt());
+        }
     }
     if (auto raw = readRow(kKeySidebarCollapsed); raw.isOk()) {
         auto v = parseRow(configKey(kKeySidebarCollapsed), raw.value());
@@ -798,6 +861,10 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyMcpAllowDestructive,
          platform::json::makeBool(cfg.mcpAllowDestructive)},
         {kKeyWindowEffect, platform::json::makeString(cfg.windowEffect)},
+        {kKeyWindowTranslucentOpacity,
+         platform::json::makeInt(cfg.windowTranslucentOpacityPercent)},
+        {kKeyWindowFrostedOpacity,
+         platform::json::makeInt(cfg.windowFrostedOpacityPercent)},
         {kKeySidebarCollapsed, platform::json::makeBool(cfg.sidebarCollapsed)},
         {kKeyNotepadAssocEnabled, platform::json::makeBool(cfg.notepadAssocEnabled)},
         {kKeyNotepadAssocEverEnabled, platform::json::makeBool(cfg.notepadAssocEverEnabled)},

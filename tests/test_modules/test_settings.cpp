@@ -1272,11 +1272,17 @@ REGISTER_TEST(settings_theme_switch_reflects, "settings: theme switch reflects o
     // compose 自铺的 settings.pagebg——自铺不透明底会把帧缓冲 alpha 恒置 1，半透 /
     // 磨砂档下主体看不见效果。
     ::core::theme::setDark();
-    module::settings::applyWindowVisuals(module::settings::kWindowEffectOff);
+    {
+        module::settings::SettingsConfig cfg;  // 默认 off 档
+        module::settings::applyWindowVisuals(cfg);
+    }
     const float darkClearR = app::currentClearColor().r;
 
     ::core::theme::setLight();
-    module::settings::applyWindowVisuals(module::settings::kWindowEffectOff);
+    {
+        module::settings::SettingsConfig cfg;  // 默认 off 档
+        module::settings::applyWindowVisuals(cfg);
+    }
     const float lightClearR = app::currentClearColor().r;
     DOCTEST_CHECK(darkClearR != lightClearR);
 
@@ -1648,16 +1654,19 @@ REGISTER_TEST(settings_window_effect_param_mapping, "settings: 档位→alpha/ba
     using WE = core::platform::WindowEffect;
 
     // 两处 alpha 各自独立：clearColor（全窗唯一透出纱）off=1.0 / translucent=0.88 /
-    // frosted=0.15 / 未知→1.0；窗口背景色（bug274 起退役）1.0 / 0 / 0 / 未知→1.0。
-    // bug274 定标：旧「winbg × clearColor」两层叠加把透出压到 ≈2%（历轮调参史
-    // UAT2/UAT3/UAT6 见 settings_config.cpp 注释），砍掉第二层后半透档单层；
-    // bug468 产品标「桌面透出 20%」→ 0.80（旧 0.72 = 透出 28%）。自绘标题栏后
-    // Windows 无系统标题栏，标题栏 alpha 本就只作用于 macOS，退役后仅 off 档保
-    // 1.0 实色兜底。
+    // frosted=0.30 / 未知→1.0。need560 起半透/磨砂 alpha = 滑杆默认值（无 cfg 版
+    // 与默认 SettingsConfig 同值——固定值时代终点转为滑杆缺省）；cfg 驱动/值域
+    // 钳制由 settings_window_effect_opacity_mapping 覆盖。窗口背景色（bug274 起
+    // 退役）1.0 / 0 / 0 / 未知→1.0；自绘标题栏后 Windows 无系统标题栏，标题栏
+    // alpha 本就只作用于 macOS，退役后仅 off 档保 1.0 实色兜底。
     DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectOff) == 1.0f);
     DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectTranslucent) == 0.88f);
     DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectFrosted) == 0.30f);
     DOCTEST_CHECK(ms::windowEffectAlpha("bogus") == 1.0f);
+    DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectTranslucent,
+                                        ms::SettingsConfig{}) == 0.88f);
+    DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectFrosted,
+                                        ms::SettingsConfig{}) == 0.30f);
     DOCTEST_CHECK(ms::windowEffectTitleBarAlpha(ms::kWindowEffectOff) == 1.0f);
     DOCTEST_CHECK(ms::windowEffectTitleBarAlpha(ms::kWindowEffectTranslucent) == 0.0f);
     DOCTEST_CHECK(ms::windowEffectTitleBarAlpha(ms::kWindowEffectFrosted) == 0.0f);
@@ -1866,13 +1875,22 @@ REGISTER_TEST(settings_window_effect_degraded_hint, "settings: 降级提示恒�
     return true;
 })
 
-REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisuals 接线（无头：app 运行时覆盖）", {
+REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisuals 接线（无头：app 运行时覆盖 + 滑杆值驱动两层）", {
     namespace ms = module::settings;
     using WE = core::platform::WindowEffect;
 
-    // 半透档：clearColor alpha=0.88（2026-12-01 老板令「透明度太高看不清」）+
-    // backdrop 请求 None（显式关）；档位单值同步写 core
-    ms::applyWindowVisuals(ms::kWindowEffectTranslucent);
+    // 滑杆值经 cfg 进 apply 链（mode + 两档百分比）
+    const auto apply = [](const char* mode, int translucentPct, int frostedPct) {
+        ms::SettingsConfig cfg;
+        cfg.windowEffect = mode;
+        cfg.windowTranslucentOpacityPercent = translucentPct;
+        cfg.windowFrostedOpacityPercent = frostedPct;
+        ms::applyWindowVisuals(cfg);
+    };
+
+    // 半透档（滑杆默认 88%）：clearColor alpha=0.88 + backdrop 请求 None（显式关）；
+    // 档位单值同步写 core
+    apply(ms::kWindowEffectTranslucent, 88, 30);
     DOCTEST_CHECK(core::window_effect_state::current() == ms::kWindowEffectTranslucent);
     DOCTEST_CHECK(app::currentClearColor().a == 0.88f);
     DOCTEST_CHECK(app::currentWindowEffect() == WE::None);
@@ -1883,10 +1901,16 @@ REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisual
         DOCTEST_CHECK(tb.customColor);
         DOCTEST_CHECK(tb.colorAlpha == 0.0f);
     }
+    // 材质层不透明度统一按磨砂滑杆值下发（半透档材质不在合成链，值 inert 但
+    // 状态照设——切回磨砂档即取当前滑杆值）；revision 随每次 apply 递增（主循环
+    // 重挂漏斗的触发器，滑杆哑火回归锚）
+    const std::uint64_t rev0 = core::platform::materialWindowOpacityRevision();
+    DOCTEST_CHECK(core::platform::materialWindowOpacity() ==
+                  ms::windowEffectMaterialOpacity(30));
 
-    // 磨砂档：alpha=0.15 + Mica 请求（UAT6 起主窗材质）+ 标题栏 0（winbg 退役）；
-    // 档位单值同步写 core
-    ms::applyWindowVisuals(ms::kWindowEffectFrosted);
+    // 磨砂档（滑杆默认 30%）：alpha=0.30 + Mica 请求（UAT6 起主窗材质）+ 标题栏 0
+    //（winbg 退役）；档位单值同步写 core
+    apply(ms::kWindowEffectFrosted, 88, 30);
     DOCTEST_CHECK(core::window_effect_state::current() == ms::kWindowEffectFrosted);
     DOCTEST_CHECK(app::currentClearColor().a == 0.30f);
     DOCTEST_CHECK(app::currentWindowEffect() == WE::Mica);
@@ -1896,8 +1920,20 @@ REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisual
         DOCTEST_CHECK(tb.colorAlpha == 0.0f);
     }
 
+    // 滑杆值生效（两层同源）：磨砂滑杆 60% → 磨砂纱 0.60 + 材质层随映射上抬；
+    // revision 再递增。防：只改纱不改材质（或反之）的单层哑火。
+    apply(ms::kWindowEffectFrosted, 88, 60);
+    DOCTEST_CHECK(app::currentClearColor().a == 0.60f);
+    DOCTEST_CHECK(core::platform::materialWindowOpacity() ==
+                  ms::windowEffectMaterialOpacity(60));
+    DOCTEST_CHECK(core::platform::materialWindowOpacity() > 240.0f / 255.0f);
+    DOCTEST_CHECK(core::platform::materialWindowOpacityRevision() > rev0);
+    // 半透滑杆同链路：92% → clearColor 0.92
+    apply(ms::kWindowEffectTranslucent, 92, 60);
+    DOCTEST_CHECK(app::currentClearColor().a == 0.92f);
+
     // 关档：alpha=1（视觉等价实色，透明 hint 仍开）——收尾恢复，不污染后续用例
-    ms::applyWindowVisuals(ms::kWindowEffectOff);
+    apply(ms::kWindowEffectOff, 88, 30);
     DOCTEST_CHECK(core::window_effect_state::current() == ms::kWindowEffectOff);
     DOCTEST_CHECK(app::currentClearColor().a == 1.0f);
     DOCTEST_CHECK(app::currentWindowEffect() == WE::None);
@@ -1906,6 +1942,193 @@ REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisual
         DOCTEST_CHECK(tb.customColor);
         DOCTEST_CHECK(tb.colorAlpha == 1.0f);
     }
+    // 材质层随末次 apply 已回落缺省（windowEffectMaterialOpacity(30) = 240/255）
+    DOCTEST_CHECK(core::platform::materialWindowOpacity() == 240.0f / 255.0f);
+    return true;
+})
+
+// need560 不透明度滑杆纯函数族：cfg 值域钳制（护栏下限——更透方向禁止，防手改
+// config 绕过 UI 塌对比度）+ 材质层映射（两端锚 + 单调）+ 量化（值域随档变）。
+REGISTER_TEST(settings_window_effect_opacity_mapping,
+              "settings: 不透明度滑杆纯函数（值域钳制 + 材质层映射 + 量化）", {
+    namespace ms = module::settings;
+    ms::SettingsConfig cfg;
+    cfg.windowTranslucentOpacityPercent = 95;
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha(ms::kWindowEffectTranslucent, cfg), 0.95f);
+    cfg.windowTranslucentOpacityPercent = 50;   // 越下限 → 钳回 88（护栏）
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha(ms::kWindowEffectTranslucent, cfg), 0.88f);
+    cfg.windowTranslucentOpacityPercent = 140;  // 越上限 → 钳回 100
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha(ms::kWindowEffectTranslucent, cfg), 1.0f);
+    cfg.windowFrostedOpacityPercent = 45;
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha(ms::kWindowEffectFrosted, cfg), 0.45f);
+    cfg.windowFrostedOpacityPercent = 10;       // 越下限 → 钳回 30（护栏）
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha(ms::kWindowEffectFrosted, cfg), 0.30f);
+    // off/未知档不受滑杆值影响（恒实色）
+    cfg.windowFrostedOpacityPercent = 45;
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha(ms::kWindowEffectOff, cfg), 1.0f);
+    DOCTEST_CHECK_EQ(ms::windowEffectAlpha("bogus", cfg), 1.0f);
+    // themeOpacity cfg 版同源（半透档 92% → 有效不透明度 = 纱单层）
+    cfg.windowTranslucentOpacityPercent = 92;
+    DOCTEST_CHECK_EQ(ms::windowEffectThemeOpacity(ms::kWindowEffectTranslucent, cfg),
+                     0.92f);
+
+    // 材质层映射：30%→240/255（下限态 = 框架缺省）、100%→1.0、单调、越界钳制
+    DOCTEST_CHECK_EQ(ms::windowEffectMaterialOpacity(30), 240.0f / 255.0f);
+    DOCTEST_CHECK_EQ(ms::windowEffectMaterialOpacity(100), 1.0f);
+    DOCTEST_CHECK_EQ(ms::windowEffectMaterialOpacity(10), 240.0f / 255.0f);
+    DOCTEST_CHECK_EQ(ms::windowEffectMaterialOpacity(130), 1.0f);
+    DOCTEST_CHECK(ms::windowEffectMaterialOpacity(60) >
+                  ms::windowEffectMaterialOpacity(40));
+    DOCTEST_CHECK(ms::windowEffectMaterialOpacity(40) > 240.0f / 255.0f);
+
+    // 量化：ratio→百分比 1% 分辨率，值域随档（磨砂 30 起 / 半透 88 起），越界钳回
+    DOCTEST_CHECK_EQ(ms::windowOpacityPercentFromRatio(0.0f, 30), 30);
+    DOCTEST_CHECK_EQ(ms::windowOpacityPercentFromRatio(1.0f, 30), 100);
+    DOCTEST_CHECK_EQ(ms::windowOpacityPercentFromRatio(1.0f, 88), 100);
+    DOCTEST_CHECK_EQ(ms::windowOpacityPercentFromRatio(0.5f, 88), 94);
+    DOCTEST_CHECK_EQ(ms::windowOpacityPercentFromRatio(-0.5f, 88), 88);
+    return true;
+})
+
+// need560 滑杆值持久化：两档各自独立落键、键缺失（存量库）回落固定值时代终点、
+// 越界值（更透）在 load/save 双口被 sanitized 钳回——护栏防脏数据落账。
+REGISTER_TEST(settings_window_effect_opacity_roundtrip,
+              "settings: 不透明度两档持久化读写 + 缺省回落 + 越界钳制", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgOpac", true);
+    const auto path = test_support::tempConfigFile(kCfgPrefix, "winopacity");
+    removeQuietly(path);
+    module::settings::SettingsStore store(::core::appDatabase());
+
+    // 缺省 = 固定值时代终点（88/30）
+    DOCTEST_CHECK_EQ(store.load().windowTranslucentOpacityPercent, 88);
+    DOCTEST_CHECK_EQ(store.load().windowFrostedOpacityPercent, 30);
+    // 存量库无键（只写了 windowEffect）同样回落默认
+    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
+        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
+        R"({"theme": "dark", "windowEffect": "translucent"})"));
+    DOCTEST_CHECK_EQ(store.load().windowTranslucentOpacityPercent, 88);
+    DOCTEST_CHECK_EQ(store.load().windowFrostedOpacityPercent, 30);
+
+    // 两档各自独立读写往返（半透 92 / 磨砂 55 互不串扰）
+    {
+        module::settings::SettingsConfig cfg;
+        cfg.windowEffect = module::settings::kWindowEffectFrosted;
+        cfg.windowTranslucentOpacityPercent = 92;
+        cfg.windowFrostedOpacityPercent = 55;
+        DOCTEST_CHECK(store.save(cfg).isOk());
+    }
+    const auto loaded = store.load();
+    DOCTEST_CHECK_EQ(loaded.windowTranslucentOpacityPercent, 92);
+    DOCTEST_CHECK_EQ(loaded.windowFrostedOpacityPercent, 55);
+
+    // sanitized：越界（更透）钳回下限；手写进表同口径收敛
+    module::settings::SettingsConfig bad;
+    bad.windowTranslucentOpacityPercent = 50;
+    bad.windowFrostedOpacityPercent = 10;
+    const auto clean = module::settings::SettingsStore::sanitized(bad);
+    DOCTEST_CHECK_EQ(clean.windowTranslucentOpacityPercent, 88);
+    DOCTEST_CHECK_EQ(clean.windowFrostedOpacityPercent, 30);
+    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
+        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
+        R"({"windowTranslucentOpacityPercent": 42, "windowFrostedOpacityPercent": 5})"));
+    const auto fromTable = store.load();
+    DOCTEST_CHECK_EQ(fromTable.windowTranslucentOpacityPercent, 88);
+    DOCTEST_CHECK_EQ(fromTable.windowFrostedOpacityPercent, 30);
+    removeQuietly(path);
+    return true;
+})
+
+// need560 滑杆行 UI：磨砂档拖到满格 → cfg 落盘 + 材质层/纱实时生效；半透档值域
+// 随档切（88 起）；off 档行置灰（滑杆不建）。防：滑杆只改 UI 不走 apply 链（哑火）
+// / 行几何随档位变（卡高公式漂移）。
+REGISTER_TEST(settings_window_effect_opacity_slider_live,
+              "settings: 不透明度滑杆行在场 + 拖动实时生效（按档值域 + off 置灰行）", {
+    test_support::TestEnv env(kCfgPrefix, "wopui", true);
+    test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "wopui_cfg"));
+    // 预置磨砂档 + 滑杆 55%（onStart 从库恢复 → 行值域按磨砂档 [30,100]）
+    {
+        module::settings::SettingsStore store(::core::appDatabase());
+        module::settings::SettingsConfig cfg;
+        cfg.windowEffect = module::settings::kWindowEffectFrosted;
+        cfg.windowFrostedOpacityPercent = 55;
+        DOCTEST_REQUIRE(store.save(cfg).isOk());
+    }
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    ui.begin("wopui");
+    mod->compose(ui, screen);
+    ui.end();
+
+    // 磨砂档：滑杆 + 右侧实时百分比在场（“55%”）
+    const auto* sliderEl = ui.find("settings.card.appearance.opacity.slider");
+    DOCTEST_REQUIRE(sliderEl != nullptr);
+    const auto* pctEl = ui.find("settings.card.appearance.opacity.pct");
+    DOCTEST_REQUIRE(pctEl != nullptr);
+    DOCTEST_CHECK(pctEl->text == "55%");
+    // 拖到满格 → 磨砂 100%：落盘 + 材质层 1.0 + 磨砂纱（clearColor alpha）1.0
+    DOCTEST_REQUIRE(sliderEl->onSliderValueChanged != nullptr);
+    sliderEl->onSliderValueChanged(1.0f);
+    {
+        module::settings::SettingsStore store(::core::appDatabase());
+        DOCTEST_CHECK_EQ(store.load().windowFrostedOpacityPercent, 100);
+        DOCTEST_CHECK_EQ(store.load().windowEffect,
+                         std::string(module::settings::kWindowEffectFrosted));
+    }
+    DOCTEST_CHECK_EQ(core::platform::materialWindowOpacity(), 1.0f);
+    DOCTEST_CHECK_EQ(app::currentClearColor().a, 1.0f);
+    mod->onStop();
+
+    // 半透档：行值域随档切（88 起，满格 ratio 拖到最小 → 量化 88 不越护栏）
+    {
+        module::settings::SettingsStore store(::core::appDatabase());
+        module::settings::SettingsConfig cfg;
+        cfg.windowEffect = module::settings::kWindowEffectTranslucent;
+        cfg.windowTranslucentOpacityPercent = 90;
+        DOCTEST_REQUIRE(store.save(cfg).isOk());
+    }
+    std::unique_ptr<::core::Module> mod2(create_settings_module());
+    mod2->onStart();
+    eui::Ui ui2;
+    ui2.begin("wopuiT");
+    mod2->compose(ui2, screen);
+    ui2.end();
+    const auto* slider2 = ui2.find("settings.card.appearance.opacity.slider");
+    const auto* pct2 = ui2.find("settings.card.appearance.opacity.pct");
+    DOCTEST_REQUIRE(slider2 != nullptr);
+    DOCTEST_REQUIRE(pct2 != nullptr);
+    DOCTEST_CHECK(pct2->text == "90%");
+    DOCTEST_REQUIRE(slider2->onSliderValueChanged != nullptr);
+    slider2->onSliderValueChanged(0.0f);
+    {
+        module::settings::SettingsStore store(::core::appDatabase());
+        DOCTEST_CHECK_EQ(store.load().windowTranslucentOpacityPercent, 88);
+    }
+    DOCTEST_CHECK_EQ(app::currentClearColor().a, 0.88f);
+    mod2->onStop();
+
+    // off 档：置灰说明行在场、滑杆不建（行槽位恒在 → 卡高公式不受档位影响）
+    {
+        module::settings::SettingsStore store(::core::appDatabase());
+        module::settings::SettingsConfig cfg;  // windowEffect 默认 off
+        DOCTEST_REQUIRE(store.save(cfg).isOk());
+    }
+    std::unique_ptr<::core::Module> mod3(create_settings_module());
+    mod3->onStart();
+    eui::Ui ui3;
+    ui3.begin("wopuiOff");
+    mod3->compose(ui3, screen);
+    ui3.end();
+    DOCTEST_CHECK(ui3.find("settings.card.appearance.opacity.off") != nullptr);
+    DOCTEST_CHECK(ui3.find("settings.card.appearance.opacity.slider") == nullptr);
+    mod3->onStop();
+
+    // 全局状态复位（clearColor/材质层不拖尾污染后续用例）
+    module::settings::applyWindowVisuals(module::settings::SettingsConfig{});
+    DOCTEST_CHECK_EQ(app::currentClearColor().a, 1.0f);
     return true;
 })
 
@@ -3811,9 +4034,10 @@ REGISTER_TEST(settings_ui_logic_equivalence,
     DOCTEST_CHECK_EQ(ui_kit::kWtabHeight, 40.0f);
     // UAT5 全局顶部收紧：共享 kHeaderH 64→40，kSettingsHeaderH 已删并入共享源
     DOCTEST_CHECK_EQ(ui_kit::kHeaderH, 40.0f);
-    DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, 226.0f);
+    // need560：外观卡增不透明度滑杆行（30 盒，占位恒空提示行槽）→ 226→240
+    DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, 240.0f);
     // need506：编辑器字号卡增第 3 行（首页动画 dropdown）→ 184→222；仍低于外观卡
-    // → 配对行高恒由 kAppearanceCardHeight 掌（226），通用 tab 零滚动预算不动。
+    // → 配对行高恒由 kAppearanceCardHeight 掌（240），通用 tab 零滚动预算不动。
     DOCTEST_CHECK_EQ(ms::kEditorFontCardHeight, 222.0f);
     DOCTEST_CHECK(ms::kAppearanceCardHeight > ms::kEditorFontCardHeight);
     // 模块卡：B6/F-69-3 起卡高改内容派生（modulesCardHeightFor，>1.15 档两列降单列），
@@ -4138,11 +4362,12 @@ REGISTER_TEST(settings_general_tab_zero_scroll_budget,
 
     // ① 纯件：配对行掌高者不变量（editor == appearance → max 恒 appearance 档）
     DOCTEST_CHECK(ms::kAppearanceCardHeight > ms::kEditorFontCardHeight);
-    // 最坏代理态（2 条警告）逐值复算：内容 ≤ 可用（406 ≤ 424，超 1px 即破）
+    // 最坏代理态（2 条警告）逐值复算：内容 ≤ 可用（420 ≤ 424，超 1px 即破；
+    // need560 外观卡 240 后余量 4——滑杆行再增行或升 36 盒即破，动几何先复算）
     DOCTEST_CHECK_EQ(ms::proxyCardHeightFor(2), 164.0f);
     DOCTEST_CHECK_EQ(ms::roundFs(ms::kAppearanceCardHeight) +
                          16.0f + ms::proxyCardHeightFor(2),
-                     406.0f);
+                     420.0f);
     // ② compose 实测（headless 无代理服务 → 0 警告态）：配对行/代理卡节点高与
     // 纯件一致，内容高 350 ≤ 可用 424（need321 后 0 警告态；页级滚动条断言由同库
     // settings_min_window_tabs_zero_scroll 承担，本用例钉预算等式与掌高者不变量）

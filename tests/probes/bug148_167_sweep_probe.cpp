@@ -156,7 +156,7 @@ int main(int argc, char* argv[]) {
     // 主题档必须在 startAll 之后设：static init 期 setDark 会被模块启动链覆盖回亮色
     if (app::g_sweepDark) core::theme::setDark();
     else core::theme::setLight();
-    module::settings::applyWindowVisuals("off");
+    module::settings::applyWindowVisuals(module::settings::SettingsConfig{});  // 默认 cfg = off 档实色
 
     core::dsl::Runtime runtime;
     runtime.initialize(window);

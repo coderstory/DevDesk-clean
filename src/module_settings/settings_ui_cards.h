@@ -105,6 +105,7 @@ struct SettingsCardActions {
     std::function<void(int)> applyThemeMode;                 // 主题模式三档
     std::function<void(int)> applyFontScalePercent;          // 字号缩放（%，无级 80-130）
     std::function<void(int)> applyWindowEffect;              // 窗口效果三档
+    std::function<void(int)> applyWindowOpacityPercent;      // 窗口不透明度滑杆（%，当前档）
     std::function<void(const std::string&, bool)> applyModuleEnabled;  // 模块插拔
     std::function<void(Dropdown, bool)> setDropdownOpen;      // 下拉唯一持有者
     std::function<void(bool)> applyProxyAutoStart;            // 随应用启动代理

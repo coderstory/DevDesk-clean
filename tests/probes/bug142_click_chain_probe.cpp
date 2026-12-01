@@ -104,7 +104,7 @@ int main(int argc, char* argv[]) {
     test_support::ScopedAppRouter scopedRouter(&router);
     router.startAll();
     core::theme::setLight();
-    module::settings::applyWindowVisuals("off");
+    module::settings::applyWindowVisuals(module::settings::SettingsConfig{});  // 默认 cfg = off 档实色
 
     core::dsl::Runtime runtime;
     runtime.initialize(window);

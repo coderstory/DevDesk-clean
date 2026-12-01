@@ -79,6 +79,18 @@ inline constexpr const char* kWindowEffectOff = "off";
 inline constexpr const char* kWindowEffectTranslucent = "translucent";
 inline constexpr const char* kWindowEffectFrosted = "frosted";
 
+// 窗口效果两档不透明度滑杆值域（int 百分比量化落 cfg，照 fontScalePercent 口径）。
+// 下限 = 固定值时代的终点值：对比度护栏（settings_config.cpp windowEffectAlpha
+// 实现处注释）只保「更不透明」方向——更透会让两主题正文/次要文字对比度塌破
+// 4.5:1，滑杆不许往更透调。上限 100 = 纱全实（视觉等价实色）。
+constexpr int kDefaultWindowTranslucentOpacityPercent = 88;  // 半透 0.88
+constexpr int kDefaultWindowFrostedOpacityPercent = 30;      // 磨砂纱 0.30
+constexpr int kMinWindowTranslucentOpacityPercent =
+    kDefaultWindowTranslucentOpacityPercent;
+constexpr int kMinWindowFrostedOpacityPercent =
+    kDefaultWindowFrostedOpacityPercent;
+constexpr int kMaxWindowOpacityPercent = 100;
+
 // 主题模式三档："auto"（默认，跟随系统）|"light"|"dark"；字符串直接持久化。
 inline constexpr const char* kThemeModeAuto = "auto";
 inline constexpr const char* kThemeModeLight = "light";
@@ -130,6 +142,11 @@ struct SettingsConfig {
     bool mcpAllowDestructive = false;
     // 窗口效果："off"|"translucent"|"frosted"，未知值收敛 off。
     std::string windowEffect = kWindowEffectOff;
+    // 两档不透明度滑杆值（%，按档各自持久化，缺省 = 固定值时代终点值）：
+    // 半透档控 clearColor 窗口透明度；磨砂档控磨砂纱 + 材质层（材质映射见
+    // windowEffectMaterialOpacity）。sanitized 钳回各自值域。
+    int windowTranslucentOpacityPercent = kDefaultWindowTranslucentOpacityPercent;
+    int windowFrostedOpacityPercent = kDefaultWindowFrostedOpacityPercent;
     // 强调色："clay"|"purple"|"pink"|"blue"
     std::string accentTheme = "clay";
     // true = 启动恢复 72px 图标栏；运行时切换在 app_sidebar，经 SettingsStore 持久化到这里。
@@ -194,13 +211,22 @@ std::string aboutEuiNeoLine();
 // 窗口效果档位 → 参数映射（纯函数，供单测）
 
 // 档位 → clearColor alpha（内容区「主题色纱」）：off=1.0 实色；取值依据见 .cpp。
+// 两版：无 cfg 版 = 滑杆默认值档（等价默认 SettingsConfig）；cfg 版由滑杆值驱动
+//（越界钳回值域，护栏只保「更不透明」方向）。
 float windowEffectAlpha(const std::string& mode);
+float windowEffectAlpha(const std::string& mode, const SettingsConfig& cfg);
 
 // 档位 → 标题栏底 alpha。与 windowEffectAlpha 分开：两层串联，同 α 喂两层必然劈叉。
 float windowEffectTitleBarAlpha(const std::string& mode);
 
 // 无材质档（off/translucent）主题色有效不透明度 = 1−(1−标题栏α)(1−内容区α)，供单测锁目标带；磨砂档不适用。
 float windowEffectThemeOpacity(const std::string& mode);
+float windowEffectThemeOpacity(const std::string& mode, const SettingsConfig& cfg);
+
+// 磨砂滑杆值（%）→ 材质窗不透明度（EUI-NEO setMaterialWindowOpacity 的取值源）：
+// 30%（下限）→ 240/255、100% → 1.0，线性单调；与磨砂纱同源同向（单一「磨砂更实」
+// 语义，两层一起抬，不会纱抬材质降劈叉）。
+float windowEffectMaterialOpacity(int frostedOpacityPercent);
 
 // 档位 → EUI-NEO backdrop 请求：off/translucent 显式关，frosted 请求 Mica
 //（UAT6：Acrylic→Mica，主窗材质；见 settings_config.cpp 实现处注释）。
@@ -211,10 +237,12 @@ core::platform::WindowEffect windowEffectRequest(const std::string& mode);
 std::string windowEffectDegradedHint(const std::string& mode,
                                      core::platform::WindowEffect active);
 
-// 按档位 + 当前主题应用窗口视觉，启动恢复 / 切档 / 主题切换三处共用。
+// 按配置应用窗口视觉，启动恢复 / 切档 / 主题切换 / 滑杆拖动四处共用（滑杆值经
+// cfg 传入：clearColor 纱按档读滑杆值，材质层不透明度统一读磨砂滑杆值经
+// EUI-NEO setMaterialWindowOpacity 下发——半透/off 档材质不在合成链，值 inert）。
 // 同时把档位写入 core::window_effect_state 单值（sidebar / about 页铺色按档带
 // alpha 的读口，UAT2 B 批）。
-void applyWindowVisuals(const std::string& mode);
+void applyWindowVisuals(const SettingsConfig& cfg);
 
 // 应用配置读写（不抛异常）。落点 = SQLite app_config 表，键前缀 "config.json:"，按顶层键一行一个——整份单行会让多个写者互相覆盖。
 // load 是一次前缀查询，save 是一事务内 UPSERT + 清掉不再写出的旧键；库里没有键 = 默认值。
@@ -230,7 +258,7 @@ public:
     // 与 load() 同源，但把「库未就绪 / 表不存在 / 单键读失败」如实报出（ErrorCode + 原因）。
     core::Result<SettingsConfig> loadChecked() const;
 
-    // 写入配置：全部顶层键（31 个）在一个事务里 UPSERT，并清掉本轮不再写出的旧键
+    // 写入配置：全部顶层键（33 个）在一个事务里 UPSERT，并清掉本轮不再写出的旧键
     //（UAT6 窗体记忆加 windowRestoreWidth/Height/windowMaximized 三键；动态背景
     // 批加 fluidBackgroundEnabled；默认模块迁移加 moduleDefaultsVersion；MCP 批
     // 加 mcpPort、mcpAllowDestructive（破坏性工具总开关）；池 bug246 加

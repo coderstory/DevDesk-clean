@@ -1075,7 +1075,7 @@ const DslAppConfig& dslAppConfig() {
             // macOS：内容区延伸进标题栏（动态背景覆盖标题栏）
             const module::settings::SettingsStore store(
                 ::core::appDatabase());
-            module::settings::applyWindowVisuals(store.load().windowEffect);
+            module::settings::applyWindowVisuals(store.load());
         });
         const module::settings::SettingsStore store(
             ::core::appDatabase());
@@ -1088,7 +1088,7 @@ const DslAppConfig& dslAppConfig() {
         ::core::theme::setFontScale(
             static_cast<float>(cfg.fontScalePercent) / 100.0f);
         // 透明帧缓冲 hint 创建期不可逆，常开；off 档 alpha=1 视觉等价；实际档位经 activeWindowEffect() 回查
-        module::settings::applyWindowVisuals(cfg.windowEffect);
+        module::settings::applyWindowVisuals(cfg);
         return true;
     }();
     (void)themeRestored;

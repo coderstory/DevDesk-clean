@@ -262,7 +262,9 @@ int main(int argc, char* argv[]) {
     if (app::g_uat62Dark) core::theme::setDark();
     // 窗口效果档同理：settings onStart 会按配置文件恢复档位，探针指定值必须
     // 晚于它，否则被覆盖回默认（关闭档）—— 半透/磨砂档就永远截不到。
-    module::settings::applyWindowVisuals(windowEffect);
+    module::settings::SettingsConfig visualCfg;
+    visualCfg.windowEffect = windowEffect;
+    module::settings::applyWindowVisuals(visualCfg);
 
     core::dsl::Runtime runtime;
     runtime.initialize(window);

@@ -38,6 +38,17 @@ inline int fontScalePercentFromRatio(float ratio) {
     return std::clamp(percent, kMinFontScalePercent, kMaxFontScalePercent);
 }
 
+// 滑杆归一化值 → 窗口不透明度百分比（1% 分辨率取整后钳进 [minPercent, 100]；
+// 照 fontScalePercentFromRatio 口径。滑杆值域随当前档变（半透 88 起 / 磨砂
+// 30 起——下限 = 对比度护栏锚），min 由调用方按档给）。
+inline int windowOpacityPercentFromRatio(float ratio, int minPercent) {
+    const int percent = minPercent +
+                        static_cast<int>(std::lround(
+                            ratio * static_cast<float>(
+                                        kMaxWindowOpacityPercent - minPercent)));
+    return std::clamp(percent, minPercent, kMaxWindowOpacityPercent);
+}
+
 // 日志保留档位（天；0 = 永久）
 inline constexpr int kRetentionPresets[] = {0, 30, 365};
 inline constexpr int kRetentionPresetCount = 3;
@@ -114,14 +125,18 @@ inline constexpr long kLogTailReadWindow = 256 * 1024;  // tail 只读末尾 256
 // 非卡内新行）——该开关已迁 editor 卡，本条留作先例出处。
 // need321（老板裁决①，D-00-1）：字号滑条与窗口效果之间加「主题」三档行，
 // 卡高 184→226（内容起始 68 + 3×36 行盒 + 2×6 行距 + 6 + 预留提示行 16 + 16 下边距）。
-// 零滚动预算按 compose 公式复算：1000×640 页区 600 → cardsH = 600 − 140 − 20 − 16
-// = 424，最坏 2 条代理警告 = 226 + 8 + 164 = 398 ≤ 424（实测复核归 QA 波次；
-// 既有钉值用例仍按 184 写死，见 test_settings 的 appearance 卡高/配对行高断言）。
-inline constexpr float kAppearanceCardHeight = 226.0f;  // 外观卡（通用 | 半宽配对左列；三行 FormRow）
+// need560：+1 不透明度滑杆行（30 行盒 + 6 行距，占位原预留提示行槽——提示行
+// UAT3 #10 起恒空渲染，若复活须重算卡高）→ 226→240（68 + 3×36 + 2×6 + 6 + 30 +
+// 16 下边距）。零滚动预算按 compose 公式复算（同 test_settings 预算等式口径）：
+// 1000×640 页区 600 → cardsH = 600 − 140 − 20 − 16 = 424，最坏 2 条代理警告 =
+// 240 + 16 + 164 = 420 ≤ 424（实测复核归 QA 波次；既有钉值用例仍按 184 写死，
+// 见 test_settings 的 appearance 卡高/配对行高断言）。行盒取 30（编辑器卡开关行
+// 同款）而非 36：36 会把最坏态顶到 436 > 424 破零滚动。
+inline constexpr float kAppearanceCardHeight = 240.0f;  // 外观卡（通用 | 半宽配对左列；三行 FormRow + 不透明度滑杆行）
 // 编辑器字号卡（通用 | 半宽配对右列；UAT6 起卡内第二段加「开机自启动」开关行）：
 // 字号段行底 hintRowBelowY(68)+roundFs(16)=126，自启动行顶 126+roundFs(6)=132、
 // 行盒 roundFs(30)=30 → 行底 162，+ 边距 16 → 184。**配对行高由外观卡掌**
-//（need321 外观卡 226 > 184，editor 矮卡不掌行）→ 通用 tab 零滚动预算见
+//（need560 后外观卡 240 > 184，editor 矮卡不掌行）→ 通用 tab 零滚动预算见
 // kAppearanceCardHeight 注释。
 // 85% 档卡高 156（自启动行底 139，下边距 17）/130% 档 239（行底 211，下边距 28），
 // 下边距全档 ≥16（卡内边距契约）。历史：UAT5 时 144（hint 行底 126+16）。
