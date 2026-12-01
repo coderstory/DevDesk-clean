@@ -1656,7 +1656,7 @@ REGISTER_TEST(settings_window_effect_param_mapping, "settings: 档位→alpha/ba
     // 1.0 实色兜底。
     DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectOff) == 1.0f);
     DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectTranslucent) == 0.88f);
-    DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectFrosted) == 0.15f);
+    DOCTEST_CHECK(ms::windowEffectAlpha(ms::kWindowEffectFrosted) == 0.30f);
     DOCTEST_CHECK(ms::windowEffectAlpha("bogus") == 1.0f);
     DOCTEST_CHECK(ms::windowEffectTitleBarAlpha(ms::kWindowEffectOff) == 1.0f);
     DOCTEST_CHECK(ms::windowEffectTitleBarAlpha(ms::kWindowEffectTranslucent) == 0.0f);
@@ -1713,7 +1713,7 @@ REGISTER_TEST(settings_window_effect_param_mapping, "settings: 档位→alpha/ba
 
     // 磨砂档判据（材质输出 M = 192：bug274 前旧观测，黑壁纸 @ WithinWindow+winbg
     // 0.65；BehindWindow 退役 winbg 后材质输出待真机重测，纱上限断言保留——
-    // 0.15×(250−192)=8.7 ≤ 20 在旧观测下仍成立）。
+    // 0.30×(250−192)=17.4 ≤ 20 在旧观测下仍成立，材质透出收窄到 70%）。
     constexpr float kFrostedMaterialOut = 192.0f;
     const float frostedVeil = ms::windowEffectAlpha(ms::kWindowEffectFrosted);
     DOCTEST_CHECK(frostedVeil * (250.0f - kFrostedMaterialOut) <= 20.0f);
@@ -1888,7 +1888,7 @@ REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisual
     // 档位单值同步写 core
     ms::applyWindowVisuals(ms::kWindowEffectFrosted);
     DOCTEST_CHECK(core::window_effect_state::current() == ms::kWindowEffectFrosted);
-    DOCTEST_CHECK(app::currentClearColor().a == 0.15f);
+    DOCTEST_CHECK(app::currentClearColor().a == 0.30f);
     DOCTEST_CHECK(app::currentWindowEffect() == WE::Mica);
     {
         const auto tb = app::currentTitleBarAppearance();

@@ -321,9 +321,10 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
 // 只会抬高对比度，两主题正文/次要文字仍 ≥ 4.5。
 float windowEffectAlpha(const std::string& mode) {
     // 半透 0.80→0.88（2026-12-01 老板令「透明度太高看不清」：桌面透出 20%→12%，
-    // 对比度护栏只升不降）
+    // 对比度护栏只升不降）；磨砂纱 0.15→0.30（同令第二轮：主题色打底加实，材质仍
+    // 透出 70%；后续将改用户滑杆自调——池 #560）
     if (mode == kWindowEffectTranslucent) return 0.88f;
-    if (mode == kWindowEffectFrosted) return 0.15f;
+    if (mode == kWindowEffectFrosted) return 0.30f;
     return 1.0f;  // off / 未知值：实色
 }
 
