@@ -320,7 +320,9 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
 // 对比度护栏复算（test_settings settings_window_effect_contrast_guard）：更不透明
 // 只会抬高对比度，两主题正文/次要文字仍 ≥ 4.5。
 float windowEffectAlpha(const std::string& mode) {
-    if (mode == kWindowEffectTranslucent) return 0.80f;
+    // 半透 0.80→0.88（2026-12-01 老板令「透明度太高看不清」：桌面透出 20%→12%，
+    // 对比度护栏只升不降）
+    if (mode == kWindowEffectTranslucent) return 0.88f;
     if (mode == kWindowEffectFrosted) return 0.15f;
     return 1.0f;  // off / 未知值：实色
 }
