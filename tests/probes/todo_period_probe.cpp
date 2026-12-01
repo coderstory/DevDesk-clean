@@ -150,7 +150,7 @@ int main(int argc, char* argv[]) {
             passed = false;
         }
     }
-    // ---- S3: 新建表单周期选择 + datepicker 周几 + 创建落库 ----
+    // ---- S3: 新建表单 datepicker 星期 + 周期互斥 + 二级锚点 + 创建落库（need558）----
     {
         if (!clickEl("todo.btn.add")) {
             std::cerr << "S3 FAIL: 新建按钮缺失\n";
@@ -168,45 +168,81 @@ int main(int argc, char* argv[]) {
                 std::cerr << "S3 FAIL: 周期三选缺失\n";
                 passed = false;
             } else {
-                // 选「每周」
+                // S3a: datepicker 标题带选中日期星期（未选周期时截止控件可用）
+                if (!clickEl("todo.dialog.newtask.due.2.bg")) {
+                    std::cerr << "S3 FAIL: 点不到「选择…」\n";
+                    passed = false;
+                } else {
+                    pump(60);
+                    bool wdOk = false;
+                    const auto* title =
+                        findEl("todo.datepicker.title");
+                    if (title != nullptr &&
+                        title->text.find("周") != std::string::npos) {
+                        wdOk = true;
+                    }
+                    if (!wdOk) {
+                        std::cerr << "S3 FAIL: datepicker 标题未显示星期\n";
+                        passed = false;
+                    } else {
+                        std::cout << "S3a PASS: datepicker 标题带星期（"
+                                  << title->text << "）\n";
+                    }
+                    // 关 datepicker（确定不动滚轮 = 兜底今天）
+                    if (const auto* done =
+                            findEl("todo.datepicker.done.bg")) {
+                        auto [x, y] = center(*done);
+                        probe::click(window, runtime,
+                                     static_cast<double>(x),
+                                     static_cast<double>(y));
+                        pump(60);
+                    }
+                }
+                // S3b: 选「每周」→ 二级锚点行（周一..周日）+ 截止互斥禁用
                 if (!clickEl("todo.dialog.newtask.period.1.bg")) {
                     std::cerr << "S3 FAIL: 点不到周期「每周」\n";
                     passed = false;
                 } else {
                     composeFrame();
-                    // 打开 datepicker → 直接「确定」（不动滚轮 = 兜底今天）
-                    if (!clickEl("todo.dialog.newtask.due.2.bg")) {
-                        std::cerr << "S3 FAIL: 点不到「选择…」\n";
+                    bool anchorOk = true;
+                    for (int i = 0; i < 7; ++i) {
+                        const auto* op = findEl(
+                            "todo.dialog.newtask.period.anchor." +
+                            std::to_string(i) + ".bg");
+                        if (op == nullptr) anchorOk = false;
+                    }
+                    // 互斥：选周期后截止段禁用（点「今天」不落 due——无 onClick）
+                    const auto* due0 = findEl("todo.dialog.newtask.due.0.bg");
+                    const bool dueDisabled =
+                        due0 != nullptr && due0->onClick == nullptr;
+                    if (!anchorOk || !dueDisabled) {
+                        std::cerr << "S3 FAIL: 锚点行=" << anchorOk
+                                  << " 截止禁用=" << dueDisabled << "\n";
                         passed = false;
                     } else {
-                        pump(60);
-                        bool wdOk = false;
-                        if (const auto* done = findEl("todo.datepicker.done.bg")) {
-                            auto [x, y] = center(*done);
-                            probe::click(window, runtime,
-                                         static_cast<double>(x),
-                                         static_cast<double>(y));
-                            pump(60);
-                            const auto* dueLbl =
-                                findEl("todo.dialog.newtask.due.2.text.normal");
-                            wdOk = dueLbl != nullptr &&
-                                   dueLbl->text.find("周") != std::string::npos;
-                        }
-                        if (!wdOk) {
-                            std::cerr << "S3 FAIL: 选中日期后 due segment 未带周几\n";
+                        std::cout << "S3b PASS: 选周期 → 周一..周日锚点行在场 + "
+                                     "截止互斥禁用\n";
+                    }
+                    // 点「周三」（ISO 3 → 下标 2）
+                    if (!clickEl(
+                            "todo.dialog.newtask.period.anchor.2.bg")) {
+                        std::cerr << "S3 FAIL: 点不到「周三」锚点\n";
+                        passed = false;
+                    } else {
+                        composeFrame();
+                        const auto* wd3 = findEl(
+                            "todo.dialog.newtask.period.anchor.2.text.normal");
+                        const bool wd3On =
+                            wd3 != nullptr && wd3->text == "周三";
+                        if (!wd3On) {
+                            std::cerr << "S3 FAIL: 锚点「周三」文案缺失\n";
                             passed = false;
                         } else {
-                            std::cout << "S3 PASS: datepicker 确认后 due 文案带周几"
-                                      << "（"
-                                      << (findEl("todo.dialog.newtask.due.2.text.normal")
-                                              ? findEl(
-                                                    "todo.dialog.newtask.due.2.text.normal")
-                                                    ->text
-                                              : "<缺>")
-                                      << "）\n";
+                            std::cout << "S3c PASS: 锚点槽「周三」选中（"
+                                      << wd3->text << "）\n";
                         }
                     }
-                    // 标题 + 创建（走真实表单提交链 → 周期落库）
+                    // 标题 + 创建（走真实表单提交链 → 周期 + anchor 落库）
                     if (const auto* input =
                             findEl("todo.dialog.newtask.input")) {
                         auto [x, y] = center(*input);

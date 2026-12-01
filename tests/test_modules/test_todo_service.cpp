@@ -1663,48 +1663,100 @@ int64_t epochOf(int year, int month, int day) {
 }
 } // namespace
 REGISTER_TEST(todo_period_next_due_math,
-              "TodoService: nextPeriodDue 每周/每月/月末钳制/闰年/跨年", {
+              "TodoService: nextPeriodDue 每周/每月 anchor + 月末钳制/闰年/跨年 + 未设回退", {
     using module::todo::Period;
     using module::todo::nextPeriodDue;
-    // 每周：+7 天（含跨月/跨年）
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly),
+    // 每周 anchor（ISO 周一=1..周日=7）：基准日之后最近 anchor 周几，不含基准日当天。
+    // 2026-11-30 是周一 → anchor=1（周一）跳 7 天；anchor=3（周三）+3 天。
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 1),
                      epochOf(2026, 12, 7));
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 30), Period::Weekly),
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 3),
+                     epochOf(2026, 12, 2));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 7),
+                     epochOf(2026, 12, 6));   // 周日
+    // 基准日本身是 anchor 周几（2026-12-30 是周三）→ 跳 7 天到下一期，不含当日
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 30), Period::Weekly, 3),
                      epochOf(2027, 1, 6));
-    // 每月：同日推进（次月有同日不钳制）
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 15), Period::Monthly),
+    // 每周 anchor 跨年（2026-12-31 周四 → anchor=1 周一 = 2027-01-04）
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 31), Period::Weekly, 1),
+                     epochOf(2027, 1, 4));
+    // 每月 anchor：下月 anchor 日（次月有该日不钳制）
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 15), Period::Monthly, 15),
                      epochOf(2026, 4, 15));
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2024, 2, 29), Period::Monthly),
-                     epochOf(2024, 3, 29));   // 闰 2-29 → 3 月有 29，不钳
-    // 月末钳制：次月无同日落月末
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2024, 1, 31), Period::Monthly),
-                     epochOf(2024, 2, 29));   // 闰年 2 月 29
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2025, 1, 31), Period::Monthly),
-                     epochOf(2025, 2, 28));   // 平年 2 月 28
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 31), Period::Monthly),
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 15), Period::Monthly, 31),
                      epochOf(2026, 4, 30));
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2025, 1, 30), Period::Monthly),
-                     epochOf(2025, 2, 28));   // 30 日 → 2 月无 30
+    // 月末钳制：次月无 anchor 日 → 落月末（含闰年 2-29）
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2024, 1, 31), Period::Monthly, 31),
+                     epochOf(2024, 2, 29));   // 闰年 2 月 29
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2025, 1, 31), Period::Monthly, 31),
+                     epochOf(2025, 2, 28));   // 平年 2 月 28
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 31), Period::Monthly, 30),
+                     epochOf(2026, 4, 30));
     // 跨年：12 月 → 次年 1 月
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 31), Period::Monthly),
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 12, 31), Period::Monthly, 31),
                      epochOf(2027, 1, 31));
+    // anchor 未设（0/越界）→ 回退 need557 旧语义：每周 +7 天 / 每月 下月同日钳末
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 0),
+                     epochOf(2026, 12, 7));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 9),
+                     epochOf(2026, 12, 7));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 3, 15), Period::Monthly, 0),
+                     epochOf(2026, 4, 15));
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2024, 1, 31), Period::Monthly, 0),
+                     epochOf(2024, 2, 29));
     // 无周期 / 无截止：原值返回
-    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::None),
+    DOCTEST_CHECK_EQ(nextPeriodDue(epochOf(2026, 11, 30), Period::None, 3),
                      epochOf(2026, 11, 30));
-    DOCTEST_CHECK_EQ(nextPeriodDue(0, Period::Weekly), 0);
+    DOCTEST_CHECK_EQ(nextPeriodDue(0, Period::Weekly, 3), 0);
+    return true;
+})
+REGISTER_TEST(todo_period_first_due_math,
+              "TodoService: firstPeriodDue 首个截止 = 从当天推最近 anchor 日（含当天）", {
+    using module::todo::Period;
+    using module::todo::firstPeriodDue;
+    // 每周：2026-11-30 是周一 → anchor=1 当天；anchor=3（周三）+3 天
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 1),
+                     epochOf(2026, 11, 30));
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 3),
+                     epochOf(2026, 12, 2));
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 12, 4), Period::Weekly, 7),
+                     epochOf(2026, 12, 6));   // 周五 → 周日
+    // 每周跨年
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 12, 31), Period::Weekly, 1),
+                     epochOf(2027, 1, 4));
+    // 每月：本月 anchor 日若未过（>= 当天）→ 本月；已过 → 下月
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 3, 10), Period::Monthly, 15),
+                     epochOf(2026, 3, 15));
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 3, 20), Period::Monthly, 15),
+                     epochOf(2026, 4, 15));
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 3, 15), Period::Monthly, 15),
+                     epochOf(2026, 3, 15));   // 当天即锚点日
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 3, 10), Period::Monthly, 31),
+                     epochOf(2026, 3, 31));
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2024, 2, 29), Period::Monthly, 31),
+                     epochOf(2024, 2, 29));   // 月末钳制落在闰 2-29
+    // 每月跨年
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 12, 20), Period::Monthly, 15),
+                     epochOf(2027, 1, 15));
+    // anchor 未设：原值返回（不推导）
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 11, 30), Period::Weekly, 0),
+                     epochOf(2026, 11, 30));
+    DOCTEST_CHECK_EQ(firstPeriodDue(epochOf(2026, 11, 30), Period::None, 3),
+                     epochOf(2026, 11, 30));
     return true;
 })
 REGISTER_TEST(todo_period_complete_generates_next,
-              "TodoService: 完成周期待办 → 生成下一期（每周），原任务保持已完成", {
+              "TodoService: 完成周期待办 → 生成下一期（每周，按 anchor），原任务保持已完成", {
     TestEnv env("period_complete_weekly");
     DOCTEST_REQUIRE(env.ready);
     auto cols = env.svc->listColumns();
     DOCTEST_REQUIRE(cols.isOk());
     const int64_t todoCol = cols.value()[0].id;   // kind='todo'（种子序）
-    const int64_t due = epochOf(2026, 11, 30);
+    const int64_t due = epochOf(2026, 11, 30);    // 周一
     module::todo::NewTaskAttributes attrs;
     attrs.dueAt = due;
     attrs.period = module::todo::Period::Weekly;
+    attrs.periodAnchor = 1;   // 周一
     attrs.priority = module::todo::Priority::High;
     attrs.description = "每周例会";
     auto created = env.svc->createTask(todoCol, "周会", attrs);
@@ -1733,7 +1785,12 @@ REGISTER_TEST(todo_period_complete_generates_next,
     DOCTEST_REQUIRE(next != nullptr);
     DOCTEST_CHECK(!next->completedAt.has_value());             // 新条目未完成
     DOCTEST_CHECK_EQ(next->period, module::todo::Period::Weekly);  // 周期复制
-    DOCTEST_CHECK_EQ(next->dueAt, epochOf(2026, 12, 7));       // due + 7 天
+    DOCTEST_CHECK_EQ(next->periodAnchor, 1);                   // anchor 复制
+    // 下一期 = 完成日之后最近周一（完成日即测试运行日，不再依赖原 due）
+    const int64_t expectedNext = module::todo::nextPeriodDue(
+        static_cast<int64_t>(std::time(nullptr)),
+        module::todo::Period::Weekly, 1);
+    DOCTEST_CHECK_EQ(next->dueAt, expectedNext);
     DOCTEST_CHECK_EQ(next->columnId, todoCol);                 // 落回待办列
     DOCTEST_CHECK_EQ(next->priority, module::todo::Priority::High);
     DOCTEST_CHECK_EQ(next->tags.size(), 1u);                   // 标签随迁
@@ -1741,7 +1798,7 @@ REGISTER_TEST(todo_period_complete_generates_next,
     return true;
 })
 REGISTER_TEST(todo_period_complete_monthly_clamp,
-              "TodoService: 完成每月周期（1-31）→ 下一期月末钳制落 2-29（闰年）", {
+              "TodoService: 完成每月周期（anchor=31）→ 下一期下月 anchor 日（依完成日）", {
     TestEnv env("period_complete_monthly");
     DOCTEST_REQUIRE(env.ready);
     auto cols = env.svc->listColumns();
@@ -1749,6 +1806,7 @@ REGISTER_TEST(todo_period_complete_monthly_clamp,
     module::todo::NewTaskAttributes attrs;
     attrs.dueAt = epochOf(2024, 1, 31);
     attrs.period = module::todo::Period::Monthly;
+    attrs.periodAnchor = 31;
     auto created = env.svc->createTask(cols.value()[0].id, "月末任务", attrs);
     DOCTEST_REQUIRE(created.isOk());
     DOCTEST_REQUIRE(env.svc->completeTask(created.value().id).isOk());
@@ -1756,27 +1814,38 @@ REGISTER_TEST(todo_period_complete_monthly_clamp,
     DOCTEST_REQUIRE(tasks.isOk());
     DOCTEST_REQUIRE_EQ(tasks.value().size(), 2u);
     int64_t nextDue = 0;
+    int64_t nextAnchor = 0;
     for (const auto& t : tasks.value()) {
-        if (t.id != created.value().id) nextDue = t.dueAt.value_or(0);
+        if (t.id != created.value().id) {
+            nextDue = t.dueAt.value_or(0);
+            nextAnchor = t.periodAnchor;
+        }
     }
-    DOCTEST_CHECK_EQ(nextDue, epochOf(2024, 2, 29));
+    // 下一期 = 完成日所在月的下月 anchor 日（月末钳制由 nextPeriodDue 数学用例覆盖）
+    const int64_t expectedNext = module::todo::nextPeriodDue(
+        static_cast<int64_t>(std::time(nullptr)),
+        module::todo::Period::Monthly, 31);
+    DOCTEST_CHECK_EQ(nextDue, expectedNext);
+    DOCTEST_CHECK_EQ(nextAnchor, 31);
     return true;
 })
-REGISTER_TEST(todo_period_complete_no_due_closes_only,
-              "TodoService: 周期待办无截止 → 完成仅关闭不生成", {
+REGISTER_TEST(todo_period_complete_no_due_generates,
+              "TodoService: 周期待办无截止 → 完成也生成（anchor 推算取代旧「仅关闭」，need558）", {
     TestEnv env("period_complete_no_due");
     DOCTEST_REQUIRE(env.ready);
     auto cols = env.svc->listColumns();
     DOCTEST_REQUIRE(cols.isOk());
     module::todo::NewTaskAttributes attrs;
-    attrs.period = module::todo::Period::Weekly;   // 有周期但无 due
+    attrs.period = module::todo::Period::Weekly;
+    attrs.periodAnchor = 1;
     auto created = env.svc->createTask(cols.value()[0].id, "无截止周期", attrs);
     DOCTEST_REQUIRE(created.isOk());
+    // 互斥归一：选了周期 → 首个截止日由 anchor 从创建日推算（不再无截止）
+    DOCTEST_CHECK(created.value().dueAt.has_value());
     DOCTEST_REQUIRE(env.svc->completeTask(created.value().id).isOk());
     auto tasks = env.svc->listAllTasks();
     DOCTEST_REQUIRE(tasks.isOk());
-    DOCTEST_REQUIRE_EQ(tasks.value().size(), 1u);   // 不生成
-    DOCTEST_CHECK(tasks.value()[0].completedAt.has_value());
+    DOCTEST_REQUIRE_EQ(tasks.value().size(), 2u);   // 生成下一期
     return true;
 })
 REGISTER_TEST(todo_period_complete_none_no_generate,
@@ -1813,15 +1882,26 @@ REGISTER_TEST(todo_period_update_sync_and_delete_cleanup,
         DOCTEST_REQUIRE(rows.isOk());
         DOCTEST_CHECK_EQ(rows.value()[0].getInt64("v").valueOr(-1), 0);
     }
-    // 全字段更新开周期 → 行 upsert
+    // 全字段更新开周期 → 行 upsert（含 anchor）
     {
         module::todo::Task t = created.value();
         t.period = module::todo::Period::Monthly;
+        t.periodAnchor = 15;
         DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
     }
     auto afterOn = env.svc->getTask(created.value().id);
     DOCTEST_REQUIRE(afterOn.isOk());
     DOCTEST_CHECK_EQ(afterOn.value().period, module::todo::Period::Monthly);
+    DOCTEST_CHECK_EQ(afterOn.value().periodAnchor, 15);
+    // 全字段更新换 anchor → 行内更新
+    {
+        module::todo::Task t = afterOn.value();
+        t.periodAnchor = 31;
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+    auto afterAnchor = env.svc->getTask(created.value().id);
+    DOCTEST_REQUIRE(afterAnchor.isOk());
+    DOCTEST_CHECK_EQ(afterAnchor.value().periodAnchor, 31);
     // 全字段更新关周期 → 行删除
     {
         module::todo::Task t = afterOn.value();
@@ -1884,9 +1964,13 @@ REGISTER_TEST(todo_period_legacy_db_autocreate,
             if (rows.isFail() || rows.value().empty()) return -1;
             return rows.value()[0].getInt64("v").valueOr(-1);
         };
-        // 表被自动重建（CREATE IF NOT EXISTS 幂等）；老任务与任务行都在
+        // 表被自动重建（CREATE IF NOT EXISTS 幂等）；老任务与任务行都在；
+        // need558：新表自带头 anchor 列
         DOCTEST_CHECK_EQ(
             countPeriod("SELECT COUNT(*) AS v FROM pragma_table_info('todo_task_period') WHERE name = 'period'"),
+            1);
+        DOCTEST_CHECK_EQ(
+            countPeriod("SELECT COUNT(*) AS v FROM pragma_table_info('todo_task_period') WHERE name = 'anchor'"),
             1);
         DOCTEST_CHECK_EQ(
             countPeriod("SELECT COUNT(*) AS v FROM todo_task_period"), 0);
@@ -1896,5 +1980,138 @@ REGISTER_TEST(todo_period_legacy_db_autocreate,
         DOCTEST_REQUIRE_EQ(tasks.value().size(), 1u);
         DOCTEST_CHECK_EQ(tasks.value()[0].period, module::todo::Period::None);
     }
+    return true;
+})REGISTER_TEST(todo_period_anchor_backfill_legacy_col,
+              "todo_service: need557 老表（无 anchor 列）→ TodoService 构造幂等补列并按 due 回填（need558）", {
+    auto path = test_support::tempDbPath(kDbPrefix, "period_anchor_backfill");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    int64_t taskId = 0;
+    {
+        auto r = core::Database::open(path);
+        DOCTEST_REQUIRE(r.isOk());
+        auto& db = r.value().db();
+        // 模拟 need557 时期的表形态：只有 period 列，无 anchor 列
+        DOCTEST_REQUIRE(db.exec("DROP TABLE todo_task_period").isOk());
+        DOCTEST_REQUIRE(db.exec(
+            "CREATE TABLE todo_task_period (task_id INTEGER PRIMARY KEY, "
+            "period INTEGER NOT NULL DEFAULT 0)").isOk());
+        // 2026-11-30 是周一（weekly→anchor=1）；月度任务 due 是 15 号
+        const int64_t weeklyDue = epochOf(2026, 11, 30);
+        const int64_t monthlyDue = epochOf(2026, 3, 15);
+        {
+            auto ins = db.prepare(
+                "INSERT INTO todo_tasks (column_id, title, priority, due_at, position, created_at, updated_at) "
+                "VALUES ((SELECT id FROM todo_columns WHERE kind = 'todo'), '老周期', 0, ?, 0, 0, 0)");
+            DOCTEST_REQUIRE(ins.isOk());
+            DOCTEST_REQUIRE(ins.value().bind(1, weeklyDue).isOk());
+            DOCTEST_REQUIRE(ins.value().step().isOk());
+        }
+        {
+            auto sel = db.prepare(
+                "SELECT id FROM todo_tasks WHERE title = '老周期'");
+            DOCTEST_REQUIRE(sel.isOk());
+            auto rows = sel.value().fetchAll();
+            DOCTEST_REQUIRE(rows.isOk());
+            DOCTEST_REQUIRE_EQ(rows.value().size(), 1u);
+            taskId = rows.value()[0].getInt64("id").valueOr(0);
+        }
+        DOCTEST_REQUIRE(taskId > 0);
+        // 每周 + 每月 两行
+        {
+            auto p = db.prepare(
+                "INSERT INTO todo_task_period (task_id, period) VALUES (?, 1)");
+            DOCTEST_REQUIRE(p.isOk());
+            DOCTEST_REQUIRE(p.value().bind(1, taskId).isOk());
+            DOCTEST_REQUIRE(p.value().step().isOk());
+        }
+        {
+            auto p = db.prepare(
+                "INSERT INTO todo_tasks (column_id, title, priority, due_at, position, created_at, updated_at) "
+                "VALUES ((SELECT id FROM todo_columns WHERE kind = 'todo'), '老周期2', 0, ?, 0, 0, 0)");
+            DOCTEST_REQUIRE(p.isOk());
+            DOCTEST_REQUIRE(p.value().bind(1, monthlyDue).isOk());
+            DOCTEST_REQUIRE(p.value().step().isOk());
+        }
+        int64_t task2Id = 0;
+        {
+            auto sel = db.prepare(
+                "SELECT id FROM todo_tasks WHERE title = '老周期2'");
+            DOCTEST_REQUIRE(sel.isOk());
+            auto rows = sel.value().fetchAll();
+            DOCTEST_REQUIRE(rows.isOk());
+            DOCTEST_REQUIRE_EQ(rows.value().size(), 1u);
+            task2Id = rows.value()[0].getInt64("id").valueOr(0);
+        }
+        {
+            auto p = db.prepare(
+                "INSERT INTO todo_task_period (task_id, period) VALUES (?, 2)");
+            DOCTEST_REQUIRE(p.isOk());
+            DOCTEST_REQUIRE(p.value().bind(1, task2Id).isOk());
+            DOCTEST_REQUIRE(p.value().step().isOk());
+        }
+    }
+    {
+        auto r = core::Database::open(path);   // 启动路径 applySchema 重放
+        DOCTEST_REQUIRE(r.isOk());
+        auto& db = r.value().db();
+        // require：缺 anchor 列的表 → 补列 + 回填（幂等，多次构造不报错）
+        module::todo::TodoService svc(db);
+        module::todo::TodoService svc2(db);
+        auto rows = db.prepare(
+            "SELECT period, anchor FROM todo_task_period ORDER BY task_id").value().fetchAll();
+        DOCTEST_REQUIRE(rows.isOk());
+        DOCTEST_REQUIRE_EQ(rows.value().size(), 2u);
+        DOCTEST_CHECK_EQ(rows.value()[0].getInt64("period").valueOr(-1), 1);
+        DOCTEST_CHECK_EQ(rows.value()[0].getInt64("anchor").valueOr(-1), 1);   // 周一
+        DOCTEST_CHECK_EQ(rows.value()[1].getInt64("period").valueOr(-1), 2);
+        DOCTEST_CHECK_EQ(rows.value()[1].getInt64("anchor").valueOr(-1), 15);  // 15 号
+        // 读回 Task.periodAnchor
+        auto tasks = svc.listAllTasks();
+        DOCTEST_REQUIRE(tasks.isOk());
+        for (const auto& t : tasks.value()) {
+            if (t.period == module::todo::Period::Weekly) {
+                DOCTEST_CHECK_EQ(t.periodAnchor, 1);
+            } else if (t.period == module::todo::Period::Monthly) {
+                DOCTEST_CHECK_EQ(t.periodAnchor, 15);
+            }
+        }
+    }
+    return true;
+})
+REGISTER_TEST(todo_period_anchor_roundtrip_and_normalize,
+              "todo_service: createTask/updateTask anchor 落库与互斥归一（need558）", {
+    TestEnv env("period_anchor_roundtrip");
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    const int64_t todoCol = cols.value()[0].id;
+    // 创建带周期+anchor、不带 due → 首个截止由 anchor 从当天推算（互斥清空路径）
+    module::todo::NewTaskAttributes attrs;
+    attrs.period = module::todo::Period::Weekly;
+    attrs.periodAnchor = 3;   // 周三
+    auto created = env.svc->createTask(todoCol, "周三例会", attrs);
+    DOCTEST_REQUIRE(created.isOk());
+    DOCTEST_REQUIRE(created.value().dueAt.has_value());
+    DOCTEST_CHECK_EQ(created.value().periodAnchor, 3);
+    // 读回
+    auto read = env.svc->getTask(created.value().id);
+    DOCTEST_REQUIRE(read.isOk());
+    DOCTEST_CHECK_EQ(read.value().periodAnchor, 3);
+    // 更新换 anchor + 清 due → 归一由 anchor 重新推算首个截止
+    {
+        module::todo::Task t = read.value();
+        t.periodAnchor = 1;   // 周一
+        t.dueAt = std::nullopt;
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+    auto after = env.svc->getTask(created.value().id);
+    DOCTEST_REQUIRE(after.isOk());
+    DOCTEST_CHECK_EQ(after.value().periodAnchor, 1);
+    DOCTEST_REQUIRE(after.value().dueAt.has_value());   // 归一补位
+    const int64_t expected = module::todo::firstPeriodDue(
+        static_cast<int64_t>(std::time(nullptr)),
+        module::todo::Period::Weekly, 1);
+    DOCTEST_CHECK_EQ(after.value().dueAt.value(), expected);
     return true;
 })

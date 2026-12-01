@@ -128,7 +128,8 @@ struct NewTaskDialog {
     Priority priority = Priority::None;
     std::optional<int64_t> dueAt;            // 已选截止；nullopt = 未选（segment 无选中）
     DueChoice dueChoice = DueChoice::Today;  // 仅当 dueAt 有值时代表选中档
-    Period period = Period::None;            // 周期档位（need557 三选 segment）
+    Period period = Period::None;            // 周期档位（need557 三选 segment；选周期时清空截止=互斥 need558）
+    int periodAnchor = 0;                    // 周期锚点（need558）：每周=ISO 周几 1..7 / 每月=几号 1..31；0=未设
     std::vector<std::string> tags;
     std::string tagInput;  // 标签输入框（回车追加，未落库）
     std::string error;      // 内嵌红字（claude formError_ 模式）
@@ -146,6 +147,7 @@ struct NewTaskDialog {
         dueAt = std::nullopt;
         dueChoice = DueChoice::Today;
         period = Period::None;
+        periodAnchor = 0;
         tags.clear();
         tagInput.clear();
         error.clear();
@@ -186,6 +188,7 @@ struct DetailDialog {
     Priority priority = Priority::None;
     std::optional<int64_t> dueAt;
     Period period = Period::None;  // 周期档位（need557；collect/dirty 随全字段）
+    int periodAnchor = 0;          // 周期锚点（need558）：每周=ISO 周几 1..7 / 每月=几号 1..31；0=未设
     bool completed = false;
     std::vector<std::string> tags;
     std::string tagInput;  // 标签输入框（回车追加，未落库）

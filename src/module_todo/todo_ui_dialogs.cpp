@@ -19,6 +19,7 @@
 #include <components/dialog.h>
 #include <components/input.h>
 #include <components/scrollview.h>
+#include <components/stepper.h>
 
 #include <ctime>
 #include <map>
@@ -46,12 +47,14 @@ float elasticDialogW(float screenW, float demoMinW) {
 // 只读/禁用态 = 调用方传空 onClick
 void drawSegOp(eui::Ui& ui, const std::string& id, float x, float y, float w, float h,
                const std::string& label, bool on, const core::theme::Tokens& t,
-               std::function<void()> onClick, unsigned iconCode = 0) {
+               std::function<void()> onClick, unsigned iconCode = 0,
+               bool disabled = false) {
     auto btn = components::button(ui, id)
         .position(x, y)
         .size(w, h)
         .text(label)
-        .fontSize(t.sizes.fontSizeSmall - 1.0f);   // demo .op 12px
+        .fontSize(t.sizes.fontSizeSmall - 1.0f)   // demo .op 12px
+        .disabled(disabled);
     if (iconCode != 0) {
         btn.icon(iconCode);
     }
@@ -62,7 +65,7 @@ void drawSegOp(eui::Ui& ui, const std::string& id, float x, float y, float w, fl
         .textColor(on ? t.colors.onPrimary : t.colors.textPrimary)
         .radius(t.sizes.radius)   // demo .op border-radius:8px
         .border(1.0f, on ? t.colors.primary : t.colors.borderDefault)
-        .onClick(std::move(onClick))
+        .onClick(disabled ? std::function<void()>{} : std::move(onClick))
         .build();
 }
 
@@ -219,6 +222,7 @@ void NewTaskDialog::submit(PopupStack& popups, const DialogHost& host) {
     attrs.priority = priority;
     attrs.dueAt = dueAt;
     attrs.period = period;
+    attrs.periodAnchor = periodAnchor;   // need558 二级锚点随周期落库
     const std::string err = host.createTask(col, text, attrs, tags);
     if (!err.empty()) {
         error = err;
@@ -236,7 +240,9 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                        const DialogHost& host) {
     const auto themeTokens = core::theme::componentTokensWeChat(t);
     const float w = elasticDialogW(screen.width, 640.0f);
-    const float h = 510.0f;   // need557：周期行 +40
+    // need558：选周期时二级锚点行 +40（互斥清空截止后的补位）；未选周期保持 510 原档
+    const float anchorShift = (d.newTask.period != Period::None) ? 40.0f : 0.0f;
+    const float h = 510.0f + anchorShift;   // need557：周期行 +40；need558：锚点行 +40
     const float innerW = w - ui_kit::kDialogBodyInsetX;   // 弹性：随窗口放缩
     const float x0 = ui_kit::kDialogInsetX;
 
@@ -325,6 +331,8 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 constexpr float kGap = 6.0f;
                 const float opW = (colW - kGap * 2.0f) / 3.0f;
                 const bool hasDue = d.newTask.dueAt.has_value();
+                // need558 互斥：选了周期 → 截止控件禁用（周期优先，截止由 anchor 推算）
+                const bool dueDisabled = d.newTask.period != Period::None;
                 drawSegOp(ui, "todo.dialog.newtask.due.0",
                           col2X, 232.0f, opW, 32.0f, "今天",
                           hasDue && d.newTask.dueChoice == DueChoice::Today, t,
@@ -337,7 +345,8 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                                   d.newTask.dueChoice = DueChoice::Today;
                               }
                           },
-                          0xF133);   // fa-calendar（demo 📅 今天）
+                          0xF133,   // fa-calendar（demo 📅 今天）
+                          dueDisabled);
                 drawSegOp(ui, "todo.dialog.newtask.due.1",
                           col2X + opW + kGap, 232.0f, opW, 32.0f, "明天",
                           hasDue && d.newTask.dueChoice == DueChoice::Tomorrow, t,
@@ -349,7 +358,8 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                                   d.newTask.dueAt = dayShiftEpoch(1);
                                   d.newTask.dueChoice = DueChoice::Tomorrow;
                               }
-                          });
+                          },
+                          0, dueDisabled);
                 const std::string pickLabel =
                     hasDue && d.newTask.dueChoice == DueChoice::Custom
                         ? formatDueWd(d.newTask.dueAt.value())   // 带周几（need557）
@@ -360,10 +370,12 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                           [&d] {
                               d.datePickOwner = DatePickOwner::NewTask;
                               d.popups.open(Popup::DatePick);
-                          });
+                          },
+                          0, dueDisabled);
             }
             // 周期 segment 三选（need557）：无/每周/每月，随截止列下方（周期语义
             // 依附截止日期）；落库走 NewTaskAttributes.period（独立表）。
+            // need558 互斥：选周期即清空截止（截止由 anchor 推算首个）；选回「无」恢复。
             drawFieldLabel(ui, "todo.dialog.newtask.periodlabel", col2X, 276.0f,
                            120.0f, "周期", t);
             {
@@ -376,20 +388,79 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                               col2X + static_cast<float>(i) * (opW + kGap), 296.0f,
                               opW, 32.0f, periodSegLabel(periods[i]),
                               d.newTask.period == periods[i], t,
-                              [&d, p = periods[i]] { d.newTask.period = p; });
+                              [&d, p = periods[i]] {
+                                  d.newTask.period = p;
+                                  // 互斥：选周期 → 清空截止；anchor 未设时按今天给默认
+                                  //（每周=今天 ISO 周几 / 每月=今天几号）
+                                  if (p != Period::None) {
+                                      d.newTask.dueAt = std::nullopt;
+                                      d.newTask.dueChoice = DueChoice::Today;
+                                      if (!periodAnchorValid(
+                                              p, d.newTask.periodAnchor)) {
+                                          std::tm tmv{};
+                                          core::time::localTime(
+                                              std::time(nullptr), &tmv);
+                                          d.newTask.periodAnchor =
+                                              (p == Period::Weekly)
+                                                  ? (tmv.tm_wday == 0 ? 7
+                                                                      : tmv.tm_wday)
+                                                  : tmv.tm_mday;
+                                      }
+                                  }
+                              });
+                }
+            }
+            // 二级锚点行（need558）：选中周期后出现——每周 7 选（周一..周日）/ 每月 1..31
+            if (d.newTask.period != Period::None) {
+                if (d.newTask.period == Period::Weekly) {
+                    constexpr float kGap = 6.0f;
+                    const float opW = (innerW - kGap * 6.0f) / 7.0f;
+                    for (int i = 0; i < 7; ++i) {
+                        const int anchor = i + 1;   // ISO 1=周一..7=周日
+                        drawSegOp(ui, "todo.dialog.newtask.period.anchor." +
+                                          std::to_string(i),
+                                  x0 + static_cast<float>(i) * (opW + kGap),
+                                  336.0f, opW, 32.0f,
+                                  weekdayName(anchor % 7),
+                                  d.newTask.periodAnchor == anchor, t,
+                                  [&d, anchor] {
+                                      d.newTask.periodAnchor = anchor;
+                                  });
+                    }
+                } else {
+                    ui.stack("todo.dialog.newtask.period.anchor.month.w")
+                        .position(x0, 336.0f)
+                        .size(160.0f, 32.0f)
+                        .content([&] {
+                            components::stepper(
+                                ui, "todo.dialog.newtask.period.anchor.month")
+                                .size(160.0f, 32.0f)
+                                .theme(themeTokens)
+                                .min(1)
+                                .max(31)
+                                .step(1)
+                                .value(d.newTask.periodAnchor)
+                                .onChange([&d](long long v) {
+                                    d.newTask.periodAnchor =
+                                        static_cast<int>(v);
+                                })
+                                .build();
+                        })
+                        .build();
                 }
             }
 
             // 标签：已选 chips（单行，放不下截断）+ 添加输入行
-            drawFieldLabel(ui, "todo.dialog.newtask.taglabel", x0, 344.0f, 120.0f,
-                           "标签", t);
+            drawFieldLabel(ui, "todo.dialog.newtask.taglabel", x0,
+                           344.0f + anchorShift, 120.0f, "标签", t);
             float chipX = x0;
             for (size_t ti = 0; ti < d.newTask.tags.size(); ++ti) {
                 const float cw = chipWidth(d.newTask.tags[ti]) + 24.0f;
                 if (chipX + cw > w - x0) break;   // 单行不换行，放不下即截断
                 const std::string cid =
                     "todo.dialog.newtask.tag." + std::to_string(ti);
-                drawDialogChip(ui, cid, chipX, 364.0f, t, d.newTask.tags[ti],
+                drawDialogChip(ui, cid, chipX, 364.0f + anchorShift, t,
+                               d.newTask.tags[ti],
                                [&d, ti] {
                                    if (ti < d.newTask.tags.size()) {
                                        d.newTask.tags.erase(d.newTask.tags.begin() +
@@ -399,7 +470,8 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 chipX += cw + 8.0f;
             }
             const float tagInputY =
-                d.newTask.tags.empty() ? 364.0f : 400.0f;
+                d.newTask.tags.empty() ? 364.0f + anchorShift
+                                       : 400.0f + anchorShift;
             components::input(ui, "todo.dialog.newtask.tag.input")
                 .position(x0, tagInputY)
                 .size(innerW, 34.0f)
@@ -415,8 +487,8 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
             // 内嵌红字错误行（校验/创建失败就地可见，弹窗不关）
             ui_kit::drawDialogText(ui, "todo.dialog.newtask.error", w, d.newTask.error,
                                    t.sizes.fontSizeSmall, t.colors.errorText,
-                                   {.y = 444.0f, .height = 16.0f, .lineHeight = 16.0f,
-                                    .skipIfEmpty = true});
+                                   {.y = 444.0f + anchorShift, .height = 16.0f,
+                                    .lineHeight = 16.0f, .skipIfEmpty = true});
 
             // 底部：hint 左 + 取消|创建 右（demo .dlgf）
             ui_kit::drawDialogText(
@@ -796,8 +868,10 @@ void DetailDialog::reset(const Task& task) {
     title = task.title;  // 不装载列（详情内无「移动到」）
     description = task.description.value_or("");
     priority = task.priority;
-    dueAt = task.dueAt;
+    // need558 互斥：有周期时截止控件禁用并清空（截止由 anchor 推算，读侧板卡照常显示）
+    dueAt = task.period != Period::None ? std::nullopt : task.dueAt;
     period = task.period;   // need557 周期档位
+    periodAnchor = task.periodAnchor;   // need558 二级锚点载入
     completed = task.completedAt.has_value();
     tags = task.tags;
     tagInput.clear();
@@ -814,8 +888,10 @@ bool DetailDialog::dirty(const std::vector<Task>& tasks) const {
     return orig->title != title ||
            orig->description.value_or("") != description ||
            orig->priority != priority ||
-           orig->dueAt != dueAt ||
+           // 有周期时截止由 anchor 推算（表单互斥清空了 dueAt），不比 dueAt
+           (period == Period::None && orig->dueAt != dueAt) ||
            orig->period != period ||
+           orig->periodAnchor != periodAnchor ||
            orig->completedAt.has_value() != completed ||
            orig->tags != tags ||
            orig->docPath != docPath;
@@ -834,6 +910,7 @@ Task DetailDialog::collect(const std::vector<Task>& tasks) const {
     updated.priority = priority;
     updated.dueAt = dueAt;
     updated.period = period;   // need557 随全字段落库（service updateTask 同步独立表）
+    updated.periodAnchor = periodAnchor;   // need558 二级锚点随全字段落库
     // completed_at 是事实记录：完成态没变就保留原值，不得重写成 now。否则
     // 每次编辑都会把完成时间改成当下（显示错），且下次冷启动逃过自动归档
     //（archiveDoneTasksBeforeToday 判据 = completed_at < 今日零点）。
@@ -956,6 +1033,8 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
     constexpr float kBlockDescH = 104.0f;     // 标签 16 + 4 缝 + textarea 72 + 12 缝
     constexpr float kBlockPrioH = 64.0f;      // 双列标签 16 + 4 缝 + segment 32 + 12 缝
     constexpr float kBlockPeriodH = 64.0f;    // 周期块（need557）：标签 16 + 4 缝 + segment 32 + 12 缝
+    // need558 二级锚点行（48 = 行 32 + 12 缝 + 4 起点缝）：选周期时并入周期块推算高度
+    const float anchorRowH = (d.detail.period != Period::None) ? 48.0f : 0.0f;
     constexpr float kBlockTagLabelH = 20.0f;  // 标签行标签 16 + 4 缝
     constexpr float kBlockTagInputH = 34.0f;  // 标签添加输入行（末块无尾缝）
     constexpr float kBlockDocH = 64.0f;       // 关联文档块（H31）：标签 16 + 4 缝 + 操作行 32 + 12 缝
@@ -980,8 +1059,8 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
     }
     const float chipsBlockH = chipsBottomEst > 0.0f ? chipsBottomEst + 8.0f : 0.0f;
     const float contentH = kBlockTitleH + kBlockDescH + kBlockPrioH +
-                           kBlockPeriodH + kBlockTagLabelH + kBlockTagInputH +
-                           kBlockDocH + chipsBlockH;
+                           kBlockPeriodH + anchorRowH + kBlockTagLabelH +
+                           kBlockTagInputH + kBlockDocH + chipsBlockH;
     const float h = std::max(0.0f,
                              std::min(contentTop + contentH +
                                           kContentGapAboveFooter + kFooterBtnH +
@@ -1154,11 +1233,14 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
             // frame 高计算处预算，见函数头）；标题/描述/优先级|截止/
             // 标签全部装进本区（board 列内滚动同款 scrollView 先例），chips 换行、
             // 任意形态内容超高都由本区滚动兜底，按钮带不受内容高度影响。
-            // 测量缓存键：标签数 + 逐标签字节数（chips 换行数随两者变 → 内容高变）
+            // 测量缓存键：标签数 + 逐标签字节数（chips 换行数随两者变 → 内容高变）；
+            // 周期锚点行出现与否也改变内容高（need558）
             std::string scrollKey =
                 "todo.dialog.detail.scroll.t" +
                 std::to_string(d.detail.tags.size()) + ".d" + d.detail.docPath +
-                ".e" + (docMissing ? "1" : "0");
+                ".e" + (docMissing ? "1" : "0") +
+                ".p" + std::to_string(static_cast<int>(d.detail.period)) +
+                std::to_string(d.detail.periodAnchor);
             for (const auto& tg : d.detail.tags) {
                 scrollKey += "." + std::to_string(tg.size());
             }
@@ -1257,8 +1339,10 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
                                 }
                             }
                             // 截止 segment：有 due = [📅 MM-DD（选中，点开换）| 清除]；
-                            // 无 due = [选择日期…]
+                            // 无 due = [选择日期…]；need558 互斥：选周期时截止控件禁用
                             const bool hasDue = d.detail.dueAt.has_value();
+                            const bool dueDisabled =
+                                d.detail.period != Period::None;
                             {
                                 constexpr float kGap = 6.0f;
                                 const int nOps = hasDue ? 2 : 1;
@@ -1276,22 +1360,25 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
                                                        DatePickOwner::Detail;
                                                    d.popups.open(Popup::DatePick);
                                                },
-                                          0xF133);   // fa-calendar（demo 📅；
-                                                     // module_icons 钉 .icon）
+                                          0xF133,   // fa-calendar（demo 📅；
+                                                    // module_icons 钉 .icon）
+                                          dueDisabled);
                                 if (hasDue) {
                                     drawSegOp(inner, "todo.dialog.detail.due.clear",
                                               col2X + opW + kGap, 20.0f, opW, 32.0f,
                                               "清除", false, t,
                                               ro ? std::function<void()>{}
-                                                 : [&d] { d.detail.dueAt = std::nullopt; });
+                                                 : [&d] { d.detail.dueAt = std::nullopt; },
+                                              0, dueDisabled);
                                 }
                             }
                         })
                         .build();
 
                     // 周期 segment（need557）：无/每周/每月 三选，双列布局第二行
+                    // need558 二级锚点行并入本块：选周期 → 下方出现周一..周日 / 1..31
                     inner.stack("todo.dialog.detail.scroll.period.w")
-                        .size(cw, kBlockPeriodH)
+                        .size(cw, kBlockPeriodH + anchorRowH)
                         .content([&] {
                             drawFieldLabel(inner, "todo.dialog.detail.periodlabel",
                                            x0, 0.0f, 120.0f, "周期", t);
@@ -1313,7 +1400,83 @@ void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
                                               ro ? std::function<void()>{}
                                                  : [&d, p = periods[i]] {
                                                        d.detail.period = p;
+                                                       // 互斥：选周期 → 清空截止；
+                                                       // anchor 未设时按今天给默认
+                                                       if (p != Period::None) {
+                                                           d.detail.dueAt =
+                                                               std::nullopt;
+                                                           if (!periodAnchorValid(
+                                                                   p, d.detail
+                                                                         .periodAnchor)) {
+                                                               std::tm tmv{};
+                                                               core::time::
+                                                                   localTime(
+                                                                       std::time(
+                                                                           nullptr),
+                                                                       &tmv);
+                                                               d.detail
+                                                                   .periodAnchor =
+                                                                   (p == Period::
+                                                                        Weekly)
+                                                                       ? (tmv
+                                                                                  .tm_wday ==
+                                                                              0
+                                                                              ? 7
+                                                                              : tmv
+                                                                                    .tm_wday)
+                                                                       : tmv
+                                                                             .tm_mday;
+                                                           }
+                                                       }
                                                    });
+                                }
+                            }
+                            // 二级锚点行（need558）：选中周期后出现
+                            if (d.detail.period != Period::None) {
+                                if (d.detail.period == Period::Weekly) {
+                                    constexpr float kGap = 6.0f;
+                                    const float opW =
+                                        (cw - x0 * 2.0f - kGap * 6.0f) / 7.0f;
+                                    for (int i = 0; i < 7; ++i) {
+                                        const int anchor = i + 1;
+                                        drawSegOp(inner,
+                                                  "todo.dialog.detail.period."
+                                                  "anchor." +
+                                                      std::to_string(i),
+                                                  x0 + static_cast<float>(i) *
+                                                           (opW + kGap),
+                                                  64.0f, opW, 32.0f,
+                                                  weekdayName(anchor % 7),
+                                                  d.detail.periodAnchor == anchor,
+                                                  t,
+                                                  ro ? std::function<void()>{}
+                                                     : [&d, anchor] {
+                                                           d.detail.periodAnchor =
+                                                               anchor;
+                                                       });
+                                    }
+                                } else {
+                                    inner.stack("todo.dialog.detail.period.anchor.month.w")
+                                        .position(x0, 64.0f)
+                                        .size(160.0f, 32.0f)
+                                        .content([&] {
+                                            components::stepper(
+                                                inner,
+                                                "todo.dialog.detail.period."
+                                                "anchor.month")
+                                                .size(160.0f, 32.0f)
+                                                .theme(themeTokens)
+                                                .min(1)
+                                                .max(31)
+                                                .step(1)
+                                                .value(d.detail.periodAnchor)
+                                                .onChange([&d](long long v) {
+                                                    d.detail.periodAnchor =
+                                                        static_cast<int>(v);
+                                                })
+                                                .build();
+                                        })
+                                        .build();
                                 }
                             }
                         })

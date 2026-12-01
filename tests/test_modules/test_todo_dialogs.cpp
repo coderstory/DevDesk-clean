@@ -408,3 +408,78 @@ REGISTER_TEST(todo_dialogs_detail_readonly_inputs_locked,
     DOCTEST_CHECK_EQ(d.detail.title, std::string("原标题"));
     return true;
 })
+// need558：周期与截止互斥 + 二级锚点行（周一..周日 / 1..31）
+REGISTER_TEST(todo_dialogs_period_anchor_mutex,
+              "todo_dialogs: 选周期→清空截止禁用截止段 + 二级锚点行在场读写", {
+    const auto& t = core::theme::current();
+    const eui::Screen screen = makeScreen();
+
+    // drawNewTaskDialog 绘制期直线读 host.columns（「将创建在 X 列」行，265 行），
+    // 空宿主 = nullptr 解引用 → 必须给真实列（与本文件其它用例同契约）
+    std::vector<module::todo::Column> columns = {col(1, "待办", "todo")};
+    std::vector<module::todo::Task> tasks;
+    auto host = makeHost(columns, tasks);
+
+    module::todo::ui::DialogSet d;
+    d.newTask.reset(1);
+    d.newTask.dueAt = 12345;   // 先设了截止
+    d.popups.open(module::todo::ui::Popup::NewTask);
+
+    eui::Ui ui;
+    auto draw = [&] {
+        ui.begin("todo_dialogs_test");
+        module::todo::ui::drawNewTaskDialog(ui, screen, t, d, host);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+    // 打开态：截止段可用
+    draw();
+    const auto* due0 = ui.find("todo.dialog.newtask.due.0.bg");
+    DOCTEST_REQUIRE(due0 != nullptr);
+    DOCTEST_REQUIRE(due0->onClick != nullptr);
+    // 选「每周」→ 截止清空 + 截止段禁用 + 二级锚点行 7 选在场
+    const auto* weekly = ui.find("todo.dialog.newtask.period.1.bg");
+    DOCTEST_REQUIRE(weekly != nullptr);
+    DOCTEST_REQUIRE(weekly->onClick != nullptr);
+    weekly->onClick();
+    draw();
+    DOCTEST_CHECK(!d.newTask.dueAt.has_value());
+    DOCTEST_CHECK_EQ(d.newTask.period, module::todo::Period::Weekly);
+    DOCTEST_CHECK(d.newTask.periodAnchor >= 1 && d.newTask.periodAnchor <= 7);
+    const auto* due0Dis = ui.find("todo.dialog.newtask.due.0.bg");
+    DOCTEST_REQUIRE(due0Dis != nullptr);
+    DOCTEST_CHECK(due0Dis->onClick == nullptr);   // 互斥禁用
+    bool sevenOps = true;
+    for (int i = 0; i < 7; ++i) {
+        if (ui.find("todo.dialog.newtask.period.anchor." + std::to_string(i) +
+                    ".bg") == nullptr) {
+            sevenOps = false;
+        }
+    }
+    DOCTEST_CHECK(sevenOps);
+    // 点「周三」（下标 2）→ periodAnchor = 3
+    const auto* wed = ui.find("todo.dialog.newtask.period.anchor.2.bg");
+    DOCTEST_REQUIRE(wed != nullptr);
+    DOCTEST_REQUIRE(wed->onClick != nullptr);
+    wed->onClick();
+    draw();
+    DOCTEST_CHECK_EQ(d.newTask.periodAnchor, 3);
+    // 选「每月」→ 锚点落到 1..31，stepper 在场（subtree 根为 .w 容器）
+    const auto* monthly = ui.find("todo.dialog.newtask.period.2.bg");
+    DOCTEST_REQUIRE(monthly != nullptr);
+    monthly->onClick();
+    draw();
+    DOCTEST_CHECK_EQ(d.newTask.period, module::todo::Period::Monthly);
+    DOCTEST_CHECK(d.newTask.periodAnchor >= 1 && d.newTask.periodAnchor <= 31);
+    DOCTEST_CHECK(ui.find("todo.dialog.newtask.period.anchor.month.w") != nullptr);
+    // 选回「无」→ 截止段恢复可用
+    const auto* none = ui.find("todo.dialog.newtask.period.0.bg");
+    DOCTEST_REQUIRE(none != nullptr);
+    none->onClick();
+    draw();
+    DOCTEST_CHECK_EQ(d.newTask.period, module::todo::Period::None);
+    const auto* due0Restored = ui.find("todo.dialog.newtask.due.0.bg");
+    DOCTEST_REQUIRE(due0Restored != nullptr);
+    DOCTEST_CHECK(due0Restored->onClick != nullptr);   // 恢复
+    return true;
+})

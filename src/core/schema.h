@@ -87,9 +87,14 @@ inline constexpr const char* kSql = R"(
     -- 向后兼容），新表由 CREATE IF NOT EXISTS 在活库下次启动自动建出；老任务
     -- 无行 = 无周期。行生命周期由 todo_service 同步维护（任务删除时删行，
     -- SQLite FK 执行态未开启，不能依赖外键）。
+    -- anchor（need558）：周期锚点——每周 = ISO 周几（周一=1..周日=7）；每月 =
+    -- 几号（1..31）；0 = 未设（need557 时期老行，生成时回退旧语义）。新库由本
+    -- CREATE 直接带出；need557 老库缺列由 TodoService 构造器幂等 ALTER + 按 due
+    -- 回填（缺列是 need557 表特有的唯一例外，其余老库缺列仍不补）。
     CREATE TABLE IF NOT EXISTS todo_task_period (
         task_id INTEGER PRIMARY KEY,
-        period INTEGER NOT NULL DEFAULT 0
+        period INTEGER NOT NULL DEFAULT 0,
+        anchor INTEGER NOT NULL DEFAULT 0
     );
 
     -- Claude 配置切换器

@@ -18,9 +18,26 @@ enum class Priority { None = 0, Low = 1, Medium = 2, High = 3 };
 // 周期档位（todo_task_period.period 独立表映射；0=无 1=每周 2=每月）
 enum class Period { None = 0, Weekly = 1, Monthly = 2 };
 
-// 下一期截止时刻（本地日历日口径）：每周 = due + 7 天；每月 = 下月同日，
-// 次月无该日则落月末（31 → 次月末，闰年 2-29 同理）；None / due<=0 → 原值
-int64_t nextPeriodDue(int64_t dueEpoch, Period period);
+// 周期锚点合法域（todo_task_period.anchor）：每周 = ISO 周几（周一=1..周日=7）；
+// 每月 = 几号（1..31）。anchor 越界 / 0 = 未设（need557 时期老行，生成回退旧语义）。
+inline bool periodAnchorValid(Period period, int anchor) {
+    if (period == Period::Weekly) return anchor >= 1 && anchor <= 7;
+    if (period == Period::Monthly) return anchor >= 1 && anchor <= 31;
+    return false;
+}
+
+// 下一期截止时刻（本地日历日口径，基准日 = 完成日）：
+//   每周：基准日之后最近 anchor 周几（不含基准日当天）；
+//   每月：基准月之后第一月的 anchor 日（月末钳制，31 → 次月末，闰年 2-29 同理）；
+//   anchor 有效时基准 = 完成日；anchor 未设（0/越界）回退 need557 旧语义且基准 = 传入
+//   dueEpoch（每周 +7 天 / 每月 下月同日钳末，老行行为不漂移）；
+//   None / due<=0 → 原值返回
+int64_t nextPeriodDue(int64_t dueEpoch, Period period, int anchor = 0);
+
+// 周期任务首个截止日（创建 / 编辑归一）：从基准日（含当天）推最近 anchor 日——
+// 每周：>= 基准日最近的 anchor 周几；每月：本月 anchor 日若尚未过（需 >= 基准日），
+// 否则下月 anchor 日（均月末钳制）。anchor 未设 → 原值返回（不推导）。
+int64_t firstPeriodDue(int64_t baseEpoch, Period period, int anchor);
 
 struct Column {
     int64_t id;
@@ -47,6 +64,7 @@ struct Task {
     // 只存路径键：文档改名/删除后靠存在性判定灰态，不自动解除。
     std::string docPath;
     Period period = Period::None;        // 独立表 todo_task_period；无行 = 无（COALESCE 读侧兜底）
+    int periodAnchor = 0;                // 周期锚点（need558）：每周=ISO 周几 1..7 / 每月=几号 1..31；0=未设
     int position = 0;
     std::optional<int64_t> completedAt;  // Unix 秒；std::nullopt = 未完成
     std::optional<int64_t> archivedAt;   // Unix 秒；std::nullopt = 未归档（进归档列时置当前时间戳，出归档列置 NULL）
@@ -63,6 +81,7 @@ struct NewTaskAttributes {
     Priority priority = Priority::None;
     std::optional<int64_t> dueAt;  // Unix 秒
     Period period = Period::None;  // 周期档位（落独立表 todo_task_period）
+    int periodAnchor = 0;          // 周期锚点（need558）：每周=ISO 周几 1..7 / 每月=几号 1..31；0=未设
 };
 
 class TodoService {
@@ -127,6 +146,9 @@ public:
 
 private:
     core::data::SqliteDb& db_;
+
+    // need558 幂等补列 + 存量回填（todo_task_period.anchor；老库缺列一次补，非缺列零开销）
+    void ensurePeriodAnchorColumn();
 
     // 获取当前 Unix 秒（std::time 不返回错误，无失败路径）
     static int64_t nowEpochSeconds();
