@@ -240,6 +240,12 @@ check_at_least_once_fixed() {
 # A：全模块互斥——src/module_* 两两遍历，任何模块不得 include 兄弟模块头。
 # 模块清单由目录动态枚举（新增模块自动纳入，无需改脚本）；判据是 include 路径形态
 # （`"module_x/` 与 `<module_x/`），注释里不带斜杠的裸模块名不算违规。
+# 单遍扫描契约（反重构警告：看似该拆成逐文件循环，拆了就复活分钟级耗时）：每模块
+# 对全部兄弟模式只跑**一次** grep，本节进程数 = 模块数 × (1 find + 1 grep)。旧形态
+# 逐文件 × 逐兄弟 spawn grep，MSYS2 每次 spawn 150-250ms、约 文件数×兄弟数 次
+# （本仓数千次）≈ 20 分钟级。等价性边界：违规「文件:行:命中行」集合不变；同一行
+# 命中 ≥2 个不同兄弟模块时旧版按兄弟数重复报告、本版报一次（行内多兄弟引用属
+# 构造性输入，只塌缩不新增）。
 MODULE_DIRS=()
 for d in "$ROOT"/src/module_*/; do
     [ -d "$d" ] || { echo "环境错误：目录不存在: $d" >&2; exit 2; }
@@ -252,16 +258,21 @@ for own in "${MODULE_DIRS[@]}"; do
     while IFS= read -r f; do
         own_files+=("$f")
     done < <(find "$ROOT/src/$own" -type f \( -name '*.h' -o -name '*.cpp' -o -name '*.mm' \) 2>/dev/null)
+    [ "${#own_files[@]}" -gt 0 ] || continue
+    sibling_patterns=()
     for other in "${MODULE_DIRS[@]}"; do
         [ "$own" = "$other" ] && continue
-        for f in "${own_files[@]+"${own_files[@]}"}"; do
-            hits="$(grep -nF -e "\"$other/" -e "<$other/" "$f" || true)"
-            [ -n "$hits" ] || continue
-            while IFS= read -r line; do
-                report "$(rel "$f"):$line"
-            done <<< "$hits"
-        done
+        sibling_patterns+=(-e "\"$other/" -e "<$other/")
     done
+    [ "${#sibling_patterns[@]}" -gt 0 ] || continue
+    # -H 强制文件名前缀（仅剩 1 个文件时 grep 默认省略）；输出形如
+    # $ROOT/相对路径:行:内容，剥掉前导 $ROOT/ 与 rel() 同义（ROOT 可能含盘符冒号，
+    # 不能按冒号切分路径与行号）。
+    hits="$(grep -nHF "${sibling_patterns[@]}" "${own_files[@]}" || true)"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        report "${line#"$ROOT"/}"
+    done <<< "$hits"
 done
 
 # B：settings CMakeLists.txt 的**非注释行**不得 link 兄弟模块库（注释行允许提及）
@@ -280,15 +291,29 @@ fi
 # C：module_agent 隔离——兄弟模块头零 include + 工具方不回依赖注册方
 AGENT_DIR="$ROOT/src/module_agent"
 [ -d "$AGENT_DIR" ] || { echo "环境错误：目录不存在: $AGENT_DIR" >&2; exit 2; }
-# agent 源文件不得 include 兄弟模块头（include 路径形态 = 带斜杠后缀）
+# agent 源文件不得 include 兄弟模块头（include 路径形态 = 带斜杠后缀）。
+# 单遍化（同 A 段契约）：env 校验保持逐文件（缺文件=退出码 2 的契约不变），检测
+# 合并为一次 grep 扫全部 agent 顶层文件；5 个兄弟模式同为「带斜杠子串」判据，
+# 合并后命中集合不变（同一行命中 ≥2 个兄弟时旧版重复报告、本版报一次）。
+agent_files=()
 for agent_file in "$AGENT_DIR"/*.h "$AGENT_DIR"/*.cpp; do
     [ -f "$agent_file" ] || { echo "环境错误：module_agent 源文件缺失: $agent_file" >&2; exit 2; }
-    for sibling in module_home module_markdown module_todo \
-                   module_claude_proxy module_settings; do
-        check_absent_fixed "$agent_file" "${sibling}/"
-    done
+    agent_files+=("$agent_file")
 done
-# 反向：工具集/模块注册文件不得引用 module_agent 头（同款带斜杠形态）
+agent_sibling_patterns=()
+for sibling in module_home module_markdown module_todo \
+               module_claude_proxy module_settings; do
+    agent_sibling_patterns+=(-e "$sibling/")
+done
+hits="$(grep -nHF "${agent_sibling_patterns[@]}" "${agent_files[@]}" || true)"
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    report "${line#"$ROOT"/}"
+done <<< "$hits"
+# 反向：工具集/模块注册文件不得引用 module_agent 头（同款带斜杠形态）。
+# 单遍化：12 个文件必须全部存在可读（退出码 2 契约不变），单模式一次 grep 扫全量，
+# 与逐文件结果逐行等价。
+tool_files=()
 for tool_file in "$ROOT/src/module_todo/todo_tools.h" \
                  "$ROOT/src/module_todo/todo_tools.cpp" \
                  "$ROOT/src/module_todo/todo_module.cpp" \
@@ -303,8 +328,13 @@ for tool_file in "$ROOT/src/module_todo/todo_tools.h" \
                  "$ROOT/src/module_settings/settings_module.cpp"; do
     [ -f "$tool_file" ] && [ -r "$tool_file" ] || {
         echo "环境错误：不可读 $tool_file" >&2; exit 2; }
-    check_absent_fixed "$tool_file" 'module_agent/'
+    tool_files+=("$tool_file")
 done
+hits="$(grep -nHF -e 'module_agent/' "${tool_files[@]}" || true)"
+while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    report "${line#"$ROOT"/}"
+done <<< "$hits"
 
 # D：平台宏守卫——业务代码零平台条件编译（平台差异一律拆文件 + CMake 按平台选源）。
 # 平台拆分文件放行：*_win.cpp / *_macos.* / *_posix.cpp / *_stub.cpp / *.mm /
@@ -328,15 +358,20 @@ for f in "$ROOT"/src/app_*.h "$ROOT"/src/app_*.cpp; do
     [ -f "$f" ] && PLATFORM_SCAN_PATHS+=("$f")
 done
 
+# 单遍化（同 A 段契约）：平台拆分文件在 bash 内过滤（is_platform_file 零进程），
+# 非平台文件集合一次 grep 扫完——旧形态逐文件 spawn ≈ 数百次。
+d_files=()
 while IFS= read -r f; do
-    is_platform_file "$f" && continue
-    hits="$(grep -nE "$PLATFORM_MACRO_RE" "$f" || true)"
-    [ -n "$hits" ] || continue
-    while IFS= read -r line; do
-        report "$(rel "$f"):$line"
-    done <<< "$hits"
+    is_platform_file "$f" || d_files+=("$f")
 done < <(find "${PLATFORM_SCAN_PATHS[@]+"${PLATFORM_SCAN_PATHS[@]}"}" -type f \
              \( -name '*.h' -o -name '*.cpp' -o -name '*.mm' \) 2>/dev/null)
+if [ "${#d_files[@]}" -gt 0 ]; then
+    hits="$(grep -nHE "$PLATFORM_MACRO_RE" "${d_files[@]}" || true)"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        report "${line#"$ROOT"/}"
+    done <<< "$hits"
+fi
 
 if [ "$VIOLATIONS" -gt 0 ]; then
     echo "❌ 模块隔离守卫失败：$VIOLATIONS 处违规（上方 文件:行:命中行）" >&2
