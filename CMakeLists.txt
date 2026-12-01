@@ -175,29 +175,18 @@ target_include_directories(libvterm PUBLIC ${CMAKE_SOURCE_DIR}/third_party/libvt
 # 诊断期 -g：libvterm 为 vendored C99 第三方，崩溃栈须能回溯源码行（稳定后可评估移除）
 target_compile_options(libvterm PRIVATE -g)
 
-# ---- vendored imgui_rich_md mermaid 后端（need559，池 doc 41 / 调研报告路线 A）----
-# third_party/imgui_rich_md_mermaid ← github pthom/imgui_rich_md tag v1.0.0（MIT）
-# 只取 mermaid 四文件 + 自写 imgui shim（imgui.h/imgui_shim.cpp：记录式命令流，
-# 见该目录 README）。纯 C++17 零 EUI 依赖、不套 devdesk_apply_warnings（-Werror
-# 只打自家 target，libvterm 同例）；C++17 显式降档（全局 20 对 vendor 过严）。
-# 位置约束：须在 add_subdirectory(src/module_markdown) 之前（其链接本目标），
-# 也须在 tests 之前（devdesk_tests 经模块传递链消费）。
-add_library(imgui_rich_md_mermaid STATIC
-    third_party/imgui_rich_md_mermaid/mermaid_parse.cpp
-    third_party/imgui_rich_md_mermaid/mermaid_layout.cpp
-    third_party/imgui_rich_md_mermaid/mermaid_draw.cpp
-    third_party/imgui_rich_md_mermaid/imgui_shim.cpp
-)
-set_target_properties(imgui_rich_md_mermaid PROPERTIES CXX_STANDARD 17)
-# PUBLIC include：module_markdown 的 md_mermaid_render.* 与测试需要 imgui.h /
-# mermaid_model.h（imgui.h 与 vendor 头同目录，quoted include 优先本目录解析）
-target_include_directories(imgui_rich_md_mermaid PUBLIC
-    ${CMAKE_SOURCE_DIR}/third_party/imgui_rich_md_mermaid
-)
-
 add_library(devdesk_terminal_vterm STATIC
     src/platform/terminal/terminal_vterm_core.cpp
 )
+if(WIN32)
+    target_sources(devdesk_terminal_vterm PRIVATE
+        src/platform/terminal/local_hostname_win.cpp
+    )
+else()
+    target_sources(devdesk_terminal_vterm PRIVATE
+        src/platform/terminal/local_hostname_posix.cpp
+    )
+endif()
 target_include_directories(devdesk_terminal_vterm PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(devdesk_terminal_vterm PUBLIC libvterm)
 
@@ -262,12 +251,10 @@ add_subdirectory(src/module_notepad)
 add_subdirectory(src/module_git)
 add_subdirectory(src/module_todo)
 add_subdirectory(src/module_agent)
-add_subdirectory(src/module_memory)
 add_subdirectory(src/module_claude_proxy)
 add_subdirectory(src/module_settings)
 add_subdirectory(src/module_about)
 add_subdirectory(src/module_wallpaper)
-add_subdirectory(src/module_release)
 add_subdirectory(src/module_mcp)
 add_subdirectory(src/module_terminal)
 # 定时调度子系统（S3 存储层先行，S7a 完成 app_registry/PageId/宿主装配接线）
@@ -306,9 +293,9 @@ if(DEVDESK_COVERAGE)
     set(DEVDESK_COVERAGE_LIBS
         devdesk_core devdesk_platform devdesk_ui_kit
         devdesk_module_home devdesk_module_markdown devdesk_module_todo
-        devdesk_agent devdesk_module_memory
+        devdesk_agent
         devdesk_module_claude_proxy devdesk_module_settings
-        devdesk_module_about devdesk_module_wallpaper devdesk_module_release
+        devdesk_module_about devdesk_module_wallpaper
         devdesk_module_mcp devdesk_module_schedule)
     if(CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
         # 链接期（目录级，置于 add_subdirectory(tests) 与主程序定义**之前**）：
@@ -436,9 +423,6 @@ add_executable(DevDesk src/main.cpp src/app_sidebar.cpp src/app_assembly.cpp
     # MCP 桥实现缝（B3）：app_assembly / settings_module 引用 app::mcp::* 符号；
     # 缝本体只依赖 core，不产生 module_mcp 链接边
     src/mcp_service_bridge.cpp
-    # 记忆 MCP 桥实现缝：main.cpp / module_mcp 页引用 app::memory_mcp::* 符号；
-    # 缝本体只依赖 core，不产生 module_memory 链接边
-    src/memory_mcp_bridge.cpp
     # toast 通知桥实现缝：schedule toast 渠道引用 app::toast_notice::* 符号；
     # 缝本体只依赖标准库，不产生 module_schedule / app 层链接边
     src/toast_notice_bridge.cpp
@@ -482,13 +466,11 @@ target_link_libraries(DevDesk PRIVATE
     devdesk_module_notepad
     devdesk_module_todo
     devdesk_agent
-    devdesk_module_memory
     devdesk_module_claude_proxy
     devdesk_module_git
     devdesk_module_settings
     devdesk_module_about
     devdesk_module_wallpaper
-    devdesk_module_release
     devdesk_module_mcp
     devdesk_module_schedule
     devdesk_module_terminal

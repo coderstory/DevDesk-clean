@@ -108,6 +108,25 @@ void Scheduler::stopAll() {
     LOG_INFO("Scheduler: stopAll 完成（tick/常驻线程已停，在跑 run 已 cancel+join）");
 }
 
+void Scheduler::cancelTask(int64_t taskId) {
+    std::vector<std::unique_ptr<ActiveRun>> doomed;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (auto it = runs_.begin(); it != runs_.end();) {
+            if ((*it)->taskId == taskId) {
+                (*it)->cancel.store(true, std::memory_order_release);
+                doomed.push_back(std::move(*it));
+                it = runs_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& r : doomed) {
+        if (r->thread.joinable()) r->thread.join();
+    }
+}
+
 size_t Scheduler::activeRunCount() {
     std::lock_guard<std::mutex> lock(mu_);
     return runs_.size();
@@ -192,7 +211,7 @@ void Scheduler::residentThreadLoop() {
                 residentQueue_.pop_front();
             }
             // pop 即 spawn，不等上一跑结束；同 task 连发两单在 AgentLoop 单闸被拒，不阻塞队列
-            auto fired = dispatchRun(taskId);
+            auto fired = dispatchRun(taskId, "manual");
             if (fired.isFail())
                 LOG_WARN("Scheduler: 常驻派发失败 task=" + std::to_string(taskId) +
                          ": " + fired.errorMessage());
@@ -315,7 +334,7 @@ void Scheduler::processEvent(const std::string& name) {
                 continue;
             lastEventFireSec_[key] = nowSec;   // 冷却起点 = 派发判定通过之时
         }
-        auto fired = dispatchRun(t.id);
+        auto fired = dispatchRun(t.id, "event");
         if (fired.isFail())
             LOG_WARN("Scheduler: 事件派发失败 task=" + std::to_string(t.id) + ": " +
                      fired.errorMessage());
@@ -344,7 +363,7 @@ core::Result<void> Scheduler::tickNow() {
                 if (lastFiredMinute_[t.id] == minute) continue;
                 lastFiredMinute_[t.id] = minute;
             }
-            auto fired = dispatchRun(t.id);
+            auto fired = dispatchRun(t.id, "schedule");
             if (fired.isFail())
                 LOG_WARN("Scheduler: 每日任务派发失败 task=" + std::to_string(t.id) + ": " +
                          fired.errorMessage());
@@ -407,7 +426,7 @@ core::Result<void> Scheduler::tickNow() {
                 if (lastFiredMinute_[t.id] == minute) continue;
                 lastFiredMinute_[t.id] = minute;
             }
-            auto fired = dispatchRun(t.id);
+            auto fired = dispatchRun(t.id, "once");
             if (fired.isFail()) {
                 // 线程创建失败：从未起跑，不置停用——窗口内下一分钟可重试
                 LOG_WARN("Scheduler: 一次性任务派发失败 task=" + std::to_string(t.id) +
@@ -451,7 +470,7 @@ core::Result<void> Scheduler::tickNow() {
             if (lastFiredMinute_[t.id] == minute) continue;
             lastFiredMinute_[t.id] = minute;
         }
-        auto fired = dispatchRun(t.id);
+        auto fired = dispatchRun(t.id, "schedule");
         if (fired.isFail())
             LOG_WARN("Scheduler: 派发失败 task=" + std::to_string(t.id) + ": " +
                      fired.errorMessage());
@@ -459,7 +478,8 @@ core::Result<void> Scheduler::tickNow() {
     return core::Result<void>::ok();
 }
 
-core::Result<void> Scheduler::dispatchRun(int64_t taskId) {
+core::Result<void> Scheduler::dispatchRun(int64_t taskId,
+                                          const std::string& triggerSource) {
     auto row = store_.getTask(taskId);
     if (row.isFail()) return core::propagate<void>(row);
     AgentTask task = taskFromRow(row.value());
@@ -471,9 +491,9 @@ core::Result<void> Scheduler::dispatchRun(int64_t taskId) {
     std::lock_guard<std::mutex> lock(mu_);
     runs_.push_back(std::move(run));
     try {
-        raw->thread = std::thread([this, raw, task] {
+        raw->thread = std::thread([this, raw, task, triggerSource] {
             try {
-                auto r = loop_.run(task, raw->cancel);   // 单闸 + 落行都在 loop 内
+                auto r = loop_.run(task, raw->cancel, triggerSource);   // 单闸 + 落行都在 loop 内
                 if (r.isFail()) {
                     // 撞闸（AlreadyExists）或起跑失败：本路从未落行，无悬挂 running 要收尾，只记 WARN
                     LOG_WARN("Scheduler: run 未起 task=" + std::to_string(task.id) +

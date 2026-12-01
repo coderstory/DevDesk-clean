@@ -4,6 +4,7 @@
 // logRetentionDays 0 = 永久。
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -44,14 +45,8 @@ inline constexpr const char* kModuleIdTodo = "todo";
 inline constexpr const char* kModuleIdSchedule = "schedule";
 inline constexpr const char* kModuleIdClaudeProxy = "claude_proxy";
 inline constexpr const char* kModuleIdSettings = "settings";
-// agent：默认关闭（跑 LLM 有成本，用户主动启用）；开启 = 整页注册进 Router。
-inline constexpr const char* kModuleIdAgent = "agent";
-// memory：默认开启（telemem 记忆面板；引擎未安装时页面只显引导态，不产生任何后台成本）。
-inline constexpr const char* kModuleIdMemory = "memory";
 // wallpaper：默认关闭，用户主动启用；平台能力不支持时工厂仍返回 nullptr（开关不生效）。
 inline constexpr const char* kModuleIdWallpaper = "wallpaper";
-// release：上线模块（任务/基础配置两页共用一个开关），默认启用。
-inline constexpr const char* kModuleIdRelease = "release";
 // mcp：默认关闭的后台服务型模块——不是 Router 页面（不进注册表遍历），
 // 开关即时生效走 app_assembly 的 mcp 特例分发。
 inline constexpr const char* kModuleIdMcp = "mcp";
@@ -64,7 +59,7 @@ inline constexpr const char* kModuleIdGit = "git";
 std::vector<std::string> defaultEnabledModules();
 
 // enabledModules 默认清单的迁移版本（当前值）。语义：配置里记录的版本 < 本值，
-// 说明该配置写于新增默认模块（release/schedule）之前——此时它的缺席代表「从未存在」，
+// 说明该配置写于新增默认模块（schedule）之前——此时它的缺席代表「从未存在」，
 // load 会把新默认 ID 并入存储清单并回写本版本标记。新增默认启用模块时：迁移表追加
 // 一行 + 本常量 +1。
 //
@@ -106,9 +101,6 @@ struct SettingsConfig {
     // 开机自启动（UAT6 设置-通用）：持久化的是用户意图；真值 = 平台注册态
     //（HKCU Run / LaunchAgents），设置页打开时回读对齐、拨开关时双写（先写平台再落库）。
     bool autostartEnabled = false;
-    // 上线提醒弹窗总开关（默认关）：关 = release 引擎照常扫描到期项但只记日志
-    // 不开窗；运行期生效经 module_toggle_bridge 第三缝转发到 release 引擎。
-    bool releaseReminderPopup = false;
     // 调度全屏弹窗总开关（默认关）：schedule fullscreen 渠道是否自动全屏置顶。
     bool fullscreenPopup = false;
     // 数据库每小时整点自动备份（need455，默认开）：关 = 不产出备份（相位照常推进，
@@ -160,14 +152,14 @@ struct SettingsConfig {
         ::core::kGlobalHotkeyActions[0].defaultComboMac;  // 显示/隐藏窗口（mac）
     std::string globalHotkeyMacJumpTerminal =
         ::core::kGlobalHotkeyActions[1].defaultComboMac;  // 直达终端（mac）
-    // 模块开关：home/settings 恒启用（sanitized 强制补齐）；agent 与 pet 默认关闭。
+    // 模块开关：home/settings 恒启用（sanitized 强制补齐）；pet 默认关闭。
     std::vector<std::string> enabledModules = defaultEnabledModules();
     // 本配置已应用过的「新增默认启用模块」迁移版本（见 kModuleDefaultsVersion）：
     // 键缺失 = 0 = 旧版本写出的配置；load 迁移后回写，save 原样持久化。
     int moduleDefaultsVersion = kModuleDefaultsVersion;
     // 用户显式关闭过的**默认启用**模块 ID（池 bug246 自校验豁免集）：
     // 只记录 kModuleDefaultMigrations 里的模块——用户关掉默认模块后，内容自校验
-    // 不得把它当「漂移掉了」重新打开。非默认模块（agent/wallpaper/mcp）永不进此集
+    // 不得把它当「漂移掉了」重新打开。非默认模块（wallpaper/mcp）永不进此集
     //（它们的缺席就是默认态，无需豁免）。键缺失 = 空集 = 旧版本配置。
     std::vector<std::string> userDisabledModules;
 };
@@ -230,14 +222,9 @@ public:
     // 与 load() 同源，但把「库未就绪 / 表不存在 / 单键读失败」如实报出（ErrorCode + 原因）。
     core::Result<SettingsConfig> loadChecked() const;
 
-    // 写入配置：全部顶层键（31 个）在一个事务里 UPSERT，并清掉本轮不再写出的旧键
-    //（UAT6 窗体记忆加 windowRestoreWidth/Height/windowMaximized 三键；动态背景
-    // 批加 fluidBackgroundEnabled；默认模块迁移加 moduleDefaultsVersion；MCP 批
-    // 加 mcpPort、mcpAllowDestructive（破坏性工具总开关）；池 bug246 加
-    // userDisabledModules；F-10 加 mdAssocEnabled/mdAssocEverEnabled（键名沿用至
-    // F-18 notepadAssoc* 字段）。键数断言同步在 test_mcp_settings
-    // mcp_settings_save_load_roundtrip_19_keys（用例名保留）。
-
+    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 30 个：
+    // #532 移除 releaseReminderPopup 后 31→30）在一个事务里 UPSERT，并清掉
+    // 本轮不再写出的旧键。
     core::Result<void> save(const SettingsConfig& cfg) const;
 
     // 数值越界收敛到合法范围（load 时应用；也供单测直接验证）
@@ -245,6 +232,9 @@ public:
 
     // 键的命名空间前缀（供测试与工具层拼键名；实现与 save/load 同一来源）
     static const char* keyNamespace();
+
+    // save() 写出的顶层键总数（与 save rows 表 static_assert 互锁，测试派生期望用）
+    static std::size_t topLevelKeyCount();
 
 private:
     core::data::SqliteDb* db_ = nullptr;

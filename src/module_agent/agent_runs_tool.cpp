@@ -40,7 +40,7 @@ public:
     std::string name() const override { return "agent.runs"; }
 
     std::string schemaJson() const override {
-        return R"({"name":"agent.runs","description":"查询智能体任务运行历史（只读，agent_runs 表）；status 缺省排除运行中的记录（含当前自查）","input_schema":{"type":"object","properties":{"status":{"type":"string","description":"按状态过滤：completed/failed/limited/cancelled/running；缺省=排除 running"},"sinceHours":{"type":"number","description":"只查最近 N 小时，默认 24"},"taskId":{"type":"integer","description":"只查指定任务 id"},"triggerType":{"type":"string","description":"按任务触发类型过滤：manual/schedule"},"limit":{"type":"integer","description":"返回条数上限，默认 20，最大 200"}}}})";
+        return R"({"name":"agent.runs","description":"查询 MCP 任务运行历史（只读，agent_runs 表）；status 缺省排除运行中的记录（含当前自查）","input_schema":{"type":"object","properties":{"status":{"type":"string","description":"按状态过滤：completed/failed/limited/cancelled/running；缺省=排除 running"},"sinceHours":{"type":"number","description":"只查最近 N 小时，默认 24"},"taskId":{"type":"integer","description":"只查指定任务 id"},"triggerType":{"type":"string","description":"按任务触发类型过滤：manual/schedule"},"limit":{"type":"integer","description":"返回条数上限，默认 20，最大 200"}}}})";
     }
 
     Result<ToolResult> execute(const ToolArgs& args) override {
@@ -91,6 +91,7 @@ public:
             o.set("durationSeconds", pj::makeInt(durationSec));
             o.set("iterations",
                   pj::makeInt(static_cast<int64_t>(r.iterations)));
+            o.set("triggerSource", pj::makeString(r.triggerSource));
             o.set("error", r.error.has_value() ? pj::JsonValue(r.error.value())
                                                : pj::JsonValue(nullptr));
             auto text = pj::stringify(pj::JsonValue(std::move(o)));

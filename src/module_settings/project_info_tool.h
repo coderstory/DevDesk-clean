@@ -1,8 +1,7 @@
 // src/module_settings/project_info_tool.h
 // 需-11 project_info MCP 工具：把项目卡档案以单工具形态开放给 MCP 客户端
-//（Claude Code 等）按名查询。薄封装 project_card_store 的 SQL；接线与
-// memory_search 同款——实现归所属模块（module_settings），main.cpp 装配段注册，
-// 无引擎依赖故恒注册（不设开关，也就不需要 memory_mcp_bridge 那类状态桥）。
+//（Claude Code 等）按名查询。薄封装 project_card_store 的 SQL；实现归所属模块
+//（module_settings），main.cpp 装配段注册，无引擎依赖故恒注册。
 // 模块隔离：只 include core 与本模块头；db 经构造注入（生产 = appDatabase()，
 // 测试 = 临时库 / nullptr）。
 #pragma once

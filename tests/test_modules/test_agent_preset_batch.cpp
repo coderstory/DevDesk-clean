@@ -1,6 +1,6 @@
 // tests/test_modules/test_agent_preset_batch.cpp
-// need 219 预设批新工具的断言级用例：schedule.runs / agent.runs / memory.stats /
-// memory.health / mcp.health 各 1 条（临时库/临时目录夹具，不触真机数据）。
+// need 219 预设批新工具的断言级用例：schedule.runs / agent.runs / mcp.health
+// 各 1 条（临时库/临时目录夹具，不触真机数据）。
 // 用例名前缀 agent_preset_（--filter agent 可定向命中）。
 #include "doctest.h"
 #include "test_support.h"
@@ -10,9 +10,6 @@
 #include "module_agent/agent_runs_tool.h"
 #include "module_agent/agent_store.h"
 #include "module_mcp/mcp_health_tool.h"
-#include "module_memory/agent_tools.h"
-#include "module_memory/proposals/proposal_store.h"
-#include "module_memory/proposals/usage_ledger.h"
 #include "module_schedule/schedule_runs_tool.h"
 #include "module_schedule/schedule_store.h"
 #include "platform/json.h"
@@ -92,72 +89,19 @@ REGISTER_TEST(agent_preset_agent_runs_exclude_running,
     auto r3 = tool->execute(core::ToolArgs{R"({"triggerType":"manual"})"});
     DOCTEST_REQUIRE(r3.isOk());
     DOCTEST_CHECK(r3.value().contentJson.find("boom") == std::string::npos);
-    return true;
-})
-
-// memory.stats（F-03）：提案分组计数 + 账面 token 与存储层直查对齐
-REGISTER_TEST(agent_preset_memory_stats_counts,
-              "agent preset 工具 memory.stats：分组计数与账面口径断言", {
-    auto dir = std::filesystem::temp_directory_path() /
-               "devdesk-agent-preset-stats";
-    std::error_code ec;
-    std::filesystem::remove_all(dir, ec);
-    std::filesystem::create_directories(dir);
-    auto now = static_cast<int64_t>(core::time::nowUnix());
-    auto prop =
-        module::memory::proposals::ProposalStore::open(dir / "proposals.db");
-    DOCTEST_REQUIRE(prop.isOk());
-    DOCTEST_REQUIRE(prop.value()
-                        .create("add", {}, "正文", "text", "", {}, 0.5,
-                                "collect", "user_stated", now)
-                        .isOk());
-    DOCTEST_REQUIRE(prop.value()
-                        .create("merge", {}, "正文2", "text", "", {}, 0.6,
-                                "dedupe", "assistant_derived", now)
-                        .isOk());
-    auto led =
-        module::memory::proposals::UsageLedger::open(dir / "usage_ledger.db");
-    DOCTEST_REQUIRE(led.isOk());
-    DOCTEST_REQUIRE(led.value()
-                        .record(module::memory::proposals::kKindLlmInput, 1000,
-                                now)
-                        .isOk());
-    DOCTEST_REQUIRE(led.value()
-                        .record(module::memory::proposals::kKindEmbed, 500, now)
-                        .isOk());
-
-    auto tool = module::memory::makeMemoryStatsTool(dir / "proposals.db",
-                                                    dir / "usage_ledger.db");
-    auto r = tool->execute(core::ToolArgs{""});
-    DOCTEST_REQUIRE(r.isOk());
-    DOCTEST_CHECK(!r.value().isError);
-    auto v = platform::json::parse(r.value().contentJson);
-    DOCTEST_REQUIRE(v.isOk());
-    auto obj = v.value().asObject();
-    auto proposals = obj.get("proposals").asObject();
-    DOCTEST_CHECK(proposals.get("pending").asInt() == 2);
-    DOCTEST_CHECK(proposals.get("total").asInt() == 2);
-    auto usage = obj.get("usage").asObject();
-    DOCTEST_CHECK(usage.get("todayTokens").asInt() == 1500);
-    DOCTEST_CHECK(obj.get("engine").asObject().get("state").isString());
-    std::filesystem::remove_all(dir, ec);
-    return true;
-})
-
-// memory.health（F-04）：快照 + 探活 shape；引擎未跑时探活给明确原因不挂起
-REGISTER_TEST(agent_preset_memory_health_shape,
-              "agent preset 工具 memory.health：快照与探活 shape 断言", {
-    auto tool = module::memory::makeMemoryHealthTool();
-    auto r = tool->execute(core::ToolArgs{""});
-    DOCTEST_REQUIRE(r.isOk());
-    DOCTEST_CHECK(!r.value().isError);
-    auto v = platform::json::parse(r.value().contentJson);
-    DOCTEST_REQUIRE(v.isOk());
-    auto obj = v.value().asObject();
-    DOCTEST_CHECK(obj.get("state").isString());
-    auto probe = obj.get("probe").asObject();
-    DOCTEST_CHECK(probe.get("ok").isBool());
-    DOCTEST_CHECK(probe.get("reason").isString());
+    // sinceHours 整数入参真值生效（need#533：json asDouble 修 Kind 转换，
+    // 修复前 Int 分支恒 0 → 过滤失效恒全量）：回拨 run 到 2 小时前，
+    // sinceHours=1 排除 / sinceHours=3 收录
+    DOCTEST_REQUIRE(
+        tdb.handle()
+            .exec("UPDATE agent_runs SET started_at=started_at-7200")
+            .isOk());
+    auto r4 = tool->execute(core::ToolArgs{R"({"sinceHours":1})"});
+    DOCTEST_REQUIRE(r4.isOk());
+    DOCTEST_CHECK(r4.value().contentJson.find("boom") == std::string::npos);
+    auto r5 = tool->execute(core::ToolArgs{R"({"sinceHours":3})"});
+    DOCTEST_REQUIRE(r5.isOk());
+    DOCTEST_CHECK(r5.value().contentJson.find("boom") != std::string::npos);
     return true;
 })
 

@@ -4,7 +4,11 @@
 #include "test_support.h"
 #include "core/database.h"
 #include "core/result.h"
+#include "core/time.h"
+#include "core/tool.h"
+#include "module_schedule/schedule_runs_tool.h"
 #include "module_schedule/schedule_store.h"
+#include "platform/json.h"
 
 #include <cstddef>
 #include <filesystem>
@@ -522,5 +526,44 @@ REGISTER_TEST(schedule_store_delivery_roundtrip,
     DOCTEST_REQUIRE(runs.isOk());
     DOCTEST_CHECK_EQ(runs.value().size(), static_cast<size_t>(1));
     DOCTEST_CHECK_EQ(runs.value()[0].id, runId);
+    return true;
+})
+
+// schedule.runs 工具 sinceHours 整数入参回归（need533：asDouble 改按 Kind 转换）。
+// 转换前 Int 存储经 asDouble 恒 0 → sinceHours 恒 0 → sinceSec=0 时间过滤失效；
+// 现在整数 24 出真值 24 → 只回窗口内行。
+REGISTER_TEST(schedule_runs_tool_since_hours_int_truthy,
+              "schedule.runs: sinceHours 传整数 24 得真值 24（窗口外行被滤除）", {
+    auto opened = openMigrated("runsint");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    module::schedule::ScheduleStore store(db);
+    auto tool = module::schedule::makeScheduleRunsTool(store);
+
+    const int64_t now = core::time::nowUnix();
+    module::schedule::RunRecord recent;
+    recent.origin = "system:recent";
+    recent.originKey = "k1";
+    recent.plannedAt = now - 3600;   // 1h 前：24h 窗口内
+    recent.status = "success";
+    DOCTEST_REQUIRE(store.insertRun(recent).isOk());
+    module::schedule::RunRecord stale;
+    stale.origin = "system:stale";
+    stale.originKey = "k2";
+    stale.plannedAt = now - 48 * 3600;   // 48h 前：窗口外
+    stale.status = "success";
+    DOCTEST_REQUIRE(store.insertRun(stale).isOk());
+
+    // 整数入参（Int kind，非 Double）——旧 asDouble 对 Int 分支恒 0 的回归点
+    platform::json::JsonObject args;
+    args.set("sinceHours", platform::json::makeInt(24));
+    auto argsText = platform::json::stringify(platform::json::JsonValue(std::move(args)));
+    DOCTEST_REQUIRE(argsText.isOk());
+    auto res = tool->execute(core::ToolArgs{argsText.value()});
+    DOCTEST_REQUIRE(res.isOk());
+    DOCTEST_CHECK_FALSE(res.value().isError);
+    // 真值 24：只回窗口内 recent；若恒 0（旧 bug）→ sinceSec=0 无过滤两行全回
+    DOCTEST_CHECK(res.value().contentJson.find("system:recent") != std::string::npos);
+    DOCTEST_CHECK(res.value().contentJson.find("system:stale") == std::string::npos);
     return true;
 })

@@ -10,8 +10,6 @@
             "todo",
             "schedule",
             "claude_proxy",
-            "agent",
-            "memory",
             "mcp",
             "terminal",
             "git"
@@ -94,20 +92,12 @@
       "path": "sweep-claudeproxy-01.png"
     },
     {
-      "type": "click",
-      "id": "app.sidebar.item.Agent.hit"
-    },
-    {
       "type": "wait",
       "ms": 700
     },
     {
       "type": "screenshot",
       "path": "sweep-agent-01.png"
-    },
-    {
-      "type": "click",
-      "id": "app.sidebar.item.Memory.hit"
     },
     {
       "type": "wait",

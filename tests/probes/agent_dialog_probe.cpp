@@ -45,6 +45,7 @@
 #include "test_support.h"
 
 #include "core/module_interface.h"
+#include "agent_section_bridge.h"
 #include "module_agent/agent_module.h"
 #include "module_agent/agent_store.h"
 
@@ -200,7 +201,16 @@ int main(int argc, char* argv[]) {
         probe::composeModuleFrame(runtime, window, pageId, w, h,
                                   [&](eui::Ui& u, const eui::Screen& screen) {
                                       ui = &u;
-                                      mod.compose(u, screen);
+                                      mod.prepareTaskFrame();
+                                      const float secH =
+                                          app::agent_section::sectionHeight(
+                                              screen.width,
+                                              {mod.taskCountForBridge(),
+                                               mod.storeReadyForBridge()},
+                                              core::theme::fontScale());
+                                      mod.composeSectionInto(
+                                          u, 0.0f, 0.0f, screen.width, secH);
+                                      mod.composeOverlaysInto(u, screen);
                                   });
     };
     auto clickPoint = [&](float cx, float cy) {
@@ -277,9 +287,9 @@ int main(int argc, char* argv[]) {
 
     // ---------- A. 任务弹窗：定时分支 + 模板下拉展开 + 预览行 ----------
     composeFrame();
-    const auto* newTaskBtn = findElement("agent.page.newTask");
+    const auto* newTaskBtn = findElement("agent.section.newTask");
     if (newTaskBtn == nullptr) {
-        std::cerr << "agent_dialog_probe: 'agent.page.newTask' 缺失\n";
+        std::cerr << "agent_dialog_probe: 'agent.section.newTask' 缺失\n";
         passed = false;
     } else {
         clickElement(*newTaskBtn);
@@ -720,46 +730,42 @@ int main(int argc, char* argv[]) {
             passed = false;
         }
 
-        // 错误行 + 引导行（文案钉死：错误=「LLM 配置不可用」前缀 → 引导「去 Claude 页 →」）
+        // 错误行 + 引导按钮（LLM 配置不可用前缀 → 引导「前往 Claude 配置」）
         const std::string errId = "agent.dialog.detail.runlist.0.err";
         const auto* errRow = findElement(errId);
         if (errRow == nullptr) {
             std::cerr << "agent_dialog_probe: 错误行 '" << errId
                       << "' 缺失（failed run 的 error 未渲染）\n";
             passed = false;
-        } else if (errRow->text.rfind("错误：LLM 配置不可用", 0) != 0) {
+        } else if (errRow->text.rfind("LLM 配置不可用", 0) != 0) {
             std::cerr << "agent_dialog_probe: 错误行文案不是种子错误原文（实测 '"
                       << errRow->text << "'）\n";
             passed = false;
         }
         const auto* hintRow = findElement(errId + ".hint");
         if (hintRow == nullptr) {
-            std::cerr << "agent_dialog_probe: 「去 Claude 页」引导行缺失"
-                         "（needsClaudePageHint 未命中？文案漂移？）\n";
+            std::cerr << "agent_dialog_probe: 「前往 Claude 配置」引导钮缺失\n";
             passed = false;
-        } else if (hintRow->text != "去 Claude 页 →") {
-            std::cerr << "agent_dialog_probe: 引导行文案漂移（实测 '"
+        } else if (hintRow->text != "前往 Claude 配置") {
+            std::cerr << "agent_dialog_probe: 引导钮文案漂移（实测 '"
                       << hintRow->text << "'）\n";
             passed = false;
         }
 
-        // UAT6 方案 A：头部真实任务名（不再恒「任务详情」）+ segment 三档
+        // 标准壳头区：真实任务名 + 事实带在标题下方 + 下划线三档 Tab
         const auto* detailTitle = findElement("agent.dialog.detail.title");
         if (detailTitle == nullptr || detailTitle->text.empty() ||
             detailTitle->text == "任务详情") {
-            std::cerr << "agent_dialog_probe: 头部应显示真实任务名（方案 A），实测 '"
+            std::cerr << "agent_dialog_probe: 头部应显示真实任务名，实测 '"
                       << (detailTitle != nullptr ? detailTitle->text : "<缺失>")
                       << "'\n";
             passed = false;
         }
-        // bug154② 红绿门：状态行（kicker）顶缘 ≥ 标题行盒底缘（原 34 < 36 重叠）
-        const auto* detailKicker =
-            findElement("agent.dialog.detail.header.kicker");
-        if (detailTitle != nullptr && detailKicker != nullptr &&
-            detailKicker->frame.y <
+        const auto* factStrip = findElement("agent.dialog.detail.fact");
+        if (detailTitle != nullptr && factStrip != nullptr &&
+            factStrip->frame.y <
                 detailTitle->frame.y + detailTitle->frame.height - 0.5f) {
-            std::cerr << "agent_dialog_probe: 详情头部状态行与标题重叠"
-                         "（bug154②回归）\n";
+            std::cerr << "agent_dialog_probe: 详情事实带与标题重叠\n";
             passed = false;
         }
         for (int i = 0; i < 3; ++i) {
@@ -767,17 +773,15 @@ int main(int argc, char* argv[]) {
                 findElement("agent.dialog.detail.nav.item." + std::to_string(i) +
                            ".bg");
             if (segOp == nullptr) {
-                std::cerr << "agent_dialog_probe: segment 三档缺 .nav.item." << i
+                std::cerr << "agent_dialog_probe: 下划线 Tab 缺 .nav.item." << i
                           << ".bg\n";
                 passed = false;
             }
         }
 
-        // P2：时间线行三列 + 摘要三卡 + 右栏详情块（spec §12.4 P2 子集）
         const auto* rowTime = findElement("agent.dialog.detail.runlist.0.time");
         if (rowTime == nullptr) {
-            std::cerr << "agent_dialog_probe: '.runlist.0.time' 缺失"
-                         "（时间线行未容器化？）\n";
+            std::cerr << "agent_dialog_probe: '.runlist.0.time' 缺失\n";
             passed = false;
         } else if (rowTime->text.size() != 14 || rowTime->text[2] != '-' ||
                    rowTime->text[5] != ' ') {
@@ -791,18 +795,17 @@ int main(int argc, char* argv[]) {
             std::cerr << "agent_dialog_probe: '.runlist.0.status' 缺失/为空\n";
             passed = false;
         }
-        for (const char* sid : {"agent.dialog.detail.summary.last.value",
-                                "agent.dialog.detail.summary.next.value",
-                                "agent.dialog.detail.summary.stats.value"}) {
+        for (const char* sid : {"agent.dialog.detail.fact.status.text",
+                                "agent.dialog.detail.fact.trigger",
+                                "agent.dialog.detail.fact.stats.ok"}) {
             const auto* node = findElement(sid);
             if (node == nullptr || node->text.empty()) {
                 std::cerr << "agent_dialog_probe: '" << sid
-                          << "' 缺失/为空（摘要三卡真数据未接线？）\n";
+                          << "' 缺失/为空（事实带真数据未接线？）\n";
                 passed = false;
             }
         }
-        // 点 run 行自动切「运行详情」tab（方案 A 要点 ③）：详情块/错误全文/
-        // 复制回复 chip 都在 tab 1
+        // 点 run 行自动切「运行详情」tab：详情块/错误全文/复制最终回复次钮都在 tab 1
         const auto* runRowBg = findElement("agent.dialog.detail.runlist.0.bg");
         if (runRowBg != nullptr) {
             clickElement(*runRowBg);
@@ -812,10 +815,9 @@ int main(int argc, char* argv[]) {
                          "（无法自动切运行详情 tab）\n";
             passed = false;
         }
-        // 复制回复 chip（run 有带 text 块的 assistant 消息 → finalAssistantText 非空）
         const auto* copyChip = findElement("agent.dialog.detail.msgs.copyfinal");
         if (copyChip == nullptr) {
-            std::cerr << "agent_dialog_probe: 「复制回复」chip 缺失"
+            std::cerr << "agent_dialog_probe: 「复制最终回复」按钮缺失"
                          "（finalAssistantText 为空？）\n";
             passed = false;
         }
@@ -836,10 +838,6 @@ int main(int argc, char* argv[]) {
             std::cerr << "agent_dialog_probe: .detail.error.text 未含种子错误原文\n";
             passed = false;
         }
-        if (findElement("agent.dialog.detail.detail.error.scroll") == nullptr) {
-            std::cerr << "agent_dialog_probe: '.detail.error.scroll' 缺失\n";
-            passed = false;
-        }
     }
 
     // 构图 B：详情弹窗稳定帧（运行详情 tab：chip + 状态 + 错误全文同帧在场）
@@ -856,11 +854,13 @@ int main(int argc, char* argv[]) {
         // D1：消息卡 .hit 整卡点击开合（真指针 Press/Release 隔帧成对）。
         // 注意 toggle 后默认展开规则会自动展开最终 assistant 消息——断言「点击翻转
         // 展开态」而非「点击后展开」
-        const auto* msgsToggle = findElement("agent.dialog.detail.msgs.toggle");
+        const auto* msgsToggle =
+            findElement("agent.dialog.detail.msgs.toggle.bg");
         if (msgsToggle == nullptr) {
-            std::cerr << "agent_dialog_probe: D1 前置缺 msgs.toggle\n";
+            std::cerr << "agent_dialog_probe: D1 前置缺 msgs.toggle.bg\n";
             passed = false;
         } else {
+            // drawCompactButton 两层手搓：onClick 落 .bg（同 components 惯例）
             clickElement(*msgsToggle);
             composeFrame();
             composeFrame();
@@ -873,10 +873,41 @@ int main(int argc, char* argv[]) {
             findElement("agent.dialog.detail.msg.1.blk.0") != nullptr;
         const auto* cardHit = findElement("agent.dialog.detail.msg.1.hit");
         if (cardHit == nullptr) {
-            std::cerr << "agent_dialog_probe: 消息卡缺整卡命中面 .hit（池162 卡面未落地？）\n";
+            std::cerr << "agent_dialog_probe: 消息卡缺整卡命中面 .hit（D1 toggle 文案="
+                  << (findElement("agent.dialog.detail.msgs.toggle")
+                          ? findElement("agent.dialog.detail.msgs.toggle")->text
+                          : "<无>")
+                  << "；body 缺 = 展开未生效或消息未载入）\n";
             passed = false;
         } else {
-            clickElement(*cardHit);
+            // 运行详情改为单层外滚（detail.scroll）：概览卡含触发来源与错误块时 msg.1 落视口下缘外，
+            // 先把 detail.scroll 滚到底（含惯性收尾帧）再按视觉坐标（frame.y - scrollMaxOffset）点击。
+            const auto* sv = findElement("agent.dialog.detail.detail.scroll");
+            float clickX = cardHit->frame.x + cardHit->frame.width * 0.5f;
+            float clickY = cardHit->frame.y + cardHit->frame.height * 0.5f;
+            if (sv != nullptr && sv->scrollMaxOffset > 0.5f &&
+                cardHit->frame.y + cardHit->frame.height >
+                    sv->frame.y + sv->frame.height) {
+                core::queuePointerMotion(window,
+                                         sv->frame.x + sv->frame.width * 0.5,
+                                         sv->frame.y + sv->frame.height * 0.5,
+                                         {}, {});
+                composeFrame();
+                probe::queueScroll(window, runtime, 0.0, -20.0);
+                for (int s = 0; s < 25; ++s) {
+                    composeFrame();
+                }
+                const auto* svAfter =
+                    findElement("agent.dialog.detail.detail.scroll");
+                const auto* hitAfter =
+                    findElement("agent.dialog.detail.msg.1.hit");
+                if (svAfter != nullptr && hitAfter != nullptr) {
+                    clickX = hitAfter->frame.x + hitAfter->frame.width * 0.5f;
+                    clickY = hitAfter->frame.y + hitAfter->frame.height * 0.5f -
+                             svAfter->scrollMaxOffset;
+                }
+            }
+            clickPoint(clickX, clickY);
             composeFrame();
             composeFrame();
             const bool expandedAfter =
@@ -899,9 +930,9 @@ int main(int argc, char* argv[]) {
             std::cerr << "agent_dialog_probe: backdrop 点击未关闭详情弹窗\n";
             passed = false;
         }
-        const auto* toolsBtn = findElement("agent.page.tools.bg");
+        const auto* toolsBtn = findElement("agent.section.tools.bg");
         if (toolsBtn == nullptr) {
-            std::cerr << "agent_dialog_probe: 页头缺 agent.page.tools 入口钮\n";
+            std::cerr << "agent_dialog_probe: 区头缺 agent.section.tools 入口钮\n";
             passed = false;
         } else {
             clickElement(*toolsBtn);
@@ -986,7 +1017,7 @@ int main(int argc, char* argv[]) {
     // 构图 D：工具弹窗稳定帧（网格卡 + 头部 ✕ 同帧在场）
     if (!shotTools.empty()) {
         // D2 已关闭弹窗 → 复开到稳定态再落图
-        const auto* toolsBtn2 = findElement("agent.page.tools.bg");
+        const auto* toolsBtn2 = findElement("agent.section.tools.bg");
         if (toolsBtn2 == nullptr) {
             std::cerr << "agent_dialog_probe: --shot-tools 复开缺入口钮\n";
             passed = false;

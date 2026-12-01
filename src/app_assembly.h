@@ -45,9 +45,13 @@ void navigateFromTray(::core::Router* router, ::core::PageId page);
 
 // EUI-NEO 无 onExit：关窗与托盘 Exit 汇合于同一 return；须在全部模块静态对象构造完成后调用
 //（LIFO：stopAll 时模块仍活着，onStop 可还原 settings.json）
+// 非 Router 托管组件（如 AgentModule）的退出前置停机钩子：runExitHook() 在
+// router->stopAll() 与数据库注销之前调用，须幂等。
+using ExtraExitStopHandler = void (*)();
+void setExtraExitStopHandler(ExtraExitStopHandler fn);
 bool armExitHook();    // 幂等：已挂过返回 false（不重复挂 atexit）
 bool exitHookArmed();  // 供断言/排查
-void runExitHook();    // handler 主体：core::appRouter() 非空 → Router::stopAll
+void runExitHook();    // handler 主体：先停非 Router 组件，再 Router::stopAll
 
 // 测试缝：回翻「退出接线已挂」记账门（atexit 不可撤销，只能翻记账位），用例间隔离用
 void resetAssemblyGlobals();

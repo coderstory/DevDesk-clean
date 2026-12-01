@@ -22,6 +22,9 @@ std::string selectOpenFileArg(const std::vector<std::string>& utf8Args);
 // Windows ShellExecuteW → 资源管理器；macOS /usr/bin/open → Finder；其他 xdg-open。
 core::Result<void> openDirectory(const std::string& path);
 
+// 系统文件管理器菜单文案（平台拆源：macOS「在访达中打开」、Windows「在资源管理器中打开」）。
+const char* openInFileManagerLabel();
+
 // 打开 URL 或文件路径（M2 Task 7 终端链接点击）：mac /usr/bin/open、Win ShellExecuteW、
 // 其他 xdg-open。不做存在性校验（URL 无本地路径）；失败返回错误由调用方提示。
 core::Result<void> openPathOrUrl(const std::string& target);

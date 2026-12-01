@@ -27,6 +27,7 @@ struct AgentRunRow {
     int iterations = 0;
     std::optional<int64_t> inputTokens, outputTokens;
     std::optional<std::string> error;
+    std::string triggerSource;          // manual/mcp_call/schedule/once/event
 };
 struct AgentMessageRow {
     int64_t seq = 0;
@@ -58,6 +59,7 @@ struct AgentRunInfoRow {
     std::optional<int64_t> endedAt;
     int iterations = 0;
     std::optional<std::string> error;
+    std::string triggerSource;
 };
 
 class AgentStore {
@@ -73,8 +75,14 @@ public:
     Result<std::vector<AgentTaskRow>> listTasks();
     Result<AgentTaskRow> getTask(int64_t id);                    // 不存在 → NotFound
     // 任务的唯一「同 task 不并发」闸：锁内查 running 再插 = 原子；已有 running → fail(AlreadyExists) 且不落行
-    Result<int64_t> startRunExclusive(int64_t taskId);
-    Result<int64_t> startRun(int64_t taskId);                    // INSERT status='running'
+    Result<int64_t> startRunExclusive(int64_t taskId,
+                                      const std::string& triggerSource = "manual");
+    // 同上，但在撞闸（AlreadyExists）时把已在跑的 runId 原子回传给调用方（供外部调用附带提示）
+    Result<int64_t> startRunExclusiveWithExisting(int64_t taskId,
+                                                  const std::string& triggerSource,
+                                                  int64_t* existingRunIdOut);
+    Result<int64_t> startRun(int64_t taskId,
+                             const std::string& triggerSource = "manual");  // INSERT status='running'
     // 八列覆盖 + updated_at；enabled 归 setTaskEnabled（两动作互不覆盖）；id 不存在 →
     // NotFound。context_note/auto_note 停写（遗留值保留，列删除归 W6）
     Result<void> updateTask(int64_t id, const std::string& name, const std::string& goal,

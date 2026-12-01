@@ -9,10 +9,13 @@
 #include "test_support.h"
 #include "module_agent/agent_loop.h"
 #include "module_agent/agent_store.h"
+#include "module_agent/agent_task_tools.h"
 #include "module_agent/agent_time_text.h"
 #include "module_agent/trigger_config.h"
+#include "agent_section_bridge.h"
 #include "core/app_config.h"
 #include "core/llm_endpoint.h"
+#include "core/mcp_tool.h"
 #include "core/tool.h"
 #include "platform/json.h"
 #include <atomic>
@@ -532,5 +535,206 @@ REGISTER_TEST(agent_store_show_mcp_tools_pref_default_and_persist,
     DOCTEST_REQUIRE(store.setTaskShowMcpTools(id, false).isOk());
     DOCTEST_REQUIRE(store.deleteTask(id).isOk());
     DOCTEST_CHECK_FALSE(core::appconfig::has(tdb.handle(), key).value());
+    return true;
+})
+
+REGISTER_TEST(agent_store_trigger_source_roundtrip,
+              "agent_store: agent_runs.trigger_source 五种来源读写一致（listRuns + listRunsFiltered）", {
+    test_support::TestDb tdb("agentstore", "trigsrc");
+    module::agent::AgentStore store(tdb.handle());
+    auto taskId = store.createTask("来源任务", "g", "manual", "default", 5, false);
+    DOCTEST_REQUIRE(taskId.isOk());
+
+    const char* sources[] = {"manual", "mcp_call", "schedule", "once", "event"};
+    for (const char* src : sources) {
+        auto r = store.startRunExclusive(taskId.value(), src);
+        DOCTEST_REQUIRE(r.isOk());
+        DOCTEST_REQUIRE(store.finishRun(r.value(), "completed", 1,
+                                        std::nullopt, std::nullopt, std::nullopt).isOk());
+    }
+
+    auto runs = store.listRuns(taskId.value(), 10);
+    DOCTEST_REQUIRE(runs.isOk());
+    DOCTEST_REQUIRE_EQ(runs.value().size(), 5u);
+    // ORDER BY started_at DESC, id DESC → 倒序
+    DOCTEST_CHECK_EQ(runs.value()[0].triggerSource, std::string("event"));
+    DOCTEST_CHECK_EQ(runs.value()[1].triggerSource, std::string("once"));
+    DOCTEST_CHECK_EQ(runs.value()[2].triggerSource, std::string("schedule"));
+    DOCTEST_CHECK_EQ(runs.value()[3].triggerSource, std::string("mcp_call"));
+    DOCTEST_CHECK_EQ(runs.value()[4].triggerSource, std::string("manual"));
+
+    auto filtered = store.listRunsFiltered("completed", 0, taskId.value(), "", 10);
+    DOCTEST_REQUIRE(filtered.isOk());
+    DOCTEST_REQUIRE_EQ(filtered.value().size(), 5u);
+    DOCTEST_CHECK_EQ(filtered.value()[3].triggerSource, std::string("mcp_call"));
+    return true;
+})
+
+REGISTER_TEST(agent_task_tools_naming_schema_and_lifecycle,
+              "agent_task_tools: 命名降级/截断 + schema 合法 + 动态启停/改名不换名/keep-alive/端点判据", {
+    // 1. 命名规则与长度上限
+    DOCTEST_CHECK_EQ(module::agent::taskToolName(3, "Daily Sync!"),
+                     std::string("task_3_Daily_Sync"));
+    DOCTEST_CHECK_EQ(module::agent::taskToolName(5, "每日定时巡检"),
+                     std::string("task_5"));
+    DOCTEST_CHECK_EQ(module::agent::taskToolName(7, "___a---b   c___"),
+                     std::string("task_7_a---b_c"));
+    const std::string longName(120, 'x');
+    const std::string built = module::agent::taskToolName(42, longName);
+    DOCTEST_CHECK(built.size() <= 128u);
+    DOCTEST_CHECK_EQ(built, "task_42_" + std::string(64, 'x'));
+    DOCTEST_CHECK_EQ(app::agent_section::parseTaskToolId("task_42_abc").value_or(0), 42);
+    DOCTEST_CHECK_EQ(app::agent_section::parseTaskToolId("task_5").value_or(0), 5);
+    DOCTEST_CHECK_FALSE(app::agent_section::parseTaskToolId("agent_task_status").has_value());
+
+    // 2. inputSchema 合法 JSON 对象（含可选 string input、required 为空数组）
+    auto schemaVal = platform::json::parse(module::agent::kTaskToolInputSchemaJson);
+    DOCTEST_REQUIRE(schemaVal.isOk());
+    DOCTEST_REQUIRE(schemaVal.value().isObject());
+    auto props = schemaVal.value().asObject().get("properties");
+    DOCTEST_REQUIRE(props.isObject());
+    DOCTEST_CHECK_EQ(props.asObject().get("input").asObject().get("type").asString(),
+                     std::string("string"));
+    auto req = schemaVal.value().asObject().get("required");
+    DOCTEST_REQUIRE(req.isArray());
+    DOCTEST_CHECK_EQ(req.size(), 0);
+
+    // 3. 生命周期：启动扫描幂等 / 停用不可见 / 改名不换名且 description 与 isDestructive 实时读 / keep-alive
+    test_support::TestDb tdb("agentstore", "tasktools");
+    module::agent::AgentStore store(tdb.handle());
+    auto id1 = store.createTask("Daily Sync", "检查待办", "manual", "default", 10, false);
+    auto id2 = store.createTask("中文任务", "清理旧数据", "manual", "default", 10, true);
+    DOCTEST_REQUIRE(id1.isOk());
+    DOCTEST_REQUIRE(id2.isOk());
+    DOCTEST_REQUIRE(store.setTaskEnabled(id2.value(), false).isOk());
+
+    core::mcp::McpToolRegistry mcpReg;
+    module::agent::AgentTaskToolRegistry taskReg(store, mcpReg);
+    taskReg.syncAll();
+    taskReg.syncAll();  // 重复启动扫描幂等
+
+    const std::string name1 = "task_" + std::to_string(id1.value()) + "_Daily_Sync";
+    const std::string name2 = "task_" + std::to_string(id2.value());
+    DOCTEST_CHECK(mcpReg.find(name1).isOk());
+    DOCTEST_CHECK(mcpReg.find(name2).isFail());  // 停用任务不可见
+    DOCTEST_CHECK(mcpReg.find(module::agent::kTaskStatusToolName).isOk());
+    DOCTEST_CHECK_EQ(mcpReg.size(), 2u);  // task1 + agent_task_status
+
+    auto tool1 = mcpReg.find(name1).value();
+    DOCTEST_CHECK_FALSE(tool1->isDestructive());
+    DOCTEST_CHECK(tool1->description().find("Daily Sync") != std::string::npos);
+
+    // 未挂执行回调时返回明确 isError 文案
+    auto execRes = tool1->execute("{}");
+    DOCTEST_REQUIRE(execRes.isOk());
+    DOCTEST_CHECK(execRes.value().isError);
+    DOCTEST_CHECK_EQ(execRes.value().text, std::string("任务执行服务未就绪"));
+
+    // 改名 + 切换破坏性：不换名不重注册，description 与 isDestructive 实时读任务行
+    DOCTEST_REQUIRE(store.updateTask(id1.value(), "Renamed Task", "新目标",
+                                     "manual", "", "default", 10, true).isOk());
+    taskReg.syncAll();
+    DOCTEST_CHECK(mcpReg.find(name1).isOk());
+    DOCTEST_CHECK_EQ(mcpReg.size(), 2u);
+    DOCTEST_CHECK(tool1->isDestructive());
+    DOCTEST_CHECK(tool1->description().find("Renamed Task") != std::string::npos);
+    DOCTEST_CHECK(tool1->description().find("新目标") != std::string::npos);
+
+    // 启用 task2 → 出现；停用 task1 → 消失，但旧 shared_ptr keep-alive 调用不崩溃且报「任务已停用」
+    DOCTEST_REQUIRE(store.setTaskEnabled(id2.value(), true).isOk());
+    taskReg.registerTask(store.getTask(id2.value()).value());
+    DOCTEST_CHECK(mcpReg.find(name2).isOk());
+    DOCTEST_CHECK(mcpReg.find(name2).value()->isDestructive());
+
+    DOCTEST_REQUIRE(store.setTaskEnabled(id1.value(), false).isOk());
+    taskReg.unregisterTask(id1.value());
+    DOCTEST_CHECK(mcpReg.find(name1).isFail());
+    auto disabledExec = tool1->execute("{}");
+    DOCTEST_REQUIRE(disabledExec.isOk());
+    DOCTEST_CHECK(disabledExec.value().isError);
+    DOCTEST_CHECK(disabledExec.value().text.find("已停用") != std::string::npos);
+
+    // clear() 后全部注销，且 keep-alive 调用安全返回（不碰悬垂 store）
+    taskReg.clear();
+    DOCTEST_CHECK_EQ(mcpReg.size(), 0u);
+    auto stoppedExec = tool1->execute("{}");
+    DOCTEST_REQUIRE(stoppedExec.isOk());
+    DOCTEST_CHECK(stoppedExec.value().isError);
+
+    // 4. LLM 端点判据
+    DOCTEST_CHECK_FALSE(module::agent::llmEndpointConfigured(nullptr));
+    test_support::FakeProfileSource profOk;
+    DOCTEST_CHECK(module::agent::llmEndpointConfigured(&profOk));
+    profOk.profile.apiKeyPlain.clear();
+    DOCTEST_CHECK_FALSE(module::agent::llmEndpointConfigured(&profOk));
+    return true;
+})
+
+REGISTER_TEST(agent_task_status_four_states,
+              "agent_task_status: 任务不存在 / 无运行记录 / running 实时态 / 终态全字段 + 只读非破坏性", {
+    test_support::TestDb tdb("agentstore", "taskstatus");
+    module::agent::AgentStore store(tdb.handle());
+    core::mcp::McpToolRegistry mcpReg;
+    module::agent::AgentTaskToolRegistry taskReg(store, mcpReg);
+
+    auto found = mcpReg.find(module::agent::kTaskStatusToolName);
+    DOCTEST_REQUIRE(found.isOk());
+    auto statusTool = found.value();
+    DOCTEST_CHECK_FALSE(statusTool->isDestructive());
+    DOCTEST_CHECK_FALSE(app::agent_section::parseTaskToolId(statusTool->name()).has_value());
+
+    // 非法入参
+    auto badArg = statusTool->execute(R"({"task_id":0})");
+    DOCTEST_REQUIRE(badArg.isOk());
+    DOCTEST_CHECK(badArg.value().isError);
+
+    // 1. 任务不存在
+    auto notFound = statusTool->execute(R"({"task_id":99999})");
+    DOCTEST_REQUIRE(notFound.isOk());
+    DOCTEST_CHECK(notFound.value().isError);
+    DOCTEST_CHECK_MESSAGE(notFound.value().text.find("不存在") != std::string::npos,
+                          "实际文本: " + notFound.value().text);
+
+    // 2. 尚无运行记录
+    auto taskId = store.createTask("晨检", "查状态", "manual", "default", 5, false);
+    DOCTEST_REQUIRE(taskId.isOk());
+    const std::string arg = R"({"task_id":)" + std::to_string(taskId.value()) + "}";
+    auto noRun = statusTool->execute(arg);
+    DOCTEST_REQUIRE(noRun.isOk());
+    DOCTEST_CHECK(noRun.value().isError);
+    DOCTEST_CHECK_EQ(noRun.value().text, std::string("该任务尚无运行记录"));
+
+    // 3. running 实时态
+    auto runId = store.startRunExclusive(taskId.value(), "mcp_call");
+    DOCTEST_REQUIRE(runId.isOk());
+    auto runningRes = statusTool->execute(arg);
+    DOCTEST_REQUIRE(runningRes.isOk());
+    DOCTEST_CHECK_FALSE(runningRes.value().isError);
+    auto runningJson = platform::json::parse(runningRes.value().text);
+    DOCTEST_REQUIRE(runningJson.isOk() && runningJson.value().isObject());
+    auto ro = runningJson.value().asObject();
+    DOCTEST_CHECK_EQ(ro.get("task_id").asInt(), taskId.value());
+    DOCTEST_CHECK_EQ(ro.get("run_id").asInt(), runId.value());
+    DOCTEST_CHECK_EQ(ro.get("status").asString(), std::string("running"));
+    DOCTEST_CHECK_EQ(ro.get("trigger_source").asString(), std::string("mcp_call"));
+    DOCTEST_CHECK(ro.get("ended_at").isNull());
+
+    // 4. 终态全字段（iterations / tokens / error / trigger_source）
+    DOCTEST_REQUIRE(store.finishRun(runId.value(), "failed", 3,
+                                    int64_t{120}, int64_t{45},
+                                    std::string("上游超时")).isOk());
+    auto doneRes = statusTool->execute(arg);
+    DOCTEST_REQUIRE(doneRes.isOk());
+    DOCTEST_CHECK_FALSE(doneRes.value().isError);
+    auto doneJson = platform::json::parse(doneRes.value().text);
+    DOCTEST_REQUIRE(doneJson.isOk() && doneJson.value().isObject());
+    auto d = doneJson.value().asObject();
+    DOCTEST_CHECK_EQ(d.get("status").asString(), std::string("failed"));
+    DOCTEST_CHECK_EQ(d.get("iterations").asInt(), 3);
+    DOCTEST_CHECK_EQ(d.get("input_tokens").asInt(), 120);
+    DOCTEST_CHECK_EQ(d.get("output_tokens").asInt(), 45);
+    DOCTEST_CHECK_EQ(d.get("error").asString(), std::string("上游超时"));
+    DOCTEST_CHECK_EQ(d.get("trigger_source").asString(), std::string("mcp_call"));
+    DOCTEST_CHECK_FALSE(d.get("ended_at").isNull());
     return true;
 })

@@ -25,6 +25,7 @@ add_executable(devdesk_tests
     ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/toast_channel.cpp
     ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/os_notification.cpp
     ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/silent_channel.cpp
+    ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/alarm_channel.cpp
     # need#490 网页终端支撑源（二维码编码器 / 加密原语）随测试二进制直编
     ${DEVDESK_WEB_TERMINAL_TEST_SUPPORT_SOURCES}
     test_core/test_result.cpp
@@ -131,7 +132,7 @@ add_executable(devdesk_tests
     # 池369（P1）：md 模式 tab 切换冻结量化探针（编辑/实时/双栏/预览）
     test_modules/test_md_mode_switch_perf.cpp
     # 池 bug#470/bug#471：进页同步读库 / 每帧快照的规模实测（home/mcp/wallpaper/
-    # release/settings；只钉「规模不敏感」不变量，绝对毫秒仅打印）
+    # settings；只钉「规模不敏感」不变量，绝对毫秒仅打印）
     test_modules/test_page_compose_perf.cpp
     test_modules/test_todo_service.cpp
     test_modules/test_todo_tools.cpp
@@ -149,7 +150,7 @@ add_executable(devdesk_tests
     test_modules/test_agent_tools.cpp
     # 需-6 出厂任务模板：字段完整性（名称/cron/提示词）+ 工具引用全在注册清单
     test_modules/test_agent_task_templates.cpp
-    # 需-219 预设批新工具断言：schedule.runs/agent.runs/memory.stats/memory.health/mcp.health
+    # 需-219 预设批新工具断言：schedule.runs/agent.runs/mcp.health
     test_modules/test_agent_preset_batch.cpp
     test_modules/test_hot_parse.cpp
     test_modules/test_hot_tool.cpp
@@ -157,35 +158,8 @@ add_executable(devdesk_tests
     test_modules/test_app_now_tool.cpp
     test_modules/test_net_fetch_tool.cpp
     test_modules/test_message_blocks.cpp
-    test_modules/test_memory_engine.cpp
     # need305：app_secrets 薄封装（往返/protect 落库形态/时间戳/未注册 appDatabase）
     test_modules/test_secrets_store.cpp
-    # bug203/217：引擎卡状态行独立 + 审核卡文本像素预算截断 + 数据根 MSYS 陷阱
-    test_modules/test_memory_status_lines.cpp
-    # need298：走查 §1.3 窄窗几何单一来源（阈值/让位宽 compose 与 doctest 同口径）
-    test_modules/test_memory_narrow_width.cpp
-    # 脱敏闸（S3-A）：红队夹具直读仓库数据集，DEVDESK_SOURCE_DIR 供定位
-    test_modules/test_memory_sanitize.cpp
-    # 采集器（S3-B）：临时目录夹具，四道过滤 + 水位幂等
-    test_modules/test_memory_collector.cpp
-    # hook 同步注入（S3-C）：输出契约/预算/失败开放/hooks 配置
-    test_modules/test_memory_hook.cpp
-    # 卡片数据层/整理器/计量（S4）：内存库夹具，状态机与撤销链
-    test_modules/test_memory_proposals.cpp
-    # 需-9 用量告警：纯判定（两档阈值 + 每档每日一次节流 + 跨档独立）+ 持久化往返
-    test_modules/test_usage_alert.cpp
-    # bug476：安装镜像源设置的持久化往返（缺键旧文件 = 空；清空覆盖）
-    test_modules/test_memory_mirror_settings.cpp
-    # F1 产品接线（采集管线单轮/decay 扫描）：临时会话目录夹具，零引擎依赖
-    test_modules/test_memory_collect_wiring.cpp
-    # 池3 G-1 控耗接线：infer 提炼闸（硬档恰等越线/每小时节流）+ 暂存队列 +
-    # addInferred 契约 + llm_attempt 计数（token/金额聚合不受影响）
-    test_modules/test_memory_infer.cpp
-    # memory_search MCP 工具（F-01/F-02/F-04/F-05/F-06）：假检索器 + 局部注册表，
-    # schema/参数/降级四态/截断/注册往返/持久化往返
-    test_modules/test_memory_mcp_search_tool.cpp
-    # need260：记忆修剪/管理（列举虚拟化有界 / 单删 / 批删 / 全清强确认）
-    test_modules/test_memory_admin.cpp
     test_modules/test_agent_ui.cpp
     test_modules/test_agent_detail_layout.cpp
     test_modules/test_agent_system_prompt.cpp
@@ -325,18 +299,6 @@ add_executable(devdesk_tests
     # 从花見导入纯逻辑：文件名+字节大小签名（\x1f 歧义消除）+ 去重判定矩阵
     test_modules/test_wallpaper_importer.cpp
     test_modules/test_splash_contract.cpp
-    test_modules/test_release_basic.cpp
-    # 上线模块（Release）：纯逻辑 / 存储 / 两个页面 UI。四个源文件名由任务卡定死；
-    # 存储与 UI 三条由并行线产出——此处先登记，文件落地即参与编译。TIN-10 自检
-    # 会在 configure 期核对磁盘实况：文件没到位时显式 FATAL_ERROR，不会静默漏跑。
-    test_modules/test_release_logic.cpp
-    test_modules/test_release_store.cpp
-    test_modules/test_release_config_ui.cpp
-    test_modules/test_release_task_ui.cpp
-    test_modules/test_release_detail_ui.cpp
-    # 提醒窗调度/抑制/渲染零自动化断言（审计 C2 M2）：纯决策逻辑无头用例
-    #（指纹/冷却门/开-关窗判据/看门狗宽限/迟到代数/demo 电平映射，零窗口零 DB）
-    test_modules/test_release_reminder.cpp
     # need:273 记事本批 1：core 扩展名单一真源清单↔判据一致性 + 编码/行尾/
     # 编码回写纯函数无头直测（断言面 = 技术方案卡 §十一）
     test_modules/test_notepad_file_types.cpp
@@ -351,7 +313,7 @@ add_executable(devdesk_tests
     test_modules/test_mcp_settings.cpp
     test_modules/test_mcp_service.cpp
     # need381：ITool→IMcpTool 适配层（镜像往返/并发/映射五形态/annotations/坏 schema；
-    # F-01 39 真工具 diff 与 46 断言归 probes/mcp_e2e_probe.cpp）
+    # F-01 真工具 diff 与断言归 probes/mcp_e2e_probe.cpp）
     test_modules/test_mcp_tool_mirror.cpp
     # 波 S5：调度通知渠道层（注册表分发/空与未知 id/静默/载荷透传/去重键/主线程封送/全屏聚合冷却）
     test_modules/test_channels.cpp
@@ -362,8 +324,6 @@ add_executable(devdesk_tests
     # app::mcp 桥实现缝：app_assembly.cpp 与 settings_module.cpp 引用其符号
     #（module_toggle_bridge.cpp 同款理由）
     ${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp
-    # app::memory_mcp 桥实现缝：mcp_page_module.cpp 引用其符号（同款理由）
-    ${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp
     # app::toast_notice 桥实现缝：toast_channel.cpp 引用其符号（同款理由）
     ${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp
     # 债-18 UI 驱动入口底层件无头单测：只 include ui_driver/ 四个底层头
@@ -518,12 +478,10 @@ target_link_libraries(devdesk_tests PRIVATE
     devdesk_module_git
     devdesk_module_todo
     devdesk_agent
-    devdesk_module_memory
     devdesk_module_claude_proxy
     devdesk_module_settings
     devdesk_module_about
     devdesk_module_wallpaper
-    devdesk_module_release
     devdesk_module_mcp
     devdesk_module_terminal
     devdesk_module_schedule
@@ -604,7 +562,7 @@ foreach(_probe_source ${_devdesk_probe_sources})
         continue()
     endif()
     # headless 子集档（debt422）：只编真无窗可跑的探针 —— mcp_e2e_probe 桩掉
-    # openWindow 后真起 8 模块 39 工具（tests/probes/mcp_e2e_probe.cpp:159），
+    # openWindow 后真起 7 模块 37 工具（tests/probes/mcp_e2e_probe.cpp），
     # word_wrap_poc_probe 纯 compose 排版（:249），两条都不碰显示会话；其余探针
     # 一律调 probe::initializeWindowBackend，无显示环境只能 77 跳过，编了纯浪费。
     if("${DEVDESK_PROBE_SUBSET}" STREQUAL "headless"
@@ -632,8 +590,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
     # module_toggle_sidebar_probe / wallpaper_probe：活门控真窗口 probe 还要真
     # app::compose + 真 dispatchModuleToggle → 额外编译 app_sidebar.cpp +
     # app_assembly.cpp（其余 probe 维持最小链接面，不拖 app 层）
-    # release_probe：侧边栏分组树断言要真 app::compose + 真登记表，同样编译
-    # app_sidebar.cpp + app_assembly.cpp。
     # mcp_page_module.cpp：app_registry.h 的 kModuleRegistry（inline constexpr）
     # 初始化器取全部工厂地址，编 app_assembly.cpp 即 odr-use
     # create_mcp_page_module——其宿主库 devdesk_module_mcp 不在本分支链接集，
@@ -646,12 +602,10 @@ foreach(_probe_source ${_devdesk_probe_sources})
        _probe_name STREQUAL "bug142_click_chain_probe" OR
        _probe_name STREQUAL "need331_assoc_card_probe" OR
        _probe_name STREQUAL "ring_occlusion_probe" OR
-       _probe_name STREQUAL "release_probe" OR
        _probe_name STREQUAL "bug401_frame_probe")
         add_executable(${_probe_name} "${_probe_source}"
             "${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp"
-            "${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/quit_save_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/wallpaper_delete_bridge.cpp"
@@ -673,7 +627,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
         add_executable(${_probe_name} "${_probe_source}"
             "${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp"
-            "${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/quit_save_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/wallpaper_delete_bridge.cpp"
@@ -688,7 +641,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
             "${CMAKE_CURRENT_SOURCE_DIR}/probes/layout_guard_kit.cpp"
             "${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp"
-            "${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp")
     elseif(_probe_name STREQUAL "wallpaper_delete_dialog_probe")
         # 真渲删除确认弹窗（need356 F-02 实物证据）：弹窗本体在 app 级桥缝
@@ -699,7 +651,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
             "${CMAKE_SOURCE_DIR}/src/wallpaper_delete_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp"
-            "${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp")
     else()
         # mcp_service_bridge.cpp：probe 全体链 devdesk_module_settings，settings 引用
@@ -707,7 +658,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
         add_executable(${_probe_name} "${_probe_source}"
             "${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp"
-            "${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp")
     endif()
     # web_access_probe（need#490 W6）：二维码矩阵用真实编码器造样；qr_encode.cpp
@@ -730,12 +680,10 @@ foreach(_probe_source ${_devdesk_probe_sources})
         devdesk_module_git
         devdesk_module_todo
         devdesk_agent
-        devdesk_module_memory
         devdesk_module_claude_proxy
         devdesk_module_settings
         devdesk_module_about
         devdesk_module_wallpaper
-        devdesk_module_release
         devdesk_module_schedule
         devdesk_module_terminal
         # 不能提前到 module_* 之前：静态库单趟解析，home/settings 模块引用
@@ -745,12 +693,9 @@ foreach(_probe_source ${_devdesk_probe_sources})
     if(TARGET devdesk_terminal_bridge)
         target_link_libraries(${_probe_name} PRIVATE devdesk_terminal_bridge)
     endif()
-    # memory_install_probe（need:159 qa 全链路实测驱动）：mcpserve 子命令要真
-    # module::mcp::globalMcpService（HTTP MCP 服务），链接 devdesk_module_mcp
     # mcp_dialog_probe（bug180 两态对照）：McpPageModule + McpToolRegistry 真类型
     # mcp_card_343_probe（need343 卡重排可视基线）：同上真类型
-    if(_probe_name STREQUAL "memory_install_probe" OR
-       _probe_name STREQUAL "mcp_dialog_probe" OR
+    if(_probe_name STREQUAL "mcp_dialog_probe" OR
        _probe_name STREQUAL "mcp_card_343_probe" OR
        # mcp_e2e_probe（need381）：真 globalMcpService + ToolMirror 镜像链路
        _probe_name STREQUAL "mcp_e2e_probe")
@@ -904,7 +849,6 @@ add_executable(devdesk_ui_driver
     ui_driver/ui_driver_main.cpp
     ${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp
     ${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp
-    ${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp
     ${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp
     ${CMAKE_SOURCE_DIR}/src/quit_save_bridge.cpp
     ${CMAKE_SOURCE_DIR}/src/wallpaper_delete_bridge.cpp
@@ -931,12 +875,10 @@ target_link_libraries(devdesk_ui_driver PRIVATE
     devdesk_module_git
     devdesk_module_todo
     devdesk_agent
-    devdesk_module_memory
     devdesk_module_claude_proxy
     devdesk_module_settings
     devdesk_module_about
     devdesk_module_wallpaper
-    devdesk_module_release
     devdesk_module_schedule
     devdesk_module_terminal
     ${UIDRIVER_PNG_LINK}
@@ -992,18 +934,8 @@ foreach(_ui_scene smoke-navigate todo-new-task settings-toggle todo-drag-move te
 endforeach()
 endif()
 
-# memory_e2e_probe 是 live 栈探针：要外部拉起 llama-server + telemem（回环
-# 11435/8421）并注入 DEVDESK_DATA_ROOT 与 --projects <root>，裸 ctest 注册
-# 无法运行——按 github_sync_live / agent_live 同款挪出 probe 门禁；验收
-# runbook 见 docs/superpowers/plans/2026-10-28-memcpp-e2e-verify.md。
-# headless 子集档（debt422）两条目标都不存在——set_tests_properties 指向不存在的
-# 测试名会让 configure 报错，故加 TARGET 守卫（全量档下恒真，行为不变）。
-if(TARGET memory_e2e_probe)
-    set_tests_properties(memory_e2e_probe PROPERTIES LABELS "live")
-endif()
-
 # agent_e2e_probe 是 live 型真窗探针：真调 LLM 网关端到端，单次 1~90s 波动
-# （真网关延迟敏感），冷启动首跑可长挂——按 memory_e2e_probe 先例挪出 probe
+# （真网关延迟敏感），冷启动首跑可长挂——按 github_sync_live 先例挪出 probe
 # 默认门禁（BUG-7 裁决，docs/plans/probe-residue-incident.md）。目标照编、
 # SKIP_RETURN_CODE 77 登记不变；可执行仍可单独跑/带 live 标签跑。
 if(TARGET agent_e2e_probe)
@@ -1058,7 +990,6 @@ if(DEVDESK_BUILD_LIVE_TOOLS AND UNIX)  # 2026-11-05：保持 UNIX（github_sync_
         live/github_sync_live.cpp
         ${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp
-        ${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/quit_save_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/wallpaper_delete_bridge.cpp
@@ -1081,10 +1012,8 @@ if(DEVDESK_BUILD_LIVE_TOOLS AND UNIX)  # 2026-11-05：保持 UNIX（github_sync_
         devdesk_module_markdown
         devdesk_module_todo
         devdesk_module_schedule
-        devdesk_module_release
         devdesk_module_mcp
         devdesk_agent
-        devdesk_module_memory
         devdesk_module_claude_proxy
         devdesk_module_settings
         devdesk_module_about
@@ -1119,7 +1048,6 @@ if(DEVDESK_BUILD_LIVE_TOOLS)  # 2026-11-05：放开 Windows（agent_live 零平�
         live/agent_live.cpp
         ${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp
-        ${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp)
     # module_claude_proxy / module_settings：claude_tools.h / app_tools.h 的同级头
     target_include_directories(agent_live PRIVATE
@@ -1149,12 +1077,10 @@ endif()
 if(DEVDESK_BUILD_LIVE_TOOLS)
     # 只链 devdesk_module_mcp（core / platform 经其 PUBLIC 传递）；mcp_live.cpp
     # 不引用 app 层符号,bridge.cpp 只依赖 core——不拉 settings 等兄弟模块
-    # memory_mcp_bridge.cpp：module_mcp 页引用 app::memory_mcp::* 符号，须同编
     # toast_notice_bridge.cpp：同款镜像登记（devdesk_module_schedule 渠道层引用其符号）
     add_executable(mcp_live
         live/mcp_live.cpp
         ${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp
-        ${CMAKE_SOURCE_DIR}/src/memory_mcp_bridge.cpp
         ${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp)
     target_include_directories(mcp_live PRIVATE
         ${CMAKE_SOURCE_DIR}/src

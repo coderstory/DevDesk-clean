@@ -19,11 +19,14 @@
 #include "core/router.h"  // bug245：指针窗口坐标→页面坐标经 Router 页面原点换算
 #include "core/platform/ime_bridge.h" // eui_ime_trace_log（ImeTrace 段1 与 EUI/win 段2/3 同落 ime-trace.log）
 #include <core/platform/platform.h>   // bug305/306：requestUiUpdate（低频自唤醒泵）
+#include <core/window/window_backend.h>  // clipboardText（右键粘贴）
 #include "core/render/text.h"
 #include "core/component_theme.h"
 #include "core/theme.h"
+#include "git_open_bridge.h"
 #include "platform/folder_picker.h"
 #include "platform/terminal_launch.h"
+#include "terminal_context_menu.h"
 #include "terminal_keyencoder.h"
 #include "terminal_links.h"
 #include "platform/file_open.h"
@@ -481,14 +484,15 @@ GridLayout TerminalPage::compose(
                 .size(screen.width, 1.0f)
                 .color(t.colors.borderDefault);
 
-            // 层 1：网格体（逐 run 定位，真实度量）
+            // 层 1：网格体（逐 run 定位，真实度量；左内边距与 colOf/IME/选区/光标同源）
+            const float gridAvailW = std::max(0.0f, screen.width - kTerminalGridPadLeft);
             ui.column("term.body")
-                .width(screen.width)
+                .width(gridAvailW)
                 .height(bodyH)
-                .margin(0.0f, gridTop, 0.0f, 0.0f)
+                .margin(kTerminalGridPadLeft, gridTop, 0.0f, 0.0f)
                 .content([&] {
                     grid_.compose(
-                        ui, frame, sb, act ? act->scrollOffset : 0, screen.width, bodyH, gridDark,
+                        ui, frame, sb, act ? act->scrollOffset : 0, gridAvailW, bodyH, gridDark,
                         metrics_,
                         [&controller](int idx, std::string& out) {
                             return controller.activeScrollbackLine(idx, out);
@@ -524,7 +528,7 @@ GridLayout TerminalPage::compose(
                 return static_cast<int>((pageY - gridTopV) / cellHV);
             };
             const auto colOf = [cellW](double pageX) {
-                return std::max(0, static_cast<int>(pageX / cellW));
+                return gridColOf(pageX, cellW, kTerminalGridPadLeft);
             };
             // M2 Task 8③：鼠标上报坐标钳进可视网格（越界行/列不能把负值报给应用）
             const auto reportRow = [layout](int r) {
@@ -552,7 +556,7 @@ GridLayout TerminalPage::compose(
             // term.input frame=(0, gridTop)，光标 cell 页面坐标
             // (ix, gridTop+visRow*cellH) → 偏移 (ix, visRow*cellH)。锚不可见
             //（无会话/光标滚出视口）时落 (0,0)=网格左上角。
-            float imeAnchorX = 0.0f;
+            float imeAnchorX = kTerminalGridPadLeft;
             float imeAnchorY = 0.0f;
             if (act != nullptr && !frame.cells.empty() && layout.rows > 0 &&
                 layout.cols > 0) {
@@ -565,7 +569,7 @@ GridLayout TerminalPage::compose(
                         frameRow >= 0 && frameRow < frame.rows
                             ? &frame.cells[static_cast<size_t>(frameRow) * frame.cols]
                             : nullptr;
-                    imeAnchorX = cellXOf(row, frame.cols, frame.cursorCol, cellW);
+                    imeAnchorX = gridCellX(cellXOf(row, frame.cols, frame.cursorCol, cellW));
                     imeAnchorY = static_cast<float>(visRow) * cellH;
                     // ImeTrace 段1（bug245 临时诊断，≤30 条；锚改挂 term.input 后
                     // 数值=相对网格偏移，与段2/3 同落 ime-trace.log 对齐阅读）
@@ -778,20 +782,19 @@ GridLayout TerminalPage::compose(
                     // M2 Task 2：选即复制（默认开，不加设置项）——拖选结束即写剪贴板
                     if (input_.hasSelection()) (void)copySelection();
                 })
-                .onContextMenu([this, ctrl, copySelection](const eui::PointerEvent& ev,
-                                                           const eui::Rect&) {
-                    // M2 Task 8（缺陷 B，老板口径）：有选区 → 右键直接复制、不弹菜单
-                    // （终端惯例；选区只由左键产生/修改，右键路径不动它）
-                    if (input_.hasSelection()) {
-                        (void)copySelection();
+                .onContextMenu([this, ctrl](const eui::PointerEvent& ev,
+                                            const eui::Rect&) {
+                    // 应用请求鼠标（未按 Shift）→ 右键归应用；本地菜单走 Shift+右键
+                    // 有本地选区时右键也弹菜单且保留选区，使菜单「复制」项真实可用。
+                    if (!input_.hasSelection() && !ev.modifiers.shift &&
+                        ctrl->activeMouseReporting()) {
                         return;
                     }
-                    // 应用请求鼠标（未按 Shift）→ 右键归应用；本地菜单走 Shift+右键
-                    if (!ev.modifiers.shift && ctrl->activeMouseReporting()) return;
                     const ::core::Router* router = ::core::appRouter();
-                    const core::MenuAnchor a = core::menuAnchorForPointer(
-                        static_cast<float>(ev.x), static_cast<float>(ev.y),
-                        router ? router->pageOriginX() : 0.0f, 0.0f, 1.0f);
+                    const core::MenuAnchor a = terminalMenuAnchorForPointer(
+                        ev.x, ev.y, ev.space != eui::PointerSpace::Logical, ev.scale,
+                        router ? router->pageOriginX() : 0.0f,
+                        router ? router->pageOriginY() : 0.0f);
                     ctxMenuX_ = a.x;
                     ctxMenuY_ = a.y;
                     ctxMenuOpen_ = true;
@@ -820,6 +823,13 @@ GridLayout TerminalPage::compose(
                              layout](const eui::KeyEvent& e) {
                     modShift_ = e.modifiers.shift;  // 滚轮路由用（ScrollEvent 不带修饰键）
                     if (!e.isDown()) return false;
+                    // P1-2 (#534)：右键菜单打开且画布持焦点时，Esc 必须在此先拦截关闭，
+                    // 否则落到 encodeKey 会把 \x1b 误发进终端。
+                    if (e.key == eui::InputKey::Escape && (ctxMenuOpen_ || ctxTabMenuOpen_)) {
+                        ctxMenuOpen_ = false;
+                        ctxTabMenuOpen_ = false;
+                        return true;
+                    }
                     // M2 Task 2：字号快捷缩放 Cmd/Ctrl + = / - / 0（0=恢复默认）
                     if (e.modifiers.shortcut() && !e.modifiers.alt) {
                         if (e.key == eui::InputKey::Equal ||
@@ -930,7 +940,7 @@ GridLayout TerminalPage::compose(
                     const platform::TerminalCell* row =
                         &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
                     ui.rect("term.sel." + std::to_string(r))
-                        .position(cellXOf(row, frame.cols, c0, cellW),
+                        .position(gridCellX(cellXOf(row, frame.cols, c0, cellW)),
                                   gridTop + static_cast<float>(r) * cellH)
                         .size(cellSpanOf(row, frame.cols, c0, c1, cellW), cellH)
                         .color(Color{t.colors.primary.r, t.colors.primary.g, t.colors.primary.b,
@@ -960,7 +970,7 @@ GridLayout TerminalPage::compose(
                         // C-4（need380）：光标样式/闪烁 UI 已砍，恒块形+恒闪烁
                         const float curW = cellW;
                         ui.rect("term.cursor")
-                            .position(cellXOf(crow, frame.cols, frame.cursorCol, cellW),
+                            .position(gridCellX(cellXOf(crow, frame.cols, frame.cursorCol, cellW)),
                                       gridTop + static_cast<float>(visRow) * cellH)
                             .size(curW, cellH)
                             .color(Color{t.colors.textPrimary.r, t.colors.textPrimary.g,
@@ -1010,7 +1020,7 @@ GridLayout TerminalPage::compose(
                     }
                     const auto spans = findMatchColumns(lineText, search_.query);
                     for (size_t k = 0; k < spans.size(); ++k) {
-                        const float x = static_cast<float>(spans[k].colBegin) * cellW;
+                        const float x = gridCellX(static_cast<float>(spans[k].colBegin) * cellW);
                         const float w =
                             static_cast<float>(spans[k].colEnd - spans[k].colBegin) * cellW;
                         ui.rect("term.search.m" + std::to_string(r) + "_" + std::to_string(k))
@@ -1306,11 +1316,12 @@ GridLayout TerminalPage::compose(
                                                 ctxTab_ = i;
                                                 const ::core::Router* router = ::core::appRouter();
                                                 const core::MenuAnchor a =
-                                                    core::menuAnchorForPointer(
-                                                        static_cast<float>(ev.x),
-                                                        static_cast<float>(ev.y),
+                                                    terminalMenuAnchorForPointer(
+                                                        ev.x, ev.y,
+                                                        ev.space != eui::PointerSpace::Logical,
+                                                        ev.scale,
                                                         router ? router->pageOriginX() : 0.0f,
-                                                        0.0f, 1.0f);
+                                                        router ? router->pageOriginY() : 0.0f);
                                                 ctxTabMenuX_ = a.x;
                                                 ctxTabMenuY_ = a.y;
                                                 ctxTabMenuOpen_ = true;
@@ -1886,38 +1897,195 @@ GridLayout TerminalPage::compose(
                     .build();
             }
 
-            // 层 8.6（M2 Task 8 缺陷 B 修复）：网格右键菜单——复制 / 清屏 / 搜索。
-            // 该块由 11560786 引入，合并 c75bf271 解析冲突时整段丢失（页面只剩
-            // ctxMenuOpen_ 标志位）→ 右键什么也不做、选区也没法复制。有选区时右键不
-            // 弹菜单，直接在 onContextMenu 里复制（老板口径，见交互层）。
+            // 层 8.6：网格右键菜单（7 项 + 2 分组分隔线，托盘 styled 风格图标与对称居中布局）
             if (ctxMenuOpen_) {
-                components::contextMenu(ui, "term.ctx")
-                    .open(ctxMenuOpen_)
-                    .screen(screen.width, screen.height)
-                    .position(ctxMenuX_, ctxMenuY_)
-                    .autoWidth()
-                    .items({"复制", "清屏", "搜索"})
-                    .theme(core::theme::componentTokens(t))
-                    .onSelect([this, ctrl, copySelection](int index) {
-                        ctxMenuOpen_ = false;
-                        switch (index) {
-                            case 0:
-                                (void)copySelection();
-                                break;
-                            case 1: {  // 清屏 = 送 Ctrl+L（\x0c），shell 语义
-                                const char formFeed = '\x0c';
-                                ctrl->writeToActive(
-                                    reinterpret_cast<const uint8_t*>(&formFeed), 1);
-                                break;
-                            }
-                            case 2:
-                                search_.open = true;
-                                break;
-                            default:
-                                break;
+                const auto entries = buildTerminalContextMenuEntries(
+                    input_.hasSelection(), platform::file_open::openInFileManagerLabel());
+                const auto compTokens = core::theme::componentTokens(t);
+                const components::ContextMenuStyle menuStyle(compTokens);
+                const float inset = 4.0f;
+                const float rowH = 32.0f;
+                const float sepH = 9.0f;
+                const float rowPadX = 12.0f;
+                const float iconW = 18.0f;
+                const float iconGap = 8.0f;
+                const float fontSize = compTokens.metrics.typography.option;
+                const float iconSize = compTokens.metrics.typography.label;
+                const float lineH = fontSize + compTokens.metrics.typography.lineGapTight;
+
+                float widestLabel = 0.0f;
+                float menuH = inset * 2.0f;
+                for (const auto& entry : entries) {
+                    if (entry.isSeparator) {
+                        menuH += sepH;
+                    } else {
+                        widestLabel = std::max(
+                            widestLabel, ui_kit::cachedTextWidth(entry.label, fontSize, 400));
+                        menuH += rowH;
+                    }
+                }
+                const float contentW = iconW + iconGap + widestLabel;
+                const float desiredW = std::max(184.0f, inset * 2.0f + rowPadX * 2.0f + contentW);
+                const float menuW = std::min(desiredW, std::max(0.0f, screen.width - 16.0f));
+                const float menuX =
+                    std::clamp(ctxMenuX_, 8.0f, std::max(8.0f, screen.width - menuW - 8.0f));
+                const float menuY =
+                    std::clamp(ctxMenuY_, 8.0f, std::max(8.0f, screen.height - menuH - 8.0f));
+                const float pillW = std::max(0.0f, menuW - inset * 2.0f);
+                const float pillRadius = std::max(2.0f, menuStyle.radius - 4.0f);
+                // 图标+文案整块在药丸内水平居中，同时保持各行图标左缘垂直对齐
+                const float contentStartX = inset + std::max(rowPadX, (pillW - contentW) * 0.5f);
+                const float labelX = contentStartX + iconW + iconGap;
+                const float labelW = std::max(0.0f, menuW - inset - rowPadX - labelX);
+                const Color sepColor =
+                    Color{menuStyle.border.r, menuStyle.border.g, menuStyle.border.b,
+                          menuStyle.border.a * 0.75f};
+
+                auto runAction = [this, ctrl, copySelection, onTextInput,
+                                  onCopyText](TerminalCtxAction action) {
+                    ctxMenuOpen_ = false;
+                    switch (action) {
+                        case TerminalCtxAction::Copy:
+                            if (input_.hasSelection()) (void)copySelection();
+                            break;
+                        case TerminalCtxAction::Paste: {
+                            const std::string clip = core::window::clipboardText(nullptr);
+                            if (!clip.empty()) onTextInput(clip, true);
+                            break;
                         }
+                        case TerminalCtxAction::OpenInGit: {
+                            const std::string cwd = ctrl->activeWorkingDirectory();
+                            if (cwd.empty()) {
+                                toast_.show("", "无法获取当前目录",
+                                            ui_kit::ToastLevel::Warning);
+                            } else if (!app::git_open::openRepo(cwd)) {
+                                toast_.show("", "Git 模块未启用，可在设置中开启后重试",
+                                            ui_kit::ToastLevel::Warning);
+                            }
+                            break;
+                        }
+                        case TerminalCtxAction::OpenInFileManager: {
+                            const std::string cwd = ctrl->activeWorkingDirectory();
+                            if (cwd.empty() || platform::file_open::openDirectory(cwd).isFail()) {
+                                toast_.show("", "无法打开目录：" + cwd, ui_kit::ToastLevel::Error);
+                            }
+                            break;
+                        }
+                        case TerminalCtxAction::CopyPath: {
+                            const std::string cwd = ctrl->activeWorkingDirectory();
+                            if (!cwd.empty()) {
+                                onCopyText(cwd);
+                                toast_.show("", "已复制当前路径", ui_kit::ToastLevel::Success);
+                            }
+                            break;
+                        }
+                        case TerminalCtxAction::Clear: {
+                            const char formFeed = '\x0c';
+                            ctrl->writeToActive(
+                                reinterpret_cast<const uint8_t*>(&formFeed), 1);
+                            break;
+                        }
+                        case TerminalCtxAction::Search:
+                            search_.open = true;
+                            break;
+                    }
+                };
+
+                ui.stack("term.ctx")
+                    .size(screen.width, screen.height)
+                    .zIndex(1050)
+                    .content([&] {
+                        ui.rect("term.ctx.dismiss")
+                            .size(screen.width, screen.height)
+                            .states(kTransparent, kTransparent, kTransparent)
+                            .acceptedButtons(eui::PointerButton::Left |
+                                             eui::PointerButton::Middle |
+                                             eui::PointerButton::Right)
+                            .onPress([this](const eui::PointerEvent&, const eui::Rect&) {
+                                ctxMenuOpen_ = false;
+                            })
+                            .onClick([this] { ctxMenuOpen_ = false; })
+                            .onContextMenu([this](const eui::PointerEvent&, const eui::Rect&) {
+                                ctxMenuOpen_ = false;
+                            })
+                            .onScroll([](const core::ScrollEvent&) {})
+                            .build();
+
+                        ui.stack("term.ctx.level.0")
+                            .position(menuX, menuY)
+                            .size(menuW, menuH)
+                            .content([&] {
+                                ui.rect("term.ctx.level.0.bg")
+                                    .size(menuW, menuH)
+                                    .color(menuStyle.background)
+                                    .radius(menuStyle.radius)
+                                    .border(compTokens.metrics.spacing.hairline, menuStyle.border)
+                                    .shadow(menuStyle.shadow)
+                                    .build();
+                                ui.rect("term.ctx.level.0.hit")
+                                    .size(menuW, menuH)
+                                    .states(kTransparent, kTransparent, kTransparent)
+                                    .blockPointer()
+                                    .build();
+
+                                float rowY = inset;
+                                int itemIdx = 0;
+                                int sepIdx = 0;
+                                for (const auto& entry : entries) {
+                                    if (entry.isSeparator) {
+                                        ui.rect("term.ctx.level.0.sep." + std::to_string(sepIdx++))
+                                            .position(inset + 6.0f, rowY + (sepH - 1.0f) * 0.5f)
+                                            .size(std::max(0.0f, pillW - 12.0f), 1.0f)
+                                            .color(sepColor)
+                                            .build();
+                                        rowY += sepH;
+                                        continue;
+                                    }
+                                    const std::string idxStr = std::to_string(itemIdx++);
+                                    const Color fg = entry.disabled ? menuStyle.mutedText
+                                                                    : menuStyle.text;
+                                    const Color iconFg =
+                                        entry.disabled ? menuStyle.mutedText : t.colors.textSecondary;
+                                    const TerminalCtxAction actKind = entry.action;
+                                    const bool disabled = entry.disabled;
+                                    ui.rect("term.ctx.level.0.item." + idxStr)
+                                        .position(inset, rowY)
+                                        .size(pillW, rowH)
+                                        .states(kTransparent,
+                                                disabled ? kTransparent : menuStyle.hover,
+                                                disabled ? kTransparent : menuStyle.pressed)
+                                        .radius(pillRadius)
+                                        .instantStates()
+                                        .disabled(disabled)
+                                        .onClick([runAction, actKind, disabled] {
+                                            if (!disabled) runAction(actKind);
+                                        })
+                                        .build();
+
+                                    ui.text("term.ctx.level.0.icon." + idxStr)
+                                        .position(contentStartX, rowY)
+                                        .size(iconW, rowH)
+                                        .icon(entry.icon)
+                                        .fontSize(iconSize)
+                                        .lineHeight(iconSize + compTokens.metrics.typography.lineGapTight)
+                                        .color(iconFg)
+                                        .horizontalAlign(eui::HorizontalAlign::Center)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .build();
+                                    ui.text("term.ctx.level.0.label." + idxStr)
+                                        .position(labelX, rowY)
+                                        .size(labelW, rowH)
+                                        .text(entry.label)
+                                        .fontSize(fontSize)
+                                        .lineHeight(lineH)
+                                        .color(fg)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .build();
+                                    rowY += rowH;
+                                }
+                            })
+                            .build();
                     })
-                    .onOpenChange([this](bool v) { ctxMenuOpen_ = v; })
                     .build();
             }
 

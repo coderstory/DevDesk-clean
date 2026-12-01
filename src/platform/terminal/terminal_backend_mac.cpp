@@ -73,6 +73,10 @@ public:
         return s_->takeClipboardWrite(out);
     }
 
+    std::string workingDirectory() const override {
+        return s_->currentWorkingDirectory();
+    }
+
     bool exited(int32_t* exitCode) override { return s_->exited(exitCode); }
 
     // bug512：shell 自身 pid（关闭确认查「之下有无后代进程」）。

@@ -97,10 +97,9 @@ inline bool settingTabVisible(int tab, const SettingsConfig& cfg) {
 inline int resolveSettingTab(int selected, const SettingsConfig& cfg) {
     return settingTabVisible(selected, cfg) ? selected : kTabGeneral;
 }
-// 提醒弹窗卡两行分属 release / schedule：两者皆关才整卡不建（gate 列只容单键）。
+// 提醒弹窗卡唯一行属 schedule：schedule 关才整卡不建（gate 列只容单键）。
 inline bool reminderCardVisible(const SettingsConfig& cfg) {
-    return moduleEnabled(cfg, kModuleIdRelease) ||
-           moduleEnabled(cfg, kModuleIdSchedule);
+    return moduleEnabled(cfg, kModuleIdSchedule);
 }
 // kTabProjectCards（需-11 第 5 tab）已于 2026-11-04 bug189 移除 UI 入口（见上）。
 // 2026-11-01 统一：tab 栏高跟 ui_kit::kWtabHeight（全站页面级 tab 单一高度）
@@ -135,18 +134,15 @@ inline constexpr float kEditorFontCardHeight = 222.0f;  // need506 +38：通用�
 inline constexpr float kModulesCardHeight = 310.0f;
 inline constexpr float kModulesCardHeightWallpaper = 310.0f;
 // 模块插拔卡几何见下方 roundFs 之后的 modules* 派生函数（B6/F-69-3）。
-// 提醒弹窗卡（模块 tab，与 md 关联卡半宽配对，need260 设计 §2.2）：
-// 标题带 y16 盒22 + 说明带 y40 盒16 + 开关行 1 y64 盒28 + 开关行 2 y108 盒28
-//（行距 16 刻度，行底 136）+ 下边距 16 = 152（#132 D-4：行距由 4 改全站 16，
-// 卡高随之 +4）。
-// 模块 tab 预算（池#371 修后）：240（10/11 格 4 列 3 行）+ 16 间距
-// + max(提醒 152, 记事本关联卡 80；Win 一键引导态 152) = 408 ≤ 可用 424
-//（池167 tab 40 + gap 12 后 cardsH = 424，余 16 零滚动，各态同值）。
-inline constexpr float kReminderCardHeight = 152.0f;
-// 窄窗（<960）单列堆叠档：说明改 2 行（行高 18、盒 36），开关行下移 16 →
-// 行 y 80/124、行底 152 + 16 = 168（review 260 P2-2：窄档描述不许单行省略断在
-// 语义关键处；行距同 16 刻度）。
-inline constexpr float kReminderCardHeightNarrow = 168.0f;
+// 提醒弹窗卡（模块 tab，与记事本关联卡半宽配对）：#532 仅留「调度全屏弹窗」
+// 单开关行——标题带 y16 盒22 + 说明带 y40 盒16 + 开关行 y64 盒28（行底 92）+
+// 下边距 16 = 108（与 kDatabaseBackupCardHeight 同构）。
+// 模块 tab 零滚动预算：240（10/11 格 4 列 3 行）+ 16 + max(提醒 108, 记事本 80/108)
+// = 364 ≤ 可用 424（mac 2 行引导 140 → 396、Win 按钮引导 152 → 408，均 ≤ 424）。
+inline constexpr float kReminderCardHeight = 108.0f;
+// 窄窗（<640 内容宽）单列堆叠档：说明改 2 行（行高 18、盒 36），开关行下移 16 →
+// 行 y80 盒28（行底 108）+ 下边距 16 = 124（窄档描述不许单行省略断在语义关键处）。
+inline constexpr float kReminderCardHeightNarrow = 124.0f;
 // 设置页半宽配对卡窄窗断点：**内容宽** <640（≈ 窗宽 912：侧栏 208 + 页内距 64）
 // 起两卡改单列上下堆叠（各占 100% 宽、行距 16），模块网格同档降 2 列
 //（review 260 P2-2 / P3-2：820 窗内容宽 548 堆叠，1000 窗内容宽 728 并排）。
@@ -189,46 +185,48 @@ inline float roundFs(float base) {
 inline bool modulesCardSingleColumn() {
     return ::core::theme::fontScale() > 1.15f;
 }
-// 列数派生：>1.15 档降单列；其余档 cells>8 时 4 列（池151 起 3 列收行数；池#371
-// git/终端补位后 10/11 格 3 列 4 行 = 296 → 模块 tab 296+16+152 = 464 > 424 破
-// 零滚动 → 4 列收 3 行 = 240 复约），其余两列。
-// 窄窗（review 260 P3-2）：<960 档固定 2 列（多列格宽把模块名截成
-// 「Claude 配置…」），11 格撑 6 行 → 卡高 508，窄窗允许出滚动。
+// 列数派生：>1.15 档降单列；窄窗(<960)固定 2 列；其余档 >6 格走 4 列（7/8 格
+// 2 行 = 164px，保模块 tab 含快捷键卡零滚动），≤6 格回两列。
 inline int modulesCardCols(int cells, bool narrow = false) {
     if (modulesCardSingleColumn()) return 1;
     if (narrow) return 2;
-    return cells > 8 ? 4 : 2;
+    return cells > 6 ? 4 : 2;
 }
 inline int modulesCardRows(int cells, bool narrow = false) {
     const int cols = modulesCardCols(cells, narrow);
     return (cells + cols - 1) / cols;
 }
-// 开关格数 = 常规 10（kToggleable 表行数；池#371 git/终端开关补位 8→10）+ 壁纸格
+// 常规可插拔模块格数（与 settings_ui_cards.cpp kToggleable 行数由 static_assert 互锁）
+constexpr int kModuleToggleBaseCount = 7;
 inline int kModuleToggleCellCount(bool wallpaperSupported) {
-    return 10 + (wallpaperSupported ? 1 : 0);
+    return kModuleToggleBaseCount + (wallpaperSupported ? 1 : 0);
 }
-inline float modulesGridTopY() { return roundFs(68.0f); }   // 100% = 68
+// 网格顶 y = 说明底 56 + 8 距（与提醒/记事本/备份卡首行同 64 刻度）
+inline float modulesGridTopY() { return roundFs(64.0f); }   // 100% = 64
 inline float modulesNameH() { return roundFs(18.0f); }      // 100% = 18
 inline float modulesRowDescDy() { return modulesNameH() + roundFs(2.0f); }
 inline float modulesRowDescH(bool narrow = false) {
     return roundFs(narrow ? 36.0f : 16.0f);   // 窄窗 2 行（行高 18×2）
 }
 inline float modulesRowPitch(bool narrow = false) {
-    return roundFs(narrow ? 72.0f : 56.0f);   // 窄窗 = 18+2+36 内容 + 16 行距
+    return roundFs(narrow ? 72.0f : 48.0f);   // 常规 = 36 内容 + 12 行距；窄窗 = 56 + 16
 }
-// 100% 档（池#371 修）：10/11 格 4 列 3 行 = 68 + 2×56 + (18+2+16) + 24 = 240
-//（模块 tab 240 + 16 间距 + max(提醒 152, 记事本关联 80) = 408 ≤ 可用 424，
-// 零滚动复约）；窄窗 11 格 2 列 6 行 = 68 + 5×72 + (18+2+36) + 24 = 508
-//（窄窗允许出滚动）。
-// debt309 N3：卡底内距 38 → 24 刻度
-//（review2 N3：38 比 24 刻度多 14；kModulesCardHeight=310 为 N3 前历史参考锚）。
+// 100% 档：7/8 格 4 列 2 行 = 64 + 48 + (18+2+16) + 16 = 164（卡底统一 16 刻度）；
+// 模块 tab 零滚动预算：164 + 8 + 108（提醒|记事本）+ 8 + 130（快捷键）= 418 ≤ 424。
 inline float modulesCardHeightFor(int cells, bool narrow = false) {
     const float cellH = modulesNameH() + roundFs(2.0f) +
                         modulesRowDescH(narrow);
     return modulesGridTopY() +
            static_cast<float>(modulesCardRows(cells, narrow) - 1) *
                modulesRowPitch(narrow) +
-           cellH + roundFs(24.0f);
+           cellH + roundFs(16.0f);
+}
+
+// 模块 tab 半宽配对行高（提醒弹窗卡 + 记事本文件关联卡；运行期缩放值，与
+// cardHeight 同口径）。bug#524 老板裁决：两卡顶边对齐且等高，矮卡底部自然
+// 留白不做垂直居中；窄窗单列堆叠与提醒卡不建（落单）不走本函数，各回自身高。
+inline float reminderNotepadPairHeight(float notepadAssocScaledH) {
+    return std::max(roundFs(kReminderCardHeight), notepadAssocScaledH);
 }
 
 // 下拉贴近窗体底边向下展开可能被裁剪，用同一套几何预判、出界则置 openUp 向上；弹层三项必须与 EUI-NEO dropdown 实际渲染一致（主题覆写 metrics 时需同步）。

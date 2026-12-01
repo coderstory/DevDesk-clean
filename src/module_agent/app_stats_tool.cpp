@@ -28,7 +28,7 @@ public:
     std::string name() const override { return "app.stats"; }
 
     std::string schemaJson() const override {
-        return R"({"name":"app.stats","description":"查询应用统计（待办任务数 / 笔记数 / 智能体任务数），只读","input_schema":{"type":"object","properties":{}}})";
+        return R"({"name":"app.stats","description":"查询应用统计（待办任务数 / 笔记数 / MCP 任务数），只读","input_schema":{"type":"object","properties":{}}})";
     }
 
     Result<ToolResult> execute(const ToolArgs& args) override {

@@ -30,6 +30,9 @@ public:
     // onStop：watcher 停（join）→ worker join → scope 析构（shutdown -1）；顺序不可反
     void onStop() override;
 
+    // 供 app 装配桥（git_open_bridge）跨模块请求打开目录
+    void openRepo(const std::string& repoPathUtf8);
+
 private:
     void mountWatcher();  // 以 controller 当前 watch 根挂 watcher（300ms debounce）
 

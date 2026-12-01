@@ -15,6 +15,8 @@
 #include "platform/file_trash.h"
 #include "wallpaper_delete_bridge.h"
 
+#include <eui/app.h>
+
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -115,7 +117,6 @@ struct DeleteBridgeGuard {
 struct DialogRecording {
     int targetCalls = 0;
     int confirmCalls = 0;
-    int showCalls = 0;
     app::wallpaper_delete::DeleteTarget target{};
 };
 DialogRecording& dialogRec() {
@@ -127,7 +128,6 @@ app::wallpaper_delete::DeleteTarget recordTarget() {
     return dialogRec().target;
 }
 void recordConfirm() { ++dialogRec().confirmCalls; }
-void recordShow() { ++dialogRec().showCalls; }
 
 }  // namespace
 
@@ -185,27 +185,25 @@ REGISTER_TEST(wallpaper_delete_result_queue_drains_once,
 
 // 防：弹窗在目标不可删时仍打开 / 取消钮产生副作用 / 未装配时崩溃。
 REGISTER_TEST(wallpaper_delete_dialog_open_cancel_zero_side_effect,
-              "wallpaper delete: 弹窗 开态判据 + 取消零副作用", {
+              "wallpaper delete: 独立确认子窗 开态判据 + 取消零副作用", {
     DeleteBridgeGuard guard;
     dialogRec() = DialogRecording{};
     // 未装配：openConfirm 安全 no-op
     app::wallpaper_delete::openConfirm();
     DOCTEST_CHECK_FALSE(app::wallpaper_delete::dialogOpenForTest());
 
-    app::wallpaper_delete::setShowHandler(&recordShow);
     app::wallpaper_delete::setHandlers(&recordTarget, &recordConfirm);
 
-    // 目标不可用 → 不打开、不唤起
+    // 目标不可用 → 不打开
     dialogRec().target = {};
     app::wallpaper_delete::openConfirm();
     DOCTEST_CHECK_FALSE(app::wallpaper_delete::dialogOpenForTest());
-    DOCTEST_CHECK_EQ(dialogRec().showCalls, 0);
+    DOCTEST_CHECK_EQ(dialogRec().confirmCalls, 0);
 
-    // 目标可用 → 先唤起主窗再置开态
+    // 目标可用 → 开独立确认子窗，不触发确认回调
     dialogRec().target = {true, "a.mp4", false};
     app::wallpaper_delete::openConfirm();
     DOCTEST_CHECK(app::wallpaper_delete::dialogOpenForTest());
-    DOCTEST_CHECK_EQ(dialogRec().showCalls, 1);
     DOCTEST_CHECK_EQ(dialogRec().confirmCalls, 0);
 
     // 取消路径 = 只关弹窗，不触发确认、不入结果队列
@@ -213,6 +211,84 @@ REGISTER_TEST(wallpaper_delete_dialog_open_cancel_zero_side_effect,
     DOCTEST_CHECK_FALSE(app::wallpaper_delete::dialogOpenForTest());
     DOCTEST_CHECK(app::wallpaper_delete::takeResults().empty());
     DOCTEST_CHECK_EQ(dialogRec().confirmCalls, 0);
+    return true;
+});
+
+// P1-3 (#523)：开窗排队期（onWindowCreated 未到）取消或确认后，迟到的 onWindowCreated
+// 必须识别过时代立即关窗、不得挂出空白孤儿窗。
+REGISTER_TEST(wallpaper_delete_queued_close_rejects_late_window_created,
+              "wallpaper delete: P1-3 开窗排队期取消/确认后迟到 onWindowCreated 不挂孤儿窗", {
+    DeleteBridgeGuard guard;
+    dialogRec() = DialogRecording{};
+    dialogRec().target = {true, "orphan.mp4", false};
+    app::wallpaper_delete::setHandlers(&recordTarget, &recordConfirm);
+
+    static std::vector<void*> s_closedHandles;
+    s_closedHandles.clear();
+    app::wallpaper_delete::setCloseWindowHookForTest(+[](void* h) {
+        s_closedHandles.push_back(h);
+    });
+
+    eui::Screen screen;
+    screen.width = 480.0f;
+    screen.height = 220.0f;
+
+    // 分支 A：排队期点取消 → generation 递增 → 迟到 onWindowCreated 立刻关窗、不挂句柄
+    app::wallpaper_delete::openConfirm();
+    auto reqsCancel = app::consumeWindowRequests();
+    DOCTEST_REQUIRE_EQ(reqsCancel.size(), static_cast<std::size_t>(1));
+    DOCTEST_REQUIRE(reqsCancel[0].onWindowCreated != nullptr);
+    {
+        eui::Ui ui;
+        ui.begin("wp_cancel_queued");
+        reqsCancel[0].compose(ui, screen);
+        ui.end();
+        // components::button 把 onClick 挂在子元素 <id>.bg（根 stack 只承布局）
+        const auto* cancelBtn = ui.find("app.wallpaperdelete.cancel.bg");
+        DOCTEST_REQUIRE(cancelBtn != nullptr);
+        DOCTEST_REQUIRE(cancelBtn->onClick != nullptr);
+        cancelBtn->onClick();
+    }
+    DOCTEST_CHECK_FALSE(app::wallpaper_delete::dialogOpenForTest());
+    DOCTEST_CHECK_EQ(dialogRec().confirmCalls, 0);
+
+    int dummyCancelWin = 0;
+    reqsCancel[0].onWindowCreated(&dummyCancelWin);
+    DOCTEST_CHECK_FALSE(app::wallpaper_delete::windowHandleAttachedForTest());
+    DOCTEST_REQUIRE_EQ(s_closedHandles.size(), static_cast<std::size_t>(1));
+    DOCTEST_CHECK(s_closedHandles[0] == &dummyCancelWin);
+    {
+        eui::Ui staleUi;
+        staleUi.begin("wp_cancel_stale");
+        reqsCancel[0].compose(staleUi, screen);
+        staleUi.end();
+        DOCTEST_CHECK(staleUi.find("app.wallpaperdelete.bg") == nullptr);
+    }
+
+    // 分支 B：排队期点确认 → generation 递增 → 迟到 onWindowCreated 同样关窗不挂句柄
+    s_closedHandles.clear();
+    app::wallpaper_delete::openConfirm();
+    auto reqsConfirm = app::consumeWindowRequests();
+    DOCTEST_REQUIRE_EQ(reqsConfirm.size(), static_cast<std::size_t>(1));
+    {
+        eui::Ui ui;
+        ui.begin("wp_confirm_queued");
+        reqsConfirm[0].compose(ui, screen);
+        ui.end();
+        // components::button 把 onClick 挂在子元素 <id>.bg（根 stack 只承布局）
+        const auto* confirmBtn = ui.find("app.wallpaperdelete.confirm.bg");
+        DOCTEST_REQUIRE(confirmBtn != nullptr);
+        DOCTEST_REQUIRE(confirmBtn->onClick != nullptr);
+        confirmBtn->onClick();
+    }
+    DOCTEST_CHECK_FALSE(app::wallpaper_delete::dialogOpenForTest());
+    DOCTEST_CHECK_EQ(dialogRec().confirmCalls, 1);
+
+    int dummyConfirmWin = 0;
+    reqsConfirm[0].onWindowCreated(&dummyConfirmWin);
+    DOCTEST_CHECK_FALSE(app::wallpaper_delete::windowHandleAttachedForTest());
+    DOCTEST_REQUIRE_EQ(s_closedHandles.size(), static_cast<std::size_t>(1));
+    DOCTEST_CHECK(s_closedHandles[0] == &dummyConfirmWin);
     return true;
 });
 

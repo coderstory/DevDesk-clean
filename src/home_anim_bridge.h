@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace home_anim {
 
@@ -37,3 +38,19 @@ double phaseSeconds();
 void resetForTests();
 
 }  // namespace home_anim
+
+static_assert(std::is_same_v<decltype(&home_anim::enabled), bool (*)()>,
+              "home_anim_bridge: enabled 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::setEnabled), void (*)(bool)>,
+              "home_anim_bridge: setEnabled 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::reducedMotion), bool (*)()>,
+              "home_anim_bridge: reducedMotion 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::setReducedMotionOverride),
+                             void (*)(std::optional<bool>)>,
+              "home_anim_bridge: setReducedMotionOverride 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::pumpWanted), bool (*)()>,
+              "home_anim_bridge: pumpWanted 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::phaseSeconds), double (*)()>,
+              "home_anim_bridge: phaseSeconds 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::resetForTests), void (*)()>,
+              "home_anim_bridge: resetForTests 签名漂移");

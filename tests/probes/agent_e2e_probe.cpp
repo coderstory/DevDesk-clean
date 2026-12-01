@@ -25,6 +25,7 @@
 
 #include "core/paths.h"
 #include "core/time.h"
+#include "agent_section_bridge.h"
 #include "module_agent/agent_module.h"
 #include "module_agent/agent_store.h"
 #include "module_markdown/markdown_service.h"
@@ -510,7 +511,16 @@ int main(int argc, char* argv[]) {
         probe::composeModuleFrame(runtime, window, pageId, w, h,
                                   [&](eui::Ui& u, const eui::Screen& screen) {
                                       ui = &u;
-                                      mod.compose(u, screen);
+                                      mod.prepareTaskFrame();
+                                      const float secH =
+                                          app::agent_section::sectionHeight(
+                                              screen.width,
+                                              {mod.taskCountForBridge(),
+                                               mod.storeReadyForBridge()},
+                                              core::theme::fontScale());
+                                      mod.composeSectionInto(
+                                          u, 0.0f, 0.0f, screen.width, secH);
+                                      mod.composeOverlaysInto(u, screen);
                                   });
     };
     auto findEl = [&](const std::string& id) -> const core::dsl::Element* {
@@ -1462,7 +1472,7 @@ int main(int argc, char* argv[]) {
                 }
             }
             // 关详情弹窗，给 F5 让路
-            clickById("agent.dialog.detail.close");
+            clickById("agent.dialog.detail.cancel.bg");
             composeFrame();
             if (!clicked) {
                 flows.push_back({"F3 热点top10", "败", "「启动」点击未生效"});
@@ -1532,7 +1542,7 @@ int main(int argc, char* argv[]) {
                 ok2xx = obj.has("ok") && obj.get("ok").isBool() &&
                         obj.get("ok").asBool();
             }
-            clickById("agent.dialog.detail.close");
+            clickById("agent.dialog.detail.cancel.bg");
             composeFrame();
             if (!clicked) {
                 flows.push_back({"F5 连通检测", "败", "「启动」点击未生效"});

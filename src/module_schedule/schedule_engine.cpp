@@ -227,12 +227,14 @@ void ScheduleEngine::rollbackLastEval(int64_t nowUnix) {
 
 int ScheduleEngine::firePriority(const RuleRecord& rule) {
     // 系统定时(3) > 用户提醒(2) > 静默动作(1)；系统层 S8 接入后由来源注入 3。
-    if (rule.actionKind == "remind" || rule.actionKind == "remind_open") return 2;
+    if (rule.actionKind == "remind" || rule.actionKind == "remind_open" ||
+        rule.actionKind == "alarm") return 2;
     return 1;  // run_task / webhook_only 静默
 }
 
 int ScheduleEngine::globalDeliveryUnits(const RuleRecord& rule) const {
     // 与 ActionRunner::run 的投递分支同口径：三类提醒动作走渠道投递。
+    if (rule.actionKind == "alarm") return 1;  // 闹钟固定投内置 alarm 渠道，不看 channel_ids
     if (rule.actionKind != "remind" && rule.actionKind != "remind_open" &&
         rule.actionKind != "webhook_only") {
         return 0;

@@ -445,6 +445,144 @@ REGISTER_TEST(channelsFullscreenPopupGate, "schedule 全屏渠道：弹窗总开
     return true;
 });
 
+// 防：闹钟入队后不开窗 / 关窗后吞掉后续闹钟——deliver 入队回 queued，flush 才调
+// updater（主线程封送）；窗只显示队首，关闭弹出队首、余下续弹。
+REGISTER_TEST(channelsAlarmQueueFlushAndClose, "schedule 闹钟渠道：deliver 入队 + flush 开窗 + 关闭弹出队首续弹", {
+    struct Probe {
+        int calls = 0;
+        std::vector<Delivery> items;
+        std::function<void()> created;
+        std::function<void()> closed;
+        int fallbacks = 0;
+    } probe;
+    std::int64_t now = 1000;
+    auto channel = module::schedule::makeAlarmChannelForTest(
+        [&probe](const std::vector<Delivery>& items, const std::function<void()>& notifyCreated,
+                 const std::function<void()>& notifyClosed) {
+            ++probe.calls;
+            probe.items = items;
+            probe.created = notifyCreated;
+            probe.closed = notifyClosed;
+        },
+        [&probe](const std::string&, const std::string&) { ++probe.fallbacks; },
+        [&now] { return now; });
+    module::schedule::ChannelRegistry registry;
+    (void)registry.registerChannel(std::move(channel));
+
+    Delivery a = makeDelivery();
+    a.title = "闹钟 A";
+    a.dedupeKey = "rule:1:1700000000";  // 不同闹钟键不同；同键合并在 channelsAlarmIgnoresFullscreenGateAndDedupes 用例单独验
+    auto r = registry.deliver({module::schedule::kChannelAlarm}, a);
+    DOCTEST_REQUIRE(r.isOk());
+    DOCTEST_CHECK_EQ(r.value().entries[0].receipt.value().status, std::string("queued"));
+    DOCTEST_CHECK_EQ(probe.calls, 0);  // 入队不开窗
+
+    Delivery b = makeDelivery();
+    b.title = "闹钟 B";
+    b.dedupeKey = "rule:2:1700000000";
+    (void)registry.deliver({module::schedule::kChannelAlarm}, b);
+    registry.flushAllToMainThread();
+    DOCTEST_CHECK_EQ(probe.calls, 1);  // 主线程 flush 才开窗
+    DOCTEST_CHECK_EQ(probe.items.size(), 2u);
+    DOCTEST_CHECK_EQ(probe.items[0].title, std::string("闹钟 A"));
+
+    probe.created();
+    registry.flushAllToMainThread();
+    DOCTEST_CHECK_EQ(probe.calls, 1);  // 窗开着不重复开窗
+    probe.closed();                    // 用户关闭：弹出队首 A
+    registry.flushAllToMainThread();
+    DOCTEST_CHECK_EQ(probe.calls, 2);  // B 续弹
+    DOCTEST_CHECK_EQ(probe.items.size(), 1u);
+    DOCTEST_CHECK_EQ(probe.items[0].title, std::string("闹钟 B"));
+    DOCTEST_CHECK_EQ(probe.fallbacks, 0);
+    registry.resetForTest();
+    return true;
+});
+
+// 防：开窗请求发出后窗口始终不创建（宿主未装配 / 创建失败）→ 闹钟静默丢失（假成功
+// 同族）。超时必须降级 toast 并放弃本次开窗，队列不卡死。
+REGISTER_TEST(channelsAlarmOpenTimeoutDegradesToToast, "schedule 闹钟渠道：窗口创建超时 → 降级 toast + 队列继续", {
+    struct Probe {
+        int calls = 0;
+        int fallbacks = 0;
+        std::string fallbackTitle;
+    } probe;
+    std::int64_t now = 1000;
+    auto channel = module::schedule::makeAlarmChannelForTest(
+        [&probe](const std::vector<Delivery>&, const std::function<void()>&,
+                 const std::function<void()>&) { ++probe.calls; },
+        [&probe](const std::string& title, const std::string&) {
+            ++probe.fallbacks;
+            probe.fallbackTitle = title;
+        },
+        [&now] { return now; });
+    module::schedule::ChannelRegistry registry;
+    (void)registry.registerChannel(std::move(channel));
+
+    Delivery a = makeDelivery();
+    a.title = "超时闹钟";
+    (void)registry.deliver({module::schedule::kChannelAlarm}, a);
+    registry.flushAllToMainThread();
+    DOCTEST_CHECK_EQ(probe.calls, 1);
+    now += 2;
+    registry.flushAllToMainThread();  // 未到 3 秒上限：仍等创建回调
+    DOCTEST_CHECK_EQ(probe.fallbacks, 0);
+    now += 1;
+    registry.flushAllToMainThread();  // 到上限：放弃开窗、降级 toast
+    DOCTEST_CHECK_EQ(probe.fallbacks, 1);
+    DOCTEST_CHECK_EQ(probe.fallbackTitle, std::string("超时闹钟"));
+    DOCTEST_CHECK_EQ(probe.calls, 1);  // 不对同一条反复开窗
+
+    Delivery b = makeDelivery();
+    b.title = "下一条";
+    (void)registry.deliver({module::schedule::kChannelAlarm}, b);
+    registry.flushAllToMainThread();  // 队列未被卡死：下一条照常开窗
+    DOCTEST_CHECK_EQ(probe.calls, 2);
+    registry.resetForTest();
+    return true;
+});
+
+// 防：闹钟被「调度全屏弹窗」总开关吞掉——闹钟是用户显式选的动作，开关关闭时也
+// 必须入队开窗；同 dedupeKey 合并为一条；工厂 id 映射到位。
+REGISTER_TEST(channelsAlarmIgnoresFullscreenGateAndDedupes, "schedule 闹钟渠道：不读全屏弹窗总开关 + 同 dedupeKey 合并 + 工厂 id", {
+    struct Probe {
+        int calls = 0;
+        std::vector<Delivery> items;
+    } probe;
+    std::int64_t now = 1000;
+    module::schedule::setFullscreenPopupEnabled(false);  // 默认关
+    auto channel = module::schedule::makeAlarmChannelForTest(
+        [&probe](const std::vector<Delivery>& items, const std::function<void()>&,
+                 const std::function<void()>&) {
+            ++probe.calls;
+            probe.items = items;
+        },
+        [](const std::string&, const std::string&) {},
+        [&now] { return now; });
+    module::schedule::ChannelRegistry registry;
+    (void)registry.registerChannel(std::move(channel));
+
+    Delivery a = makeDelivery();
+    a.title = "第一版";
+    Delivery a2 = makeDelivery();
+    a2.title = "第二版";  // 同 dedupeKey：后到覆盖
+    auto r = registry.deliver({module::schedule::kChannelAlarm}, a);
+    (void)registry.deliver({module::schedule::kChannelAlarm}, a2);
+    DOCTEST_REQUIRE(r.isOk());
+    DOCTEST_CHECK_EQ(r.value().entries[0].receipt.value().status, std::string("queued"));  // 非 suppressed
+    registry.flushAllToMainThread();
+    DOCTEST_CHECK_EQ(probe.calls, 1);
+    DOCTEST_CHECK_EQ(probe.items.size(), 1u);
+    DOCTEST_CHECK_EQ(probe.items[0].title, std::string("第二版"));
+
+    auto builtin = module::schedule::makeBuiltinChannel(module::schedule::kChannelAlarm);
+    DOCTEST_REQUIRE(builtin != nullptr);
+    DOCTEST_CHECK_EQ(builtin->id(), std::string(module::schedule::kChannelAlarm));
+    module::schedule::setFullscreenPopupEnabled(false);
+    registry.resetForTest();
+    return true;
+});
+
 // 防：工厂拼错 id 映射——内置渠道 id 与 kChannel* 常量脱节导致分发永远 NotFound；
 // 防：渠道文件在、注册表零命中（wecom 注册接线欠账）——规则引用 wecom 时永远 NotFound
 REGISTER_TEST(channelsFactoryKnownAndUnknownIds, "schedule 渠道工厂：五内置 id 就位 + 未知 id 空 + 标准装配全注册", {
@@ -576,22 +714,17 @@ REGISTER_TEST(openFailMessageContract, "启动打开失败弹窗文案（need:30
     return true;
 });
 
-// need:300② 静态桩（函数指针缝要求无捕获可转换单元）
+// 退出 guard 静态桩（函数指针缝要求无捕获可转换单元）
 static bool ns300DirtyTrue() { return true; }
 static bool ns300DirtyFalse() { return false; }
-static int ns300ShowCalls = 0;
-static void ns300ShowBump() { ++ns300ShowCalls; }
 
-REGISTER_TEST(quitSaveGuardShowsWindowWhenBlocked, "退出 guard 阻止分支唤起主窗（need:300②）：阻止=show 被调且弹窗开，放行=不调", {
+REGISTER_TEST(quitSaveGuardOpensDialogWhenBlocked, "退出 guard 阻止分支开独立确认子窗（bug#537）：放行=不开，阻止=置开态", {
     ::app::quit_save::resetForTest();
-    ns300ShowCalls = 0;
-    ::app::quit_save::setShowHandler(&ns300ShowBump);
     ::app::quit_save::setHandlers(&ns300DirtyFalse, nullptr);
-    DOCTEST_CHECK(::app::quit_save::guard());  // 无未保存 = 放行，不唤起
-    DOCTEST_CHECK(ns300ShowCalls == 0);
+    DOCTEST_CHECK(::app::quit_save::guard());  // 无未保存 = 放行，不开弹窗
+    DOCTEST_CHECK_FALSE(::app::quit_save::dialogOpenForTest());
     ::app::quit_save::setHandlers(&ns300DirtyTrue, nullptr);
-    DOCTEST_CHECK_FALSE(::app::quit_save::guard());  // 有未保存 = 阻止
-    DOCTEST_CHECK(ns300ShowCalls == 1);              // 主窗唤起恰好一次
+    DOCTEST_CHECK_FALSE(::app::quit_save::guard());  // 有未保存 = 阻止并开独立确认子窗
     DOCTEST_CHECK(::app::quit_save::dialogOpenForTest());
     ::app::quit_save::resetForTest();
     return true;

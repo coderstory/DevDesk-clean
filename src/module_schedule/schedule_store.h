@@ -27,7 +27,7 @@ struct RuleRecord {
     std::string kind;
     std::string specJson;
     std::string tzId;                     // 空串 = 系统本地时区（v1 只支持本地，字段预留）
-    std::string actionKind;               // remind/remind_open/run_task/webhook_only
+    std::string actionKind;               // remind/remind_open/run_task/webhook_only/alarm（闹钟固定投 alarm 渠道）
     std::string actionJson;
     std::vector<int64_t> channelIds;      // 落库为 JSON 数组文本
     std::string missedPolicy;             // once/skip/all（§4.6）
@@ -76,7 +76,7 @@ struct DeliveryRecord {
     int64_t createdAt = 0;
 };
 
-// 渠道配置行（schedule_channel）。kind ∈ fullscreen/toast/os/silent/wecom（§4.9）。
+// 渠道配置行（schedule_channel）。kind ∈ fullscreen/toast/os/silent/wecom（§4.9）；alarm 无配置行。
 // secretRef 是 app_secrets account 名（如 wecom.<channel_id>），key 本身不落库。
 struct ChannelRecord {
     int64_t id = 0;

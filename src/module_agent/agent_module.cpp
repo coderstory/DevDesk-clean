@@ -6,6 +6,8 @@
 
 #include "agent_module.h"
 
+#include "agent_section_bridge.h"   // need#533：MCP 页嵌任务区桥（app 层缝）
+#include "mcp_service_bridge.h"     // 破坏性标文案读服务总闸（app::mcp::allowDestructive）
 #include "agent_module_internal.h"   // 拆分共享件：needsClaudePageHint / kModelSlot*（本 TU 消费方）
 
 #include "module_agent/agent_runs_tool.h"
@@ -76,7 +78,10 @@ namespace module::agent {
 
 namespace {
 
-constexpr float kPageHeaderH = 40.0f;
+// need#533 R1a 桥绑定实例（R1a 单缝单实例：生产 AgentModule 单例；测试不叠加
+// 生命周期——多实例并发绑定时最后 onStart 者胜）。桥跳板全静态转发 s_bound。
+AgentModule* s_bound = nullptr;
+
 constexpr float kNewTaskBtnW = 140.0f;
 // 页头「可用工具」入口钮（池170）：工具区块退役后的唯一入口。宽不再固定
 //（bug #6：原 132×40 次钮在工具数位数增长 9→12→108 时压叠图标/文本），
@@ -85,12 +90,7 @@ constexpr float kNewTaskBtnW = 140.0f;
 constexpr float kPageHeaderBtnGap = 8.0f;   // 设计 §3.1：两钮间距 8
 // B3（F-66-2）任务卡网格化：单列每卡 = 内容宽 −2×inset，1600 窗下 1536×68 ≈ 22:1，
 // 是横条不是卡。改多列网格锁 340–420 宽 × 120 高（≈3:1），窄窗自动退化为 1 列。
-constexpr float kCardMinW = 340.0f;
-constexpr float kCardMaxW = 420.0f;
-constexpr int kCardMaxCols = 5;
 constexpr float kTaskCardPad = 12.0f;
-constexpr float kTaskCardInset = 10.0f;
-constexpr float kTaskCardGap = 8.0f;
 constexpr float kTaskCardH = 120.0f;   // 三行：22 + 18 + 18 + 行距 11×2 + 上下 pad 12×2
 // need366（老板「智能体里的卡片是不透明的」）：任务卡半透档，对照 About 卡
 // 既有基准（about_module.cpp 同值）——浅色 0.78 让窗材质透出；深色维持
@@ -107,9 +107,7 @@ constexpr float kTaskActionsW = kTaskIconBtn * 5.0f + 4.0f * 4.0f;
 constexpr float kTaskActionW = 56.0f;
 // 卡 bg 的果冻形变参数：复用 B2 默认档（jelly.h JellyOptions 默认值同值）
 constexpr ui_kit::JellyOptions kJelly{};
-constexpr float kPageErrorH = 16.0f;
 // 页内错误行下的「去 Claude 页」引导行高（仅「LLM 配置不可用」类错误渲染）
-constexpr float kPageHintH = 16.0f;
 
 // 限次徽章文案（列表行内短标记，4 字以内）。
 // runLimitText 在 agent_ui_shared.h——详情摘要与任务弹窗共用。
@@ -305,6 +303,14 @@ void textActionChip(::eui::Ui& ui, const std::string& id, float x, float y,
 AgentModule::AgentModule(Deps d) : deps_(d) {}
 
 AgentModule::~AgentModule() {
+    stopping_.store(true, std::memory_order_release);
+    if (taskTools_) {
+        taskTools_->clear();
+        taskTools_.reset();
+    }
+    {
+        std::lock_guard<std::mutex> execLock(mcpExecMu_);
+    }
     // 兜底：正常路径 onStop 已清空 runs_。只收线程不注销工具（工具可能仍被 run 线程的 shared_ptr 持有）
     for (auto& r : runs_) {
         r->cancel = true;
@@ -317,6 +323,14 @@ AgentModule::~AgentModule() {
         if (draftJob_->thread.joinable()) draftJob_->thread.join();
         draftJob_.reset();
     }
+    // need#533：漏调 onStop 的兜底拆解——桥槽仍指本实例即解绑，不留悬垂跳板
+    //（s_bound 与 handler 槽判等 = 只解自己的绑，多实例序列不误伤现役绑定）
+    if (s_bound == this) {
+        app::agent_section::setHandlers(nullptr, nullptr, nullptr, nullptr);
+        app::agent_section::setTaskToolNamePredicate(nullptr);
+        app::agent_section::setOpenTaskDetailHandler(nullptr);
+        s_bound = nullptr;
+    }
     // OS 通知常驻 worker 同口径收尾（onStop 漏调时的兜底，同款 terminate 风险）
     stopNotifyWorker();
 }
@@ -325,6 +339,8 @@ void AgentModule::onStart() {
     // 重入幂等：双 onStart 会重建服务、重复注册工具，清扫还会误伤重入期间新出现的 running run
     if (started_) return;
     started_ = true;
+    stopping_.store(false, std::memory_order_release);
+    externalRunDirty_.store(false, std::memory_order_release);
     // GitHub Sync 拉取会 DROP 重建整个库：订阅导入成功事件，导入线程同步回调里只置
     // 原子脏标记（不得摸 UI 线程成员），compose 收割置 tasksDirty_ 走既有重查路径。
     // 闸 = 存活守卫：onStop 先关闸再退订，挡在途 handler。
@@ -347,6 +363,15 @@ void AgentModule::onStart() {
     if (swept.isFail()) {
         LOG_WARN("Agent: 悬挂 run 清扫失败: " + swept.errorMessage());
     }
+
+    // 启动幂等扫描：为全部已启用任务动态注册 task_<id>_<slug> 与伴随查询工具 agent_task_status
+    taskTools_ = std::make_unique<AgentTaskToolRegistry>(
+        *store_,
+        deps_.mcpTools != nullptr ? *deps_.mcpTools : ::core::mcp::globalMcpTools(),
+        [this](int64_t taskId, const std::string& argsJson) {
+            return startTaskFromMcp(taskId, argsJson);
+        });
+    taskTools_->syncAll();
 
     // 无服务 → 只 WARN，store/工具照常装配、手动启动禁用；首次使用时会再调本入口（见 ensureLlm）
     ensureLlm();
@@ -403,13 +428,26 @@ void AgentModule::onStart() {
     // 内置工具 14 件（UAT6）：fs.* / bash.* / git.* 集中注册，名称冲突只留痕不中断
     registerAgentBuiltinTools();
 
+    // need#533 R1a：桥绑定放 onStart 尾（store 就绪后）。模块开关关闭时 MCP 页
+    // 随 onStop 解绑回落「无任务区」，与任务区数据生命周期同源。
+    bindSectionBridge();
     tasksDirty_ = true;
     LOG_INFO("Agent 模块启动");
 }
 
 void AgentModule::onStop() {
-    // 重入幂等：未启动 no-op。顺序：置取消 → join → 清容器 → 注销工具 → 放服务（注销须晚于线程退出）
+    // 重入幂等：未启动 no-op。顺序：阻断外部 MCP 入口 → 置取消 → join → 清容器 → 注销工具 → 放服务
     if (!started_) return;
+    stopping_.store(true, std::memory_order_release);
+    // 先注销全部动态任务工具 + agent_task_status 并等待在途 startTaskFromMcp 退出，
+    // 确保 runs_ join 之后不再有外部调用线程压入新 ActiveRun
+    if (taskTools_) {
+        taskTools_->clear();
+        taskTools_.reset();
+    }
+    {
+        std::lock_guard<std::mutex> execLock(mcpExecMu_);
+    }
     // 先关原子闸再退订：闸挡在途 handler，退订挡后续 emit。
     dbImportHandlersEnabled_.store(false, std::memory_order_release);
     dbImportedSub_ = {};
@@ -497,15 +535,254 @@ void AgentModule::onStop() {
     editError_.clear();
     pageError_.clear();
     uiPolling_ = false;
+    if (app::agent_section::bridge_slots::composeOverlaysSlot() != nullptr &&
+        s_bound == this) {
+        app::agent_section::setHandlers(nullptr, nullptr, nullptr, nullptr);
+        app::agent_section::setTaskToolNamePredicate(nullptr);
+        app::agent_section::setOpenTaskDetailHandler(nullptr);
+        s_bound = nullptr;
+    }
     started_ = false;
     LOG_INFO("Agent 模块停止");
 }
 
-void AgentModule::onPageEnter() {
-    tasksDirty_ = true;
+// ── need#533 R1a：任务区 / 弹窗 / 桥绑定（页内与 MCP 桥嵌共用真源）──
+
+// 根级弹窗与页级 toast 的统一收口：taskDialogOpen_ 先判（draft 叠其上），
+// 其余按既有 z 序（tools/detail/deleteConfirm→toast 最后）。AgentModule::compose
+// 与桥嵌 composeOverlays 都走这里；Router 单页 compose，同帧只有一个宿主调用。
+void AgentModule::composeOverlaysInto(::eui::Ui& ui, const ::eui::Screen& screen) {
+    const auto& t = ::core::theme::current();
+    const auto themeTokens = ::core::theme::componentTokensWeChat(t);
+    if (taskDialogOpen_) {
+        composeTaskDialog(ui, screen, t, themeTokens);
+    }
+    if (taskDialogOpen_ && draftDialogOpen_) {
+        composeDraftDialog(ui, screen, t, themeTokens);
+    }
+    if (toolsDialogOpen_) {
+        composeToolsDialog(ui, screen, t, themeTokens);
+    }
+    if (detailTaskId_) {
+        composeTaskDetailDialog(ui, screen, t, themeTokens);
+    }
+    if (deleteConfirmTaskId_) {
+        composeDeleteConfirmDialog(ui, screen, t, themeTokens);
+    }
+    // 页级复制 toast 最后画（spec §7.3：z 1100 > dialog 1000，盖在弹窗之上）；
+    // 每帧无条件调用，显隐由 toast_.open 控制
+    ui_kit::drawToast(ui, screen, "agent.detail.toast", toast_, themeTokens);
 }
 
-void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
+// 任务区（区头 + 任务网格/空态/错误行）：页内路径由 compose 的 tasklist scrollView
+// 调（grid 参数=本页既有常量），桥嵌路径由 composeSectionInto 调（grid 参数=桥协议
+// 常量）。grid 区域内部滚动/换行自理，x/y 平移 + clip 由宿主 stack 负责。
+void AgentModule::composeSectionInto(::eui::Ui& ui, float x, float y, float w,
+                                     float h) {
+    // 前置：调用方须先调 prepareTaskFrame()（生产 = 桥 measure 跳板；测试 =
+    // composeTo/helper）——本函数不再自调：scrollView measure 二次进入回调会把
+    // 同帧闸打穿（bug418 双刷回归源），维护必须每帧恰一次
+    const auto& t = ::core::theme::current();
+    const auto themeTokens = ::core::theme::componentTokensWeChat(t);
+    const float headH = core::theme::scaled(
+        ::app::agent_section::kSectionHeadH);
+
+    // 区头：标题 + 任务计数 chip；右锚「可用工具」钮 +（有任务时）「+ 新建任务」钮。
+    // 与页内页头同构（agent.page.header），保证两宿主操作集一致。
+    ui.stack("agent.section")
+        .position(x, y)
+        .size(w, h)
+        .clip()
+        .content([&] {
+            ui.row("agent.section.head")
+                .position(0.0f, 0.0f)
+                .size(w, headH)
+                .alignItems(eui::Align::CENTER)
+                .gap(kPageHeaderBtnGap)
+                .content([&] {
+                    const std::string sectionTitle = "MCP 任务";   // need#533 R1b：并入 MCP 页后的区头文案
+                    const float titleW = ui_kit::cachedTextWidth(
+                        sectionTitle, t.sizes.fontSizeLarge, 600);
+                    ui.text("agent.section.title")
+                        .size(titleW, headH)
+                        .text(sectionTitle)
+                        .fontSize(t.sizes.fontSizeLarge)
+                        .fontWeight(600)
+                        .color(t.colors.textPrimary)
+                        .build();
+                    if (!tasks_.empty()) {
+                        const std::string countText =
+                            std::to_string(tasks_.size());
+                        const float countW = ui_kit::cachedTextWidth(
+                                                 countText,
+                                                 core::theme::scaled(11.0f),
+                                                 400) +
+                                             14.0f;
+                        ui.rect("agent.section.count.bg")
+                            .size(countW, core::theme::scaled(18.0f))
+                            .radius(t.sizes.radiusPill)
+                            .color(t.colors.primarySoftBg)
+                            .build();
+                        ui.text("agent.section.count")
+                            .size(countW, core::theme::scaled(18.0f))
+                            .text(countText)
+                            .fontSize(core::theme::scaled(11.0f))
+                            .color(t.colors.primaryText)
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .build();
+                    }
+                    const float toolsBtnW = toolsEntryButtonWidth(
+                        static_cast<int>(toolsCache_.size()));
+                    // 右锚：钮组贴区头右缘，title+chip 吃剩余宽（同页内页头锚法）
+                    const float newTaskW =
+                        tasks_.empty() ? 0.0f : kNewTaskBtnW;
+                    const float spacerW =
+                        std::max(0.0f, w - titleW - toolsBtnW - newTaskW -
+                                           2.0f * kPageHeaderBtnGap);
+                    ui.rect("agent.section.head.spacer")
+                        .size(spacerW, 1.0f)
+                        .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
+                        .build();
+                    toolsEntryButton(ui, "agent.section.tools",
+                                     static_cast<int>(toolsCache_.size()),
+                                     themeTokens, store_ != nullptr,
+                                     [this] {
+                                         toolsSearch_.clear();
+                                         toolsExpandedNames_.clear();
+                                         toolsHoverCard_.clear();
+                                         toolsPressedCards_.clear();
+                                         toolsSearchFocusPending_ = false;
+                                         toolsDialogOpen_ = true;
+                                         ensureToolsCache(/*forceReload=*/true);
+                                     });
+                    if (!tasks_.empty()) {
+                        components::button(ui, "agent.section.newTask")
+                            .size(kNewTaskBtnW,
+                                  core::theme::scaled(32.0f))
+                            .text("+ 新建任务")
+                            .theme(themeTokens)
+                            .textColor(t.colors.onAccent)
+                            .disabled(store_ == nullptr)
+                            .onClick([this] { openNewTaskDialog(); })
+                            .build();
+                    }
+                })
+                .build();
+
+            // 错误行 + 「去 Claude 页」引导（embed 宿主失败可见面；数据与行盒同源
+            // 原页内 agent.page.error/.error.hint——needsClaudePageHint 口径不变）
+            float bodyTop = headH;
+            if (!pageError_.empty()) {
+                const float errH = core::theme::scaled(16.0f);
+                ui.text("agent.section.error")
+                    .position(0.0f, bodyTop)
+                    .size(w, errH)
+                    .text(pageError_)
+                    .fontSize(core::theme::scaled(12.0f))
+                    .lineHeight(errH)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.errorText)
+                    .build();
+                bodyTop += errH;
+                if (needsClaudePageHint(pageError_)) {
+                    ui.text("agent.section.error.hint")
+                        .position(0.0f, bodyTop)
+                        .size(w, errH)
+                        .text("去 Claude 页 →")
+                        .fontSize(core::theme::scaled(12.0f))
+                        .lineHeight(errH)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .color(t.colors.primary)
+                        .onClick([] { navigateToClaudePage(); })
+                        .build();
+                    bodyTop += errH;
+                }
+            }
+
+            // 网格体（flow 换行自理，溢出由宿主 clip 兜底）
+            ui.stack("agent.section.body")
+                .position(0.0f, bodyTop)
+                .size(w, std::max(0.0f, h - bodyTop))
+                .content([&] {
+                    composeTaskGridContent(ui, w,
+                                           ::app::agent_section::kGridMinW,
+                                           ::app::agent_section::kGridMaxW,
+                                           ::app::agent_section::kGridMaxCols,
+                                           ::app::agent_section::kGridGap);
+                })
+                .build();
+        })
+        .build();
+}
+
+namespace {
+// 桥绑定跳板（实例指针在本 TU 顶部匿名 ns 定义，onStop/析构先于本块使用）
+app::agent_section::SectionMeasure sectionMeasureTrampoline() {
+    AgentModule* m = s_bound;
+    if (m == nullptr) return {};
+    m->prepareTaskFrame();   // 量取前刷新：宿主 stack 高与本帧网格同源
+    return app::agent_section::SectionMeasure{
+        m->taskCountForBridge(), m->storeReadyForBridge(),
+        m->sectionErrorRowsForBridge()};
+}
+
+bool taskToolNameTrampoline(const std::string& toolName) {
+    AgentModule* m = s_bound;
+    return m ? m->hasTaskToolForBridge(toolName) : false;
+}
+
+void composeSectionTrampoline(eui::Ui& ui, float x, float y, float w, float h) {
+    if (AgentModule* m = s_bound) m->composeSectionInto(ui, x, y, w, h);
+}
+
+void composeOverlaysTrampoline(eui::Ui& ui, const eui::Screen& screen) {
+    if (AgentModule* m = s_bound) m->composeOverlaysInto(ui, screen);
+}
+
+bool sectionKeyTrampoline(const eui::KeyEvent& event) {
+    AgentModule* m = s_bound;
+    return m ? m->onKeyEvent(event) : false;
+}
+
+void openTaskDetailTrampoline(int64_t taskId) {
+    if (AgentModule* m = s_bound) m->openTaskDetailForBridge(taskId);
+}
+}  // namespace
+
+void AgentModule::bindSectionBridge() {
+    app::agent_section::setHandlers(&sectionMeasureTrampoline,
+                                    &composeSectionTrampoline,
+                                    &composeOverlaysTrampoline,
+                                    &sectionKeyTrampoline);
+    app::agent_section::setOpenTaskDetailHandler(&openTaskDetailTrampoline);
+    app::agent_section::setTaskToolNamePredicate(&taskToolNameTrampoline);
+    s_bound = this;
+}
+
+// R2-lite 投影判定：名字形态 ∧ 本模块已注册的启用任务对账（task_<id>_<slug>
+// 由 AgentTaskToolRegistry 注册，任务行来自 tasks_ 缓存——refreshData 经
+// syncFromTasks 保持注册表同源）
+bool AgentModule::hasTaskToolForBridge(const std::string& toolName) const {
+    const auto id = app::agent_section::parseTaskToolId(toolName);
+    if (!id.has_value() || taskTools_ == nullptr) return false;
+    // 对账注册表真源（registeredName 按 id 查，改名不换名）：任务改名后注册表
+    // 仍暴露旧名，用当前名重算会把旧名误判假、投影卡退化成普通工具卡
+    return taskTools_->registeredName(id.value()) == toolName;
+}
+
+// 任务网格内容真源（原 AgentModule::compose 的 tasklist scrollView content 体）：
+// store 未就绪错误行 / 空态 / 多列网格逐卡三行。页内与桥嵌两宿主共用；
+// gridMinW/gridMaxW/gridMaxCols/gridGap 是两宿主唯一的布局差异点
+//（页内 340/420/5/8，桥嵌 340/560/3/8）。每帧先做任务区数据维护（AI 草稿收割 /
+// 导入置脏 / 惰性解析 / 脏刷 / 工具快照）——桥嵌宿主的 compose 不跑
+// AgentModule::compose，这些必须随区走，否则网格数据陈旧 / 草稿线程不收。
+// need#533：每帧任务区数据维护单点。桥 measure 与 composeSectionInto 都先调——
+// taskCount 量取与网格绘制必须同帧新鲜；bug418 双刷收敛语义原样保留
+//（polledThisFrame_ 闸：装配层 pollRunEnd 本帧已刷 → 这里不再刷）。
+// 只能每帧调一次：放 composeSectionInto 顶部而非网格内容回调里（scrollView
+// measure 会二次进入回调，二次重置 polledThisFrame_ 会把同帧闸打穿 = 双刷回归）。
+void AgentModule::prepareTaskFrame() {
     // AI 草稿生成收割：worker 置 done 后 requestUiUpdate 主动要帧，这里每帧先收
     //（join 已完成线程 → 预填 / 报错 / 丢弃过期结果），再画 UI。
     reapDraftJob();
@@ -513,10 +790,10 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
     if (dbImportedDirty_.exchange(false, std::memory_order_acq_rel)) {
         tasksDirty_ = true;
     }
-    const auto& t = ::core::theme::current();
-    const auto themeTokens = ::core::theme::componentTokensWeChat(t);
-    const float pad = t.sizes.spacingLarge * 2.0f;  // 32 —— S4.2 弹性内边距（spacingLarge=16×2=32）
-    const float contentW = screen.width - pad * 2.0f;   // 宽 = 窗口宽 − 双侧内边距
+    if (externalRunDirty_.exchange(false, std::memory_order_acq_rel)) {
+        uiPolling_ = true;
+        tasksDirty_ = true;
+    }
 
     // 页面帧惰性解析：否则 loop_ 恒空、「启动」永久禁用，惰性解析在真实 UI 上不可达
     if (store_ != nullptr && loop_ == nullptr && tasksDirty_) {
@@ -534,129 +811,18 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
     }
 
     ensureToolsCache(/*forceReload=*/false);
-    // 池170：页内工具区块整体退役（迁弹窗），其高度预算归还任务列表。
-    // 页 column 子项：标题行 / [错误行] / [引导行] / tasklist；子项数或行高一变，kPageGapCount 与减项必须同步
-    const bool hasPageError = !pageError_.empty();
-    const bool hasPageHint = hasPageError && needsClaudePageHint(pageError_);
-    const int kPageGapCount = 1 + (hasPageError ? 1 : 0) + (hasPageHint ? 1 : 0);
-    // 错误/引导行行盒随字号派生（B6）：行盒不缩 = 字变大被裁。
-    const float pageErrorH = core::theme::scaled(kPageErrorH);
-    const float pageHintH = core::theme::scaled(kPageHintH);
-    // listH S4.2 弹性：底 padding 已为 0，高仅扣 pad 一次（顶内边距）
-    const float listH = screen.height - pad - kPageHeaderH -
-                        (hasPageError ? pageErrorH : 0.0f) -
-                        (hasPageHint ? pageHintH : 0.0f) -
-                        static_cast<float>(kPageGapCount) * t.sizes.spacingLarge;
+}
 
-    ui.column("agent.page")
-        .size(screen.width, screen.height)
-        .padding(pad, 0.0f, pad, pad)  // 上=0 标题顶格（2026-10-25 拍板）——EUI padding 序=(left,top,right,bottom)
-        .gap(t.sizes.spacingLarge)
-                .content([&] {
-            ui.row("agent.page.header")
-                .size(contentW, kPageHeaderH)
-                .gap(kPageHeaderBtnGap)
-                .alignItems(eui::Align::CENTER)
-                .content([&] {
-                    // 入口钮宽随工具数位数流式生长（toolsEntryButtonWidth）；title
-                    // 吃剩余宽 → 钮右缘锚定（不含新建任务时贴 contentW 右缘），位数
-                    // 增长只把左缘向左推
-                    const float toolsBtnW =
-                        toolsEntryButtonWidth(static_cast<int>(toolsCache_.size()));
-                    ui.text("agent.title")
-                        .size(contentW - toolsBtnW - kPageHeaderBtnGap -
-                                  (tasks_.empty() ? 0.0f
-                                                  : kNewTaskBtnW + kPageHeaderBtnGap),
-                              core::theme::scaled(32.0f))
-                        .text("智能体")
-                        .fontSize(t.sizes.fontSizeTitle)
-                        .lineHeight(core::theme::scaled(32.0f))
-                        .fontWeight(600)
-                        .color(t.colors.textPrimary)
-                        .build();
-                    // 「可用工具」入口钮（池170 v2 §关键决策 3）：图标 + 文字 + 计数
-                    // badge；store 未装配时禁用（40% 置灰）。弹窗打开时刷新注册表快照
-                    toolsEntryButton(ui, "agent.page.tools",
-                                     static_cast<int>(toolsCache_.size()),
-                                     themeTokens, store_ != nullptr,
-                                     [this] {
-                                         // 池170 v2 §3.6：弹窗每次打开搜索态重置
-                                         //（空输入 + 全量列表 + 卡片全部收起）
-                                         toolsSearch_.clear();
-                                         toolsExpandedNames_.clear();
-                                         toolsHoverCard_.clear();
-                                         toolsPressedCards_.clear();
-                                         toolsSearchFocusPending_ = false;
-                                         toolsDialogOpen_ = true;
-                                         ensureToolsCache(/*forceReload=*/true);
-                                     });
-                    if (!tasks_.empty()) {
-                        components::button(ui, "agent.page.newTask")
-                            .size(kNewTaskBtnW, 40.0f)
-                            .text("+ 新建任务")
-                            .theme(themeTokens)
-                            // need261 review P3-1：同页主按钮标签统一 onAccent
-                            // 深墨（框架 primary 默认白标签在绿底仅 1.78:1）
-                            .textColor(t.colors.onAccent)
-                            .disabled(store_ == nullptr)
-                            .onClick([this] { openNewTaskDialog(); })
-                            .build();
-                    }
-                })
-                .build();
+int AgentModule::sectionErrorRowsForBridge() const {
+    if (pageError_.empty()) return 0;
+    return needsClaudePageHint(pageError_) ? 2 : 1;
+}
 
-            // 页内错误行（有错才渲染）：弹窗之外失败的唯一可见出口
-            if (hasPageError) {
-                ui.text("agent.page.error")
-                    .size(contentW, pageErrorH)
-                    .text(pageError_)
-                    .fontSize(core::theme::scaled(12.0f))
-                    .lineHeight(pageErrorH)
-                    .verticalAlign(eui::VerticalAlign::Center)
-                    .color(t.colors.errorText)
-                    .build();
-                // 「去 Claude 页」引导：仅「LLM 配置不可用」类错误渲染（needsClaudePageHint 前缀钉死）
-                if (hasPageHint) {
-                    ui.text("agent.page.error.hint")
-                        .size(contentW, pageHintH)
-                        .text("去 Claude 页 →")
-                        .fontSize(core::theme::scaled(12.0f))
-                        .lineHeight(pageHintH)
-                        .verticalAlign(eui::VerticalAlign::Center)
-                        .color(t.colors.primary)
-                        .onClick([] { navigateToClaudePage(); })
-                        .build();
-                }
-            }
-
-            // 任务列表面板（S6.1 实底白卡、玻璃退役）
-            // 行级交互不变：点卡开详情、hover 加深一档；列表无选中
-            // 语义（点行是开弹窗不是选中），不加绿圈白勾
-            ui.stack("agent.tasklist.wrap")
-                .size(contentW, std::max(0.0f, listH))
-                .content([&] {
-                    ui.rect("agent.tasklist.panel")
-                        .position(0.0f, 0.0f)
-                        .size(contentW, std::max(0.0f, listH))
-                        .color(ui_kit::containerSurface(t))
-                        .radius(t.sizes.radius)
-                        .border(1.0f, t.colors.borderDefault)
-                        .build();
-                    // 任务卡网格（2026-11-02 F-66-2）：多列流式网格取代单列列表——
-                    // 1600 窗下单列 1536×68（22:1）是横条不是卡；网格锁 340–420×120
-                    // （≈3:1）。外层 scrollView 保留做溢出滚动（卡数超面板高时可滚），
-                    // 内层 flow 负责换行；step = 行距，一滚一格。
-                    components::scrollView(ui, "agent.tasklist")
-                        .position(kTaskCardInset, kTaskCardInset)
-                        .size(std::max(0.0f, contentW - 2.0f * kTaskCardInset),
-                              std::max(0.0f, listH - 2.0f * kTaskCardInset))
-                        .gap(kTaskCardGap)
-                        .step(core::theme::scaled(kTaskCardH) + kTaskCardGap)
-                        .scrollbarOverlay()
-                        .theme(themeTokens)
-                        .contentKey("agent.tasklist.n" + std::to_string(tasks_.size()) +
-                                    "." + std::to_string(static_cast<int>(contentW)))
-                        .content([&](eui::Ui& inner, float cw, float) {
+void AgentModule::composeTaskGridContent(::eui::Ui& inner, float cw,
+                                         float gridMinW, float gridMaxW,
+                                         int gridMaxCols, float gridGap) {
+    const auto& t = ::core::theme::current();
+    const auto themeTokens = ::core::theme::componentTokensWeChat(t);
                     if (store_ == nullptr) {
                         inner.text("agent.error")
                             .size(cw, core::theme::scaled(20.0f))
@@ -678,7 +844,7 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
                                 ui_kit::EmptyStateOptions opts;
                                 opts.message = "暂无任务";
                                 opts.guide =
-                                    "新建一个任务，让智能体按你的规则盯这件事。";
+                                    "新建并启用任务后，自动成为外部客户端可调用的 MCP 工具。";
                                 opts.icon = 0xF544;  // fa-robot
                                 opts.action.emplace("新建任务",
                                                     [this] { openNewTaskDialog(); });
@@ -693,15 +859,15 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
                     // 网格列宽：cw 是滚动内容宽（可能已扣滚动条），留 0.5 余量避免
                     // 恰好整除时浮点误差触发提前换行
                     const auto [gridCols, cardW] =
-                        ui_kit::gridColumns(std::max(0.0f, cw - 0.5f), kTaskCardGap,
-                                            kCardMinW, kCardMaxW, kCardMaxCols);
+                        ui_kit::gridColumns(std::max(0.0f, cw - 0.5f), gridGap,
+                                            gridMinW, gridMaxW, gridMaxCols);
                     (void)gridCols;
                     const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
                     const int64_t nowSec = core::time::nowUnix();
                     inner.flow("agent.tasklist.grid")
                         .width(cw)
-                        .gap(kTaskCardGap)
-                        .lineGap(kTaskCardGap)
+                        .gap(gridGap)
+                        .lineGap(gridGap)
                         .content([&] {
                     // bug169 §8 离场去抖账目时钟（steady ms，每帧取一次）
                     const int64_t hoverNowMs = std::chrono::duration_cast<
@@ -1036,6 +1202,57 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
                                         .build();
                                     badgeX += textW + core::theme::scaled(10.0f);
                                 };
+                                if (task.allowDestructive) {
+                                    badge(".destructive",
+                                          app::mcp::allowDestructive()
+                                              ? "破坏性"
+                                              : "破坏性·外部已拒",
+                                          t.colors.warningText);
+                                }
+                                // 启用任务的 MCP 暴露徽章（直读实际注册名，改名不漂移；停用不渲染）
+                                if (task.enabled && taskTools_ != nullptr) {
+                                    const std::string mcpName =
+                                        taskTools_->registeredName(task.id);
+                                    if (!mcpName.empty()) {
+                                        std::string badgeText = "MCP " + mcpName;
+                                        if (badgeText.size() > 26) {
+                                            badgeText = badgeText.substr(0, 25) + "…";
+                                        }
+                                        const float mcpFs = core::theme::scaled(11.0f);
+                                        const float padX = core::theme::scaled(6.0f);
+                                        const float maxBadgeW = std::max(
+                                            0.0f, std::min(core::theme::scaled(190.0f),
+                                                           cardW - cardPad - badgeX));
+                                        const float textW = std::min(
+                                            ui_kit::cachedTextWidth(badgeText, mcpFs, 400),
+                                            std::max(0.0f, maxBadgeW - padX * 2.0f));
+                                        const float pillW = textW + padX * 2.0f;
+                                        if (textW > 0.0f) {
+                                            inner.rect(id + ".mcp.bg")
+                                                .position(badgeX, statusRowY)
+                                                .size(pillW, stSmall.lineHeight)
+                                                .radius(4.0f)
+                                                .color(t.colors.primarySoftBg)
+                                                .border(1.0f,
+                                                        components::theme::withOpacity(
+                                                            t.colors.primary, 0.25f))
+                                                .build();
+                                            inner.text(id + ".mcp")
+                                                .position(badgeX + padX, statusRowY)
+                                                .size(textW, stSmall.lineHeight)
+                                                .text(badgeText)
+                                                .fontFamily("monospace")
+                                                .fontSize(mcpFs)
+                                                .lineHeight(stSmall.lineHeight)
+                                                .wrap(false)
+                                                .maxWidth(textW)
+                                                .overflow(core::TextOverflow::Ellipsis)
+                                                .color(t.colors.successText)
+                                                .build();
+                                            badgeX += pillW + core::theme::scaled(10.0f);
+                                        }
+                                    }
+                                }
                                 if (hasProblem) {
                                     badge(".warn", "配置异常", t.colors.errorText);
                                 }
@@ -1069,13 +1286,18 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
                                     .color(t.colors.textSecondary)
                                     .build();
 
-                                // need261 review P3-2：未运行过不再进元信息链（药丸已表达「未运行」），
-                                // 避免同卡两处重复同一状态；只保留触发方式
-                                const std::string lastRunText =
-                                    it == latestRuns_.end()
-                                        ? std::string()
-                                        : "最近运行 " + relativeTimeText(
-                                                            it->second.startedAt, nowSec);
+                                // 未运行过不再进元信息链（药丸已表达「未运行」）；有记录时附触发来源短标
+                                std::string lastRunText;
+                                if (it != latestRuns_.end()) {
+                                    lastRunText =
+                                        "最近运行 " +
+                                        relativeTimeText(it->second.startedAt, nowSec);
+                                    const std::string srcShort =
+                                        triggerSourceShortLabel(it->second.triggerSource);
+                                    if (!srcShort.empty()) {
+                                        lastRunText += " · " + srcShort;
+                                    }
+                                }
                                 // 链尾（废除右对齐）：触发后间距 10，吃剩余宽到
                                 // 卡右内边距；放不下（≤0）不建元素
                                 const float lastRunX =
@@ -1184,31 +1406,6 @@ void AgentModule::compose(::eui::Ui& ui, const ::eui::Screen& screen) {
                     }
                         })   // agent.tasklist.grid
                         .build();
-                })
-                .build();
-                })   // agent.tasklist.wrap 的 content 收口
-                .build();
-        })
-        .build();
-
-    if (taskDialogOpen_) {
-        composeTaskDialog(ui, screen, t, themeTokens);
-    }
-    if (taskDialogOpen_ && draftDialogOpen_) {
-        composeDraftDialog(ui, screen, t, themeTokens);
-    }
-    if (toolsDialogOpen_) {
-        composeToolsDialog(ui, screen, t, themeTokens);
-    }
-    if (detailTaskId_) {
-        composeTaskDetailDialog(ui, screen, t, themeTokens);
-    }
-    if (deleteConfirmTaskId_) {
-        composeDeleteConfirmDialog(ui, screen, t, themeTokens);
-    }
-    // 页级复制 toast 最后画（spec §7.3：z 1100 > dialog 1000，盖在弹窗之上）；
-    // 每帧无条件调用，显隐由 toast_.open 控制
-    ui_kit::drawToast(ui, screen, "agent.detail.toast", toast_, themeTokens);
 }
 
 // 详情弹窗布局壳（UAT6 方案 A）：弹性宽 max(720, 窗口/2) + 头部（任务名/状态/动作
@@ -1248,13 +1445,5 @@ bool AgentModule::onKeyEvent(const ::eui::KeyEvent& event) {
     }
     return false;
 }
-std::string AgentModule::iconGlyph() const {
-    return ::eui::utf8(0xF544);  // fa-robot
-}
-
 } // namespace module::agent
 
-extern "C" ::core::Module* create_agent_module() {
-    // 生产装配：Deps 全空，onStart 内回退 appDatabase / ServiceLocator
-    return new module::agent::AgentModule(module::agent::AgentModule::Deps{});
-}

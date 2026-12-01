@@ -334,6 +334,16 @@ bool SwiftBridgeSession::takeClipboardWrite(std::string& out) {
     return true;
 }
 
+std::string SwiftBridgeSession::currentWorkingDirectory() const {
+    if (!impl_ || impl_->session.isNone()) return {};
+    char buf[4096];
+    if (!impl_->session.getSome().currentWorkingDirectory(
+            reinterpret_cast<uint8_t*>(buf), sizeof buf)) {
+        return {};
+    }
+    return std::string(buf, ::strlen(buf));
+}
+
 int32_t SwiftBridgeSession::pendingGeneration() const {
     if (impl_->session.isNone()) return 0;
     return impl_->session.getSome().pendingGeneration();

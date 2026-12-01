@@ -36,6 +36,8 @@ public:
     // daily 走本地当天首次，once 走到点窗口（有且仅有一次，错过不补）；同分钟防重后
     // 派发。公开供测试直调
     core::Result<void> tickNow();
+    // 取消并等待指定任务在调度器内的全部在跑 run 退出（删除运行中任务前调用；锁外 join）。
+    void cancelTask(int64_t taskId);
     size_t activeRunCount();            // 测试观察面：runs_ 容器条目数（含已收尾未 reap 的）
     // 常驻 worker 手动入队。pop 即 spawn、不等上一跑结束；同 task 连发两单由 AgentLoop 单闸拒绝
     void enqueueResident(int64_t taskId);
@@ -60,7 +62,8 @@ private:
         std::atomic<bool> done{false};
         std::atomic<int64_t> runId{0};  // loop_.run 返回；0 = 未起（撞闸/起跑失败）
     };
-    core::Result<void> dispatchRun(int64_t taskId);  // 薄 spawn 包装：闸在 AgentLoop::run 内
+    core::Result<void> dispatchRun(int64_t taskId,
+                                   const std::string& triggerSource);  // 薄 spawn 包装：闸在 AgentLoop::run 内
     // 限次 / 一次性任务的额度判定（tickNow / processEvent 的唯一共用闸）。
     // maxRuns 缺省（nullopt）= 不限次数：零查询、零行为变化（旧配置恒循环不回归）。
     // 配了上限时数 agent_runs 里该任务已「起过跑」的 run（含 running/failed/cancelled/

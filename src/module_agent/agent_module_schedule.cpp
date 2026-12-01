@@ -8,6 +8,7 @@
 
 #include "agent_module_internal.h"
 #include "module_agent/agent_task_templates.h"
+#include "platform/json.h"
 
 #include <exception>
 
@@ -351,6 +352,9 @@ void AgentModule::enqueueRunEndNotification(int64_t runId, std::string title,
 // 惰性装配单入口：启动时 claude 关、会话内拨开无须重载本模块。幂等：loop_ 非空即返回；
 // scheduler_ 须在此与 loop_ 同建（否则惰性路径下 cron 永不触发）
 void AgentModule::ensureLlm() {
+    // 持 mcpExecMu_：外部 MCP 调用线程（startTaskFromMcp）同锁裸读 loop_，
+    // 主线程这里的写与其构成数据竞争；setup 段短，锁开销可忽略
+    std::lock_guard<std::mutex> execLock(mcpExecMu_);
     if (loop_ != nullptr) return;       // 已就绪（llm_/loop_/scheduler_ 三者同生共死）
     if (store_ == nullptr) return;
     // 只解析配置来源（激活 profile），不碰代理运行态：代理开不开与智能体能不能跑无关
@@ -450,7 +454,7 @@ void AgentModule::startTask(int64_t taskId) {
         raw->thread = std::thread([this, raw, task = taskRecord] {
             // 生命周期由 onStop 的 join 先于 reset 保证；taskFromRow = store 行 → AgentTask 唯一映射
             const AgentTask t = taskFromRow(task);
-            auto started = loop_->run(t, raw->cancel);
+            auto started = loop_->run(t, raw->cancel, "manual");
             if (started.isFail()) {
                 LOG_ERROR("Agent: run 启动失败（task " +
                           std::to_string(task.id) + "）: " +
@@ -481,6 +485,130 @@ void AgentModule::startTask(int64_t taskId) {
     }
     uiPolling_ = true;    // 状态列每帧跟进，直到全部 run 终止
     tasksDirty_ = true;
+}
+
+core::Result<core::mcp::ToolResult> AgentModule::startTaskFromMcp(
+    int64_t taskId, const std::string& argumentsJson) {
+    using core::mcp::ToolResult;
+    std::lock_guard<std::mutex> execLock(mcpExecMu_);
+    if (stopping_.load(std::memory_order_acquire) || store_ == nullptr) {
+        return core::Result<ToolResult>::ok(
+            ToolResult{true, "任务已停用或服务已停止"});
+    }
+    reapFinishedRuns();
+
+    // 可选附加指令 input：追加到任务目标后，不覆盖原 goal
+    std::string extraInput;
+    if (!argumentsJson.empty()) {
+        auto parsed = platform::json::parse(argumentsJson);
+        if (parsed.isFail() || !parsed.value().isObject()) {
+            return core::Result<ToolResult>::ok(
+                ToolResult{true, "参数解析失败：arguments 必须为 JSON 对象"});
+        }
+        const auto inputVal = parsed.value().asObject().get("input");
+        if (!inputVal.isNull()) {
+            if (!inputVal.isString()) {
+                return core::Result<ToolResult>::ok(
+                    ToolResult{true, "参数 input 必须为字符串"});
+            }
+            extraInput = inputVal.asString();
+        }
+    }
+
+    auto rowR = store_->getTask(taskId);
+    if (rowR.isFail()) {
+        const std::string msg =
+            rowR.errorCode() == core::ErrorCode::NotFound
+                ? ("任务不存在：id=" + std::to_string(taskId))
+                : ("读取任务失败：" + rowR.errorMessage());
+        return core::Result<ToolResult>::ok(ToolResult{true, msg});
+    }
+    const AgentTaskRow& taskRow = rowR.value();
+    if (!taskRow.enabled) {
+        return core::Result<ToolResult>::ok(ToolResult{true, "任务已停用"});
+    }
+    if (!llmEndpointConfigured()) {
+        return core::Result<ToolResult>::ok(ToolResult{
+            true, "LLM 端点未配置，请在 设置 中配置后重试"});
+    }
+    if (loop_ == nullptr) {
+        return core::Result<ToolResult>::ok(
+            ToolResult{true, "LLM 通道尚未就绪，请稍后重试"});
+    }
+
+    // 原子防并发占位：已有 running 行直接拒绝并附现有 runId，不排队
+    int64_t existingRunId = 0;
+    auto started = store_->startRunExclusiveWithExisting(
+        taskId, "mcp_call", &existingRunId);
+    if (started.isFail()) {
+        if (started.errorCode() == core::ErrorCode::AlreadyExists) {
+            std::string msg = "任务正在运行中";
+            if (existingRunId > 0) {
+                msg += "（runId=" + std::to_string(existingRunId) + "）";
+            }
+            msg += "，请等待当前运行完成或使用 agent_task_status 查询进度";
+            return core::Result<ToolResult>::ok(ToolResult{true, std::move(msg)});
+        }
+        return core::Result<ToolResult>::ok(
+            ToolResult{true, "启动运行失败：" + started.errorMessage()});
+    }
+    const int64_t runId = started.value();
+
+    AgentTask task = taskFromRow(taskRow);
+    if (!extraInput.empty()) {
+        task.goal += "\n\n附加指令：\n" + extraInput;
+    }
+    ActiveRun* raw = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(runsMu_);
+        if (stopping_.load(std::memory_order_acquire)) {
+            (void)store_->finishRun(runId, "cancelled", 0, std::nullopt,
+                                    std::nullopt, std::string("服务正在停止"));
+            return core::Result<ToolResult>::ok(
+                ToolResult{true, "任务已停用或服务已停止"});
+        }
+        auto run = std::make_unique<ActiveRun>();
+        run->taskId = taskId;
+        runs_.push_back(std::move(run));
+        raw = runs_.back().get();
+    }
+    try {
+        raw->thread = std::thread([this, raw, task = std::move(task), runId] {
+            auto r = loop_->run(task, raw->cancel, "mcp_call", runId);
+            if (r.isFail()) {
+                LOG_ERROR("Agent: MCP 外部调用 run 失败（task " +
+                          std::to_string(task.id) + ", run " +
+                          std::to_string(runId) + "）: " + r.errorMessage());
+            }
+            raw->done.store(true);
+            ::core::platform::requestUiUpdate();
+        });
+    } catch (const std::system_error& e) {
+        {
+            std::lock_guard<std::mutex> lock(runsMu_);
+            for (auto it = runs_.begin(); it != runs_.end(); ++it) {
+                if (it->get() == raw) {
+                    runs_.erase(it);
+                    break;
+                }
+            }
+        }
+        (void)store_->finishRun(runId, "failed", 0, std::nullopt,
+                                std::nullopt,
+                                std::string("run 线程创建失败：") + e.what());
+        LOG_ERROR(std::string("Agent: MCP 外部调用 run 线程创建失败: ") + e.what());
+        return core::Result<ToolResult>::ok(
+            ToolResult{true, std::string("启动执行线程失败：") + e.what()});
+    }
+
+    externalRunDirty_.store(true, std::memory_order_release);
+    ::core::platform::requestUiUpdate();
+    return core::Result<ToolResult>::ok(ToolResult{
+        false,
+        "已启动 MCP 任务「" + taskRow.name + "」，runId=" +
+            std::to_string(runId) +
+            "。可用 agent_task_status（task_id=" + std::to_string(taskId) +
+            "）查询运行进度"});
 }
 
 void AgentModule::openNewTaskDialog() {
@@ -783,7 +911,8 @@ void AgentModule::saveTaskDialog() {
         const std::string trimmed = trimCopy(editName_);
         return trimmed.empty() ? deriveTaskName(goal) : trimmed;
     }();
-    int64_t savedId = *editingTaskId_;
+    const bool isCreate = !editingTaskId_.has_value();
+    int64_t savedId = isCreate ? 0 : *editingTaskId_;
     if (editingTaskId_) {
         auto updated = store_->updateTask(*editingTaskId_, name, goal,
                                           triggerType, triggerConfig, editSlot_, iter,
@@ -811,6 +940,11 @@ void AgentModule::saveTaskDialog() {
         LOG_ERROR("Agent: 保存显示 MCP 工具开关失败: " + pref.errorMessage());
         return;
     }
+    // 新建默认 enabled=true → 立即注册动态 MCP 工具；编辑改名不换名、不动注册
+    if (isCreate && taskTools_ != nullptr) {
+        auto row = store_->getTask(savedId);
+        if (row.isOk()) taskTools_->registerTask(row.value());
+    }
     closeTaskDialog();
     tasksDirty_ = true;
 }
@@ -818,15 +952,73 @@ void AgentModule::saveTaskDialog() {
 // 启用/禁用取反（独立于任务弹窗，不碰其它列）。失败 → 页内错误行，不静默
 void AgentModule::toggleTaskEnabled(const AgentTaskRow& task) {
     if (store_ == nullptr) return;
-    auto r = store_->setTaskEnabled(task.id, !task.enabled);
+    const bool nextEnabled = !task.enabled;
+    auto r = store_->setTaskEnabled(task.id, nextEnabled);
     if (r.isFail()) {
         pageError_ = "启停切换失败：" + r.errorMessage();
         LOG_WARN("Agent: 启停切换失败（task " + std::to_string(task.id) +
                  "）: " + r.errorMessage());
         return;
     }
+    if (taskTools_ != nullptr) {
+        if (nextEnabled) {
+            AgentTaskRow enabledRow = task;
+            enabledRow.enabled = true;
+            taskTools_->registerTask(enabledRow);
+        } else {
+            taskTools_->unregisterTask(task.id);
+        }
+    }
     pageError_.clear();
     tasksDirty_ = true;
+}
+
+bool AgentModule::llmEndpointConfigured() const {
+    core::LlmProfileSource* source = deps_.profileSource;
+    if (source == nullptr) {
+        auto located =
+            ::core::ServiceLocator::requireService<::core::LlmProfileSource>();
+        if (located.isOk()) source = located.value();
+    }
+    return ::module::agent::llmEndpointConfigured(source);
+}
+
+core::Result<void> AgentModule::cancelAndDeleteTask(int64_t taskId) {
+    if (store_ == nullptr) {
+        return core::Result<void>::fail(core::ErrorCode::Internal, "数据库未就绪");
+    }
+    // 先取消并等待本任务全部在跑线程退出（锁外 join），确保 run 落终态再删行
+    std::vector<std::unique_ptr<ActiveRun>> doomed;
+    {
+        std::lock_guard<std::mutex> lock(runsMu_);
+        for (auto it = runs_.begin(); it != runs_.end();) {
+            if ((*it)->taskId == taskId) {
+                (*it)->cancel.store(true, std::memory_order_release);
+                doomed.push_back(std::move(*it));
+                it = runs_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& run : doomed) {
+        if (run->thread.joinable()) run->thread.join();
+    }
+    if (scheduler_ != nullptr) {
+        scheduler_->cancelTask(taskId);
+    }
+    if (taskTools_ != nullptr) {
+        taskTools_->unregisterTask(taskId);
+    }
+    auto r = store_->deleteTask(taskId);
+    if (r.isFail()) {
+        if (taskTools_ != nullptr) taskTools_->syncAll();
+        return r;
+    }
+    if (detailTaskId_ == taskId) closeTaskDetail();
+    pageError_.clear();
+    tasksDirty_ = true;
+    return core::Result<void>::ok();
 }
 
 // 「下一次」缓存（spec §8.5）：分钟/任务/最近 run 任一变化才重算。
@@ -872,6 +1064,10 @@ void AgentModule::pollRunEnd() {
     requestNotificationAuthorizationOnce();
     serviceNotifyQueue();
     if (store_ == nullptr) return;
+    if (externalRunDirty_.exchange(false, std::memory_order_acq_rel)) {
+        uiPolling_ = true;
+        tasksDirty_ = true;
+    }
     polledThisFrame_ = true;
     bool prevAlive = false;
     for (const auto& [id, st] : prevRunStatuses_) {
@@ -976,6 +1172,9 @@ void AgentModule::refreshData() {
         LOG_ERROR("Agent: 读取任务失败: " + t.errorMessage());
     } else {
         tasks_ = std::move(t).value();
+        if (taskTools_ != nullptr) {
+            taskTools_->syncFromTasks(tasks_);
+        }
     }
     // 配置异常缓存：Scheduler 每跑必跳过的坏配置任务（scheduler.cpp 的 decode / parseCron
     // 失败分支），在列表上必须与正常任务可区分——「任务配好了，什么都没发生」是最坏的
@@ -1104,7 +1303,7 @@ void AgentModule::refreshData() {
             const std::string& st = nowStatus[runId];
             // 文案单一来源：只发 OS 系统通知（bug161 去双重，应用内通道已撤）
             const std::string title =
-                st == "failed" ? "智能体任务失败" : "智能体任务受限";
+                st == "failed" ? "MCP 任务失败" : "MCP 任务受限";
             const std::string body =
                 "「" + taskName + "」运行结束（" + runStatusText(st) + "）";
             // 通知入队由常驻单 worker 顺序消费（debt541）：不再按条新建线程——

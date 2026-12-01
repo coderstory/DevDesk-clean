@@ -80,12 +80,9 @@ core::Result<TodoViewState> TodoViewStateStore::loadChecked() const {
             if (!parseColumnId(key, id)) continue;
             platform::json::JsonValue v = scrolls.get(key);
             if (v.isNumber()) {
-                // 数字双分支读取：整值可能写成 "512"（Int 分支）也可能写成 "512.0"（Double 分支）；
-                // 只有 asDouble() 会丢值（Int 分支返回 0），故回退 asInt()
-                const double d = v.asDouble() != 0.0
-                                     ? v.asDouble()
-                                     : static_cast<double>(v.asInt());
-                st.columnScrolls[id] = static_cast<float>(d);
+                // asDouble 按 Kind 转换（Int/Double 都出真值，need533），
+                // 旧「Int 分支恒 0 → 回退 asInt」双分支兜底冗余
+                st.columnScrolls[id] = static_cast<float>(v.asDouble());
             }
         }
     }

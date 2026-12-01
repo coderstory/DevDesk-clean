@@ -46,7 +46,7 @@ struct WallpaperSnapshot {
     WallpaperKind kind = WallpaperKind::Video;
     Availability availability = Availability::FolderUnconfigured;
     std::string folderPath;  // 当前来源目录（空 = 未配置）
-    bool scanning = false;
+    bool scanning = false;   // true = 有一轮扫描在跑且未被取代
     int videoCount = 0;
     int imageTotal = 0;    // 扩展名命中总数（档位过滤前）
     int imagePassing = 0;  // 过滤后入池数（≥ 档位线 + 尺寸未知者）；来源扫描才有意义
@@ -108,6 +108,9 @@ public:
     // 幂等：重复 start/stop 不重复建线程、不重复扫描。
     void start();
     void stop();
+
+    // 扫描看门狗阈值：单轮扫描持续超此值强制收尾并作废旧代次，避免 UI 永久锁死在「扫描中」。
+    static constexpr std::chrono::seconds kScanWatchdogTimeout{120};
 
     WallpaperSnapshot snapshot() const;
 
@@ -198,6 +201,13 @@ private:
     RotationClock::time_point nowLocked() const;
     std::string currentFolderLocked() const;
     void requestScanLocked();
+    // 仅当本轮仍是 snapshot_.scanning 的持有者时清零（不误清新一轮）。mu_ 内调用。
+    void clearScanningIfCurrentLocked(std::uint64_t generation);
+    // 扫描被新代次取代或停机时统一收尾并记录 INFO 日志。
+    void finishSupersededScan(std::uint64_t generation);
+    void finishSupersededScanLocked(std::uint64_t generation);
+    // tickLoop 看门狗：scanning 持续超 kScanWatchdogTimeout 时强制清位并作废旧代次。mu_ 内调用。
+    void checkScanWatchdogLocked(RotationClock::time_point now);
     void scanLoop();
     void tickLoop();
 
@@ -254,6 +264,11 @@ private:
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> scanRequested_{false};
     std::atomic<std::uint64_t> scanGeneration_{0};
+    // 正在持有 snapshot_.scanning 的代次（仅 mu_ 内读写，0 = 无活跃扫描）。
+    // 复核被取代时只清本轮、不误清后发起的新一轮。
+    std::uint64_t scanningGeneration_ = 0;
+    // scanning 连续为真的起点（由假转真时记，叠加请求不续期；仅 mu_ 内读写，供看门狗判超时）。
+    RotationClock::time_point scanStartedAt_{};
 
     std::mutex scanWaitMutex_;
     std::condition_variable scanWaitCv_;

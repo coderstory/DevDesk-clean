@@ -101,6 +101,12 @@ public:
         fullscreen_ = !fullscreen_;
         app::terminal_fullscreen::setCollapsed(fullscreen_);
     }
+    // 右键菜单开合态（P1-2 #534：供模块级 Esc 兜底关闭，防 \x1b 误发进终端）
+    bool ctxMenuOpen() const { return ctxMenuOpen_; }
+    void closeCtxMenu() { ctxMenuOpen_ = false; }
+    bool ctxTabMenuOpen() const { return ctxTabMenuOpen_; }
+    void closeCtxTabMenu() { ctxTabMenuOpen_ = false; }
+
     // 拖选范围（module Cmd+C 经 controller.activeSelectionText 提取）
     bool hasSelection() const { return input_.hasSelection(); }
     int selARow() const { return input_.anchor().row; }

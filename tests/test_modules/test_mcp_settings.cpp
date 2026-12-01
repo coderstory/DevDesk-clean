@@ -224,7 +224,7 @@ REGISTER_TEST(mcp_settings_unknown_module_id_mcp_is_known,
 })
 
 REGISTER_TEST(mcp_settings_save_load_roundtrip_19_keys,
-              "mcp: mcpPort/破坏性开关 save/load 往返；顶层键全集（当前 27）不吞旧键", {
+              "mcp: mcpPort/破坏性开关 save/load 往返；顶层键全集（由清单派生）不吞旧键", {
     using namespace module::settings;
     test_support::TestEnv env(kCfgPrefix, "roundtrip", true);
     SettingsConfig cfg;
@@ -235,22 +235,25 @@ REGISTER_TEST(mcp_settings_save_load_roundtrip_19_keys,
     const SettingsConfig loaded = store.load();
     DOCTEST_CHECK_EQ(loaded.mcpPort, 9800);
     DOCTEST_CHECK_TRUE(loaded.mcpAllowDestructive);
-    // 行数口径：save 是 31 个顶层键一事务（settings_config.cpp save 的 rows 表实点；
-    // 旧注释演进停在 22，此后 fluidBackground / homeAnimEnabled / hourlyBackupEnabled
-    // / mcpAllowDestructive 等新增已回填；need556 加 4 个 globalHotkey* 键 = 27→31）。
-    // 本断言钉「save 写全部顶层键、eraseWithPrefixExcept keep 全部键
-    // （新键落库不吞旧键）」的口径——rows 表增删键必须同步此数。
+    // 顶层键数从 SettingsStore::topLevelKeyCount()（与 save rows[] 编译期互锁）派生，
+    // 不再硬编码数字；#532 移除 releaseReminderPopup 后为 30。本断言钉「save 写全部
+    // 顶层键、eraseWithPrefixExcept keep 全部键（新键落库不吞旧键）」语义。
     auto rows = core::appconfig::listWithPrefix(*::core::appDatabase(),
                                                 SettingsStore::keyNamespace());
     DOCTEST_REQUIRE(rows.isOk());
-    DOCTEST_CHECK_EQ(rows.value().size(), static_cast<size_t>(31));
-    // 存量库缺 mcpPort 键（旧版本升级）→ 读出默认 8931，不报错
+    DOCTEST_CHECK_EQ(rows.value().size(), SettingsStore::topLevelKeyCount());
+    // 存量库含旧版本已退役键/模块 ID（releaseReminderPopup、memory/release）且缺 mcpPort：
+    // 有效键（theme）保留、缺键回落默认、退役模块 ID 经 sanitized 剔除且不报错。
     DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
         ::core::appDatabase(), SettingsStore::keyNamespace(),
-        "{\"theme\": \"dark\"}"));
+        "{\"theme\": \"dark\", \"releaseReminderPopup\": true, "
+        "\"enabledModules\": [\"home\", \"settings\", \"memory\", \"release\"]}"));
     const SettingsConfig legacy = store.load();
+    DOCTEST_CHECK_TRUE(legacy.darkTheme);
     DOCTEST_CHECK_EQ(legacy.mcpPort, 8931);
     DOCTEST_CHECK_FALSE(legacy.mcpAllowDestructive);  // 缺键 = 默认关
+    DOCTEST_CHECK_FALSE(moduleEnabled(legacy, "memory"));
+    DOCTEST_CHECK_FALSE(moduleEnabled(legacy, "release"));
     return true;
 })
 

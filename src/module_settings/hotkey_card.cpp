@@ -1,9 +1,10 @@
 // src/module_settings/hotkey_card.cpp
-// 「快捷键」卡实现（need556 F5）：卡壳/区头/动作行/提示槽/恢复默认键位。
-// 布局遵循设计文档 v3：卡内 padding 28（kCardPadX），全部内容左对齐同一左缘
-//（§1.5 硬约束，行内容无水平 padding）；区头 40 高（标题 19/600 + 副标 12 +
-// 右侧「恢复默认」ghost）；动作行高 48（提示槽展开 66），行网格
-// minmax(0,1fr) auto auto 列距 12；组合框固定宽（216/窄窗 176）高 36。
+// 「快捷键」卡实现（need556 F5）：卡壳/区头/动作行/提示槽/恢复默认。
+// 布局基线 = docs/mockups/hotkey-settings-design.md v3 + 2026-12-02 实现偏离记录
+//（模块 tab 零滚动收口 538→418）：卡内 padding 28（kCardPadX），左对齐同一左缘
+//（§1.5）；单行区头（标题 19/600 + 行内副标 + 右侧「恢复默认」，去重复底钮）；
+// 动作行高 34（85% 档兜底 30 + y 取整防半像素发虚；提示槽展开 56，冲突钮 +26）；
+// 组合框与录制/清除钮统一高 28，动作名/按钮字号 13。
 //
 // 录制交互（方案卡 §二.9）：组合框 = 普通 input + onKeyEvent 透传（B2 已证
 // input.h:262 用户回调先于内置编辑）；onFocus 进入录制，录制态吞全部按键
@@ -15,6 +16,7 @@
 #include "settings_ui_logic.h"
 
 #include <core/component_theme.h>  // componentTokensWeChat（卡壳阴影/按钮主题）
+#include <core/render/text.h>      // TextPrimitive::measureTextWidth（标题右排副标）
 
 #include <components/button.h>
 #include <components/input.h>
@@ -30,17 +32,35 @@ namespace module::settings {
 namespace {
 
 inline constexpr float kCardPadX = 28.0f;
-inline constexpr float kTitleY = 16.0f;    // 标题带 y（19/600 盒 22）
-inline constexpr float kHintY = 40.0f;     // 副标带 y（12 盒 16）
-inline constexpr float kRowGap = 8.0f;     // 副标与首行动距
-inline constexpr float kRowH = 48.0f;      // 动作行高（§3.3）
-inline constexpr float kRowHExpanded = 66.0f;  // 提示槽展开行高（§3.5）
-inline constexpr float kComboW = 216.0f;   // 组合框宽（§3.3 三档 216/192/176）
+inline constexpr float kTitleY = 16.0f;         // 单行区头 y（标题 + 行内副标 + 右侧「恢复默认」）
+inline constexpr float kRowGap = 8.0f;          // 区头与首行间距（38+8=46）
+inline constexpr float kRowH = 34.0f;           // 常规动作行高基准（偏离记录 2026-12-02）
+inline constexpr float kRowHMin = 30.0f;        // 85% 档兜底行高（相对 28 控件上下各 1px，避免半像素发虚）
+inline constexpr float kRowHintBand = 22.0f;    // 提示槽文案带高（100% 档展开行 = 34+22=56）
+inline constexpr float kHintBtnH = 22.0f;       // 冲突内嵌钮最小高（85%/100% = 22，放大档随 roundFs）
+inline constexpr float kComboW = 216.0f;        // 组合框宽（宽沿用设计稿 §十一，高按 2026-12-02 实现偏离记录收紧为 28）
 inline constexpr float kComboWNarrow = 176.0f;
-inline constexpr float kComboH = 36.0f;
-inline constexpr float kBtnH = 32.0f;      // 录制/清除钮高
+inline constexpr float kComboH = 28.0f;         // 与代理卡输入框同高（28）
+inline constexpr float kBtnH = 28.0f;           // 与组合框等高（28）
 inline constexpr float kBtnWRec = 64.0f;
 inline constexpr float kBtnWClear = 56.0f;
+
+float hotkeyBaseRowH() { return std::max(kRowHMin, roundFs(kRowH)); }
+float hotkeyHintBtnH() { return std::max(kHintBtnH, roundFs(kHintBtnH)); }
+
+float hotkeyRowHeightFor(const HotkeyCardRow& row) {
+    // 从 hotkeyBaseRowH() 同源累加，防止 85% 档 base 抬底到 30 后与固定 56+26 脱节溢出
+    const float base = hotkeyBaseRowH();
+    const bool hasHintBtns =
+        !row.hint.empty() && (row.hintBlocked || !row.pendingCombo.empty());
+    if (hasHintBtns) {
+        return base + roundFs(kRowHintBand) + hotkeyHintBtnH() + 4.0f;
+    }
+    if (row.capturing || !row.hint.empty()) {
+        return base + roundFs(kRowHintBand);
+    }
+    return base;
+}
 
 } // namespace
 
@@ -86,16 +106,15 @@ std::string hotkeyCaptureComboText(const HotkeyCapture& capture) {
 }
 
 float hotkeyCardHeightFor(const HotkeyCardSnapshot& snap) {
-    // §1.3 密度预算：标题 22 + 副标 16 + 8 距 + 行 ×(48 或 66 提示槽) + 卡底钮带
-    float h = roundFs(kTitleY) + roundFs(22.0f) + roundFs(16.0f) +
-              roundFs(kRowGap);
+    // 密度预算（零滚动收口）：单行区头（标题+行内副标+右侧「恢复默认」去重底钮）
+    // + 动作行 ×(34 / 56 提示 / +26 冲突钮) + ≥16 下边距。各分量已包 roundFs，
+    // 不可二次 roundFs（避免 85%/130% 档缩放平方漂移）。
+    float h = roundFs(kTitleY) + roundFs(22.0f) + roundFs(kRowGap);
     for (const auto& row : snap.rows) {
-        h += (row.capturing || !row.hint.empty()) ? roundFs(kRowHExpanded)
-                                                  : roundFs(kRowH);
+        h += hotkeyRowHeightFor(row);
     }
-    // 卡底恢复默认按钮带（12 距 + 32 + 12）
-    h += roundFs(12.0f) + roundFs(kBtnH) + roundFs(12.0f);
-    return roundFs(h);
+    h += std::max(16.0f, roundFs(16.0f));
+    return h;
 }
 
 void drawHotkeyCard(const CardDrawArgs& args) {
@@ -126,31 +145,38 @@ void drawHotkeyCard(const CardDrawArgs& args) {
         const float padX = kCardPadX;
         const float innerW = std::max(0.0f, w - 2.0f * padX);
 
-        // 区头：标题 + 副标（左对齐同一左缘 = padX；§1.5）
+        // 单行区头：标题左对齐 padX + 行内副标 + 右侧「恢复默认」（去除原重复底钮）
+        const float titleY = roundFs(kTitleY);
+        const float titleH = roundFs(22.0f);
+        const float titleW = core::TextPrimitive::measureTextWidth(
+            "快捷键", {}, t.sizes.fontSizeLarge, 600);
+        const float restoreW = roundFs(76.0f);
+        const float restoreX = w - padX - restoreW;
         ui.text(id + ".title")
-            .position(padX, roundFs(kTitleY))
-            .size(innerW, roundFs(22.0f))
+            .position(padX, titleY)
+            .size(titleW + 4.0f, titleH)
             .text("快捷键")
             .fontSize(t.sizes.fontSizeLarge)
-            .lineHeight(roundFs(22.0f))
+            .lineHeight(titleH)
             .fontWeight(600)
             .color(t.colors.textPrimary)
             .build();
+        const float hintX = padX + titleW + 12.0f;
+        const float hintW = std::max(0.0f, restoreX - 12.0f - hintX);
         ui.text(id + ".hint")
-            .position(padX, roundFs(kHintY))
-            .size(std::max(0.0f, innerW - roundFs(96.0f) - 8.0f),
-                  roundFs(16.0f))
+            .position(hintX, titleY)
+            .size(hintW, titleH)
             .text("全局快捷键在任意应用中按下即可生效")
             .fontSize(fs(12.0f))
-            .lineHeight(roundFs(16.0f))
+            .lineHeight(titleH)
             .color(t.colors.textTertiary)
+            .maxWidth(hintW)
             .overflow(core::TextOverflow::Ellipsis)
             .clip()
             .build();
-        // 区头右侧「恢复默认」（ghost，按钮左缘位于副标区右——§1.5 只约束左缘）
         components::button(ui, id + ".restore")
-            .position(w - padX - roundFs(96.0f), roundFs(kHintY) - 2.0f)
-            .size(roundFs(96.0f), roundFs(22.0f))
+            .position(restoreX, titleY)
+            .size(restoreW, titleH)
             .text("恢复默认")
             .fontSize(fs(12.0f))
             .theme(compTheme, /*primary=*/false)
@@ -161,13 +187,12 @@ void drawHotkeyCard(const CardDrawArgs& args) {
             .onClick([f = a.restoreHotkeyDefaults] { f(); })
             .build();
 
-        // 动作行（2 行平铺，无组头；§1.3 行距 0 + 行高 48）
-        float rowY = roundFs(kHintY) + roundFs(16.0f) + roundFs(kRowGap);
+        // 动作行（2 行平铺，无组头；主行控件居中于 baseRowH 并整像素对齐，提示槽展开不推偏主行）
+        const float baseRowH = hotkeyBaseRowH();
+        float rowY = titleY + titleH + roundFs(kRowGap);
         for (std::size_t i = 0; i < snap.rows.size(); ++i) {
             const HotkeyCardRow& row = snap.rows[i];
-            const bool expanded = row.capturing || !row.hint.empty();
-            const float rowH = expanded ? roundFs(kRowHExpanded)
-                                        : roundFs(kRowH);
+            const float rowH = hotkeyRowHeightFor(row);
             const std::string rid = id + ".row" + std::to_string(i);
             const bool disabled = !row.moduleEnabled;
 
@@ -183,20 +208,22 @@ void drawHotkeyCard(const CardDrawArgs& args) {
             const float nameW = std::max(
                 0.0f, innerW - comboW - 12.0f - kBtnWRec - 8.0f -
                           (row.canClear && !row.combo.empty() ? kBtnWClear + 8.0f : 0.0f));
+            const float nameH = roundFs(20.0f);
             ui.text(rid + ".name")
-                .position(padX, rowY + (rowH - roundFs(24.0f)) * 0.5f)
-                .size(nameW, roundFs(24.0f))
+                .position(padX, rowY + std::floor((baseRowH - nameH) * 0.5f))
+                .size(nameW, nameH)
                 .text(disabled ? std::string(row.displayName) + "  ⛔模块已禁用"
                                : row.displayName)
-                .fontSize(fs(15.0f))
-                .lineHeight(roundFs(24.0f))
+                .fontSize(fs(13.0f))
+                .lineHeight(nameH)
                 .color(disabled ? t.colors.textTertiary : t.colors.textPrimary)
                 .overflow(core::TextOverflow::Ellipsis)
                 .clip()
                 .build();
 
             // 组合框（onFocus 进入录制；录制态吞键；§3.4 六态文案在 value/placeholder）
-            const float comboY = rowY + (rowH - kComboH) * 0.5f;
+            // y 向下取整落整像素，避免非 Retina 下奇数行高差致 1px 边框半像素发虚
+            const float comboY = rowY + std::floor((baseRowH - kComboH) * 0.5f);
             const float comboXDisp = w - padX - comboW;
             const bool capturing = row.capturing;
             const std::string comboLabel = capturing
@@ -243,16 +270,15 @@ void drawHotkeyCard(const CardDrawArgs& args) {
                     .build();
             }
 
-            // 录制/清除按钮组（§3.3：高 32 圆角 10；ghost；清除仅可清空行 + 未录制）
-            const float btnY = rowY + (rowH - kBtnH) * 0.5f;
+            // 录制/清除按钮组（与组合框等高 28 且整像素居中；清除仅可清空行 + 未录制）
+            const float btnY = rowY + std::floor((baseRowH - kBtnH) * 0.5f);
             const float recX = comboXDisp - 8.0f - kBtnWRec;
             components::button(ui, rid + ".rec")
                 .position(recX, btnY)
                 .size(kBtnWRec, kBtnH)
                 .text(row.capturing ? "取消" : "录制")
-                .fontSize(fs(14.0f))
+                .fontSize(fs(13.0f))
                 .theme(compTheme, /*primary=*/false)
-                
                 .textColor(t.colors.primaryText)
                 .radius(t.sizes.radius)
                 .onClick([f = a.hotkeyToggleRecord,
@@ -265,9 +291,8 @@ void drawHotkeyCard(const CardDrawArgs& args) {
                     .position(clrX, btnY)
                     .size(kBtnWClear, kBtnH)
                     .text("清除")
-                    .fontSize(fs(14.0f))
+                    .fontSize(fs(13.0f))
                     .theme(compTheme, /*primary=*/false)
-                    
                     .textColor(t.colors.textSecondary)
                     .radius(t.sizes.radius)
                     .onClick([f = a.hotkeyClearCombo,
@@ -278,7 +303,7 @@ void drawHotkeyCard(const CardDrawArgs& args) {
             // 提示槽（行内第二行，左对齐 padX；§3.5 红字/灰字 + 可选「换个组合」）
             if (!row.hint.empty()) {
                 ui.text(rid + ".hint")
-                    .position(padX, rowY + roundFs(kRowH) + 4.0f)
+                    .position(padX, rowY + baseRowH + 2.0f)
                     .size(innerW, roundFs(18.0f))
                     .text(row.hint)
                     .fontSize(fs(12.0f))
@@ -288,11 +313,13 @@ void drawHotkeyCard(const CardDrawArgs& args) {
                     .overflow(core::TextOverflow::Ellipsis)
                     .clip()
                     .build();
+                const float hintBtnY = rowY + baseRowH + roundFs(kRowHintBand);
+                const float hintBtnH = hotkeyHintBtnH();
                 if (row.hintBlocked) {
                     // OS 域硬冲突：仅 [换个组合]（无覆盖权）
                     components::button(ui, rid + ".alt")
-                        .position(padX, rowY + roundFs(kRowH) + 26.0f)
-                        .size(roundFs(96.0f), 24.0f)
+                        .position(padX, hintBtnY)
+                        .size(roundFs(96.0f), hintBtnH)
                         .text("换个组合")
                         .fontSize(fs(12.0f))
                         .theme(compTheme, /*primary=*/false)
@@ -304,8 +331,8 @@ void drawHotkeyCard(const CardDrawArgs& args) {
                 } else if (!row.pendingCombo.empty()) {
                     // 应用内冲突：双按钮 [仍要使用]（覆盖应用内域）[换个组合]
                     components::button(ui, rid + ".force")
-                        .position(padX, rowY + roundFs(kRowH) + 26.0f)
-                        .size(roundFs(96.0f), 24.0f)
+                        .position(padX, hintBtnY)
+                        .size(roundFs(96.0f), hintBtnH)
                         .text("仍要使用")
                         .fontSize(fs(12.0f))
                         .theme(compTheme, /*primary=*/false)
@@ -315,9 +342,8 @@ void drawHotkeyCard(const CardDrawArgs& args) {
                                   index = static_cast<int>(i)] { f(index); })
                         .build();
                     components::button(ui, rid + ".alt")
-                        .position(padX + roundFs(104.0f),
-                                  rowY + roundFs(kRowH) + 26.0f)
-                        .size(roundFs(96.0f), 24.0f)
+                        .position(padX + roundFs(104.0f), hintBtnY)
+                        .size(roundFs(96.0f), hintBtnH)
                         .text("换个组合")
                         .fontSize(fs(12.0f))
                         .theme(compTheme, /*primary=*/false)
@@ -330,20 +356,6 @@ void drawHotkeyCard(const CardDrawArgs& args) {
             }
             rowY += rowH;
         }
-
-        // 卡底「恢复默认键位」：与动作行同左缘（§1.5）
-        components::button(ui, id + ".footer")
-            .position(padX, rowY + roundFs(12.0f))
-            .size(roundFs(128.0f), kBtnH)
-            .text("恢复默认键位")
-            .fontSize(fs(14.0f))
-            .theme(compTheme, /*primary=*/false)
-            .colors(t.colors.surfaceElevated, t.colors.hover,
-                    t.colors.active)
-            .textColor(t.colors.primaryText)
-            .radius(t.sizes.radius)
-            .onClick([f = a.restoreHotkeyDefaults] { f(); })
-            .build();
     });
 }
 

@@ -357,3 +357,72 @@ REGISTER_TEST(vtermOsc52ReadRefused,
     DOCTEST_CHECK(reply.empty());                    // 不把剪贴板回给程序
     return true;
 })
+
+REGISTER_TEST(vtermOsc7WorkingDirectoryParse,
+              "terminal vterm: OSC 7 file URI 解码、本机 host 校验与双平台路径规范化", {
+    DOCTEST_CHECK_EQ(
+        platform::parseOsc7WorkingDirectory("file://mac.local/Users/dev/my%20repo", "mac.local"),
+        "/Users/dev/my repo");
+    // 短主机名与 .local 互认、大小写不敏感、localhost/空 host 接受
+    DOCTEST_CHECK_EQ(
+        platform::parseOsc7WorkingDirectory("file://mac/Users/dev/proj", "mac.local"),
+        "/Users/dev/proj");
+    DOCTEST_CHECK_EQ(
+        platform::parseOsc7WorkingDirectory("file://LOCALHOST/tmp/work/", "other"),
+        "/tmp/work");
+    DOCTEST_CHECK_EQ(platform::parseOsc7WorkingDirectory("file:///tmp/work/"), "/tmp/work");
+    DOCTEST_CHECK_EQ(platform::parseOsc7WorkingDirectory("file:///"), "/");
+    DOCTEST_CHECK_EQ(
+        platform::parseOsc7WorkingDirectory("FILE://WIN11/C:/Users/dev/DevDesk/", "win11"),
+        "C:/Users/dev/DevDesk");
+    DOCTEST_CHECK_EQ(platform::parseOsc7WorkingDirectory("file:///D:/"), "D:/");
+    // P2 (#534)：SSH 远端 host 拒绝；短名前缀相近的不同域名同样拒绝
+    //（dev.corp.x 与 dev.local 短名同为 dev，但互非本机）
+    DOCTEST_CHECK(
+        platform::parseOsc7WorkingDirectory("file://remote.example.com/etc", "mac.local").empty());
+    DOCTEST_CHECK(
+        platform::parseOsc7WorkingDirectory("file://prod-server/home/u", "mac.local").empty());
+    DOCTEST_CHECK(
+        platform::parseOsc7WorkingDirectory("file://dev.corp.x/etc", "dev.local").empty());
+    // FQDN 与短名两形态互认（一方等于另一方 + ".local"）
+    DOCTEST_CHECK(
+        platform::parseOsc7WorkingDirectory("file://dev.local/Users/u", "dev") == "/Users/u");
+    // 非法 URI / 控制字节拒绝
+    DOCTEST_CHECK(platform::parseOsc7WorkingDirectory("http://example.com/a").empty());
+    DOCTEST_CHECK(platform::parseOsc7WorkingDirectory("file://hostonly").empty());
+    DOCTEST_CHECK(platform::parseOsc7WorkingDirectory("file:///tmp/%00bad").empty());
+    return true;
+})
+
+REGISTER_TEST(vtermOsc7FeedUpdatesWorkingDir,
+              "terminal vterm: feed 收到 OSC 7（BEL/ST/分片）后更新 workingDirectory 且拒远端 host", {
+    platform::VtermCore core(24, 80);
+    DOCTEST_CHECK(core.workingDirectory().empty());
+
+    const std::string seqBel = "\x1b]7;file://localhost/Users/dev/proj\x07";
+    core.feed(reinterpret_cast<const uint8_t*>(seqBel.data()),
+              static_cast<int32_t>(seqBel.size()), nullptr);
+    DOCTEST_CHECK_EQ(core.workingDirectory(), "/Users/dev/proj");
+
+    // 分片 + ST 终结 + Windows 盘符路径（空 host = 本机）
+    const std::string part1 = "\x1b]7;file:///C:/Users/";
+    const std::string part2 = "demo%20dir\x1b\\";
+    core.feed(reinterpret_cast<const uint8_t*>(part1.data()),
+              static_cast<int32_t>(part1.size()), nullptr);
+    core.feed(reinterpret_cast<const uint8_t*>(part2.data()),
+              static_cast<int32_t>(part2.size()), nullptr);
+    DOCTEST_CHECK_EQ(core.workingDirectory(), "C:/Users/demo dir");
+
+    // 远端 SSH host 不覆盖既有本机目录
+    const std::string remote = "\x1b]7;file://remote-ssh-host.invalid/var/log\x07";
+    core.feed(reinterpret_cast<const uint8_t*>(remote.data()),
+              static_cast<int32_t>(remote.size()), nullptr);
+    DOCTEST_CHECK_EQ(core.workingDirectory(), "C:/Users/demo dir");
+
+    // 非法 OSC 7 不覆盖既有有效目录
+    const std::string bad = "\x1b]7;not-a-file-uri\x07";
+    core.feed(reinterpret_cast<const uint8_t*>(bad.data()),
+              static_cast<int32_t>(bad.size()), nullptr);
+    DOCTEST_CHECK_EQ(core.workingDirectory(), "C:/Users/demo dir");
+    return true;
+})

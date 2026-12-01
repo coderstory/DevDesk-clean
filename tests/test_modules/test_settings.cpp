@@ -9,6 +9,7 @@
 #include "core/global_hotkey_actions.h"   // kGlobalHotkeyActions（热键键缺失态默认组合断言）
 #include "settings_ui_cards.h"   // 卡片直绘夹具（开机自启动行断言，UAT6）
 #include "github_sync_card.h"    // 同步卡直绘（H18 按钮组右锚双档断言）
+#include "notepad_assoc_logic.h"
 #include "settings_ui_logic.h"
 #include "module_toggle_bridge.h"   // app::toggle::setToggleHandler（bug246 端到端桩）
 
@@ -1913,9 +1914,9 @@ REGISTER_TEST(settings_window_effect_apply_visuals, "settings: applyWindowVisual
 // 池 bug246 端到端：用户真的点设置页开关关掉默认模块 → 豁免随 save 落库 → 重启
 // （新模块实例重新 onStart + load）不得被自校验重开。钉的是「用户动作记账」这条链，
 // 不是 SettingsStore 单点语义（那条由 test_module_gating 覆盖）。
-// 选 release 作靶（迁移表 v1 用户可关模块；池#371 起 git/终端也有开关格，链路同构）。
+// 选 terminal 作靶（迁移表 v3 用户可关模块；池#371 起 git/终端也有开关格，链路同构）。
 REGISTER_TEST(settings_module_toggle_records_exemption_and_survives_reload,
-              "settings: bug246——点开关关上线(release) → 豁免落库 → 重启不重开", {
+              "settings: bug246——点开关关终端(terminal) → 豁免落库 → 重启不重开", {
     namespace ms = module::settings;
     test_support::TestEnv env(kCfgPrefix, "bug246e2e", true);
     test_support::ScopedConfigPath cfgEnv(
@@ -1935,10 +1936,10 @@ REGISTER_TEST(settings_module_toggle_records_exemption_and_survives_reload,
         ui.begin("bug246e2e_off");
         mod->compose(ui, screen);
         ui.end();
-        // bug372：开关锚 = 模块 id（release = 迁移表 v1 模块，用户可关），
+        // bug372：开关锚 = 模块 id（terminal = 迁移表 v3 模块，用户可关），
         // 免去「按文案扫格序再拼序号」的绕路
         const auto* track =
-            ui.find("settings.card.modules.sw.release.track");
+            ui.find("settings.card.modules.sw.terminal.track");
         DOCTEST_REQUIRE(track != nullptr);
         DOCTEST_REQUIRE(track->onClick != nullptr);
         track->onClick();   // on → off（真走 applyModuleEnabled → persist）
@@ -1950,14 +1951,13 @@ REGISTER_TEST(settings_module_toggle_records_exemption_and_survives_reload,
         ::core::appDatabase(),
         (std::string(ms::SettingsStore::keyNamespace()) + "userDisabledModules")
             .c_str());
-    DOCTEST_CHECK(exemptRow.find("release") != std::string::npos);
+    DOCTEST_CHECK(exemptRow.find("terminal") != std::string::npos);
 
-    // "重启"：新 store 实例 load（onStart 同路径）→ release 仍是关的
+    // "重启"：新 store 实例 load（onStart 同路径）→ terminal 仍是关的
     const ms::SettingsConfig reloaded =
         ms::SettingsStore(::core::appDatabase()).load();
-    DOCTEST_CHECK_FALSE(ms::moduleEnabled(reloaded, ms::kModuleIdRelease));
+    DOCTEST_CHECK_FALSE(ms::moduleEnabled(reloaded, ms::kModuleIdTerminal));
     // 未被牵连的默认模块保持开启（自校验没有整表重开）
-    DOCTEST_CHECK(ms::moduleEnabled(reloaded, ms::kModuleIdTerminal));
     DOCTEST_CHECK(ms::moduleEnabled(reloaded, ms::kModuleIdSchedule));
     return true;
 })
@@ -1983,16 +1983,16 @@ REGISTER_TEST(settings_modules_card_renders, "settings: 模块管理卡渲染（
     DOCTEST_CHECK(ui.find("settings.card.modules.sw.markdown") != nullptr);
     DOCTEST_CHECK(ui.find("settings.card.modules.sw.git") != nullptr);
     DOCTEST_CHECK(ui.find("settings.card.modules.sw.todo") != nullptr);
-    // agent 行开关默认**不**勾选（默认清单不含 kModuleIdAgent）。track 色 =
-    // checked ? on : off——默认开的 markdown 行与 agent 行同主题下色必
+    // mcp 行开关默认**不**勾选（默认清单不含 kModuleIdMcp）。track 色 =
+    // checked ? on : off——默认开的 markdown 行与 mcp 行同主题下色必
     // 不同，抓「回退成默认勾选」的回归（Color 无 operator==，逐分量比）
     const auto* mdTrack = ui.find("settings.card.modules.sw.markdown.track");
-    const auto* agentTrack = ui.find("settings.card.modules.sw.agent.track");
+    const auto* mcpTrack = ui.find("settings.card.modules.sw.mcp.track");
     DOCTEST_REQUIRE(mdTrack != nullptr);
-    DOCTEST_REQUIRE(agentTrack != nullptr);
-    DOCTEST_CHECK(agentTrack->color.r != mdTrack->color.r ||
-                  agentTrack->color.g != mdTrack->color.g ||
-                  agentTrack->color.b != mdTrack->color.b);
+    DOCTEST_REQUIRE(mcpTrack != nullptr);
+    DOCTEST_CHECK(mcpTrack->color.r != mdTrack->color.r ||
+                  mcpTrack->color.g != mdTrack->color.g ||
+                  mcpTrack->color.b != mdTrack->color.b);
     // 描述文案 = 即时生效口径（活门控）：断言「即时生效」在文、「重启」不在
     const auto* desc = ui.find("settings.card.modules.desc");
     DOCTEST_REQUIRE(desc != nullptr);
@@ -2489,11 +2489,11 @@ REGISTER_TEST(settings_card_rows_scale_derived,
             if (err.empty())
                 err = pin("appearance 卡高", heightOf("settings.card.appearance"),
                           at(192.0f, 226.0f, 294.0f));
-            // 代理卡（UAT5 迁入通用 tab；need155 起胶囊行盒随 roundFs 派生）
+            // 代理卡（UAT5 迁入通用 tab；bug#524 老板裁决：两状态胶囊与标题行等高 28）
             if (err.empty())
-                err = pin("proxy.pill.run.bg 高（胶囊行盒 22）",
+                err = pin("proxy.pill.run.bg 高（胶囊行盒 28，与标题行等高）",
                           heightOf("settings.card.proxy.pill.run.bg"),
-                          at(19.0f, 22.0f, 29.0f));
+                          at(24.0f, 28.0f, 36.0f));
             if (err.empty())
                 err = pin("proxy 卡高（无警告）",
                           heightOf("settings.card.proxy"),
@@ -2539,7 +2539,7 @@ REGISTER_TEST(settings_card_rows_scale_derived,
                             platform::wallpaper::supported()));
                 const int nextRowCell =
                     ms::modulesCardSingleColumn() ? 2 : colsN;
-                err = pin("modules 次行 y 差（rowPitch=roundFs(56)）",
+                err = pin("modules 次行 y 差（rowPitch=roundFs(48)）",
                           yOf(("settings.card.modules.name." +
                                std::to_string(nextRowCell))
                                   .c_str()) -
@@ -3816,13 +3816,19 @@ REGISTER_TEST(settings_ui_logic_equivalence,
     // → 配对行高恒由 kAppearanceCardHeight 掌（226），通用 tab 零滚动预算不动。
     DOCTEST_CHECK_EQ(ms::kEditorFontCardHeight, 222.0f);
     DOCTEST_CHECK(ms::kAppearanceCardHeight > ms::kEditorFontCardHeight);
-    // 模块卡：B6/F-69-3 起卡高改内容派生（modulesCardHeightFor，>1.15 档两列降单列），
-    // 常量 310 仅留作 N3 前历史参考锚。池#371 修后 10/11 格 4 列 3 行
-    //（4 列收行数保模块 tab 零滚动：240+16+152=408 ≤ 424）派生值 240（debt309
-    // N3：底距 38→24，原 254）。
+    // 模块卡：#532/#533 删 memory/release/agent 后常规 7 格 + 壁纸 = 8 格，>6 格走 4 列 2 行 = 164
+    //（64 顶 + 48 行距 + 36 格高 + 16 底距；模块 tab 164+8+108+8+130=418 ≤ 424 零滚动）
     DOCTEST_CHECK_EQ(ms::kModulesCardHeight, 310.0f);
+    DOCTEST_CHECK_EQ(ms::kModuleToggleCellCount(false), 7);
+    DOCTEST_CHECK_EQ(ms::kModuleToggleCellCount(true), 8);
+    DOCTEST_CHECK_EQ(ms::modulesCardCols(8), 4);
+    DOCTEST_CHECK_EQ(ms::modulesCardCols(7), 4);
+    DOCTEST_CHECK_EQ(ms::modulesCardCols(6), 2);
     DOCTEST_CHECK_EQ(ms::modulesCardHeightFor(ms::kModuleToggleCellCount(true)),
-                     240.0f);
+                     164.0f);
+    // bug#524：#532 后提醒卡仅留调度全屏单行，卡高 108 / 窄窗 124
+    DOCTEST_CHECK_EQ(ms::kReminderCardHeight, 108.0f);
+    DOCTEST_CHECK_EQ(ms::kReminderCardHeightNarrow, 124.0f);
     // UAT3 多列分栏：日志卡两下拉双列同排，hint 并一行下移（行底 104，hint 行底 126，+16 → 144）
     DOCTEST_CHECK_EQ(ms::kLogSettingsCardHeight, 144.0f);
 
@@ -3955,14 +3961,11 @@ REGISTER_TEST(settings_card_registry_order,
         DOCTEST_CHECK_MESSAGE(pairChildren == wantPairChildren,
                               "配对行子卡 实测：" + join(pairChildren));
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));
-        // UAT5：模块 tab 删目录卡、代理卡迁通用 tab 后只剩插拔卡（无组题/分隔线）；
-        // 2026-10-27：壁纸开关收进插拔卡第 7 格，模块 tab 恒单卡（格不另立卡根）。
-        // 置顶 BUG 复盘（09d8aa62）：插拔卡后追加「提醒弹窗」卡（双开关默认关）。
-        // F-18：notepad_assoc 无门控恒显，排在 reminder 之后；need260 半宽重排：
-        // reminder|notepad_assoc 成配对行（卡根转入 pair.0 子元素）。
+        // 模块 tab 序列：插拔卡（全宽）→ 提醒|记事本半宽配对行（pair.0）→ 快捷键卡（全宽，need556 无门控）。
         const std::vector<std::string> wantModulesAll = {
             "settings.card.modules",
-            "settings.cards.pair.0"};
+            "settings.cards.pair.0",
+            "settings.card.hotkey"};
         const auto t1 = cardIdsOf(*mod, screen);
         DOCTEST_CHECK_MESSAGE(t1 == wantModulesAll, "模块 tab（全开） 实测：" + join(t1));
         const auto modulesPairChildren =
@@ -3996,8 +3999,8 @@ REGISTER_TEST(settings_card_registry_order,
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));
         const std::vector<std::string> wantModulesGated = {
             "settings.card.modules",
-            "settings.cards.pair.0"};  // need260：reminder|notepad_assoc 半宽配对行
-                                       //（两卡均无模块门控，恒显）
+            "settings.cards.pair.0",   // schedule 默认迁移启用 → reminder|notepad_assoc 配对行
+            "settings.card.hotkey"};   // 应用级热键卡无模块门控，恒显
         const auto g1 = cardIdsOf(*mod, screen);
         DOCTEST_CHECK_MESSAGE(g1 == wantModulesGated, "模块 tab（门控全关） 实测：" + join(g1));
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
@@ -4320,11 +4323,11 @@ REGISTER_TEST(app_read_settings_tool_sanitizes_and_whitelists_fields,
         ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
         std::string("{\n") +
             // 带当前迁移版本 + 显式豁免默认模块：模拟本版本写出的配置。否则池
-            // bug246/249 的内容自校验会把 release/schedule/terminal/memory/git 补回
+            // bug246 的内容自校验会把 schedule/terminal/git 补回
             // enabledModules，污染下面的条目数/顺序断言。
             "\"moduleDefaultsVersion\": " +
             std::to_string(module::settings::kModuleDefaultsVersion) + ",\n" +
-            "\"userDisabledModules\": [\"release\", \"schedule\", \"terminal\", \"memory\", \"git\"],\n" +
+            "\"userDisabledModules\": [\"schedule\", \"terminal\", \"git\"],\n" +
             "\"fontScalePercentV3\": 9999,\n" +
             "\"logRetentionDays\": -5,\n" +
             "\"claudeProxyPort\": 70000,\n" + "\"themeMode\": \"neon\",\n" +
@@ -5077,7 +5080,7 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
 //      "settings.cards.scroll.scroll" 必须查无（生产同一条判定路径，不是旁路估算）；
 //   ② 内容列实测高 ≤ 视口高（belt：frame 级双保险）。
 // 期望内容高（100% 档）：通用 342（无警告代理卡、MCP 关档实测）、模块
-// 240+16+152=408（池#371 修：4 列 3 行卡 + 提醒|记事本关联配对行）、日志
+// 164+8+108+8+130=418（4 列 2 行插拔卡 + 提醒|记事本配对行 + 快捷键卡）、日志
 // FillRemainder 恰好填满（= 可用高）、同步 420；可用高 cardsH = 600−140−20−16
 // = 424（池167 tab 40 + tab 内容距 12 后）。85% 档整体随 roundFs 收缩。
 REGISTER_TEST(settings_min_window_tabs_zero_scroll,
@@ -5195,11 +5198,9 @@ REGISTER_TEST(settings_tabs_follow_module_switch,
     return true;
 })
 
-// 提醒弹窗卡两行分随各自模块开关：关 release → 「上线提醒弹窗」行不建、另一行仍在；
-// 反向关 schedule 同理；两行皆关 → 整卡不建（卡容器不在树）。默认配置两模块皆开，
-// 两行俱全 = 卡高与行数不变。
+// 提醒弹窗卡唯一行随 schedule 开关：schedule 关 → 行不建、整卡不建；开回即恢复。
 REGISTER_TEST(settings_reminder_card_rows_follow_module_switch,
-              "settings: 提醒弹窗卡两行分随 release/schedule 开关（皆关整卡不建）", {
+              "settings: 提醒弹窗卡行随 schedule 开关（关则整卡不建）", {
     namespace ms = module::settings;
     test_support::TestEnv env(kCfgPrefix, "remindergate", true);
     test_support::ScopedConfigPath cfgEnv(
@@ -5221,38 +5222,29 @@ REGISTER_TEST(settings_reminder_card_rows_follow_module_switch,
             ms::SettingsStore(::core::appDatabase()).load());
     };
     const char* cardId = "settings.card.reminder";
-    const char* popupRow = "settings.card.reminder.popup.sw.track";
     const char* fsRow = "settings.card.reminder.fs.sw.track";
 
-    // 默认配置 release / schedule 皆启用 → 卡与两行俱全
+    // 默认配置 schedule 启用 → 卡与行俱全
     DOCTEST_REQUIRE(has(cardId));
-    DOCTEST_REQUIRE(has(popupRow));
     DOCTEST_REQUIRE(has(fsRow));
-
-    // 关 release → 上线提醒行不建，调度全屏行仍在，卡还在
-    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdRelease));
-    DOCTEST_CHECK_FALSE(has(popupRow));
-    DOCTEST_REQUIRE(has(fsRow));
-    DOCTEST_REQUIRE(has(cardId));
-
-    // 反向：release 开回、schedule 关 → 调度全屏行不建，上线提醒行在
-    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdRelease));
-    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
-    DOCTEST_REQUIRE(has(popupRow));
-    DOCTEST_CHECK_FALSE(has(fsRow));
-    DOCTEST_REQUIRE(has(cardId));
     DOCTEST_CHECK(cardVisible());
 
-    // 两行皆关 → 整卡不建（卡容器不在树）
-    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdRelease));
-    DOCTEST_CHECK_FALSE(has(cardId));
-    DOCTEST_CHECK_FALSE(has(popupRow));
+    // 关 schedule → 行不建、整卡不建
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
     DOCTEST_CHECK_FALSE(has(fsRow));
+    DOCTEST_CHECK_FALSE(has(cardId));
     DOCTEST_CHECK_FALSE(cardVisible());
+
+    // 开回 → 卡与行恢复
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
+    DOCTEST_REQUIRE(has(cardId));
+    DOCTEST_REQUIRE(has(fsRow));
+    DOCTEST_CHECK(cardVisible());
 
     mod->onStop();
     return true;
 })
+
 
 // bug181：第二写者陈旧覆盖——md 页直写 config.json:editorFontSize 后，设置页
 // 进页（onPageEnter）必须重载 cfg_，否则本页任意改动触发 persist() 整份 save
@@ -5293,6 +5285,176 @@ REGISTER_TEST(settings_on_page_enter_reloads_external_writes,
     const auto loaded = store.load();
     DOCTEST_CHECK_EQ(loaded.logLevel, std::string(module::settings::kLogLevelDebug));
     DOCTEST_CHECK_EQ(loaded.editorFontSize, 17);
+    mod->onStop();
+    return true;
+})
+
+// bug#524 事 1：模块 tab 提醒弹窗卡 + 记事本文件关联卡半宽配对等高且顶对齐；
+// 提醒卡因 schedule 关而不建时记事本卡落单回自身高；窄窗堆叠各占全宽保持各自高。
+REGISTER_TEST(settings_reminder_notepad_pair_equal_height_and_lone_fallback,
+              "settings: 提醒/记事本配对等高顶对齐 + 落单回自身高 + 窄窗各持己高（bug524）", {
+    namespace ms = module::settings;
+    struct FontScaleGuard {
+        float prev;
+        explicit FontScaleGuard(float s) : prev(::core::theme::fontScale()) {
+            ::core::theme::setFontScale(s);
+        }
+        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
+    };
+    FontScaleGuard scaleGuard(1.0f);
+    const auto nearEq = [](float a, float b) { return std::fabs(a - b) <= 0.5f; };
+
+    // 配对行高派生函数：max(提醒卡 108, 记事本四态 80/108/140/152)
+    DOCTEST_CHECK(nearEq(
+        ms::reminderNotepadPairHeight(ms::roundFs(ms::kNotepadAssocCardHeightNoStatus)),
+        108.0f));
+    DOCTEST_CHECK(nearEq(
+        ms::reminderNotepadPairHeight(ms::roundFs(ms::kNotepadAssocCardHeight)),
+        108.0f));
+    DOCTEST_CHECK(nearEq(
+        ms::reminderNotepadPairHeight(ms::roundFs(ms::kNotepadAssocCardHeightTextGuide)),
+        140.0f));
+    DOCTEST_CHECK(nearEq(
+        ms::reminderNotepadPairHeight(ms::roundFs(ms::kNotepadAssocCardHeightBtnGuide)),
+        152.0f));
+
+    test_support::TestEnv env(kCfgPrefix, "bug524pair", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "bug524pair_cfg"));
+    app::toggle::setToggleHandler(nullptr);
+
+    eui::Screen screen{1000.0f, 600.0f};
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
+
+    // ① 配对态（默认 schedule 启用、记事本 None 态自身高 80）：两卡同高 108 且顶边对齐
+    {
+        eui::Ui ui;
+        ui.begin("bug524_paired");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+
+        const auto* pair = ui.find("settings.cards.pair.0");
+        const auto* reminder = ui.find("settings.card.reminder");
+        const auto* notepad = ui.find("settings.card.notepad_assoc");
+        DOCTEST_REQUIRE(pair != nullptr);
+        DOCTEST_REQUIRE(reminder != nullptr);
+        DOCTEST_REQUIRE(notepad != nullptr);
+        DOCTEST_CHECK(nearEq(reminder->frame.height, notepad->frame.height));
+        DOCTEST_CHECK(nearEq(reminder->frame.y, notepad->frame.y));
+        DOCTEST_CHECK(nearEq(reminder->frame.height, pair->frame.height));
+        DOCTEST_CHECK(nearEq(reminder->frame.y, pair->frame.y));
+        DOCTEST_CHECK(nearEq(notepad->frame.height, ms::roundFs(ms::kReminderCardHeight)));
+    }
+
+    // ② 落单态（关 schedule → 提醒卡不建）：记事本卡回自身高 80，不留配对空洞
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
+    {
+        eui::Ui ui;
+        ui.begin("bug524_lone");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+
+        DOCTEST_CHECK(ui.find("settings.card.reminder") == nullptr);
+        DOCTEST_CHECK(ui.find("settings.cards.pair.0") == nullptr);
+        const auto* notepad = ui.find("settings.card.notepad_assoc");
+        DOCTEST_REQUIRE(notepad != nullptr);
+        DOCTEST_CHECK(nearEq(notepad->frame.height,
+                             ms::roundFs(ms::kNotepadAssocCardHeightNoStatus)));
+        DOCTEST_CHECK(notepad->frame.height < ms::roundFs(ms::kReminderCardHeight));
+    }
+
+    // ③ 窄窗单列堆叠态（开回 schedule，内容宽 < 640）：各占全宽保持各自窄档高（124 / 100）
+    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
+    {
+        eui::Screen narrow{600.0f, 600.0f};
+        eui::Ui ui;
+        ui.begin("bug524_narrow");
+        mod->compose(ui, narrow);
+        ui.end();
+        ui.layout(narrow.width, narrow.height);
+
+        DOCTEST_CHECK(ui.find("settings.cards.pair.0") == nullptr);
+        const auto* reminder = ui.find("settings.card.reminder");
+        const auto* notepad = ui.find("settings.card.notepad_assoc");
+        DOCTEST_REQUIRE(reminder != nullptr);
+        DOCTEST_REQUIRE(notepad != nullptr);
+        DOCTEST_CHECK(nearEq(reminder->frame.height,
+                             ms::roundFs(ms::kReminderCardHeightNarrow)));
+        DOCTEST_CHECK(nearEq(
+            notepad->frame.height,
+            ms::roundFs(ms::kNotepadAssocCardHeightNoStatus +
+                        ms::kNotepadAssocNarrowHintExtra)));
+        DOCTEST_CHECK(notepad->frame.y > reminder->frame.y + reminder->frame.height);
+    }
+
+    mod->onStop();
+    return true;
+})
+
+// bug#524 事 2：Claude 代理卡标题行两状态胶囊与标题行等高（28）且上下边对齐（y == 标题行 y）。
+REGISTER_TEST(settings_proxy_status_pills_match_title_row,
+              "settings: 代理卡状态胶囊高 28 且顶边对齐标题行（bug524）", {
+    namespace ms = module::settings;
+    struct FontScaleGuard {
+        float prev;
+        explicit FontScaleGuard(float s) : prev(::core::theme::fontScale()) {
+            ::core::theme::setFontScale(s);
+        }
+        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
+    };
+    FontScaleGuard scaleGuard(1.0f);
+    const auto nearEq = [](float a, float b) { return std::fabs(a - b) <= 0.5f; };
+
+    test_support::TestEnv env(kCfgPrefix, "bug524pill", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "bug524pill_cfg"));
+
+    eui::Screen screen{1000.0f, 600.0f};
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabGeneral));
+
+    auto checkAtScale = [&](const char* frameName, float expectedH) -> bool {
+        eui::Ui ui;
+        ui.begin(frameName);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+
+        const auto* title = ui.find("settings.card.proxy.title");
+        const auto* runPill = ui.find("settings.card.proxy.pill.run");
+        const auto* runBg = ui.find("settings.card.proxy.pill.run.bg");
+        const auto* takePill = ui.find("settings.card.proxy.pill.takeover");
+        const auto* takeBg = ui.find("settings.card.proxy.pill.takeover.bg");
+        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE(runPill != nullptr);
+        DOCTEST_REQUIRE(runBg != nullptr);
+        DOCTEST_REQUIRE(takePill != nullptr);
+        DOCTEST_REQUIRE(takeBg != nullptr);
+
+        DOCTEST_CHECK(nearEq(title->frame.height, expectedH));
+        DOCTEST_CHECK(nearEq(runPill->frame.height, expectedH));
+        DOCTEST_CHECK(nearEq(runBg->frame.height, expectedH));
+        DOCTEST_CHECK(nearEq(takePill->frame.height, expectedH));
+        DOCTEST_CHECK(nearEq(takeBg->frame.height, expectedH));
+        // 相对坐标断言：胶囊与标题行顶边/底边一致（frame 为页面绝对坐标）
+        DOCTEST_CHECK(nearEq(runPill->frame.y, title->frame.y));
+        DOCTEST_CHECK(nearEq(takePill->frame.y, title->frame.y));
+        DOCTEST_CHECK(nearEq(runPill->frame.y + runPill->frame.height,
+                             title->frame.y + title->frame.height));
+        DOCTEST_CHECK(nearEq(takePill->frame.y + takePill->frame.height,
+                             title->frame.y + title->frame.height));
+        return true;
+    };
+
+    DOCTEST_REQUIRE(checkAtScale("bug524_pill_100", 28.0f));
+    ::core::theme::setFontScale(1.30f);
+    DOCTEST_REQUIRE(checkAtScale("bug524_pill_130", 36.0f));
+
     mod->onStop();
     return true;
 })

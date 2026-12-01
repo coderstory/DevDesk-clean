@@ -10,8 +10,8 @@
 //     文件扩展名（.md 等）不算工具名
 // goal 文案约束：除已注册工具名外，不得出现其它「小写字母.小写字母」序列（URL 域名、
 // 英文文件名都会撞这条），需要写示例文件名时用中文衔接 .md 后缀。
-// 注册口径：预设批引用的 schedule.runs / agent.runs / memory.stats / memory.health /
-// mcp.health / todo.list / claude.* 由所属模块启停时注册（模块禁用 → 工具未注册 →
+// 注册口径：预设批引用的 schedule.runs / agent.runs / mcp.health /
+// todo.list / claude.* 由所属模块启停时注册（模块禁用 → 工具未注册 →
 // run 内 LLM 收到既定的「工具未找到」错误，任务以失败收场并在回复注明）。
 #pragma once
 
@@ -45,10 +45,10 @@ inline constexpr TaskTemplate kTaskTemplates[] = {
      "用 app.notify 发一条系统提醒（标题「配置档巡检异常」，正文列出异常档位名与失败"
      "原因），并在最终回复给出可用数与异常数。"},
     {"一键系统晨检", "schedule", "0 9 * * *",
-     "你是系统晨检助手，依次执行五项检查：先用 memory.health 查记忆引擎健康，再用 "
+     "你是系统晨检助手，依次执行四项检查：先用 "
      "mcp.health 查 MCP 服务连通，然后用 schedule.runs（参数 status=failed、"
      "sinceHours=24）查定时任务报错，用 agent.runs（参数 status=failed、sinceHours=24）"
-     "查智能体报错，最后用 todo.list（参数 overdue=true）查逾期待办。若某工具不存在"
+     "查 MCP 任务报错，最后用 todo.list（参数 overdue=true）查逾期待办。若某工具不存在"
      "（对应模块未启用），把该项记为「模块未启用」并继续其余检查，不视为任务失败。"
      "五项全部正常时，最终回复一句话汇报「晨检全部正常」，不发通知也不写文件；任何"
      "一项异常时，把全部异常项汇总成一条清单，用 app.notify 只发一条系统提醒（标题"

@@ -6,11 +6,14 @@
 //   clue #252/#253）+ 两空格缩进；③工具条联动矩阵纯函数（按扩展名按钮矩阵 +
 //   预览态/只读/大文件禁用，设计稿 §4.6）。
 #include "doctest.h"
+#include "module_notepad/notepad_module.h"
 #include "module_notepad/notepad_session.h"
 #include "platform/json.h"
 #include <components/markdown.h>  // need345 选区缝（displayTextOf/矩形/点反查）
+#include <eui/dsl.h>
 
 #include <algorithm>  // std::min（need345 码点计数步进）
+#include <cmath>
 #include <string>
 
 using module::notepad::NotepadSession;
@@ -349,5 +352,53 @@ REGISTER_TEST(notepad_md_sel_doc_rects_roundtrip,
         DOCTEST_CHECK_MESSAGE(covered,
                               "全选矩形未覆盖 cp=" + std::to_string(cp));
     }
+    return true;
+})
+
+REGISTER_TEST(notepad_content_left_inset_12,
+              "notepad_preview: 编辑态与预览态左内边距同为 12px（且编辑框满宽无左缝）", {
+    NotepadSession s = makeSession("/d/note.md");
+    s.title = "note.md";
+    s.editText = "# 标题\n\n正文行\n";
+    s.loadText = s.editText;
+
+    eui::Screen screen;
+    screen.width = 1000.0f;
+    screen.height = 700.0f;
+    eui::Ui ui;
+    auto frame = [&]() {
+        ui.begin("np_inset");
+        module::notepad::notepadComposeSession(s, ui, screen);
+        ui.end();
+        ui.layout(screen);
+    };
+
+    s.previewOn = false;
+    frame();
+    const auto* edRoot = ui.find(module::notepad::kNotepadEditorInputId);
+    const auto* edVp = ui.find(
+        std::string(module::notepad::kNotepadEditorInputId) + ".textViewport");
+    const auto* edLine0 = ui.find(
+        std::string(module::notepad::kNotepadEditorInputId) + ".text.0");
+    DOCTEST_REQUIRE(edRoot != nullptr);
+    DOCTEST_REQUIRE(edVp != nullptr);
+    DOCTEST_REQUIRE(edLine0 != nullptr);
+    DOCTEST_CHECK(std::fabs(edRoot->frame.x) < 0.01f);
+    DOCTEST_CHECK(std::fabs(edRoot->frame.width - screen.width) < 0.01f);
+    const float edLeftInset = edVp->frame.x;
+    DOCTEST_CHECK(std::fabs(edLeftInset - 12.0f) < 0.01f);
+    DOCTEST_CHECK(std::fabs(edLine0->frame.x - 12.0f) < 0.01f);
+
+    s.previewOn = true;
+    frame();
+    const auto* pvScroll = ui.find(module::notepad::kNotepadPreviewId);
+    const auto* pvMd = ui.find(module::notepad::kNotepadPreviewContentId);
+    DOCTEST_REQUIRE(pvScroll != nullptr);
+    DOCTEST_REQUIRE(pvMd != nullptr);
+    DOCTEST_CHECK(std::fabs(pvScroll->frame.x - 12.0f) < 0.01f);
+    DOCTEST_CHECK(std::fabs(pvMd->frame.x - 12.0f) < 0.01f);
+    DOCTEST_CHECK(std::fabs(pvScroll->frame.width - (screen.width - 24.0f)) <
+                  0.01f);
+    DOCTEST_CHECK(std::fabs(pvMd->frame.x - edLeftInset) < 0.01f);
     return true;
 })

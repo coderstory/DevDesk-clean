@@ -10,9 +10,7 @@
             "todo",
             "schedule",
             "claude_proxy",
-            "agent",
-            "memory",
-            "mcp",
+                        "mcp",
             "terminal",
             "git"
           ]
@@ -47,11 +45,6 @@
       "type": "click",
       "id": "settings.tabs.1.hit",
       "_comment": "切「模块」tab"
-    },
-    {
-      "type": "wait",
-      "until": "exists",
-      "id": "settings.card.reminder.popup.sw.track"
     },
     {
       "type": "wait",

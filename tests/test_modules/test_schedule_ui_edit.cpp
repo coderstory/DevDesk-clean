@@ -47,6 +47,7 @@ core::schedule::FireContext makeCtx(int64_t nowUnix) {
 // 工作日 09:00 的日历表单（unit=day + anchor_date；day/week 都要求 anchor_date）
 EditFormState makeDailyForm() {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Calendar;
     f.calendarUnit = "day";
     f.calendarInterval = 1;
@@ -64,6 +65,7 @@ bool floatEq(float a, float b) { return std::fabs(a - b) < 0.01f; }
 // 防：once 表单字段与 spec_json 字段脱节，闹钟存错时刻（at_local 形态）。
 REGISTER_TEST(scheduleEditRoundTripOnceLocal, "schedule 编辑弹窗：once(at_local) 表单→spec_json 往返", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Once;
     f.onceUseLocal = true;
     f.onceAtLocal = "2026-11-02 08:30";
@@ -82,6 +84,7 @@ REGISTER_TEST(scheduleEditRoundTripOnceLocal, "schedule 编辑弹窗：once(at_l
 // 防：once 绝对时刻形态（at）与本地形态（at_local）互串。
 REGISTER_TEST(scheduleEditRoundTripOnceAt, "schedule 编辑弹窗：once(at) 表单→spec_json 往返", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Once;
     f.onceUseLocal = false;
     f.onceAtUnix = 1700000000;
@@ -96,6 +99,7 @@ REGISTER_TEST(scheduleEditRoundTripOnceAt, "schedule 编辑弹窗：once(at) 表
 // 防：interval 网格参数（every_sec/anchor/window）在表单↔JSON 间丢失导致相位漂移。
 REGISTER_TEST(scheduleEditRoundTripInterval, "schedule 编辑弹窗：interval 表单→spec_json 往返", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Interval;
     f.intervalEverySec = 1800;
     f.intervalAnchor = 1000;
@@ -112,6 +116,7 @@ REGISTER_TEST(scheduleEditRoundTripInterval, "schedule 编辑弹窗：interval �
 // 防：周规则的周几/相位锚点（anchor_date）在表单↔JSON 间漂移（每两周周二 09:00）。
 REGISTER_TEST(scheduleEditRoundTripCalendarWeek, "schedule 编辑弹窗：calendar(week) 表单→spec_json 往返", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Calendar;
     f.calendarUnit = "week";
     f.calendarInterval = 2;
@@ -136,6 +141,7 @@ REGISTER_TEST(scheduleEditRoundTripCalendarWeek, "schedule 编辑弹窗：calend
 REGISTER_TEST(scheduleEditRoundTripCalendarMonthSelectors, "schedule 编辑弹窗：calendar(month) 三选择器往返", {
     {
         EditFormState f;
+        f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
         f.kind = RuleKind::Calendar;
         f.calendarUnit = "month";
         f.calendarHasMonthDay = true;
@@ -149,6 +155,7 @@ REGISTER_TEST(scheduleEditRoundTripCalendarMonthSelectors, "schedule 编辑弹�
     }
     {
         EditFormState f;
+        f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
         f.kind = RuleKind::Calendar;
         f.calendarUnit = "month";
         f.calendarHasMonthDay = false;
@@ -164,6 +171,7 @@ REGISTER_TEST(scheduleEditRoundTripCalendarMonthSelectors, "schedule 编辑弹�
     }
     {
         EditFormState f;
+        f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
         f.kind = RuleKind::Calendar;
         f.calendarUnit = "month";
         f.calendarHasMonthDay = false;
@@ -191,6 +199,7 @@ REGISTER_TEST(scheduleEditRoundTripCalendarWorkdays, "schedule 编辑弹窗：ca
 // 防：cron 表达式经 JSON 转义损坏（空格/星号/逗号）。
 REGISTER_TEST(scheduleEditRoundTripCron, "schedule 编辑弹窗：cron 表单→spec_json 往返", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Cron;
     f.cronExpr = "30 9 * * 1-5";
     const auto spec = module::schedule::ui::validateAndParse(f);
@@ -203,6 +212,7 @@ REGISTER_TEST(scheduleEditRoundTripCron, "schedule 编辑弹窗：cron 表单→
 REGISTER_TEST(scheduleEditRoundTripEventAndResident, "schedule 编辑弹窗：event/resident 往返", {
     {
         EditFormState f;
+        f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
         f.kind = RuleKind::Event;
         f.eventNames = {"todo:saved", "note:edit"};
         f.eventCooldownSec = 60;
@@ -215,6 +225,7 @@ REGISTER_TEST(scheduleEditRoundTripEventAndResident, "schedule 编辑弹窗：ev
     }
     {
         EditFormState f;
+        f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
         f.kind = RuleKind::Resident;
         const auto spec = module::schedule::ui::validateAndParse(f);
         DOCTEST_REQUIRE(spec.isOk());
@@ -226,6 +237,7 @@ REGISTER_TEST(scheduleEditRoundTripEventAndResident, "schedule 编辑弹窗：ev
 // 防：用户选了周一但锚定日期是周二时静默保存 → 相位错位（每两周规则整体错一周）。
 REGISTER_TEST(scheduleEditAnchorWeekdayMismatchRejected, "schedule 编辑弹窗：anchor_date 周几与所选周几不匹配拒绝保存", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Calendar;
     f.calendarUnit = "week";
     f.calendarWeekdays = {1};       // 只勾周一
@@ -243,6 +255,7 @@ REGISTER_TEST(scheduleEditAnchorWeekdayMismatchRejected, "schedule 编辑弹窗�
 // 防：月规则三选择器全不选时落库出「永不触发」的哑规则。
 REGISTER_TEST(scheduleEditMonthSelectorRequired, "schedule 编辑弹窗：month 三选择器至少其一", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Calendar;
     f.calendarUnit = "month";
     f.calendarHasMonthDay = false;
@@ -273,6 +286,7 @@ REGISTER_TEST(scheduleEditPreviewFiveIterations, "schedule 编辑弹窗：预览
 // 防：一次性规则预览越界（过去时刻 → 空预览而非 5 个历史时刻）。
 REGISTER_TEST(scheduleEditPreviewOncePastIsEmpty, "schedule 编辑弹窗：一次性已过 → 预览为空", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Once;
     f.onceUseLocal = true;
     f.onceAtLocal = "2020-01-01 09:00";
@@ -308,6 +322,7 @@ REGISTER_TEST(scheduleEditBuildRecordChannelsAndPolicy, "schedule 编辑弹窗�
 // 防：非法 spec 静默落库（cron 表达式非法必须红字挡住，不产生记录）。
 REGISTER_TEST(scheduleEditInvalidSpecRejectedWithText, "schedule 编辑弹窗：非法 spec 红字不落库", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Cron;
     f.cronExpr = "not-a-cron";
     const auto spec = module::schedule::ui::validateAndParse(f);
@@ -346,6 +361,7 @@ REGISTER_TEST(scheduleEditFormFromRecordRoundTrip, "schedule 编辑弹窗：Rule
 // 直接保存会把表达式清空、规则失效。回填真源 = rec.specJson 的 expr 原串。
 REGISTER_TEST(scheduleEditCronBackfill, "schedule 编辑弹窗：cron 规则回填表达式原串，不改直接保存语义不变", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Cron;
     f.cronExpr = "30 9 * * 1-5";
     f.name = "cron 回填";
@@ -365,6 +381,7 @@ REGISTER_TEST(scheduleEditCronBackfill, "schedule 编辑弹窗：cron 规则回�
 // 防：表达式为空仍静默保存（空 expr 必须红字拦截、不产出落库载荷）。
 REGISTER_TEST(scheduleEditCronEmptyExprRejected, "schedule 编辑弹窗：cron 空表达式红字拦截不落库", {
     EditFormState f;
+    f.channelIds = {1};  // 默认动作 remind 须有渠道（零渠道保存被拦）
     f.kind = RuleKind::Cron;
     f.cronExpr = "";
     const auto spec = module::schedule::ui::validateAndParse(f);
@@ -394,6 +411,70 @@ REGISTER_TEST(scheduleEditRunTaskEmptyKeyRejected, "schedule 编辑弹窗：run_
     DOCTEST_REQUIRE(rec.isOk());
     DOCTEST_CHECK(rec.value().actionJson.find("\"key\"") != std::string::npos);
     DOCTEST_CHECK(rec.value().actionJson.find("md.cleanup") != std::string::npos);
+    return true;
+});
+
+// 防：闹钟动作被白名单拒保存——alarm 载荷只有 body（title 运行时取规则名），且闹钟
+// 自带呈现面，零渠道必须能落库并原样回填。
+REGISTER_TEST(scheduleEditAlarmPayloadRoundTrip, "schedule 编辑弹窗：闹钟载荷 build/回填往返，不勾渠道可保存", {
+    EditFormState f = makeDailyForm();
+    f.name = "喝水闹钟";
+    f.actionKind = "alarm";
+    f.actionJson = R"({"body":"该喝水了"})";
+    f.channelIds.clear();
+    const auto spec = module::schedule::ui::validateAndParse(f);
+    DOCTEST_REQUIRE(spec.isOk());  // alarm 在白名单内 + 不要求渠道
+    const int64_t now = localUnix(2026, 10, 27, 8, 0);
+    const auto rec = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    DOCTEST_REQUIRE(rec.isOk());
+    DOCTEST_CHECK(rec.value().actionKind == "alarm");
+    DOCTEST_CHECK(rec.value().actionJson == R"({"body":"该喝水了"})");
+    DOCTEST_CHECK(rec.value().channelIds.empty());
+    const auto back = module::schedule::ui::formFromRecord(rec.value());
+    DOCTEST_REQUIRE(back.isOk());
+    DOCTEST_CHECK(back.value().actionKind == "alarm");
+    DOCTEST_CHECK(back.value().actionJson == rec.value().actionJson);  // 提示文本原串回填
+    DOCTEST_CHECK(module::schedule::ui::buildRuleRecord(back.value(), makeCtx(now)).isOk());
+    return true;
+});
+
+// 防：仅提醒零渠道被静默保存——老板实测「动作选仅提醒、未勾渠道 → 卡片显示成功
+// 但什么都没发生」。remind/remind_open 空渠道必须红字拦（校验在保存路径
+// buildRuleRecord，预览不拦）；勾了渠道后标题/正文原样落 action_json。
+REGISTER_TEST(scheduleEditRemindEmptyChannelsRejected, "schedule 编辑弹窗：仅提醒/提醒并打开未勾渠道 → 红字拦保存", {
+    EditFormState f = makeDailyForm();
+    f.channelIds.clear();
+    const int64_t now = localUnix(2026, 10, 27, 8, 0);
+    const auto empty = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    DOCTEST_CHECK(empty.isFail());
+    DOCTEST_CHECK(empty.errorMessage().find("仅提醒必须勾选至少一个通知渠道") != std::string::npos);
+
+    f.actionKind = "remind_open";
+    f.actionJson = R"({"deeplink":"home"})";
+    DOCTEST_CHECK(module::schedule::ui::buildRuleRecord(f, makeCtx(now)).isFail());
+
+    f.actionKind = "remind";
+    f.channelIds = {1};
+    f.actionJson = R"({"title":"站会","body":"10 点站会"})";
+    const auto rec = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    DOCTEST_REQUIRE(rec.isOk());  // 勾了渠道即可保存
+    DOCTEST_CHECK(rec.value().actionJson == R"({"title":"站会","body":"10 点站会"})");
+    return true;
+});
+
+// 防：渠道校验移到保存路径后误伤预览——remind 空渠道时「接下来 5 次」预览区
+// 仍显时刻（validateAndParse/previewNextFires 不拦渠道），保存才红字拦。
+REGISTER_TEST(scheduleEditRemindEmptyChannelsPreviewStillWorks, "schedule 编辑弹窗：仅提醒未勾渠道预览仍出时刻、保存才拦", {
+    EditFormState f = makeDailyForm();
+    f.channelIds.clear();
+    const int64_t now = localUnix(2026, 10, 27, 8, 0);
+    const auto preview = module::schedule::ui::previewNextFires(f, now, makeCtx(now));
+    DOCTEST_REQUIRE(preview.isOk());
+    DOCTEST_CHECK(preview.value().size() > 0);
+    DOCTEST_CHECK(module::schedule::ui::validateAndParse(f).isOk());
+    const auto rec = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    DOCTEST_CHECK(rec.isFail());
+    DOCTEST_CHECK(rec.errorMessage().find("仅提醒必须勾选") != std::string::npos);
     return true;
 });
 

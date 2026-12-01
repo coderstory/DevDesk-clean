@@ -102,22 +102,21 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                     const core::theme::Tokens& t,
                     const components::theme::ThemeColorTokens& componentTheme) {
     if (openNotes_.empty()) return;  // 无标签时不创建元素（池130：带高恒 kNoteTabBarH）
-    // need501 §3.4/§5：C 连体卡片——tab 边贴边成条带，相邻 1px 分隔线；
-    // 选中卡 surfaceElevated + 描边 + 顶部 2px 指示条，下缘并入内容区。
+    // 常规 tab：tab 边贴边成条带，相邻 1px 分隔线；选中 = 底部 2px 指示条
+    // + 600 字重，底板与未选一致（无底色 / 描边 / 圆角）。
     constexpr float kTabMinW = 96.0f;      // need501 §3.4 tab 宽档
     constexpr float kTabMaxW = 160.0f;
-    constexpr float kIndH = 2.0f;          // 顶部指示条高（need501 §5）
+    constexpr float kIndH = 2.0f;          // 底部指示条高（need501 §5）
     constexpr float kIndInset = 8.0f;      // 指示条左右内缩（设计未定宽，取 §3.1 口径）
     constexpr float kIndRadius = 999.0f;   // 胶囊条
     constexpr float kDivW = 1.0f;          // 相邻 tab 分隔线（need501 §5 borderMuted）
     constexpr float kDivInset = 8.0f;
     constexpr float kCloseVisual = 16.0f;  // 关闭钮视觉区（need501 §3.4）
     constexpr float kCloseHot = 24.0f;     // 关闭钮热区 > 视觉区
-    constexpr float kCardRadius = 8.0f;    // 选中卡上圆角（36 档配 8，need501 §5）
     ui.row("md.note.tabs")
         .position(x, y)
         .size(w, kNoteTabBarH)
-        .gap(0.0f)  // 条带：tab 边贴边（need501 §5 连体卡）
+        .gap(0.0f)  // 条带：tab 边贴边
         .content([&] {
             for (size_t i = 0; i < openNotes_.size(); ++i) {
                 const auto& path = openNotes_[i];
@@ -137,38 +136,26 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                 ui.stack("md.note.tab." + std::to_string(i))
                     .size(tabW, kNoteTabBarH)
                     .content([&] {
-                        // 卡底：选中 = surfaceElevated + 描边；未选 = 透明 + hover 槽底
+                        // 底板：选中与未选一致（透明 + hover 槽底），区分只靠指示条 + 字重
                         ui.rect("md.note.tab." + std::to_string(i) + ".bg")
                             .size(tabW, kNoteTabBarH)
-                            .color(active ? t.colors.surfaceElevated
-                                          : eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
-                            .hoverColor(active ? t.colors.surfaceElevated
-                                               : t.colors.hover)
-                            .radius(active ? kCardRadius : 0.0f)
-                            .border(active ? 1.0f : 0.0f, t.colors.borderDefault)
+                            .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
+                            .hoverColor(t.colors.hover)
                             .onClick([this, path] {
                                 if (path != currentPath_) openNote(path);
                             })
                             .build();
-                        // 选中卡下缘并入内容区：rect 无逐角圆角，radius 8 的
-                        // 下角楔形用同色小条盖平（贴内容区顶，视觉=连体卡）
-                        if (active) {
-                            ui.rect("md.note.tab." + std::to_string(i) + ".seam")
-                                .position(0.0f, kNoteTabBarH)
-                                .size(tabW, kCardRadius)
-                                .color(t.colors.surfaceElevated)
-                                .build();
-                        }
-                        // 顶部指示条（need501 §5：primaryText 槽胶囊条）
+                        // 底部指示条（primaryText 槽胶囊条），贴 tab 底缘
                         if (active) {
                             ui.rect("md.note.tab." + std::to_string(i) + ".ind")
-                                .position(kIndInset, 0.0f)
+                                .position(kIndInset, kNoteTabBarH - kIndH)
                                 .size(tabW - 2 * kIndInset, kIndH)
                                 .color(t.colors.primaryText)
                                 .radius(kIndRadius)
                                 .build();
                         }
-                        // 相邻 tab 1px 分隔线（i>0，条带内左缘）
+                        // 相邻 tab 1px 分隔线（i>0，条带内左缘）。x∈[0,1] 与左右
+                        // 内缩 8 的底部指示条不相交，无需为其让位，保持上下对称内缩
                         if (i > 0) {
                             ui.rect("md.note.tab." + std::to_string(i) + ".div")
                                 .position(0.0f, kDivInset)

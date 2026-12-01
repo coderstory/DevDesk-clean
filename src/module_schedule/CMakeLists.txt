@@ -17,6 +17,7 @@ add_library(devdesk_module_schedule STATIC
     channels/toast_channel.cpp
     channels/os_notification.cpp
     channels/silent_channel.cpp
+    channels/alarm_channel.cpp
     # need453：待办到期扫描（挂在引擎 tick 钩子上，投递走渠道注册表）
     todo_due_watcher.cpp
     # need455：每小时整点数据库备份（同一 tick 钩子，复用 db_backup 核心）

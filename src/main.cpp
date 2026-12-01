@@ -2,6 +2,7 @@
 
 #include "app_assembly.h"
 #include "app_registry.h"
+#include "module_agent/agent_module.h"   // need#533 R1b：AgentModule 组件实例（非 Router 页）
 #include "app_sidebar.h"
 #include "claude_service.h"
 #include "core/claude_proxy_service.h"
@@ -25,25 +26,19 @@
 #include "module_home/home_service.h"
 #include "module_markdown/markdown_module_internal.h"  // 退出丢稿缝（need:291）hasUnsaved/discard
 #include "quit_save_bridge.h"  // 退出丢稿防线桥（need:291）
-#include "module_memory/engine/telemem_config.h"
-#include "module_memory/gateway/telemem_client.h"
-#include "module_memory/hook/hook_command.h"
-#include "module_memory/mcp/search_tool.h"
-#include "module_memory/proposals/usage_ledger.h"
 #include "module_settings/project_info_tool.h"
 #include "module_toggle_bridge.h"
-#include "module_release/release_reminder.h"
-#include "module_release/release_schedule_source.h"
-#include "module_release/release_store.h"
 #include "module_schedule/channel_registry.h"
 #include "module_schedule/db_backup_watcher.h"
 #include "module_schedule/schedule_module.h"
 #include "module_schedule/schedule_provider.h"
 #include "module_wallpaper/wallpaper_module.h"
+#include "agent_section_bridge.h"   // need#533 R1b：poll 缝 + 绑定态读
 #include "mcp_service_bridge.h"
-#include "memory_mcp_bridge.h"
 #include "toast_notice_bridge.h"
 #include "terminal_fullscreen_bridge.h"
+#include "git_open_bridge.h"
+#include "module_git/git_module.h"
 #include "app_sidebar.h"
 #include "module_mcp/mcp_service.h"
 #include "module_mcp/mcp_tools_builtin.h"
@@ -288,23 +283,19 @@ core::Result<void> mcpSetAllowDestructiveImpl(bool on) {
     return core::Result<void>::ok();
 }
 
-// ── 记忆 MCP 桥转发（无捕获函数指针；开关态读注册表实况——MCP 页每帧调用，
-// 不能走 searchEnabledBySetting() 的每帧文件 IO；注册 ⟺ mcpSearchEnabled 不变式
-// 下注册表实况即开关态）──
-app::memory_mcp::LiveStatus memoryMcpStatusImpl() {
-    return {core::mcp::globalMcpTools()
-                .find(module::memory::mcp::kMemorySearchToolName)
-                .isOk()};
-}
-
-core::Result<void> memoryMcpSetEnabledImpl(bool on) {
-    return module::memory::mcp::setSearchEnabled(core::mcp::globalMcpTools(), on);
-}
 
 // ── toast 通知桥转发（无捕获函数指针；转发 app::showAppNotice 应用级单槽
 // toast——schedule toast 渠道的默认落点，渠道层不反向依赖 app 层）──
 void toastNoticeShowImpl(const std::string& title, const std::string& body) {
     app::showAppNotice(title, body);
+}
+
+// MCP 任务组件（AgentModule）生命周期跟随 MCP 页注册态。双侧幂等（started_ 闸）；
+// MCP 关 = 任务区与调度都不启动。函数须在 getRouter 之前声明处可见（lambda 引用）。
+static void syncAgentLifecycle(::core::Router& router,
+                               ::module::agent::AgentModule* agent) {
+    if (agent == nullptr) return;
+    router.isRegistered(::core::PageId::Mcp) ? agent->onStart() : agent->onStop();
 }
 
 ::core::Router* getRouter() {
@@ -317,20 +308,15 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
     static std::unique_ptr<::core::Module> schedule(create_schedule_module());
     static std::unique_ptr<::core::Module> claude(create_claude_module());
     static std::unique_ptr<::core::Module> settings(create_settings_module());
-    static std::unique_ptr<::core::Module> agent(create_agent_module());
-    static std::unique_ptr<::core::Module> memory(create_memory_module());
+    // MCP 任务组件不再是独立 Router 页——实例由装配层持有，生命周期跟随
+    // MCP 页注册态（isRegistered(Mcp) = 唯一真源；onStart/onStop 双侧幂等）。
+    static std::unique_ptr<::module::agent::AgentModule> agent(
+        new ::module::agent::AgentModule({}));
     // 平台能力不支持时工厂返回 nullptr：门控装配按空实例跳过（页面不注册）
     static std::unique_ptr<::core::Module> wallpaper(create_wallpaper_module());
     static std::unique_ptr<::core::Module> mcpPage(create_mcp_page_module());
     static std::unique_ptr<::core::Module> terminalPage(create_terminal_module());
     static std::unique_ptr<::core::Module> about(create_about_module());
-    // 上线：分组父项工厂按契约返回 nullptr（不注册），两个子页各自实例
-    static std::unique_ptr<::core::Module> releaseGroup(
-        create_release_group_module());
-    static std::unique_ptr<::core::Module> releaseTasks(
-        create_release_tasks_module());
-    static std::unique_ptr<::core::Module> releaseConfig(
-        create_release_config_module());
 
     static bool initialized = false;
     if (!initialized) {
@@ -343,56 +329,14 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
                     case ::core::PageId::Todo: return todo.get();
                     case ::core::PageId::Schedule: return schedule.get();
                     case ::core::PageId::ClaudeProxy: return claude.get();
-                    case ::core::PageId::Agent: return agent.get();
-                    case ::core::PageId::Memory: return memory.get();
                     case ::core::PageId::Wallpaper: return wallpaper.get();
                     case ::core::PageId::Mcp: return mcpPage.get();
                     case ::core::PageId::Terminal: return terminalPage.get();
-                    case ::core::PageId::ReleaseGroup: return releaseGroup.get();
-                    case ::core::PageId::ReleaseTasks: return releaseTasks.get();
-                    case ::core::PageId::ReleaseConfig: return releaseConfig.get();
                     case ::core::PageId::Settings: return settings.get();
                     case ::core::PageId::About: return about.get();
                 }
                 return nullptr;
             };
-        // S8：release 系统定时只读源接进 schedule 注册表（装配期一次性，
-        // 运行期只读）。适配器持有自己的 ReleaseStore（与 release 模块共读
-        // 进程级 appDatabase 同一连接）；DB 未注册时 items 降级空列表。
-        class ReleaseScheduleProviderAdapter
-            : public ::module::schedule::ScheduleProvider {
-        public:
-            std::vector<::module::schedule::ScheduleItemView> items()
-                const override {
-                std::vector<::module::schedule::ScheduleItemView> out;
-                auto* db = ::core::appDatabase();
-                if (!db) return out;
-                ::module::release::ReleaseStore store(*db);
-                const auto now = static_cast<std::int64_t>(
-                    ::core::time::nowUnix());
-                for (auto& entry : ::module::release::releaseScheduleEntries(
-                         store, now)) {
-                    ::module::schedule::ScheduleItemView view;
-                    view.source = "release";
-                    view.key = entry.key;
-                    view.title = entry.title;
-                    view.summary = entry.summary;
-                    view.nextFireAt = entry.nextFireAt;
-                    view.enabled = entry.enabled;
-                    view.sourceRoute = entry.sourceRoute;
-                    out.push_back(std::move(view));
-                }
-                return out;
-            }
-        };
-        if (auto reg = static_cast<::module::schedule::ScheduleModule*>(schedule.get())
-                           ->providerRegistry()
-                           .registerProvider(
-                               std::make_unique<ReleaseScheduleProviderAdapter>());
-            reg.isFail()) {
-            // 注册失败=日程页缺 release 分组条目，降级可用，留痕即可（need295）
-            LOG_WARN("release 日程 provider 注册失败: " + reg.errorMessage());
-        }
 
         auto gated = app::assembly::buildGatedEntries(
             gatingConfigSnapshot(), ::app::registry::kModuleRegistry,
@@ -404,6 +348,18 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
         app::assembly::assembleAndStart(
             router, gatingConfigSnapshot(), gated,
             prepareClaudeServiceBeforeModules);
+
+        // 启动期同步——MCP 页注册 = MCP 任务组件启动（任务区 + 调度）
+        syncAgentLifecycle(router, agent.get());
+        // need#533 P0-2：AgentModule 移出 Router 后不再经 router->stopAll() 停机，
+        // 挂入既有 assembly 退出前置钩子，在 router->stopAll() 与数据库注销之前清
+        // poll handler 并幂等 onStop（通知 worker、解绑 agent_section 桥）。
+        app::assembly::setExtraExitStopHandler(+[] {
+            app::agent_section::setPollHandler(nullptr);
+            if (auto* m = agent.get()) {
+                m->onStop();
+            }
+        });
 
         // 退出补推钩子：本钩子晚于 armExitHook 注册，atexit LIFO → 先于
         // router->stopAll() 跑，此刻模块与数据库都还活着；推不完由
@@ -424,17 +380,46 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
             [](const std::string& moduleId, bool on) {
                 app::assembly::dispatchModuleToggle(moduleId, on, *getRouter(),
                                                     moduleForPage);
+                // MCP 开关同时启停 MCP 任务组件（注册态为真源，幂等）
+                if (moduleId == module::settings::kModuleIdMcp) {
+                    syncAgentLifecycle(*getRouter(), agent.get());
+                }
             });
+        // 每帧 poll 缝：run 结束迁移 / 通知授权的页无关维护（app_sidebar 帧驱动）。
+        // 拉空语义 = 模块入队、这里取走即发 app 级 toast（后发顶替先发，同旧口径）。
+        app::agent_section::setPollHandler(+[] {
+            // started 信号 = 桥已绑定（onStart 绑 / onStop 解绑）——pollRunEnd
+            // 无 started_ 外部闸，未启动时前置的授权请求/通知服务不能空跑
+            if (app::agent_section::bridge_slots::measureSlot() == nullptr) {
+                return;
+            }
+            auto* m = agent.get();
+            if (m == nullptr) return;
+            m->pollRunEnd();
+            while (auto notice = m->takeRunEndNotice()) {
+                app::showAppNotice(notice->first, notice->second);
+            }
+        });
         // 惰性装配桥：会话内拨 claude 开关 → 装配单例（autoStart 才 startProxy）；目标静态存储期无悬垂
         app::toggle::setClaudeAssemblyHandler(&ensureClaudeServiceAssembledImpl);
-        // 第三桥：会话内拨「上线提醒弹窗」开关 → release 引擎即时生效
-        app::toggle::setReminderPopupHandler(&module::release::setReminderAutoPopup);
         // 第四桥：会话内拨「调度全屏弹窗」开关 → schedule 渠道开关即时生效
         app::toggle::setFullscreenPopupHandler(&module::schedule::setFullscreenPopupEnabled);
         // 第五桥：会话内拨「数据库自动备份」开关 → schedule 侧小时备份开关即时生效
         app::toggle::setHourlyBackupHandler(&module::schedule::setHourlyDbBackupEnabled);
         // M-3：frosted 降级门控的 active 档回查缝（surfaceAlpha 读，桥见上）
         core::window_effect_state::setActiveTierProvider(&activeWindowEffectTier);
+        // 终端 → Git 打开仓库桥：先校验 Git 模块已注册再导航并委托 GitModule::openRepo，
+        // 返回 false 供终端侧弹 toast 提示（不再静默吞掉）。
+        app::git_open::setHandler(+[](const std::string& path) -> bool {
+            if (path.empty()) return false;
+            auto* gitMod =
+                static_cast<::module::git::GitModule*>(gitPage.get());
+            if (gitMod == nullptr) return false;
+            if (!router.isRegistered(::core::PageId::Git)) return false;
+            router.navigateTo(::core::PageId::Git);
+            gitMod->openRepo(path);
+            return true;
+        });
         // 托盘壁纸桥：handler 捕获-less 直引本函数静态 wallpaper（moduleForPage 同款
         // 惯用法）；实例为 nullptr（平台能力不支持）时查询报 absent、命令丢弃。
         // 命令落到已 stop 的服务由服务自身幂等守卫吞掉（service 契约）。
@@ -489,10 +474,9 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
                 }
             });
 
-        // 壁纸删除确认弹窗桥（need356 F-02）：托盘删除项 → openConfirm（先弹确认）；
+        // 壁纸删除确认弹窗桥（need356 F-02 / bug#523）：托盘删除项 → openConfirm（独立确认子窗）；
         // 确认主钮 → DeleteCurrent 命令（经上面的托盘桥 handler 进 service）。
         // 目标快照只供弹窗展示文件名，执行时服务重新取当前项。
-        app::wallpaper_delete::setShowHandler(&app::requestShow);
         app::wallpaper_delete::setHandlers(
             +[]() -> app::wallpaper_delete::DeleteTarget {
                 auto* wallpaperModule =
@@ -540,9 +524,8 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
         // MCP 装配段：注册内置工具（一次，常驻注册表）+ 注入桥 + 按开关启动。
         // 启动失败只 LOG_ERROR 不弹窗（启动期与代理自启同口径）。
         module::mcp::registerBuiltinMcpTools(core::mcp::globalMcpTools());
-        // project_info（需-11 项目卡查询）：纯本地 SQL 读、无引擎依赖，恒注册
-        //（不设开关 → 无需 memory_mcp_bridge 那类状态桥）；实现归 module_settings。
-        // 失败只 LOG_ERROR 不阻断启动（与 memory_search 同口径）。
+        // project_info（需-11 项目卡查询）：纯本地 SQL 读、无引擎依赖，恒注册，
+        // 实现归 module_settings。失败只 LOG_ERROR 不阻断启动。
         {
             auto registered = module::settings::registerProjectInfoTool(
                 core::mcp::globalMcpTools(), ::core::appDatabase());
@@ -551,25 +534,12 @@ void toastNoticeShowImpl(const std::string& title, const std::string& body) {
                           registered.errorMessage());
             }
         }
-        // memory_search 按记忆面板开关注册（不挂 MemoryModule 生命周期：引擎是
-        // 应用级常驻服务，页面关闭不停引擎）；失败只 LOG_ERROR 不阻断启动。
-        if (module::memory::mcp::searchEnabledBySetting()) {
-            auto registered = module::memory::mcp::registerSearchTool(
-                core::mcp::globalMcpTools());
-            if (registered.isFail()) {
-                LOG_ERROR("memory_search 注册失败（不阻断启动）: " +
-                          registered.errorMessage());
-            }
-        }
-        app::memory_mcp::setHandlers(&memoryMcpStatusImpl,
-                                     &memoryMcpSetEnabledImpl);
         // toast 渠道默认落点：schedule toast 渠道 flush 经桥投递应用级 toast
         app::toast_notice::setHandler(&toastNoticeShowImpl);
-        // 退出丢稿防线（need:291）：guard 先同步保存 markdown 未落盘编辑——
-        // 成功直接退；失败开「重试/放弃并退出」弹窗并阻止退出。
-        // 「放弃并退出」清 dirty 再 requestExit（guard 二次放行）。
+        // 退出丢稿防线（need:291 / bug#537）：guard 先同步保存 markdown 未落盘编辑——
+        // 成功直接退；失败开独立「重试/放弃并退出」确认子窗并阻止退出（不唤主窗）。
+        // 「放弃并退出」先关子窗、清 dirty 再 requestExit（guard 二次放行）。
         // 无捕获函数指针直引本函数 static（wallpaper 托盘桥同款惯用法）。
-        app::quit_save::setShowHandler(&app::requestShow);  // ②need:300：guard 阻止即唤起主窗
         app::quit_save::setHandlers(
             +[]() -> bool {
                 auto* markdownModule =
@@ -642,7 +612,7 @@ claudeProxyProvider() {
     return provider;
 }
 
-// 直连配置来源适配器：ClaudeService 激活 profile → core::LlmDirectProfile（智能体直连用）。
+// 直连配置来源适配器：ClaudeService 激活 profile → core::LlmDirectProfile（MCP 任务直连用）。
 // 与代理运行态无关——代理没起也照样能取到配置。明文 key 经 loadApiKey 读 DB 加密列，
 // 只在本进程内存里活一次请求：不落盘、不进日志、不进 commit。
 class ClaudeDirectProfileSource final : public ::core::LlmProfileSource {
@@ -984,52 +954,8 @@ void saveWindowGeometryOnExit() {
 namespace app {
 
 // 常驻侧边栏 + 根布局在 app_sidebar
-namespace {
-
-// `devdesk.exe memory hook` 子命令分派（memcpp hook 同步注入，S3-C）。
-// 必须先于单实例锁：hook 由 Claude Code 在 GUI 运行期间拉起，锁会让它秒退。
-// 契约：任何内部错误 = 空 stdout + exit 0（绝不 exit 2——那是 hook 唯一能打断用户
-// 提问的路径，钉版契约禁用）。
-int runMemoryHookSubcommand() {
-    const auto args = platform::autostart::processArgsUtf8();
-    if (args.size() < 3 || args[1] != "memory" || args[2] != "hook") {
-        return -1;  // 非本子命令：继续正常启动
-    }
-    module::memory::gateway::TelememHttpRetriever retriever;
-    const auto outcome =
-        module::memory::hook::runMemoryHookFromStdin(&retriever);
-    // 注入预算记账（面板注入预算环数据源；尽力而为，任何失败绝不影响注入本身）
-    if (outcome.injectedItems > 0) {
-        auto ledger = module::memory::proposals::UsageLedger::open(
-            module::memory::engine::memoryDataDir() / "usage_ledger.db");
-        if (ledger.isOk()) {
-            // 尽力而为不假成功：丢行必须留痕（审计 F7）。走 stderr——stdout 是
-            // hook 注入通道（契约：非注入内容零字节），此刻日志通道未必已建立
-            if (ledger.value()
-                    .recordInjection(outcome.injectedItems, outcome.injectedChars,
-                                     static_cast<std::int64_t>(std::time(nullptr)))
-                    .isFail()) {
-                std::fputs("[memory] 注入记账失败（库忙/IO），本行丢弃\n",
-                           stderr);
-            }
-        }
-    }
-    if (!outcome.stdoutText.empty()) {
-        std::fputs(outcome.stdoutText.c_str(), stdout);
-        std::fflush(stdout);
-    }
-    return outcome.exitCode;  // 恒 0
-}
-
-}  // namespace
 
 const DslAppConfig& dslAppConfig() {
-    // hook 子命令（先于一切 GUI/DB/单实例副作用；命中即同步注入后退出）
-    const int hookExit = runMemoryHookSubcommand();
-    if (hookExit >= 0) {
-        std::_Exit(hookExit);  // _Exit：跳过 atexit（此刻 GUI 对象尚未构造）
-    }
-
     // 全局帧泵：EUI 主循环每次进入应用帧都会经 app::update 读取本配置（main.cpp
     // 可见的唯一每帧宿主入口）；空注册表时 pump 内部立即返回，零开销。
     ::core::ticker::pump(::core::time::nowUnix());
@@ -1271,12 +1197,19 @@ const DslAppConfig& dslAppConfig() {
                      gi.errorMessage());
         }
         openAppDatabase();
+        // 记忆模块已删除：清掉遗留数据目录（含其私有 db 与 json/jsonl）。
+        // 只删这一个固定路径；remove_all 对不存在目录无错误，幂等。
+        {
+            std::error_code memEc;
+            std::filesystem::remove_all(paths::appDataDir() / "memory", memEc);
+            if (memEc) {
+                LOG_WARN("遗留记忆数据目录删除失败（不影响启动，下次重试）: " +
+                         memEc.message());
+            }
+        }
         const module::settings::SettingsStore settingsStore(
             ::core::appDatabase());
         const auto settingsCfg = settingsStore.load();
-        // 上线提醒弹窗总开关（默认关）启动期装载：须在 getRouter()（模块构造）前
-        // 写入进程级状态，release 引擎首 tick 即按开关行事
-        module::release::setReminderAutoPopup(settingsCfg.releaseReminderPopup);
         module::schedule::setFullscreenPopupEnabled(settingsCfg.fullscreenPopup);
         // 数据库每小时自动备份开关（need455，默认开）：schedule 模块 onStart 前注入
         module::schedule::setHourlyDbBackupEnabled(settingsCfg.hourlyBackupEnabled);

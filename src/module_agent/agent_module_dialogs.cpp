@@ -1091,7 +1091,7 @@ void AgentModule::composeTaskDialog(
                                         x0 + 200.0f, mcpY + 4.0f, 44.0f, 24.0f, t,
                                         [this](bool v) { editShowMcpTools_ = v; });
                         ui_kit::drawDialogText(ui, "agent.dialog.task.showmcp.sub", w,
-                            "关闭后详情页不再展示该智能体可用的 MCP 工具",
+                            "关闭后详情页不再展示该任务可用的 MCP 工具",
                             t.sizes.fontSizeSmall, t.colors.textTertiary,
                             {.x = x0, .y = mcpY + 36.0f, .width = kContentW,
                              .height = 14.0f, .lineHeight = 14.0f});
@@ -1476,7 +1476,7 @@ void AgentModule::composeToolsDialog(
                 ui.text("agent.dialog.tools.empty.hint")
                     .position(x0, ey)
                     .size(innerW, row2)
-                    .text("智能体未装配任何工具")
+                    .text("暂未装配任何 MCP 工具")
                     .fontSize(core::theme::scaled(12.0f))
                     .lineHeight(row2)
                     .horizontalAlign(eui::HorizontalAlign::Center)
@@ -2325,8 +2325,12 @@ void AgentModule::performDeleteTask(int64_t taskId) {
             return;
         }
     }
+    if (taskTools_ != nullptr) {
+        taskTools_->unregisterTask(taskId);
+    }
     auto r = store_->deleteTask(taskId);
     if (r.isFail()) {
+        if (taskTools_ != nullptr) taskTools_->syncAll();
         pageError_ = "删除任务失败：" + r.errorMessage();
         LOG_WARN("Agent: 删除任务失败（task " + std::to_string(taskId) +
                  "）: " + r.errorMessage());
@@ -2336,6 +2340,14 @@ void AgentModule::performDeleteTask(int64_t taskId) {
     pageError_.clear();
     tasksDirty_ = true;
     LOG_INFO("Agent: 任务 " + std::to_string(taskId) + " 已删除（含全部运行记录）");
+}
+
+void AgentModule::openTaskDetailForBridge(int64_t taskId) {
+    if (store_ == nullptr) return;
+    if (tasksDirty_ || tasks_.empty()) {
+        refreshData();
+    }
+    openTaskDetail(taskId);
 }
 
 } // namespace module::agent

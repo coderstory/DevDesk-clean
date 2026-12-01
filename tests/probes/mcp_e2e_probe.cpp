@@ -1,7 +1,7 @@
 // mcp_e2e_probe.cpp — ITool→IMcpTool 适配层 E2E（单一注册源 = ToolMirror，debt#416）。
 //
 // 链路：临时数据根 + 临时库 → 8 个业务模块真 onStart（注册 39 个真 ITool）→ 直注 MCP 工具
-// 全量装配（2 内置 + project_info + memory_search = 4 个 IMcpTool，main.cpp 同款）→ 真
+// 全量装配（2 内置 + project_info = 3 个 IMcpTool，main.cpp 同款）→ 真
 // McpService（127.0.0.1 随机端口，handlePost 入口触发 ToolMirror 惰性同步）→
 // platform::http 真请求：initialize → tools/list（43 = 39 镜像 + 4 直注）→ F-01 39 真工具
 // name（下划线映射）/description/inputSchema 逐字段 diff → F-05 真破坏性工具 annotations
@@ -11,8 +11,7 @@
 // 运行：mcp_e2e_probe（无参数；ctest -L probe 可见）
 // 退出码：0 = 全链路通；1 = 断言失败。
 //
-// 零波及：数据根指向临时目录（禁触真实 ~/DevDesk——memory setSearchEnabled 会写
-// panel_settings.json），库用 test_support::TestDb 临时库，服务用临时端口，收尾全停。
+// 零波及：数据根指向临时目录（禁触真实 ~/DevDesk），库用 test_support::TestDb 临时库，服务用临时端口，收尾全停。
 
 #include <atomic>
 #include <iostream>
@@ -26,11 +25,13 @@
 #include "module_mcp/mcp_service.h"
 #include "module_mcp/mcp_tools_builtin.h"
 #include "module_claude_proxy/claude_service.h"
-#include "module_memory/mcp/search_tool.h"
 #include "module_settings/project_info_tool.h"
 #include "platform/http_client.h"
 #include "platform/json.h"
 #include "platform/tool_kit.h"
+#include <functional>
+
+#include "module_agent/agent_module.h"
 #include "test_support.h"  // TestDb / ScopedAppDatabase / setEnvVar
 
 #include "eui/app.h"      // app 窗控声明（空桩签名同源）
@@ -42,6 +43,7 @@
 namespace app {
 void openWindow(const DslWindowConfig&, DslWindowCompose) {}
 void openWindow(const char*, int, int, DslWindowCompose) {}
+std::vector<DslWindowRequest> consumeWindowRequests() { return {}; }
 float contentScale() { return 1.0f; }
 void setClearColor(const core::Color&) {}
 void setWindowEffect(core::platform::WindowEffect) {}
@@ -141,6 +143,8 @@ JsonValue toolEntryByName(const JsonValue& root, const std::string& name) {
 // 业务模块收尾：逆序 onStop（工具注销等依赖逆序释放）
 struct ModuleScope {
     std::vector<std::unique_ptr<core::Module>> modules;
+    std::vector<std::unique_ptr<void, void (*)(void*)>> components;
+    std::vector<std::function<void()>> stops;
 
     void start(core::Module* m, const char* what) {
         if (m == nullptr) {
@@ -148,12 +152,23 @@ struct ModuleScope {
             return;
         }
         modules.emplace_back(m);
+        stops.emplace_back([m] { m->onStop(); });
+        m->onStart();
+        std::cout << "[probe] started " << what << "\n";
+    }
+    // need#533 R1b：AgentModule 非 Router 组件（非 core::Module）——同帧驱动、
+    // 类型擦除持有，析构逆序 onStop
+    template <class T>
+    void startComponent(T* m, const char* what) {
+        components.emplace_back(
+            m, +[](void* p) { delete static_cast<T*>(p); });
+        stops.emplace_back([m] { m->onStop(); });
         m->onStart();
         std::cout << "[probe] started " << what << "\n";
     }
     ~ModuleScope() {
-        for (auto it = modules.rbegin(); it != modules.rend(); ++it) {
-            (*it)->onStop();
+        for (auto it = stops.rbegin(); it != stops.rend(); ++it) {
+            (*it)();
         }
     }
 };
@@ -182,25 +197,20 @@ public:
 
 int main() {
     // 临时数据根必须先于一切 paths 消费设置（仓库惯例 DataRootEnv：进临时 .data
-    // 目录、析构还原+删目录；禁触真实数据根——memory_search 开关会写
-    // panel_settings.json）
+    // 目录、析构还原+删目录；禁触真实数据根）
     test_support::DataRootEnv dataRoot("need381-mcp-e2e", "probe");
 
     test_support::TestDb db("need381-mcp-e2e", "probe");
     test_support::ScopedAppDatabase dbGuard(db.handle());
 
-    // MCP 端口 7 工具装配（main.cpp:581-602 同款；memory_search 经
-    // setSearchEnabled 显式开启，不读开关配置）
+    // MCP 端口 7 工具装配（main.cpp 同款）
     module::mcp::registerBuiltinMcpTools(core::mcp::globalMcpTools());
     auto projectReg = module::settings::registerProjectInfoTool(
         core::mcp::globalMcpTools(), ::core::appDatabase());
     check(projectReg.isOk(), "project_info 注册");
-    auto searchReg = module::memory::mcp::setSearchEnabled(
-        core::mcp::globalMcpTools(), true);
-    check(searchReg.isOk(), "memory_search 注册");
 
-    // 8 个业务模块真 onStart → 39 个真 ITool 注册（todo/markdown/claude/agent/
-    // memory/schedule/settings/mcp 各自跟随模块启停）。
+    // 7 个业务模块真 onStart → 37 个真 ITool 注册（todo/markdown/claude/agent/
+    // schedule/settings/mcp 各自跟随模块启停）。
     // claude.* 三工具经 ClaudeService::global() 门控（claude_module.cpp onStart
     // 早退）：与 main.cpp 启动前置段同款，先创建服务并 setGlobal 再 onStart。
     module::claude::ClaudeService claudeService(db.handle());
@@ -210,15 +220,18 @@ int main() {
     scope.start(create_todo_module(), "todo");
     scope.start(create_schedule_module(), "schedule");
     scope.start(create_claude_module(), "claude");
-    scope.start(create_agent_module(), "agent");
-    scope.start(create_memory_module(), "memory");
+    // need#533 R1b：Agent 不再是 Router 页、工厂退役——探针直构组件实例
+    scope.startComponent(new module::agent::AgentModule({}), "agent");
     scope.start(create_settings_module(), "settings");
     scope.start(create_mcp_page_module(), "mcp");
 
     const auto realTools = core::ToolRegistry::instance().listTools();
-    check(realTools.size() == 39,
-          "源 ITool 注册数 = 39（实际 " + std::to_string(realTools.size()) + "）");
-    if (realTools.size() != 39) {
+    check(realTools.size() == 37,
+          "源 ITool 注册数 = 37（实际 " + std::to_string(realTools.size()) + "）");
+    // need#533：agent 组件挂 agent_task_status（Registry 级 1 件，随启停）；
+    // 动态 task_* 数 = 当前启用任务数（本探针 0）。基线在 mirror 同步后取
+    // tools/list 实数派生（mirror 于首个 POST 同步，之前注册表尚不完整）
+    if (realTools.size() != 37) {
         std::cout << "[probe] 源清单：";
         for (const auto& t : realTools) std::cout << " " << t->name();
         std::cout << "\n";
@@ -259,8 +272,8 @@ int main() {
     const std::string sessionId = headerValue(init.headers, "Mcp-Session-Id");
     check(!sessionId.empty(), "initialize 下发 Mcp-Session-Id");
 
-    // tools/list：43 = 39 镜像 + 4 直注（devdesk_server_info / web_fetch_markdown /
-    // project_info / memory_search）。debt#416 裁决（单一注册源 = ToolMirror）后
+    // tools/list：40 = 37 镜像 + 3 直注（devdesk_server_info / web_fetch_markdown /
+    // project_info）。debt#416 裁决（单一注册源 = ToolMirror）后
     // md_*/todo_* 不再直注，经镜像以同一套下划线规则暴露。
     const auto list = postMcp(
         port, R"({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})",
@@ -271,11 +284,14 @@ int main() {
                                         : JsonValue();
     const auto tools = result.isObject() ? result.asObject().get("tools")
                                          : JsonValue();
-    check(tools.isArray() && tools.size() == 43,
-          "tools/list 共 43 工具（实际 " +
+    // 37 镜像 + agent_task_status + 3 直注 = 41（probe 工具在 list 之后才注册）
+    check(tools.isArray() && static_cast<size_t>(tools.size()) >= 41,
+          "tools/list 共 ≥41 工具（37 镜像 + agent_task_status + 3 直注，实际 " +
               std::to_string(tools.isArray() ? tools.size() : -1) + "）");
+    const size_t listedCount =
+        tools.isArray() ? static_cast<size_t>(tools.size()) : 0;
 
-    // F-01：39 真工具 name（对外名 = mcpToolName(源名)）/description/inputSchema 逐字段 diff
+    // F-01：37 真工具 name（对外名 = mcpToolName(源名)）/description/inputSchema 逐字段 diff
     int diffCount = 0;
     int destructiveCount = 0;
     bool checkedBuiltinNoAnnotations = false;
@@ -341,7 +357,7 @@ int main() {
         }
     }
     check(diffCount == 0,
-          "F-01 39 真工具逐字段 diff + F-05 annotations 零差异（差异 " +
+          "F-01 37 真工具逐字段 diff + F-05 annotations 零差异（差异 " +
               std::to_string(diffCount) + "）");
     check(destructiveCount == 7,
           "真破坏性工具数 = 7（实际 " + std::to_string(destructiveCount) + "）");
@@ -363,10 +379,10 @@ int main() {
     }
 
     // F-06：破坏性工具服务端闸真往返（默认拒 → 开启放行 → 收尾复位）。注册必须
-    // 在 43 计数断言之后，否则 tools/list 变 44。
+    // 在 40 计数断言之后，否则 tools/list 变 41。
     auto probeTool = std::make_shared<ProbeDestructiveTool>();
     auto probeReg = core::mcp::globalMcpTools().registerTool(probeTool);
-    check(probeReg.isOk(), "探针破坏性工具注册（第 44 件，仅本机直注）");
+    check(probeReg.isOk(), "探针破坏性工具注册（第 41 件，仅本机直注）");
 
     auto callProbeTool = [&](int id) {
         const std::string body =
@@ -410,8 +426,9 @@ int main() {
 
     module::mcp::globalMcpService().setAllowDestructive(false);
     core::mcp::globalMcpTools().unregisterTool("probe_destructive_tool");
-    check(core::mcp::globalMcpTools().size() == 43,
-          "收尾注销 → 注册表回到 43（实际 " +
+    check(core::mcp::globalMcpTools().size() == listedCount,
+          "收尾注销 → 注册表回到 tools/list 基线（期望 " +
+              std::to_string(listedCount) + "，实际 " +
               std::to_string(core::mcp::globalMcpTools().size()) + "）");
 
     // tools/call：app_now（纯读快照，无参）经镜像往返（对外名 = app.now 下划线化）

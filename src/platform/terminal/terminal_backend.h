@@ -84,6 +84,8 @@ public:
     // 默认空实现 = 该平台暂无通知路径（页面保留常驻泵兜底）。
     // M2 Task 6：OSC 0/2 标题与 bell（默认空实现 = 该平台后端未接）
     virtual std::string title() const { return {}; }
+    // 当前工作目录（OSC 7 / 平台内核查询；空 = 尚未上报或平台未接，调用方回落启动目录）
+    virtual std::string workingDirectory() const { return {}; }
     virtual uint32_t bellCount() const { return 0; }
     // OSC 52 写方向排空（need#490）：程序发起的剪贴板写入已由后端排好队，一次取一条
     // （false=队列空）。页面/控制器取走后调 clipboardCopyText 落系统剪贴板。

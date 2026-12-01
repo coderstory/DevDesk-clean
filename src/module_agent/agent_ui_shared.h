@@ -104,6 +104,26 @@ inline std::string runLimitText(int maxRuns) {
     return "最多 " + std::to_string(maxRuns) + " 次";
 }
 
+// 运行触发来源中文映射（五值：manual / mcp_call / schedule / once / event；空串返回空）。
+// 详情页用完整文案，任务卡与事实带用紧凑短文案。
+inline std::string triggerSourceLabel(const std::string& source) {
+    if (source == "manual") return "手动";
+    if (source == "mcp_call") return "MCP 调用";
+    if (source == "schedule") return "定时触发";
+    if (source == "once") return "一次性定时";
+    if (source == "event") return "事件触发";
+    return {};
+}
+
+inline std::string triggerSourceShortLabel(const std::string& source) {
+    if (source == "manual") return "手动";
+    if (source == "mcp_call") return "MCP 调用";
+    if (source == "schedule") return "定时";
+    if (source == "once") return "一次性";
+    if (source == "event") return "事件";
+    return {};
+}
+
 // 「可用工具」入口钮宽度（池170 v2 §关键决策 3，bug #6）：固定 132 在工具数位数
 // 增长（9→12→108）时把图标/文本/计数压叠，改流式自适应纯函数：
 //   2×padX + 图标盒 + 6 + 「可用工具」文字 + 8 + 计数 badge（primarySoftBg pill）

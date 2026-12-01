@@ -5,6 +5,8 @@
 // 真实现由 main.cpp 装配段注入（转发 app_sidebar setSidebarCollapsed(false)）。
 #pragma once
 
+#include <type_traits>
+
 namespace app::terminal_fullscreen {
 
 using CollapseHandler = void (*)(bool collapsed);
@@ -14,3 +16,11 @@ void setHandler(CollapseHandler handler);
 void setCollapsed(bool collapsed);
 
 } // namespace app::terminal_fullscreen
+
+static_assert(
+    std::is_same_v<decltype(&app::terminal_fullscreen::setHandler),
+                   void (*)(app::terminal_fullscreen::CollapseHandler)>,
+    "terminal_fullscreen_bridge: setHandler 签名漂移");
+static_assert(std::is_same_v<decltype(&app::terminal_fullscreen::setCollapsed),
+                             app::terminal_fullscreen::CollapseHandler>,
+              "terminal_fullscreen_bridge: setCollapsed 签名漂移");

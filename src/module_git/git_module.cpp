@@ -73,6 +73,12 @@ void GitModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     composeGitPage(ui, screen, *controller_, core::theme::current());
 }
 
+void GitModule::openRepo(const std::string& repoPathUtf8) {
+    if (controller_ != nullptr) {
+        controller_->openRepoPath(repoPathUtf8);
+    }
+}
+
 } // namespace module::git
 
 extern "C" ::core::Module* create_git_module() {

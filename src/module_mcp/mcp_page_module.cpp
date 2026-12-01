@@ -1,9 +1,8 @@
 // src/module_mcp/mcp_page_module.cpp
-// MCP 菜单页实现：页头卡（卡内标题/说明/状态行）+ 记忆模块行 + 区头 → 工具
-//（ui.flow，列宽自适应 340–420）在列表容器内自滚（池144：外壳不滚、内容区唯一
+// MCP 菜单页实现：页头卡（标题/说明/状态行，宿主安装区默认折叠）+ 破坏性工具行 +
+// 区头 → 工具（ui.flow，列宽自适应 340–420）在列表容器内自滚（外壳不滚、内容区唯一
 // 自滚）→ 详情弹窗（components::dialog，关闭 = 按钮 + Esc + backdrop 三通道）→
-// 「试一下」（池146 参数表单校验 + execute 后台线程 + compose 轮询收割，禁 UI
-// 线程直调）。
+// 「试一下」（参数表单校验 + execute 后台线程 + compose 轮询收割，禁 UI 线程直调）。
 // 视觉基准 = 桌面 mcp-menu-demo.html（token 对齐，图标 FA7 码点；页内开关与
 // 关闭置灰不照抄——关闭态 = 模块门控整页注销）。
 #include "mcp_page_module.h"
@@ -14,8 +13,8 @@
 #include "core/theme.h"
 #include "core/tool.h"
 #include "mcp_health_tool.h"
+#include "agent_section_bridge.h"  // MCP 页嵌任务区桥（app 层缝）
 #include "mcp_service_bridge.h"
-#include "memory_mcp_bridge.h"
 
 #include <core/platform/platform.h>  // core::platform::requestUiUpdate（唤醒主循环）
 
@@ -136,8 +135,10 @@ namespace {
 // 原为定宽 340，1600 窗内只排 3 张（1020px），右侧空 210px。现在列宽随内容宽
 // 自适应：列数按「能放下多少列最小宽」取，卡宽 = (内容宽 - 列间距×(列数-1)) / 列数。
 // 区间锁 340–420：太窄描述挤、太宽一行字飘。
-// 页头卡宿主安装区行盒节奏（need394 设计 §3.1）；卡高 = 248（最后一行为 36 行
-// 盒 + 24 底距）。宿主行/按钮尺寸均设计表直取。
+// 页头卡折叠钮与宿主安装区行盒尺寸
+constexpr float kHeadCollapseBtnSize = 28.0f;
+constexpr unsigned int kHeadCollapseChevron = 0xF078u;  // fa-chevron-down
+constexpr float kHeadCollapseExpandedRad = 3.14159265f;
 constexpr float kHostRowH = 36.0f;
 constexpr float kHostRowGap = 8.0f;
 constexpr float kHostLabelH = 18.0f;
@@ -175,6 +176,9 @@ constexpr float kArrowSize = 16.0f;      // hover 箭头纯图标（§4.4）
 // md.* 文件树 md_module_tree / memory 记忆行 mcp_page_module:659）。
 // 码点均在 EUI-NEO 内置 FA7 整字体覆盖内。
 unsigned int toolIconGlyph(const std::string& name) {
+    if (app::agent_section::isAgentTaskTool(name)) {
+        return 0xF544;  // fa-robot（动态任务工具投影）
+    }
     if (name.find("todo") != std::string::npos) {
         return 0xF0AE;  // fa-list-check
     }
@@ -242,10 +246,37 @@ std::string McpPageModule::shortName() const { return "MCP"; }
 // fa-plug (U+F1E6) 的 UTF-8 字节；须与 app_registry 表行 iconGlyph 列同值。
 std::string McpPageModule::iconGlyph() const { return "\xEF\x87\xA6"; }
 
+McpPageModule::HeadLayout McpPageModule::computeHeadLayout(
+    const core::theme::Tokens& t) const {
+    HeadLayout l;
+    l.pad = t.sizes.spacingXLarge;  // 24
+    l.titleH = core::theme::scaled(22.0f);
+    l.descH = core::theme::scaled(16.0f);
+    l.statusH = core::theme::scaled(20.0f);
+    l.titleY = l.pad;
+    l.descY = l.titleY + l.titleH + t.sizes.spacingSmall;
+    l.statusY = l.descY + l.descH + t.sizes.spacingSmall * 2.0f;
+    l.dividerY = l.statusY + l.statusH + t.sizes.spacingSmall * 3.0f;  // 106
+    l.labelY = l.dividerY + t.sizes.spacingSmall * 3.0f;               // 118
+    l.labelH = core::theme::scaled(kHostLabelH);
+    l.hostRowH = core::theme::scaled(kHostRowH);
+    const float hostRowGap = core::theme::scaled(kHostRowGap);
+    l.hostRow1Y = l.labelY + l.labelH + hostRowGap;      // 144
+    l.hostRow2Y = l.hostRow1Y + l.hostRowH + hostRowGap;  // 188
+    const float collapsedCardH = l.statusY + l.statusH + l.pad;        // 118
+    const float expandedCardH = l.hostRow2Y + l.hostRowH + l.pad;      // 248
+    l.cardH = headExpanded_ ? expandedCardH : collapsedCardH;
+    // need#533 R1a：破坏性工具行 / 区头 / 工具网格全部下沉唯一 scrollView，固定区
+    // 只剩页头卡 + 一个 column gap（页头→滚动区）。旧公式 64+26+3×gap 三块全固定。
+    l.headerH = l.cardH + core::theme::scaled(64.0f + 26.0f) +
+                t.sizes.spacingLarge * 2.0f;
+    return l;
+}
+
 void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     harvestTryRun();
-    // need394：宿主安装态按需现读（首次进页 / 服务态或端口变化 / 安装卸载后），
-    // 不逐帧读宿 105KB 配置文件（need244 既有约束）
+    // 宿主安装态按需现读（首次进页 / 服务态或端口变化 / 安装卸载后），
+    // 不逐帧读 105KB 配置文件，且与页头折叠态解耦。
     refreshInstallStatesIfNeeded();
     const auto& t = core::theme::current();
     const auto comp = core::theme::componentTokensWeChat(t);
@@ -256,40 +287,13 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     // 页内另有工具权限（破坏性工具）开关）。
     const app::mcp::LiveStatus svc = app::mcp::status();
 
-    // 池144（口径 = 池140 设计 §2 滚动模型）：整页滚动废除——外壳不滚，页头六行
-    //（标题/副标题/状态行/宿主安装区/记忆模块行/区头）固定全程可视，工具网格（或空态）是
-    // 唯一滚动区、列表容器内自滚。
+    // 固定区（页头卡 + 破坏性工具行 + 区头）不随列表滚动，宿主安装区默认收起在
+    // 页头卡内；工具网格（或空态）是唯一滚动区，列表区高随折叠态派生。
     const float contentW = std::max(0.0f, screen.width - pad * 2.0f);
-    // 页头卡几何（2026-11-18 D-6）：全站「大卡 + 卡内标题」体例——标题/说明/状态
-    // 行收进一张填充卡（卡框 = settings_ui_cards.cpp 同款），卡内距 24（need143）。
-    const float headPad = t.sizes.spacingXLarge;  // 24
-    const float headTitleH = core::theme::scaled(22.0f);
-    const float headDescH = core::theme::scaled(16.0f);
-    const float headStatusH = core::theme::scaled(20.0f);
-    const float headInnerW = std::max(0.0f, contentW - headPad * 2.0f);
-    const float headTitleY = headPad;
-    const float headDescY = headTitleY + headTitleH + t.sizes.spacingSmall;
-    const float headStatusY = headDescY + headDescH + t.sizes.spacingSmall * 2.0f;
-    // need394（设计 §3.1）：服务状态行之下新增宿主安装区（分隔线 → 标签行 →
-    // 两宿主行），整卡高 248（D-6 同一张填充卡内，不拆新卡）
-    const float headDividerY =
-        headStatusY + headStatusH + t.sizes.spacingSmall * 3.0f;  // 106
-    const float headLabelY =
-        headDividerY + t.sizes.spacingSmall * 3.0f;  // 118
-    const float headLabelH = core::theme::scaled(kHostLabelH);
-    const float hostRowH = core::theme::scaled(kHostRowH);
-    const float hostRowGap = core::theme::scaled(kHostRowGap);
-    const float hostRow1Y = headLabelY + headLabelH + hostRowGap;  // 144
-    const float hostRow2Y = hostRow1Y + hostRowH + hostRowGap;     // 188
-    const float headCardH = hostRow2Y + hostRowH + headPad;        // 248
-
-    // 固定区高 = 顶 padding(0) + 页头卡 + 模块行64 ×2（记忆 / 破坏性工具）
-    // + 区头26（全 scaled）+ 4 个 16 gap；列表区高 = 余高 − 底 padding，
-    // 下限 scaled(120)（极矮窗仍可滚不塌陷）。
-    const float headerH = headCardH + core::theme::scaled(64.0f) * 2.0f +
-                          core::theme::scaled(26.0f) + t.sizes.spacingLarge * 4.0f;
+    const HeadLayout head = computeHeadLayout(t);
+    const float headInnerW = std::max(0.0f, contentW - head.pad * 2.0f);
     const float listH = std::max(core::theme::scaled(120.0f),
-                                 screen.height - headerH -
+                                 screen.height - head.headerH -
                                      t.sizes.spacingXLarge);
 
     // ⚠ 上游坑（home_module 同款）：column 流式子元素只看流式游标，flow 子元素
@@ -300,32 +304,64 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
         .padding(pad, 0.0f, pad, t.sizes.spacingXLarge)
         .gap(t.sizes.spacingLarge)
         .content([&] {
-                    // 页头卡（D-6 体例收口）：卡内标题 + 说明 + 状态行，不再浮在
-                    // 流体背景上；卡框与 settings 页同款（填充卡 / 1px borderDefault /
-                    // 3-1 微阴影），不收白玻璃边 + 24 模糊大影。
+                    // 页头卡：标题/说明/状态行常驻，分隔线以下宿主安装区默认折叠。
                     ui.stack("mcp.head")
-                        .size(contentW, headCardH)
+                        .size(contentW, head.cardH)
                         .content([&] {
                             ui.rect("mcp.head.bg")
-                                .size(contentW, headCardH)
+                                .size(contentW, head.cardH)
                                 .color(ui_kit::cardSurface(t))
                                 .radius(t.sizes.radiusLarge)
                                 .shadow(components::theme::shadow(comp, 3.0f, 1.0f,
                                                                  0.04f, 0.02f))
                                 .border(1.0f, t.colors.borderDefault)
                                 .build();
+                            const float collapseBtnSize =
+                                core::theme::scaled(kHeadCollapseBtnSize);
+                            const float collapseBtnX =
+                                head.pad + headInnerW - collapseBtnSize;
+                            const float collapseBtnY =
+                                head.titleY +
+                                (head.titleH - collapseBtnSize) * 0.5f;
+                            const float headTitleW = std::max(
+                                0.0f,
+                                headInnerW - collapseBtnSize - t.sizes.spacing);
                             ui.text("mcp.title")
-                                .position(headPad, headTitleY)
-                                .size(headInnerW, headTitleH)
+                                .position(head.pad, head.titleY)
+                                .size(headTitleW, head.titleH)
                                 .text("MCP 服务")
                                 .fontSize(t.sizes.fontSizeLarge)
-                                .lineHeight(headTitleH)
+                                .lineHeight(head.titleH)
                                 .fontWeight(600)
                                 .color(t.colors.textPrimary)
                                 .build();
+                            const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
+                            ui.rect("mcp.head.collapse")
+                                .position(collapseBtnX, collapseBtnY)
+                                .size(collapseBtnSize, collapseBtnSize)
+                                .radius(t.sizes.radiusSmall)
+                                .states(kTransparent, t.colors.hover,
+                                        t.colors.active)
+                                .onClick([this] { headExpanded_ = !headExpanded_; })
+                                .build();
+                            ui.text("mcp.head.collapse.icon")
+                                .position(collapseBtnX, collapseBtnY)
+                                .size(collapseBtnSize, collapseBtnSize)
+                                .icon(kHeadCollapseChevron)
+                                .fontSize(core::theme::scaled(12.0f))
+                                .horizontalAlign(eui::HorizontalAlign::Center)
+                                .verticalAlign(eui::VerticalAlign::Center)
+                                .color(t.colors.textTertiary)
+                                .transformOrigin(0.5f, 0.5f)
+                                .rotate(headExpanded_ ? kHeadCollapseExpandedRad
+                                                      : 0.0f)
+                                .transition(0.15f, core::Ease::OutCubic)
+                                .animate(core::AnimProperty::Transform)
+                                .hitTestMode(core::dsl::HitTestMode::None)
+                                .build();
                             ui.text("mcp.subtitle")
-                                .position(headPad, headDescY)
-                                .size(headInnerW, headDescH)
+                                .position(head.pad, head.descY)
+                                .size(headInnerW, head.descH)
                                 .text("将 DevDesk 内置能力以标准 MCP 协议（Streamable HTTP）"
                                       "暴露给本机客户端；仅监听回环地址，不对局域网开放。")
                                 .fontSize(core::theme::scaled(12.5f))
@@ -337,8 +373,8 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
 
                             // 服务状态行：静态状态点（pulse 动画明确不做）
                             ui.row("mcp.status")
-                                .position(headPad, headStatusY)
-                                .size(headInnerW, headStatusH)
+                                .position(head.pad, head.statusY)
+                                .size(headInnerW, head.statusH)
                                 .alignItems(eui::Align::CENTER)
                                 .gap(t.sizes.spacingSmall)
                                 .content([&] {
@@ -357,7 +393,7 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                                    : "已停止 · " + svc.lastError);
                                     ui.text("mcp.status.text")
                                         .size(std::max(0.0f, headInnerW - 16.0f),
-                                              headStatusH)
+                                              head.statusH)
                                         .text(statusText)
                                         .fontSize(core::theme::scaled(12.5f))
                                         .color(svc.running ? t.colors.textSecondary
@@ -366,57 +402,88 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 })
                                 .build();
 
-                            // need394（设计 §3.1/§3.2/§3.3）：宿主安装区。
-                            // 分隔线 → 标签行（D-5 一次性注册语义的唯一常驻文案）
-                            // → 两宿主点态行（与服务状态行同族；右锚 160×32 双态钮）
-                            ui.rect("mcp.head.divider")
-                                .position(headPad, headDividerY)
-                                .size(headInnerW, 1.0f)
-                                .color(t.colors.borderDefault)
-                                .build();
-                            {
-                                const std::string labelText = "宿主安装";
-                                const float labelW = ui_kit::cachedTextWidth(
-                                    labelText, core::theme::scaled(12.0f), 600);
-                                const std::string noteText =
-                                    "一次性注册整个服务，宿主连接后自动发现全部工具";
-                                ui.text("mcp.head.host.label")
-                                    .position(headPad, headLabelY)
-                                    .size(labelW, headLabelH)
-                                    .text(labelText)
-                                    .fontSize(core::theme::scaled(12.0f))
-                                    .fontWeight(600)
-                                    .color(t.colors.textSecondary)
-                                    .verticalAlign(eui::VerticalAlign::Center)
+                            if (headExpanded_) {
+                                ui.rect("mcp.head.divider")
+                                    .position(head.pad, head.dividerY)
+                                    .size(headInnerW, 1.0f)
+                                    .color(t.colors.borderDefault)
                                     .build();
-                                const float noteX = headPad + labelW + 8.0f;
-                                const float noteW =
-                                    std::max(0.0f, headPad + headInnerW - noteX);
-                                ui.text("mcp.head.host.note")
-                                    .position(noteX, headLabelY)
-                                    .size(noteW, headLabelH)
-                                    .text(noteText)
-                                    .fontSize(core::theme::scaled(11.0f))
-                                    .color(t.colors.textTertiary)
-                                    .maxWidth(noteW)
-                                    .wrap(false)
-                                    .overflow(core::TextOverflow::Ellipsis)
-                                    .verticalAlign(eui::VerticalAlign::Center)
-                                    .clip()
-                                    .build();
+                                {
+                                    const std::string labelText = "宿主安装";
+                                    const float labelW = ui_kit::cachedTextWidth(
+                                        labelText, core::theme::scaled(12.0f), 600);
+                                    const std::string noteText =
+                                        "一次性注册整个服务，宿主连接后自动发现全部工具";
+                                    ui.text("mcp.head.host.label")
+                                        .position(head.pad, head.labelY)
+                                        .size(labelW, head.labelH)
+                                        .text(labelText)
+                                        .fontSize(core::theme::scaled(12.0f))
+                                        .fontWeight(600)
+                                        .color(t.colors.textSecondary)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .build();
+                                    const float noteX = head.pad + labelW + 8.0f;
+                                    const float noteW =
+                                        std::max(0.0f, head.pad + headInnerW - noteX);
+                                    ui.text("mcp.head.host.note")
+                                        .position(noteX, head.labelY)
+                                        .size(noteW, head.labelH)
+                                        .text(noteText)
+                                        .fontSize(core::theme::scaled(11.0f))
+                                        .color(t.colors.textTertiary)
+                                        .maxWidth(noteW)
+                                        .wrap(false)
+                                        .overflow(core::TextOverflow::Ellipsis)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .clip()
+                                        .build();
+                                }
+                                drawHostInstallRow(ui, HostKind::Claude, head.pad,
+                                                   head.hostRow1Y, headInnerW, t,
+                                                   comp);
+                                drawHostInstallRow(ui, HostKind::Zcode, head.pad,
+                                                   head.hostRow2Y, headInnerW, t,
+                                                   comp);
                             }
-                            drawHostInstallRow(ui, HostKind::Claude, headPad,
-                                               hostRow1Y, headInnerW, t, comp);
-                            drawHostInstallRow(ui, HostKind::Zcode, headPad,
-                                               hostRow2Y, headInnerW, t, comp);
                         })
                         .build();
 
-                    // 「记忆」模块行：向 MCP 贡献 memory_search 工具的模块开关
-                    // （关 = 立即注销工具；经 app::memory_mcp 桥操作，不触 module_memory）
-                    drawMemoryModuleRow(ui, contentW, t, comp);
+                    // 列表滚动区（池144 唯一滚动区；need#533 R1a 起任务区 →
+                    // 破坏性开关行 → 工具区头 → 工具网格全部在此内滚，页头卡之外
+                    // 无固定区）：网格 / 空态在容器内自滚，页头不随内容滚出视野。
+                    // 每帧恰一次的量取（含 agent 侧 prepareTaskFrame 副作用）：
+                    // 必须在回调外——本 scrollView 无 contentKey，EUI 每帧进回调
+                    // 2-3 次（量高+实绘），回调内量取会把 prepare/refreshData 放大
+                    // 成每帧 2-3 次免节流主线程 SQL（bug418 双刷回归源）
+                    const auto sectionMeasure = app::agent_section::measure();
+                    components::scrollView(ui, "mcp.list.scroll")
+                        .size(contentW, listH)
+                        .theme(comp)
+                        .content([&](eui::Ui& listUi, float listW, float listVh) {
+                            (void)listVh;
+                            listUi.column("mcp.scroll.content")
+                                .width(listW)
+                                .gap(t.sizes.spacingLarge)
+                                .content([&] {
+                    // ── MCP 任务区（桥嵌）：未注册 handler 时整块不建，
+                    // 不留空洞。stack 显式高 = sectionHeight（区头/错误行/空态/
+                    // 网格单源），clip 防内容越界；agent 侧在 (0,0) 局部坐标画。
+                    if (sectionMeasure.taskCount >= 0) {
+                        const float sectionH = app::agent_section::sectionHeight(
+                            listW, sectionMeasure, core::theme::fontScale());
+                        listUi.stack("mcp.embed.task")
+                            .size(listW, sectionH)
+                            .clip()
+                            .content([&] {
+                                app::agent_section::composeSection(
+                                    listUi, 0.0f, 0.0f, listW, sectionH);
+                            })
+                            .build();
+                    }
+
                     // 「破坏性工具」开关：写入/删除类工具的服务侧放行闸
-                    drawDestructiveModuleRow(ui, contentW, t, comp);
+                    drawDestructiveModuleRow(listUi, listW, t, comp);
 
                     // 区头：标题 + 计数 chip
                     // 2026-11-01 F-13：原标题占满 contentW-40，chip 被推到页面最右，
@@ -431,24 +498,24 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                             countText, core::theme::scaled(11.0f), 400) +
                         14.0f;
 
-                    ui.row("mcp.section")
-                        .size(contentW, core::theme::scaled(26.0f))
+                    listUi.row("mcp.section")
+                        .size(listW, core::theme::scaled(26.0f))
                         .alignItems(eui::Align::CENTER)
                         .gap(8.0f)
                         .content([&] {
-                            ui.text("mcp.section.title")
+                            listUi.text("mcp.section.title")
                                 .size(titleW, core::theme::scaled(26.0f))
                                 .text(sectionTitle)
                                 .fontSize(t.sizes.fontSizeLarge)
                                 .fontWeight(600)
                                 .color(t.colors.textPrimary)
                                 .build();
-                            ui.rect("mcp.section.count.bg")
+                            listUi.rect("mcp.section.count.bg")
                                 .size(countW, core::theme::scaled(18.0f))
                                 .radius(t.sizes.radiusPill)
                                 .color(t.colors.primarySoftBg)
                                 .build();
-                            ui.text("mcp.section.count")
+                            listUi.text("mcp.section.count")
                                 .size(countW, core::theme::scaled(18.0f))
                                 .text(countText)
                                 .fontSize(core::theme::scaled(11.0f))
@@ -459,13 +526,6 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                         })
                         .build();
 
-                    // 列表滚动区（池144 唯一滚动区）：网格 / 空态在容器内自滚，
-                    // 页头不随内容滚出视野。
-                    components::scrollView(ui, "mcp.list.scroll")
-                        .size(contentW, listH)
-                        .theme(comp)
-                        .content([&](eui::Ui& listUi, float listW, float listVh) {
-                            (void)listVh;
                             if (tools.empty()) {
                                 // 空态：走全站统一组件（图标 + 主句 + 引导句 + 居中）
                                 // 2026-11-01 F-14：原为单行居中文字，无图标无引导。
@@ -516,12 +576,17 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                     }
                                 })
                                 .build();
+                                })   // mcp.scroll.content
+                                .build();
                         })
                         .build();
                 })
                 .build();
 
+    // 桥嵌宿主的根级转发——任务区弹窗 / toast 画在本页 ui 根上
+    //（弹窗状态机全在 agent 侧；Router 单页 compose，同帧无双画）。
     drawDetailDialog(ui, screen, t, comp);
+    app::agent_section::composeOverlays(ui, screen);
 }
 
 void McpPageModule::drawToolCard(eui::Ui& ui,
@@ -532,6 +597,10 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                                  float cardWidth) {
     const std::string& name = tool->name();
     const std::string id = "mcp.card." + name;
+    const auto taskToolId = app::agent_section::parseTaskToolId(name);
+    // 投影闸 = 名字形态 ∧ agent 侧已注册（外部 MCP 服务的 task_<n>_x 不是任务卡）
+    const bool isTaskTool =
+        taskToolId.has_value() && app::agent_section::isAgentTaskTool(name);
     const bool hovered = hoveredCards_.count(name) > 0;
     const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 
@@ -629,25 +698,42 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                 .verticalAlign(eui::VerticalAlign::Center)
                 .build();
 
-            // 标签 chips（挂状态行内 y=42）：内置（primary 软底）/ 服务（中性灰底）
-            // 2026-11-01 F-12/R6：服务 chip 原用 purple 软底 + purple 字——purple
-            // 是用户可选的强调色槽位，借用为类别标签色会让微信绿白体系里凭空冒出
-            // 唯一的紫色。改中性灰底 + 主色字。
-            ui.rect(id + ".tag.builtin.bg")
-                .position(builtinChipX, kStatusRowY)
-                .size(kChipW, kChipH)
-                .radius(t.sizes.radiusPill)
-                .color(t.colors.primarySoftBg)
-                .build();
-            ui.text(id + ".tag.builtin")
-                .position(builtinChipX, kStatusRowY)
-                .size(kChipW, kChipH)
-                .text("内置")
-                .fontSize(core::theme::scaled(11.0f))
-                .color(t.colors.primaryText)
-                .horizontalAlign(eui::HorizontalAlign::Center)
-                .verticalAlign(eui::VerticalAlign::Center)
-                .build();
+            // 标签 chips（挂状态行内 y=42）：动态任务工具首枚为「任务」（warning 软底）+
+            // 「服务」+ 可选「破坏性」；内置工具为「内置」+「服务」。
+            if (isTaskTool) {
+                ui.rect(id + ".tag.task.bg")
+                    .position(builtinChipX, kStatusRowY)
+                    .size(kChipW, kChipH)
+                    .radius(t.sizes.radiusPill)
+                    .color(components::theme::withOpacity(t.colors.warning, 0.16f))
+                    .build();
+                ui.text(id + ".tag.task")
+                    .position(builtinChipX, kStatusRowY)
+                    .size(kChipW, kChipH)
+                    .text("任务")
+                    .fontSize(core::theme::scaled(11.0f))
+                    .fontWeight(600)
+                    .color(t.colors.warningText)
+                    .horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .build();
+            } else {
+                ui.rect(id + ".tag.builtin.bg")
+                    .position(builtinChipX, kStatusRowY)
+                    .size(kChipW, kChipH)
+                    .radius(t.sizes.radiusPill)
+                    .color(t.colors.primarySoftBg)
+                    .build();
+                ui.text(id + ".tag.builtin")
+                    .position(builtinChipX, kStatusRowY)
+                    .size(kChipW, kChipH)
+                    .text("内置")
+                    .fontSize(core::theme::scaled(11.0f))
+                    .color(t.colors.primaryText)
+                    .horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .build();
+            }
             ui.rect(id + ".tag.svc.bg")
                 .position(svcChipX, kStatusRowY)
                 .size(kChipW, kChipH)
@@ -663,6 +749,28 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                 .horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center)
                 .build();
+            if (isTaskTool && tool->isDestructive()) {
+                constexpr float kDestrChipW = 48.0f;
+                const float destrChipX = svcChipX + kChipW + 6.0f;
+                if (destrChipX + kDestrChipW <= kCardPad + textW) {
+                    ui.rect(id + ".tag.destructive.bg")
+                        .position(destrChipX, kStatusRowY)
+                        .size(kDestrChipW, kChipH)
+                        .radius(t.sizes.radiusPill)
+                        .color(components::theme::withOpacity(t.colors.error, 0.12f))
+                        .build();
+                    ui.text(id + ".tag.destructive")
+                        .position(destrChipX, kStatusRowY)
+                        .size(kDestrChipW, kChipH)
+                        .text("破坏性")
+                        .fontSize(core::theme::scaled(11.0f))
+                        .fontWeight(600)
+                        .color(t.colors.errorText)
+                        .horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .build();
+                }
+            }
 
             // hover 箭头（§4.4 右下 卡宽−32,64，纯图标零文字）：默认透明度 0，
             // 卡 hover 浮现 120ms ease-out（schedule tint 同款通道）。替换原
@@ -691,7 +799,14 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                         hoveredCards_.erase(name);
                     }
                 })
-                .onClick([this, name] { openDetail(name); })
+                .onClick([this, name, taskToolId] {
+                    if (taskToolId.has_value() &&
+                        app::agent_section::isAgentTaskTool(name)) {
+                        app::agent_section::openTaskDetail(*taskToolId);
+                    } else {
+                        openDetail(name);
+                    }
+                })
                 .build();
         })
         .build();
@@ -782,17 +897,6 @@ void McpPageModule::drawToolSwitchRow(
                 .build();
         })
         .build();
-}
-
-void McpPageModule::drawMemoryModuleRow(
-    eui::Ui& ui, float contentW, const core::theme::Tokens& t,
-    const components::theme::ThemeColorTokens& comp) {
-    drawToolSwitchRow(
-        ui, contentW, t, comp, "mcp.module.memory", "记忆",
-        "将本机长期记忆以 memory_search 工具开放给 MCP 客户端查询",
-        0xF5DC,  // fa-brain，与 app_registry 记忆行同码点
-        t.colors.primary, app::memory_mcp::status().switchOn, memorySaveError_,
-        [](bool on) { return app::memory_mcp::setEnabled(on); });
 }
 
 // 「破坏性工具」开关：默认关（fail-closed），开启后协议闸放行会写入/删除
@@ -1333,11 +1437,15 @@ bool McpPageModule::onKeyEvent(const eui::KeyEvent& event) {
         closeDetail();
         return true;
     }
-    return false;
+    // need#533 R1a：本页弹窗未消费时轮到桥嵌任务区弹窗（agent 侧自管开合）
+    return app::agent_section::onSectionKey(event);
 }
 
+void McpPageModule::onPageEnter() { headExpanded_ = false; }
+
 void McpPageModule::onStart() {
-    // need394：宿主安装态下一帧进页时重读（模块重入 / off→on 后文件可能变）
+    headExpanded_ = false;
+    // 宿主安装态下一帧进页时重读（模块重入 / off→on 后文件可能变）
     installStatesLoaded_ = false;
     // mcp.health：只读诊断工具（need 219 F-05），注册跟随模块启停；
     // 注册失败只留痕不中断（agent 模块同口径）

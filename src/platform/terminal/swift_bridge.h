@@ -86,6 +86,8 @@ public:
     // OSC 52 写方向排空（need#490）：核心已解 base64 + 消毒并排队，一次取一条
     // （false=队列空）。读方向由核心拒绝（SECURITY §6），无读取入口。
     bool takeClipboardWrite(std::string& out);
+    // 当前工作目录（Corta OSC 7 优先，无上报时回落内核前台 cwd；空 = 不可用）
+    std::string currentWorkingDirectory() const;
     int32_t pendingGeneration() const;
     int32_t scrollbackCount();
     bool scrollbackLineText(int32_t index, std::string& out);

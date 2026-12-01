@@ -36,8 +36,8 @@ Result<ToolResult> toolOk(const std::string& contentJson) {
 }
 
 // 工具写成功 → 广播「非界面改待办」。只发专用事件，不发 6 个写路径事件：
-// 事件型智能体任务订阅后者，若工具也发，会形成「工具写 → 事件 → 起运行 → 再写」。
-// B-9 / P2-15：payload 带 taskId + op，订阅方可定位到具体任务（仍不触发任务型智能体）。
+// 事件型 MCP 任务订阅后者，若工具也发，会形成「工具写 → 事件 → 起运行 → 再写」。
+// payload 带 taskId + op，订阅方可定位到具体任务（仍不触发事件型任务）。
 void notifyChangedByTool(int64_t taskId, const char* op) {
     ::core::event::bus().emit(
         ::core::event::kTodoChangedByTool,

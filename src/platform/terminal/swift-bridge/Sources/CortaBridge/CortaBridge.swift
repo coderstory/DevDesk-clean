@@ -218,6 +218,14 @@ public final class CortaBridgeSession: @unchecked Sendable {
         return Self.copyUTF8(request.text, to: out, capacity: capacity)
     }
 
+    /// 当前工作目录：Corta 优先返回已确认的 OSC 7 路径，无上报时回落内核前台进程组 cwd。
+    public func currentWorkingDirectory(
+        _ out: UnsafeMutablePointer<UInt8>, capacity: Int32
+    ) -> Bool {
+        guard let dir = session.currentDirectory, !dir.isEmpty else { return false }
+        return Self.copyUTF8(dir, to: out, capacity: capacity)
+    }
+
     // MARK: - 快照（主线程拉取）
 
     /// 拉取平铺缓冲。返回 false = 网格超 capacity（溢出契约，不部分拷贝）。

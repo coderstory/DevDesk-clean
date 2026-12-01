@@ -194,3 +194,75 @@ REGISTER_TEST(terminalEmptyStateShortcutNew,
     m.onStop();
     return true;
 })
+
+REGISTER_TEST(terminalContextMenuEscAndDismiss,
+              "terminal ctx: P1-2 右键菜单 Esc 关闭且不写终端 + 点外 onPress 关闭", {
+    EmptyFakeBackend backend;
+    terminal::SessionController ctrl;
+    ctrl.setBackend(&backend);
+    DOCTEST_REQUIRE(ctrl.startSession() == 0);
+
+    terminal::TerminalPage page;
+    terminal::TerminalSettings settings;
+    eui::Screen screen;
+    screen.width = 960.0f;
+    screen.height = 640.0f;
+
+    std::string writtenBytes;
+    auto composePage = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        page.compose(
+            ui, screen, ctrl,
+            [&](const uint8_t* bytes, int32_t n) {
+                writtenBytes.append(reinterpret_cast<const char*>(bytes),
+                                    static_cast<size_t>(n));
+            },
+            [](const std::string&, bool) {}, [](const std::string&) {}, settings);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    auto rectOf = [](const core::dsl::Element* el) -> eui::Rect {
+        return eui::Rect{el->frame.x, el->frame.y, el->frame.width, el->frame.height};
+    };
+
+    // 1) 右键打开菜单
+    eui::Ui ui1;
+    composePage(ui1, "term_ctx_open");
+    const auto* input = ui1.find("term.input");
+    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE(input->onContextMenu != nullptr);
+    eui::PointerEvent ctxEv{};
+    ctxEv.x = 200.0f;
+    ctxEv.y = 200.0f;
+    ctxEv.button = eui::PointerButton::Right;
+    input->onContextMenu(ctxEv, rectOf(input));
+    DOCTEST_CHECK(page.ctxMenuOpen());
+
+    // 2) 菜单打开时 Esc 在画布获焦路径被消费关闭，且不向终端写入 \x1b
+    eui::Ui ui2;
+    composePage(ui2, "term_ctx_shown");
+    DOCTEST_REQUIRE(ui2.find("term.ctx") != nullptr);
+    const auto* input2 = ui2.find("term.input");
+    DOCTEST_REQUIRE(input2 != nullptr);
+    DOCTEST_REQUIRE(input2->onKeyEvent != nullptr);
+    eui::KeyEvent esc{};
+    esc.key = eui::InputKey::Escape;
+    esc.action = eui::KeyAction::Press;
+    DOCTEST_CHECK(input2->onKeyEvent(esc));
+    DOCTEST_CHECK_FALSE(page.ctxMenuOpen());
+    DOCTEST_CHECK(writtenBytes.empty());
+
+    // 3) 再次打开菜单 → 点外 dismiss 层 onPress（含右键）立即关闭
+    input2->onContextMenu(ctxEv, rectOf(input2));
+    DOCTEST_REQUIRE(page.ctxMenuOpen());
+    eui::Ui ui3;
+    composePage(ui3, "term_ctx_dismiss");
+    const auto* dismiss = ui3.find("term.ctx.dismiss");
+    DOCTEST_REQUIRE(dismiss != nullptr);
+    DOCTEST_REQUIRE(dismiss->onPress != nullptr);
+    DOCTEST_CHECK(dismiss->acceptedButtons.contains(eui::PointerButton::Right));
+    dismiss->onPress(ctxEv, rectOf(dismiss));
+    DOCTEST_CHECK_FALSE(page.ctxMenuOpen());
+    return true;
+})

@@ -14,9 +14,11 @@
 #include "doctest.h"
 #include "test_support.h"
 
+#include "agent_section_bridge.h"
 #include "app_assembly.h"
 #include "app_sidebar.h"  // app::showAppNotice / appNotice*（toast 断言）
 #include "claude_service.h"  // 惰性装配真服务桩（devdesk_tests 链 claude_proxy 库）
+#include "module_agent/agent_module.h"  // P0-2：非 Router 托管组件的退出停机与桥解绑验证
 // md_viewer_window.h 随查看器窗退役（need:273 / D-6）移除；路由断言已按新
 // 漏斗语义重写（D-D 清单全量→记事本窗，见 assembly_dispatch_and_tray_mapping）。
 #include "module_notepad/notepad_module.h"  // notepadSession* 测试缝（D-6 随迁）
@@ -85,7 +87,6 @@ public:
             {::core::PageId::Todo, nullptr, &todo_},
             {::core::PageId::Schedule, nullptr, &schedule_},
             {::core::PageId::ClaudeProxy, nullptr, &claude_},
-            {::core::PageId::Memory, nullptr, &memory_},
             {::core::PageId::Settings, nullptr, &settings_},
         };
     }
@@ -112,12 +113,11 @@ private:
     StubModule todo_{::core::PageId::Todo, "todo", &log_};
     StubModule schedule_{::core::PageId::Schedule, "schedule", &log_};
     StubModule claude_{::core::PageId::ClaudeProxy, "claude", &log_};
-    StubModule memory_{::core::PageId::Memory, "memory", &log_};
     StubModule settings_{::core::PageId::Settings, "settings", &log_};
 };
 
 // 全启用配置：显式列全门控键（含默认清单里没有的 agent / wallpaper / mcp），
-// 「all-on = 14 项」（全部登记表行）按这个构造口径保住
+// 「all-on = 10 项」（全部登记表行）按这个构造口径保住
 module::settings::SettingsConfig allOnConfig() {
     module::settings::SettingsConfig cfg;
     cfg.enabledModules = {module::settings::kModuleIdHome,
@@ -126,11 +126,8 @@ module::settings::SettingsConfig allOnConfig() {
                           module::settings::kModuleIdSchedule,
                           module::settings::kModuleIdClaudeProxy,
                           module::settings::kModuleIdSettings,
-                          module::settings::kModuleIdAgent,
-                          module::settings::kModuleIdMemory,
                           module::settings::kModuleIdWallpaper,
-                          module::settings::kModuleIdMcp,
-                          module::settings::kModuleIdRelease};
+                          module::settings::kModuleIdMcp};
     return cfg;
 }
 
@@ -242,7 +239,7 @@ REGISTER_TEST(assembly_modules_all_off,
 })
 
 REGISTER_TEST(assembly_registration_order_prestart_first,
-              "assembly: 注册顺序 home→markdown→todo→schedule→claude→memory→settings 且 preStart 先于一切 onStart", {
+              "assembly: 注册顺序 home→markdown→todo→schedule→claude→settings 且 preStart 先于一切 onStart", {
     test_support::ScopedAppRouter scoped;
     ::core::Router router;
     StubModules mods;
@@ -254,26 +251,26 @@ REGISTER_TEST(assembly_registration_order_prestart_first,
         router, allOnConfig(), mods.set(),
         [&mods] { mods.log().push_back("pre:claude-service"); });
 
-    DOCTEST_REQUIRE_EQ(order.size(), static_cast<size_t>(7));
+    DOCTEST_REQUIRE_EQ(order.size(), static_cast<size_t>(6));
     // 全启用下的期望注册顺序
     const ::core::PageId kExpectedOrder[] = {
         ::core::PageId::Home,       ::core::PageId::Markdown,
         ::core::PageId::Todo,       ::core::PageId::Schedule,
-        ::core::PageId::ClaudeProxy, ::core::PageId::Memory,
+        ::core::PageId::ClaudeProxy,
         ::core::PageId::Settings,
     };
     const char* const kExpectedStartLog[] = {
         "start:home", "start:markdown", "start:todo", "start:schedule",
-        "start:claude", "start:memory", "start:settings",
+        "start:claude", "start:settings",
     };
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < 6; ++i) {
         DOCTEST_CHECK(order[i] == kExpectedOrder[i]);
     }
-    DOCTEST_CHECK_EQ(router.modules().size(), static_cast<size_t>(7));
+    DOCTEST_CHECK_EQ(router.modules().size(), static_cast<size_t>(6));
     // 账本：第一条是 preStart，其后依次是各模块 onStart（顺序 = 注册顺序）
-    DOCTEST_REQUIRE_EQ(mods.log().size(), static_cast<size_t>(8));
+    DOCTEST_REQUIRE_EQ(mods.log().size(), static_cast<size_t>(7));
     DOCTEST_CHECK_EQ(mods.log()[0], std::string("pre:claude-service"));
-    for (size_t i = 0; i < 7; ++i) {
+    for (size_t i = 0; i < 6; ++i) {
         DOCTEST_CHECK_EQ(mods.log()[i + 1], std::string(kExpectedStartLog[i]));
     }
     return true;
@@ -300,6 +297,68 @@ REGISTER_TEST(assembly_exit_hook_armed_idempotent,
     DOCTEST_CHECK(mods.logHas("stop:home"));
     DOCTEST_CHECK(mods.logHas("stop:settings"));
     DOCTEST_CHECK(!mods.logHas("stop:markdown"));
+    return true;
+})
+
+REGISTER_TEST(assembly_exit_hook_stops_agent_and_unbinds_bridge,
+              "assembly: P0-2 退出路径先停 AgentModule、解绑桥并清 poll handler", {
+    test_support::TestEnv env("asm_agent_exit_", "stop", true);
+    test_support::ScopedAppRouter scoped;
+    ::core::Router router;
+    StubModules mods;
+
+    app::assembly::assembleAndStart(router, allToolsOffConfig(),
+                                    mods.homeSettingsOnly(),
+                                    app::assembly::PreStartHook{});
+
+    ::module::agent::AgentModule agent({});
+    agent.onStart();
+    DOCTEST_REQUIRE(app::agent_section::bridge_slots::measureSlot() != nullptr);
+
+    static ::module::agent::AgentModule* s_agent = nullptr;
+    static std::vector<std::string>* s_log = nullptr;
+    static int s_pollCount = 0;
+    s_agent = &agent;
+    s_log = &mods.log();
+    s_pollCount = 0;
+
+    app::agent_section::setPollHandler(+[] { ++s_pollCount; });
+    app::agent_section::pollRunEnd();
+    DOCTEST_CHECK_EQ(s_pollCount, 1);
+
+    app::assembly::setExtraExitStopHandler(+[] {
+        app::agent_section::setPollHandler(nullptr);
+        if (s_log != nullptr) {
+            s_log->push_back("stop:agent");
+        }
+        if (s_agent != nullptr) {
+            s_agent->onStop();
+        }
+    });
+
+    app::assembly::runExitHook();
+
+    // 退出后桥已解绑、poll handler 已清
+    DOCTEST_CHECK(app::agent_section::bridge_slots::measureSlot() == nullptr);
+    app::agent_section::pollRunEnd();
+    DOCTEST_CHECK_EQ(s_pollCount, 1);
+
+    // 顺序：AgentModule onStop 早于 Router::stopAll
+    const auto& log = mods.log();
+    const auto itAgent = std::find(log.begin(), log.end(), "stop:agent");
+    const auto itHome = std::find(log.begin(), log.end(), "stop:home");
+    DOCTEST_REQUIRE(itAgent != log.end());
+    DOCTEST_REQUIRE(itHome != log.end());
+    DOCTEST_CHECK(itAgent < itHome);
+
+    // 幂等：二次调用无副作用
+    app::assembly::runExitHook();
+    DOCTEST_CHECK(app::agent_section::bridge_slots::measureSlot() == nullptr);
+
+    app::assembly::setExtraExitStopHandler(nullptr);
+    app::agent_section::setPollHandler(nullptr);
+    s_agent = nullptr;
+    s_log = nullptr;
     return true;
 })
 
@@ -729,20 +788,17 @@ REGISTER_TEST(assembly_registry_table_shape,
     using ::app::registry::kModuleRegistry;
     constexpr size_t kRegistrySize =
         sizeof(kModuleRegistry) / sizeof(kModuleRegistry[0]);
-    // 2026-11 terminal 插入：终端在 Mcp 之后、上线分组之前（need:122）
+    // need:122：终端在 Mcp 之后
     // need:7 批次二 git 插入：笔记（Markdown）之后（决策④）
     const ::core::PageId kEnumOrder[] = {
         ::core::PageId::Home,         ::core::PageId::Markdown,
         ::core::PageId::Git,          ::core::PageId::Todo,
         ::core::PageId::Schedule,     ::core::PageId::ClaudeProxy,
-        ::core::PageId::Agent,        ::core::PageId::Memory,
         ::core::PageId::Wallpaper,    ::core::PageId::Mcp,
         ::core::PageId::Terminal,
-        ::core::PageId::ReleaseGroup, ::core::PageId::ReleaseTasks,
-        ::core::PageId::ReleaseConfig,
         ::core::PageId::Settings,     ::core::PageId::About,
     };
-    DOCTEST_CHECK_EQ(kRegistrySize, static_cast<size_t>(16));
+    DOCTEST_CHECK_EQ(kRegistrySize, static_cast<size_t>(11));
     for (size_t i = 0; i < kRegistrySize; ++i) {
         // 表序 == PageId 枚举序（重排 = 侧边栏序静默变化，这是 core_pageid_order 契约的
         // 装配侧镜像；Agent/Mcp 必须排在 Settings 之前）
@@ -767,25 +823,14 @@ REGISTER_TEST(assembly_registry_table_shape,
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[5].gatingKey),
                      std::string(module::settings::kModuleIdClaudeProxy));
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[6].gatingKey),
-                     std::string(module::settings::kModuleIdAgent));
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[7].gatingKey),
-                     std::string(module::settings::kModuleIdMemory));
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[8].gatingKey),
                      std::string(module::settings::kModuleIdWallpaper));
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[9].gatingKey),
+    DOCTEST_CHECK_EQ(gating(kModuleRegistry[7].gatingKey),
                      std::string(module::settings::kModuleIdMcp));
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[10].gatingKey),
+    DOCTEST_CHECK_EQ(gating(kModuleRegistry[8].gatingKey),
                      std::string(module::settings::kModuleIdTerminal));
-    // 上线三行同属 release 门控（父项 + 两个子页；S 型多页模块）
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[11].gatingKey),
-                     std::string(module::settings::kModuleIdRelease));
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[12].gatingKey),
-                     std::string(module::settings::kModuleIdRelease));
-    DOCTEST_CHECK_EQ(gating(kModuleRegistry[13].gatingKey),
-                     std::string(module::settings::kModuleIdRelease));
-    // 设置/关于固定收尾，恒注册（git 占 2 → 上线组 11-13 → settings 14 / about 15）
-    DOCTEST_CHECK(kModuleRegistry[14].gatingKey == nullptr);
-    DOCTEST_CHECK(kModuleRegistry[15].gatingKey == nullptr);
+    // 设置/关于固定收尾，恒注册
+    DOCTEST_CHECK(kModuleRegistry[9].gatingKey == nullptr);
+    DOCTEST_CHECK(kModuleRegistry[10].gatingKey == nullptr);
     return true;
 })
 
@@ -808,20 +853,18 @@ REGISTER_TEST(assembly_build_gated_entries_real_table,
     DOCTEST_CHECK(gated[0].module == nullptr);
     DOCTEST_CHECK(gated[1].module == nullptr);
     DOCTEST_CHECK(gated[2].module == nullptr);
-    // 全开 → 14 条且序 == 表序（上线父项行也在内：无实例，装配期跳过）；
+    // 全开 → 9 条且序 == 表序；
     // terminal/git 不在 allOnConfig 清单（与既有口径一致，真实表用例单独覆盖它们）
     const auto allGated = app::assembly::buildGatedEntries(
         allOnConfig(), ::app::registry::kModuleRegistry, kRegistrySize);
-    DOCTEST_REQUIRE_EQ(allGated.size(), static_cast<size_t>(14));
+    DOCTEST_REQUIRE_EQ(allGated.size(), static_cast<size_t>(9));
     const ::core::PageId kEnumOrder[] = {
         ::core::PageId::Home,         ::core::PageId::Markdown,
         ::core::PageId::Todo,         ::core::PageId::Schedule,
-        ::core::PageId::ClaudeProxy,  ::core::PageId::Agent,
-        ::core::PageId::Memory,       ::core::PageId::Wallpaper,
-        ::core::PageId::Mcp,
-        ::core::PageId::ReleaseGroup, ::core::PageId::ReleaseTasks,
-        ::core::PageId::ReleaseConfig,
-        ::core::PageId::Settings,     ::core::PageId::About,
+        ::core::PageId::ClaudeProxy,
+        ::core::PageId::Wallpaper,    ::core::PageId::Mcp,
+        ::core::PageId::Settings,
+        ::core::PageId::About,
     };
     DOCTEST_REQUIRE_EQ(allGated.size(),
                        sizeof(kEnumOrder) / sizeof(kEnumOrder[0]));
@@ -868,7 +911,7 @@ REGISTER_TEST(assembly_dispatch_tray_navigation,
     StubModules mods;
     app::assembly::assembleAndStart(router, allOnConfig(), mods.set(),
                                     app::assembly::PreStartHook{});
-    DOCTEST_REQUIRE_EQ(router.modules().size(), static_cast<size_t>(7));
+    DOCTEST_REQUIRE_EQ(router.modules().size(), static_cast<size_t>(6));
 
     // Navigate*：委托 navigateFromTray——目标页已注册 → 直接切页 + true
     DOCTEST_CHECK(app::assembly::dispatchTrayNavigation(
@@ -926,7 +969,7 @@ REGISTER_TEST(assembly_navigate_from_tray_unregistered_toast_copy,
 // 用例开头回厂计数与 toast 状态（进程级，fail-fast 提前 return 也不污染后续用例）。
 namespace {
 
-int g_agentStarts = 0;
+int g_agentStarts = 0;   // 计数器名保留（terminal 复用），减少断言面改动
 int g_agentStops = 0;
 int g_homeStarts = 0;
 int g_homeStops = 0;
@@ -969,8 +1012,8 @@ private:
     int stopWhileRegistered_ = 0;
 };
 
-ToggleCountModule g_toggleAgent{::core::PageId::Agent, "agent",
-                                &g_agentStarts, &g_agentStops};
+ToggleCountModule g_toggleTerminal{::core::PageId::Terminal, "terminal",
+                                   &g_agentStarts, &g_agentStops};
 ToggleCountModule g_toggleHome{::core::PageId::Home, "home", &g_homeStarts,
                                &g_homeStops};
 
@@ -989,7 +1032,7 @@ ToggleCountModule g_toggleClaude{::core::PageId::ClaudeProxy, "claude",
 // Agent / ClaudeProxy 映桩对象、其余 nullptr（生产 = main.cpp getRouter 的
 // moduleForPage 语义）
 ::core::Module* toggleLookupStub(::core::PageId page) {
-    if (page == ::core::PageId::Agent) return &g_toggleAgent;
+    if (page == ::core::PageId::Terminal) return &g_toggleTerminal;
     if (page == ::core::PageId::ClaudeProxy) return &g_toggleClaude;
     if (page == ::core::PageId::Schedule) return &g_toggleSchedule;
     return nullptr;
@@ -1008,40 +1051,40 @@ REGISTER_TEST(assembly_dispatch_module_toggle_lifecycle,
     ::core::Router router;
     // 生产形态：Home 恒注册（导航兜底与关模块时的重定向 guard 都依赖它）
     router.registerModule(&g_toggleHome);
-    g_toggleAgent.observeRouter(&router);  // onStop 时序观测
+    g_toggleTerminal.observeRouter(&router);  // onStop 时序观测
 
-    app::assembly::dispatchModuleToggle(module::settings::kModuleIdAgent, true,
+    app::assembly::dispatchModuleToggle(module::settings::kModuleIdTerminal, true,
                                         router, &toggleLookupStub);
-    DOCTEST_CHECK(router.isRegistered(::core::PageId::Agent));
+    DOCTEST_CHECK(router.isRegistered(::core::PageId::Terminal));
     DOCTEST_CHECK_EQ(g_agentStarts, 1);
     DOCTEST_CHECK_EQ(g_agentStops, 0);
 
-    // off：onStop 先行 + 注销（当前页 Home ≠ Agent → 不重定向、无 toast）
-    app::assembly::dispatchModuleToggle(module::settings::kModuleIdAgent, false,
+    // off：onStop 先行 + 注销（当前页 Home ≠ Terminal → 不重定向、无 toast）
+    app::assembly::dispatchModuleToggle(module::settings::kModuleIdTerminal, false,
                                         router, &toggleLookupStub);
-    DOCTEST_CHECK_FALSE(router.isRegistered(::core::PageId::Agent));
+    DOCTEST_CHECK_FALSE(router.isRegistered(::core::PageId::Terminal));
     DOCTEST_CHECK_EQ(g_agentStops, 1);
-    DOCTEST_CHECK_EQ(g_toggleAgent.stopWhileRegistered(), 1);
+    DOCTEST_CHECK_EQ(g_toggleTerminal.stopWhileRegistered(), 1);
     DOCTEST_CHECK_FALSE(app::appNoticeVisible());
 
-    // 再开 → 把 Agent 设为当前页 → 再关 → 重定向 Home + toast
-    app::assembly::dispatchModuleToggle(module::settings::kModuleIdAgent, true,
+    // 再开 → 把 Terminal 设为当前页 → 再关 → 重定向 Home + toast
+    app::assembly::dispatchModuleToggle(module::settings::kModuleIdTerminal, true,
                                         router, &toggleLookupStub);
     DOCTEST_CHECK_EQ(g_agentStarts, 2);
-    router.navigateTo(::core::PageId::Agent);
-    DOCTEST_CHECK_EQ(router.currentPage(), ::core::PageId::Agent);
-    app::assembly::dispatchModuleToggle(module::settings::kModuleIdAgent, false,
+    router.navigateTo(::core::PageId::Terminal);
+    DOCTEST_CHECK_EQ(router.currentPage(), ::core::PageId::Terminal);
+    app::assembly::dispatchModuleToggle(module::settings::kModuleIdTerminal, false,
                                         router, &toggleLookupStub);
     DOCTEST_CHECK_EQ(g_agentStops, 2);
     // 两次 onStop 都发生在「本模块仍注册」时 = onStop 先于 unregisterModule。顺序颠倒必红：
     // 运行线程是在 onStop 内 join 完成后页面才消失。
-    DOCTEST_CHECK_EQ(g_toggleAgent.stopWhileRegistered(), 2);
+    DOCTEST_CHECK_EQ(g_toggleTerminal.stopWhileRegistered(), 2);
     DOCTEST_CHECK_EQ(router.currentPage(), ::core::PageId::Home);
     // toast 文案：shortName 取自注册表静态列（不依赖活实例）
     DOCTEST_CHECK(app::appNoticeVisible());
     DOCTEST_CHECK_EQ(app::appNoticeTitle(), std::string("模块已关闭"));
     DOCTEST_CHECK_EQ(app::appNoticeMessage(),
-                     std::string("智能体 已关闭，已返回首页"));
+                     std::string("终端 已关闭，已返回首页"));
 
     // 恒开模块（home 行 gatingKey==nullptr）→ no-op：计数不动、Home 不动
     app::assembly::dispatchModuleToggle(module::settings::kModuleIdHome, true,
@@ -1205,8 +1248,7 @@ bool writeLazyAssemblyConfig(bool autoStart) {
     cfg.enabledModules = {module::settings::kModuleIdHome,
                           module::settings::kModuleIdMarkdown,
                           module::settings::kModuleIdTodo,
-                          module::settings::kModuleIdSettings,
-                          module::settings::kModuleIdAgent};
+                          module::settings::kModuleIdSettings};
     cfg.claudeProxyAutoStart = autoStart;
     return module::settings::SettingsStore(::core::appDatabase()).save(cfg).isOk();
 }
@@ -1293,11 +1335,10 @@ REGISTER_TEST(assembly_dispatch_claude_lazy_assemble_autostart,
     DOCTEST_CHECK_EQ(g_asmHandlerCalls, 2);
     DOCTEST_CHECK_EQ(g_claudeStops, 1);
 
-    // ⑤ 非 claude id（agent）on → 不触缝
-    app::assembly::dispatchModuleToggle(module::settings::kModuleIdAgent, true,
-                                        router, &toggleLookupStub);
+    // ⑤ 非 claude id（terminal，lookup 无实例 → 跳过路径）on → 不触缝
+    app::assembly::dispatchModuleToggle(module::settings::kModuleIdTerminal,
+                                        true, router, &toggleLookupStub);
     DOCTEST_CHECK_EQ(g_asmHandlerCalls, 2);
-    DOCTEST_CHECK_EQ(g_agentStarts, 1);
 
     upstream.stop();
     return true;

@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <cstdio>
 #include <memory>
@@ -358,10 +359,11 @@ int main(int argc, char* argv[]) {
               std::to_string(layout.cols) + "）");
     if (inputLayer != nullptr && layout.cellW > 0.0f && layout.cellH > 0.0f &&
         layout.rows > 0 && layout.cols > 5) {
-        // cell 中心：列 c → x=c*cellW+cellW/2；行 r → y=gridTop+r*cellH+cellH/2
-        const double x0 = layout.cellW * 0.5;
+        // cell 中心：列 c → x=padLeft+c*cellW+cellW/2；行 r → y=gridTop+r*cellH+cellH/2
+        const double padL = static_cast<double>(terminal::kTerminalGridPadLeft);
+        const double x0 = padL + layout.cellW * 0.5;
         const double y0 = gridTop + layout.cellH * 0.5;
-        const double x1 = layout.cellW * 5.5;
+        const double x1 = padL + layout.cellW * 5.5;
         const double y1 = y0;
         copyCount = 0;
         copiedText.clear();
@@ -371,6 +373,10 @@ int main(int argc, char* argv[]) {
         check(sel0 != nullptr,
               "B1 第 0 行 0→5 列拖选出高亮块 term.sel.0（期望存在；实际=" +
                   rectText(sel0) + "）");
+        if (sel0 != nullptr) {
+            check(std::fabs(sel0->frame.x - terminal::kTerminalGridPadLeft) <= 0.5f,
+                  "B1b 首格选区左缘 == 12px（实际=" + std::to_string(sel0->frame.x) + "）");
+        }
         check(copyCount > 0 && !copiedText.empty(),
               "B2 松开即复制：onCopyText 被调用且文本非空（期望 ≥1 次/非空；实际 " +
                   std::to_string(copyCount) + " 次，文本=\"" + copiedText + "\"）");
@@ -381,7 +387,7 @@ int main(int argc, char* argv[]) {
 
         // ── C. 右键不清选区、能复制 ──
         // 右键落点 = 选区内部（第 0 行第 2 列），终端惯例在这里「复制不弹菜单」
-        const double rx = layout.cellW * 2.5;
+        const double rx = padL + layout.cellW * 2.5;
         const double ry = y0;
         const int copiesBefore = copyCount;
         rightClick(window, runtime, rx, ry);

@@ -762,6 +762,9 @@ public:
     bool supportsOutputNotify() const override { return true; }
     // M2 Task 6：OSC 0/2 标题与 bell（libvterm 解析；vterm_ 终止后为空 → 空值）
     std::string title() const override { return vterm_ ? vterm_->title() : std::string(); }
+    std::string workingDirectory() const override {
+        return vterm_ ? vterm_->workingDirectory() : std::string();
+    }
     uint32_t bellCount() const override { return vterm_ ? vterm_->bellCount() : 0; }
     uint32_t takeBells() override {
         const uint32_t now = bellCount();

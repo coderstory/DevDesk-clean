@@ -450,9 +450,12 @@ int main(int argc, char* argv[]) {
             if (uiPtr->find("term.ctx.level.0.item." + std::to_string(i)) == nullptr) break;
             ++itemCount;
         }
-        check(itemCount == 3,
-              "M2 右键菜单恰 3 项（复制/清屏/搜索；实测=" +
+        check(itemCount == 7,
+              "M2 右键菜单恰 7 项（复制/粘贴/Git打开/访达或资源管理器/复制路径/清屏/搜索；实测=" +
                   std::to_string(itemCount) + "）");
+        check(uiPtr->find("term.ctx.level.0.sep.0") != nullptr &&
+                  uiPtr->find("term.ctx.level.0.sep.1") != nullptr,
+              "M3 右键菜单含 2 条分组分隔线（term.ctx.level.0.sep.0 / sep.1）");
     } else {
         dumpIdsContaining(*uiPtr, "ctx");
     }

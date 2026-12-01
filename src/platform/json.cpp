@@ -227,7 +227,14 @@ JsonValue::~JsonValue() { delete getImpl(data_); }
 JsonValue::Type JsonValue::type() const { return kindToType(getImpl(data_)->kind); }
 bool JsonValue::asBool() const { return getImpl(data_)->boolVal; }
 int64_t JsonValue::asInt() const { return getImpl(data_)->intVal; }
-double JsonValue::asDouble() const { return getImpl(data_)->dblVal; }
+double JsonValue::asDouble() const {
+    // Int 存储只写 intVal（dblVal 未初始化）：按 Kind 转换，调用方对整型数
+    // 取 double（如 task_id 数值校验）不再拿到 0
+    const auto* impl = getImpl(data_);
+    return impl->kind == decltype(impl->kind)::Int
+               ? static_cast<double>(impl->intVal)
+               : impl->dblVal;
+}
 std::string JsonValue::asString() const { return getImpl(data_)->strVal; }
 
 JsonObject JsonValue::asObject() const {

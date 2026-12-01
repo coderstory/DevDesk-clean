@@ -152,7 +152,9 @@ REGISTER_TEST(agent_module_registers_app_now_net_fetch,
     module::agent::AgentModule::Deps deps;
     deps.db = &tdb.handle();
     deps.profileSource = &profile;
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    // need#533 R1b：AgentModule 非 Router 组件——按实际类型持有（onStart/onStop 驱动）
+    std::unique_ptr<module::agent::AgentModule> mod(
+        new module::agent::AgentModule(deps));
 
     DOCTEST_CHECK(core::ToolRegistry::instance().find("app.now").isFail());
     DOCTEST_CHECK(core::ToolRegistry::instance().find("net.fetch").isFail());

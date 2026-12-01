@@ -1,6 +1,9 @@
-// 智能体页模块：生命周期实体 + 手动触发 + 页面骨架。
-// 线程模型：onStart/onStop/startTask/compose 全在主线程；run 工作线程只触碰自己的
-// cancel/done atomic 与 AgentStore。onStop 顺序是结构契约（勿改）：全取消 → 全 join → 清容器 → 注销工具 → 放服务。
+// 智能体组件（need#533 R1b：非 Router 页，MCP 页经 agent_section_bridge 嵌入）。
+// 线程模型：onStart/onStop/composeSectionInto/composeOverlaysInto/prepareTaskFrame
+// 全在主线程；run 工作线程只触碰自己的 cancel/done atomic 与 AgentStore；
+// startTaskFromMcp（外部 MCP 调用线程）触碰 runs_ / loop_ / reapFinishedRuns——
+// 入口持 mcpExecMu_ 串行，与主线程 ensureLlm 的写竞争由该锁排除。
+// onStop 顺序是结构契约（勿改）：全取消 → 全 join → 清容器 → 注销工具 → 放服务。
 #pragma once
 
 #include <array>
@@ -24,6 +27,7 @@
 #include "core/theme.h"
 #include "core/tool.h"
 #include "module_agent/agent_store.h"
+#include "module_agent/agent_task_tools.h"
 #include "module_agent/agent_time_text.h"
 #include "module_agent/direct_llm_client.h"
 #include "module_agent/scheduler.h"
@@ -115,7 +119,9 @@ inline constexpr int64_t kRunFallbackIntervalSec = 15;
 // tasksDirty_（用户动作/导入）不受此闸。
 inline constexpr int64_t kRunPollIntervalSec = 1;
 
-class AgentModule : public ::core::Module {
+// 非 Router 组件（need#533 R1b 收编进 MCP 页，生命周期由装配层跟随 MCP 注册态管理；
+// 不再继承 core::Module，无 PageId）。
+class AgentModule {
 public:
     // 依赖注入：测试传 fake；生产工厂传空 Deps，onStart 内回退 appDatabase / ServiceLocator
     struct Deps {
@@ -126,24 +132,27 @@ public:
         DirectLlmClient::HttpFn http;
         // unix 秒时钟缝（nullptr = 生产真实系统时间；测试注入假时钟驱动 cron 判定）
         Scheduler::NowFn schedulerNow;
+        // 动态任务 MCP 工具注册目标（nullptr = 生产 globalMcpTools()；测试可注入局部表隔离）
+        core::mcp::McpToolRegistry* mcpTools = nullptr;
     };
     explicit AgentModule(Deps d);
     // 兜底拆解：漏调 onStop 时先收 run 线程再析构，不留悬垂线程；正常路径为 no-op
-    ~AgentModule() override;
+    ~AgentModule();
 
-    ::core::PageId pageId() const override { return ::core::PageId::Agent; }
-    std::string displayName() const override { return "智能体"; }
-    std::string shortName() const override { return "智能体"; }
-    std::string iconGlyph() const override;   // eui::utf8(0xF544)，cpp 内实现
-    void compose(::eui::Ui& ui, const ::eui::Screen& screen) override;
-    void onPageEnter() override;
-    void onStart() override;
-    void onStop() override;
+    void onStart();
+    void onStop();
+    // 每帧任务区数据维护（草稿收割/导入置脏/惰性解析/脏刷/工具快照）：
+    // 每帧恰一次——生产由桥 measure 跳板调（MCP 页在 scrollView 回调外每帧量一次）；
+    // 测试由 composeTo/探针 helper 显式调。禁止放进 scrollView 内容回调（会随
+    // EUI 量高+实绘多次进入，重置 polledThisFrame_ 同帧闸 = bug418 双刷回归）
+    void prepareTaskFrame();
     // Esc 关最上层弹窗；键走得到本通道 = 焦点元素没消费（输入框聚焦时已被 onCancel 收走）
-    bool onKeyEvent(const ::eui::KeyEvent& event) override;
+    bool onKeyEvent(const ::eui::KeyEvent& event);
 
     // 测试缝：输入框 onTextInput 只能追加、无法覆盖草稿（赋值把光标置 0），故草稿写入口在此
     void setEditCronDraft(const std::string& cron);
+    // 测试缝（need#533）：模拟「用户动作置脏」（原 onPageEnter 入口已随 Router 页删除）
+    void markTasksDirtyForTest() { tasksDirty_ = true; }
     // 闹钟时间草稿（YYYY-MM-DD HH:MM，本地时区）：与 cron 同款测试缝
     void setEditOnceDraft(const std::string& text);
     void setDialogIterDraft(int iter);
@@ -194,6 +203,33 @@ public:
     // 装配层拉到后经 app::showAppNotice 发应用级 toast（跨页可见）。
     std::optional<std::pair<std::string, std::string>> takeRunEndNotice();
 
+    // ---- need#533 R1a：MCP 页嵌任务区桥（app::agent_section）----
+    // onStart 尾绑定四槽 / onStop 与析构解绑（s_bound）。桥仅做转发，状态机全在
+    // 本类；任务区与弹窗 compose 单源，页内路径与桥嵌路径共用，不复制两份。
+    void bindSectionBridge();
+    // 桥投影/判定跳板用的只读查询（tasks_ 私有，跳板在本 TU 类外）：
+    // 该名字是否为本模块已注册的动态任务工具（R2-lite 投影卡闸）
+    bool hasTaskToolForBridge(const std::string& toolName) const;
+    // 桥量取用：区头下错误/引导行数（0/1/2，needsClaudePageHint 口径）
+    int sectionErrorRowsForBridge() const;
+    // 桥量取跳板用的两个只读投影（tasks_/store_ 私有，跳板在本 TU 类外）
+    int taskCountForBridge() const { return static_cast<int>(tasks_.size()); }
+    bool storeReadyForBridge() const { return store_ != nullptr; }
+    // 区头 + 任务网格（页内与桥嵌共用真源）。页内传自身常量 (340/420/5/8)；
+    // 桥嵌传桥协议常量（340/560/3/8，见 agent_section_bridge.h）。gridMinW 等四参
+    // 为两宿主唯一的布局差异点。
+    void composeSectionInto(::eui::Ui& ui, float x, float y, float w, float h);
+    // 根级弹窗 / toast 转发（页内与桥嵌同点调用，Router 单页 compose 无双画）
+    void composeOverlaysInto(::eui::Ui& ui, const ::eui::Screen& screen);
+    // 桥转发：MCP 工具网格点击 task_* 投影卡时打开对应任务详情弹窗
+    void openTaskDetailForBridge(int64_t taskId);
+    // 取消运行中任务（in-app + scheduler cancel/join）→ 注销动态 MCP 工具 → 删除任务行
+    core::Result<void> cancelAndDeleteTask(int64_t taskId);
+    // LLM 端点配置可用性（供外部调用前置校验与 UI 复用）
+    bool llmEndpointConfigured() const;
+    // 动态任务工具注册表管理器（供 F-5 外部执行链挂接 executeFn 或查询已注册工具名）
+    AgentTaskToolRegistry* taskTools() { return taskTools_.get(); }
+
 private:
     // 一次 run：cancel 由 onStop 置位，done 由 run 线程收尾置位（reap 收割依据）
     struct ActiveRun {
@@ -206,6 +242,9 @@ private:
     // 惰性装配单入口：首次使用时解析 LlmProfileSource 并建 llm_/loop_/scheduler_；幂等
     void ensureLlm();
     void startTask(int64_t taskId);
+    // 外部 MCP tools/call 异步启动入口（HTTP worker 线程调用；立即返回 runId，不阻塞 LLM 循环）
+    core::Result<core::mcp::ToolResult> startTaskFromMcp(
+        int64_t taskId, const std::string& argumentsJson);
     // 任务弹窗（新建/编辑共用表单）：cron 非法 → 弹窗内报错、不落库、不关窗
     void openNewTaskDialog();
     // 出厂模板一键套用（agent_task_templates.h）：只填表单草稿（名称/目标/触发类型/cron），
@@ -246,6 +285,11 @@ private:
     void composeToolsDialog(::eui::Ui& ui, const ::eui::Screen& screen,
                             const ::core::theme::Tokens& t,
                             const components::theme::ThemeColorTokens& themeTokens);
+    // 任务网格内容真源（store 错误行 / 空态 / 多列网格，:659-1185 迁入）。
+    // 每帧先做任务区数据维护（reapDraftJob / 脏刷 / ensureToolsCache）——桥嵌宿主
+    // 的 compose 不跑 AgentModule::compose，这些必须随区走。
+    void composeTaskGridContent(::eui::Ui& inner, float cw, float gridMinW,
+                                float gridMaxW, int gridMaxCols, float gridGap);
     // 工具卡渲染（池170 v2 / need178 v3）：瀑布流内按 masonry 给定 frame 绘制，
     // 高随内容自适应；长文卡（描述 >3 行）才有 hover/按下/展开态，短文查阅卡零交互
     void renderToolCard(::eui::Ui& inner, float cw, float cardH,
@@ -270,6 +314,36 @@ private:
     void composeTaskDetailDialog(
         ::eui::Ui& ui, const ::eui::Screen& screen, const ::core::theme::Tokens& t,
         const components::theme::ThemeColorTokens& themeTokens);
+    // 详情弹窗 5 个聚焦子函数（由 composeTaskDetailDialog 调度，定义在 agent_detail_dialog.cpp）
+    void composeDetailFactStrip(::eui::Ui& ui, float x, float y, float w, float h,
+                                const AgentTaskRow* taskRow,
+                                const AgentRunRow* latestRun,
+                                const ::core::theme::Tokens& t);
+    void composeDetailTabBar(::eui::Ui& ui, float x, float y, float w, float h,
+                             const std::vector<AgentRunRow>* runs,
+                             const AgentRunRow* selRun,
+                             const ::core::theme::Tokens& t);
+    void composeRunListTab(::eui::Ui& ui, float x, float y, float w, float h,
+                           const std::vector<AgentRunRow>* runs,
+                           const AgentTaskRow* taskRow, bool runActive,
+                           int64_t nowSec, const ::core::theme::Tokens& t,
+                           const components::theme::ThemeColorTokens& themeTokens);
+    void composeRunCard(::eui::Ui& inner, float cardW, size_t index,
+                        const AgentRunRow& run, bool selected, int64_t nowSec,
+                        const ::core::theme::Tokens& t);
+    void composeRunDetailTab(::eui::Ui& ui, float x, float y, float w, float h,
+                             const AgentTaskRow* taskRow,
+                             const std::vector<AgentRunRow>* runs,
+                             const AgentRunRow* selRun, int64_t nowSec,
+                             const ::core::theme::Tokens& t,
+                             const components::theme::ThemeColorTokens& themeTokens);
+    void composeTaskConfigTab(::eui::Ui& ui, float x, float y, float w, float h,
+                              const AgentTaskRow* taskRow,
+                              const ::core::theme::Tokens& t,
+                              const components::theme::ThemeColorTokens& themeTokens);
+    // 关窗并清局部展开态；安全跳转 Claude 配置（未注册时 toast 不回退首页）
+    void closeTaskDetailLocal();
+    void navigateToClaudeConfigSafe();
     // AI 草稿子弹窗（叠加在任务弹窗之上，zIndex 1100；只在任务弹窗打开时可达）
     void composeDraftDialog(::eui::Ui& ui, const ::eui::Screen& screen,
                             const ::core::theme::Tokens& t,
@@ -296,6 +370,8 @@ private:
 
     Deps deps_;
     std::unique_ptr<AgentStore> store_;
+    // 声明在 store_ 之后：逆序析构保证先注销动态工具并 detach store 引用，再释放 store_
+    std::unique_ptr<AgentTaskToolRegistry> taskTools_;
     std::unique_ptr<DirectLlmClient> llm_;
     std::unique_ptr<AgentLoop> loop_;
     // 声明序契约：scheduler_ 必须在 loop_/llm_/store_ 之后——逆序析构下 Scheduler
@@ -327,6 +403,11 @@ private:
     std::atomic<bool> dbImportedDirty_{false};
     std::atomic<bool> dbImportHandlersEnabled_{false};
     core::event::EventBus::Subscription dbImportedSub_;
+    // 外部 MCP 调用同步闸：stopping_ 在 onStop 首步置 true，mcpExecMu_ 护 startTaskFromMcp
+    // 避免在 onStop join runs_ 之后仍向 runs_ 压入新线程；externalRunDirty_ 通知主线程开轮询
+    std::atomic<bool> stopping_{false};
+    std::atomic<bool> externalRunDirty_{false};
+    std::mutex mcpExecMu_;
 
     // 任务是否有在跑 ActiveRun（未 done）。锁内判定、不外泄指针：ActiveRun 生命周期归
     // runs_（erase 即亡），裸指针逃出 runsMu_ 后再解引用就是 use-after-free——
@@ -405,6 +486,10 @@ private:
     std::vector<AgentMessageRow> detailMessages_;   // 选中 run 的消息
     // 展开全文的消息（按 seq 定位，切任务/切 run 清空）
     std::set<int64_t> expandedMsgSeqs_;
+    // 执行记录卡错误原文原地展开集（按 runId 定位，随关窗/换任务清空，上限 ≤20）
+    std::set<int64_t> expandedErrRunIds_;
+    bool expandedSysPrompt_ = false;
+    int64_t detailUiEpochTaskId_ = 0;
     // 消息卡按下集合（池162 果冻按压）：命中面 onPress/onRelease 维护，卡底每帧读出
     // scale 目标值（与任务卡 pressedTaskIds_ 同范式）
     std::set<int64_t> pressedMsgSeqs_;
@@ -495,7 +580,7 @@ private:
     // 永不再匹配，留着只是无界增长 —— `notifiedRunIds_` 同款教训）。
     // 不在 onStop 清：换页回来也不该再弹用户已看过的旧错误。
     std::set<int64_t> pageErrorRunIds_;
-    bool tasksDirty_ = false;   // onStart/onPageEnter/写操作置位 → 下帧重查
+    bool tasksDirty_ = false;   // onStart/写操作/markTasksDirtyForTest 置位 → 下帧重查
     bool uiPolling_ = false;    // 有 run 期间每帧跟进状态/消息，全终止后停
 
     // run 完成通知（refreshData 迁移检测）：上次轮询快照 + 已通知集合（同一 run 只通知一次）。

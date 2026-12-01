@@ -24,6 +24,7 @@ int screenResizeTramp(int rows, int cols, void* user);
 int pushlineTramp(int cols, const VTermScreenCell* cells, void* user);
 int poplineTramp(int cols, VTermScreenCell* cells, void* user);
 int selectionSetTramp(VTermSelectionMask mask, VTermStringFragment frag, void* user);
+int oscFallbackTramp(int command, VTermStringFragment frag, void* user);
 void outputTramp(const char* s, size_t len, void* user);
 } // namespace
 
@@ -163,6 +164,10 @@ struct VtermCore::Impl {
     std::deque<std::string> pendingClipboardWrites;  // 待 UI 取走的文本（FIFO）
     // libvterm 解码缓冲（每 state 独有；多会话并发须各自一份，不能 static）
     char selectionBuf[4096] = {};
+    // OSC 7 当前工作目录上报（分片累积，上限 4096 字节防超长序列）
+    std::string workingDir;
+    std::string osc7Accum;
+    bool osc7Overflow = false;
 
     ~Impl() {
         if (vt) vterm_free(vt);
@@ -212,6 +217,17 @@ struct VtermCore::Impl {
         };
         vterm_state_set_selection_callbacks(state, &selCbs, this, selectionBuf,
                                             sizeof selectionBuf);
+        // OSC 7 当前目录：libvterm 不内建解析 OSC 7，挂 unrecognised fallbacks 的 osc 通道
+        static const VTermStateFallbacks fallbacks = {
+            /* control */ nullptr,
+            /* csi     */ nullptr,
+            /* osc     */ oscFallbackTramp,
+            /* dcs     */ nullptr,
+            /* apc     */ nullptr,
+            /* pm      */ nullptr,
+            /* sos     */ nullptr,
+        };
+        vterm_screen_set_unrecognised_fallbacks(screen, &fallbacks, this);
         cells.assign(size_t(rows) * cols, TerminalCell{});
     }
 
@@ -462,6 +478,32 @@ struct VtermCore::Impl {
             pendingClipboardWrites.pop_front();
         pendingClipboardWrites.push_back(std::move(text));
     }
+
+    int oscFallbackImpl(int command, VTermStringFragment frag) {
+        if (command != 7) return 0;
+        constexpr std::size_t kOsc7MaxBytes = 4096;
+        if (frag.initial) {
+            osc7Accum.clear();
+            osc7Overflow = false;
+        }
+        if (!osc7Overflow && frag.str != nullptr && frag.len > 0) {
+            if (osc7Accum.size() + frag.len > kOsc7MaxBytes) {
+                osc7Overflow = true;
+                osc7Accum.clear();
+            } else {
+                osc7Accum.append(frag.str, frag.len);
+            }
+        }
+        if (frag.final) {
+            if (!osc7Overflow && !osc7Accum.empty()) {
+                std::string parsed = parseOsc7WorkingDirectory(osc7Accum);
+                if (!parsed.empty()) workingDir = std::move(parsed);
+            }
+            osc7Accum.clear();
+            osc7Overflow = false;
+        }
+        return 1;
+    }
 };
 
 // ---- C 回调桥（libvterm 函数指针表只认 C 签名）----
@@ -498,6 +540,9 @@ int selectionSetTramp(VTermSelectionMask mask, VTermStringFragment frag, void* u
     (void)mask;
     static_cast<VtermCore::Impl*>(user)->selectionCbImpl(frag);
     return 1;
+}
+int oscFallbackTramp(int command, VTermStringFragment frag, void* user) {
+    return static_cast<VtermCore::Impl*>(user)->oscFallbackImpl(command, frag);
 }
 void outputTramp(const char* s, size_t len, void* user) {
     static_cast<VtermCore::Impl*>(user)->outputCbImpl(s, len);
@@ -612,6 +657,92 @@ bool VtermCore::selectionText(int rowStart, int colStart, int rowEnd, int colEnd
 std::string VtermCore::title() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->title;
+}
+
+std::string VtermCore::workingDirectory() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->workingDir;
+}
+
+std::string parseOsc7WorkingDirectory(const std::string& payload,
+                                      const std::string& localHost) {
+    // 仅认 file://<host>/<path> URI（scheme 大小写不敏感）
+    if (payload.size() < 8) return {};
+    auto asciiLower = [](unsigned char c) -> char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c);
+    };
+    const char kScheme[] = "file://";
+    for (size_t i = 0; i < 7; ++i) {
+        if (asciiLower(static_cast<unsigned char>(payload[i])) != kScheme[i]) return {};
+    }
+    const size_t pathStart = payload.find('/', 7);
+    if (pathStart == std::string::npos) return {};
+
+    // P2 (#534)：校验 OSC 7 host 必须属于本机（空 host / localhost / 本机主机名），
+    // 防止 SSH 远端会话上报的 file://remote-host/... 被误当成可在本机打开的目录。
+    // 全等或一方为另一方 + ".local"（本机 FQDN 与短名两形态互认）——短名前缀比对
+    // 过宽：dev.corp.x 与 dev.local 会被互判本机，正是要防的远端误判。
+    const std::string host = payload.substr(7, pathStart - 7);
+    if (!host.empty()) {
+        auto toLowerStr = [&](const std::string& s) {
+            std::string out;
+            out.reserve(s.size());
+            for (unsigned char c : s) out.push_back(asciiLower(c));
+            return out;
+        };
+        const std::string hostLower = toLowerStr(host);
+        const std::string localLower = toLowerStr(localHost);
+        const bool isLocal =
+            hostLower == "localhost" ||
+            (!localLower.empty() &&
+             (hostLower == localLower ||
+              hostLower == localLower + ".local" ||
+              localLower == hostLower + ".local"));
+        if (!isLocal) return {};
+    }
+
+    auto hexVal = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    std::string decoded;
+    decoded.reserve(payload.size() - pathStart);
+    for (size_t i = pathStart; i < payload.size(); ++i) {
+        const char ch = payload[i];
+        if (ch == '\0' || ch == '\r' || ch == '\n') return {};
+        if (ch == '%' && i + 2 < payload.size()) {
+            const int hi = hexVal(payload[i + 1]);
+            const int lo = hexVal(payload[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                const unsigned char byte = static_cast<unsigned char>((hi << 4) | lo);
+                if (byte == 0 || byte == '\r' || byte == '\n') return {};
+                decoded.push_back(static_cast<char>(byte));
+                i += 2;
+                continue;
+            }
+        }
+        decoded.push_back(ch);
+    }
+    if (decoded.empty()) return {};
+    auto isAlpha = [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    };
+    // Windows URI 形 /C:/Users/... → 剥前导斜杠变为 C:/Users/...
+    if (decoded.size() >= 3 && decoded[0] == '/' && isAlpha(decoded[1]) && decoded[2] == ':') {
+        decoded.erase(0, 1);
+    }
+    // 去掉多余尾斜杠（保留 "/" 与 Windows 盘符根 "C:/"）
+    while (decoded.size() > 1 && decoded.back() == '/') {
+        if (decoded.size() == 3 && isAlpha(decoded[0]) && decoded[1] == ':') break;
+        decoded.pop_back();
+    }
+    return decoded;
+}
+
+std::string parseOsc7WorkingDirectory(const std::string& payload) {
+    return parseOsc7WorkingDirectory(payload, localHostName());
 }
 
 uint32_t VtermCore::bellCount() const {

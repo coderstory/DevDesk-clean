@@ -97,10 +97,8 @@ const ::app::registry::ModuleEntry* wallpaperRow() {
 
 // 防：枚举插错位置导致侧栏/分发顺序漂移。
 REGISTER_TEST(wallpaper_pageid_order,
-              "wallpaper: PageId 序 Agent < Memory < Wallpaper < Mcp < Settings 且 pageIdToString 为 Wallpaper", {
-    DOCTEST_CHECK(static_cast<int>(::core::PageId::Agent) <
-                  static_cast<int>(::core::PageId::Memory));
-    DOCTEST_CHECK(static_cast<int>(::core::PageId::Memory) <
+              "wallpaper: PageId 序 ClaudeProxy < Wallpaper < Mcp < Settings 且 pageIdToString 为 Wallpaper", {
+    DOCTEST_CHECK(static_cast<int>(::core::PageId::ClaudeProxy) <
                   static_cast<int>(::core::PageId::Wallpaper));
     DOCTEST_CHECK(static_cast<int>(::core::PageId::Wallpaper) <
                   static_cast<int>(::core::PageId::Mcp));
@@ -118,18 +116,16 @@ REGISTER_TEST(wallpaper_registry_row,
     constexpr std::size_t kRegistrySize =
         sizeof(::app::registry::kModuleRegistry) /
         sizeof(::app::registry::kModuleRegistry[0]);
-    // 2026-10 重排：调度在 Todo 之后；上线整组（父项 + 任务 + 基础配置）插在 Mcp 与 Settings 之间
     const ::core::PageId kEnumOrder[] = {
         ::core::PageId::Home,         ::core::PageId::Markdown,
         ::core::PageId::Git,          ::core::PageId::Todo,
         ::core::PageId::Schedule,     ::core::PageId::ClaudeProxy,
-        ::core::PageId::Agent,        ::core::PageId::Memory,
-        ::core::PageId::Wallpaper,    ::core::PageId::Mcp,
-        ::core::PageId::Terminal,     ::core::PageId::ReleaseGroup,
-        ::core::PageId::ReleaseTasks, ::core::PageId::ReleaseConfig,
-        ::core::PageId::Settings,     ::core::PageId::About,
+        ::core::PageId::Wallpaper,
+        ::core::PageId::Mcp,
+        ::core::PageId::Terminal,     ::core::PageId::Settings,
+        ::core::PageId::About,
     };
-    DOCTEST_REQUIRE_EQ(kRegistrySize, static_cast<std::size_t>(16));
+    DOCTEST_REQUIRE_EQ(kRegistrySize, static_cast<std::size_t>(11));
     for (std::size_t i = 0; i < kRegistrySize; ++i) {
         DOCTEST_CHECK(::app::registry::kModuleRegistry[i].page == kEnumOrder[i]);
     }
@@ -158,14 +154,10 @@ REGISTER_TEST(wallpaper_registry_row,
 
 // 防：默认被打开，首次启动冒出壁纸页。
 REGISTER_TEST(wallpaper_default_off,
-              "wallpaper: 默认清单 10 项含 git/memory/terminal/release/schedule 不含 wallpaper、moduleEnabled false、sanitized 不自动补", {
+              "wallpaper: 默认清单 8 项含 git/terminal/schedule 不含 wallpaper、moduleEnabled false、sanitized 不自动补", {
     using namespace module::settings;
     const SettingsConfig cfg;
-    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<std::size_t>(10));
-    DOCTEST_CHECK(std::find(cfg.enabledModules.begin(), cfg.enabledModules.end(),
-                            kModuleIdRelease) != cfg.enabledModules.end());
-    DOCTEST_CHECK(std::find(cfg.enabledModules.begin(), cfg.enabledModules.end(),
-                            kModuleIdMemory) != cfg.enabledModules.end());
+    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<std::size_t>(8));
     DOCTEST_CHECK(std::find(cfg.enabledModules.begin(), cfg.enabledModules.end(),
                             kModuleIdWallpaper) == cfg.enabledModules.end());
     DOCTEST_CHECK(!moduleEnabled(cfg, kModuleIdWallpaper));
@@ -180,7 +172,7 @@ REGISTER_TEST(wallpaper_default_off,
 
 // 防：门控键写错/表序错——启用后页面仍不出现，或出现在错误位置。
 REGISTER_TEST(wallpaper_enabled_gating,
-              "wallpaper: 启用后 moduleEnabled true；all-off 3 条、all-on 11 条且 wallpaper 在 Memory 与 Mcp 之间", {
+              "wallpaper: 启用后 moduleEnabled true；all-off 3 条、all-on 10 条且 wallpaper 在 Agent 与 Mcp 之间", {
     using namespace module::settings;
     constexpr std::size_t kRegistrySize =
         sizeof(::app::registry::kModuleRegistry) /
@@ -188,20 +180,18 @@ REGISTER_TEST(wallpaper_enabled_gating,
 
     SettingsConfig allOn;
     allOn.enabledModules = {kModuleIdHome,    kModuleIdMarkdown, kModuleIdTodo,
-                            kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdAgent,
-                            kModuleIdMemory, kModuleIdWallpaper,
+                            kModuleIdSchedule, kModuleIdClaudeProxy,
+                            kModuleIdWallpaper,
                             kModuleIdMcp,
                             kModuleIdSettings};
     DOCTEST_CHECK(moduleEnabled(allOn, kModuleIdWallpaper));
     const auto gated = app::assembly::buildGatedEntries(
         allOn, ::app::registry::kModuleRegistry, kRegistrySize);
-    // 手搓清单不含上线三行；about 恒注册自动并入 → 11 条
-    DOCTEST_REQUIRE_EQ(gated.size(), static_cast<std::size_t>(11));
-    DOCTEST_CHECK(gated[5].page == ::core::PageId::Agent);
-    DOCTEST_CHECK(gated[6].page == ::core::PageId::Memory);
-    DOCTEST_CHECK(gated[7].page == ::core::PageId::Wallpaper);
-    DOCTEST_CHECK(gated[8].page == ::core::PageId::Mcp);
-    DOCTEST_CHECK(gated[9].page == ::core::PageId::Settings);
+    // 手搓清单不含 terminal/git；about 恒注册自动并入 → 9 条
+    DOCTEST_REQUIRE_EQ(gated.size(), static_cast<std::size_t>(9));
+    DOCTEST_CHECK(gated[5].page == ::core::PageId::Wallpaper);
+    DOCTEST_CHECK(gated[6].page == ::core::PageId::Mcp);
+    DOCTEST_CHECK(gated[7].page == ::core::PageId::Settings);
 
     SettingsConfig allOff;
     allOff.enabledModules.clear();
@@ -232,13 +222,13 @@ REGISTER_TEST(wallpaper_toggle_persist,
 
     // 手改配置：wallpaper 保留、未知 ID 过滤、恒启用项补齐（home/settings + wallpaper = 3）。
     // 带当前迁移版本 = 模拟本版本写出的配置；默认模块缺席显式记进豁免集，否则
-    // 池 bug246/249 的内容自校验会把 release/schedule/terminal/memory 补回来污染计数。
+    // 池 bug246 的内容自校验会把 schedule/terminal/git 补回来污染计数。
     DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
         ::core::appDatabase(), SettingsStore::keyNamespace(),
         "{\"moduleDefaultsVersion\": " +
             std::to_string(module::settings::kModuleDefaultsVersion) +
-            ", \"userDisabledModules\": [\"release\", \"schedule\", "
-            "\"terminal\", \"memory\", \"git\"], \"enabledModules\": [\"wallpaper\", "
+            ", \"userDisabledModules\": [\"schedule\", "
+            "\"terminal\", \"git\"], \"enabledModules\": [\"wallpaper\", "
             "\"bogus_module\"]}"));
     const SettingsConfig raw = store.load();
     DOCTEST_CHECK(moduleEnabled(raw, kModuleIdWallpaper));

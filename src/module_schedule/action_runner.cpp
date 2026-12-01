@@ -61,16 +61,31 @@ ActionText parseActionTextImpl(const std::string& actionJson, const std::string&
     ActionText out;
     out.title = ruleName;
     out.body = ruleName;
-    // 轻量提取：{"title":"...","body":"...","deeplink":"..."}——字段值不含转义引号时有效，
-    // 复杂 JSON 交给 S7 UI 生成的规范化文本；这里宁可回退也不引入完整 JSON 解析依赖。
+    // 轻量提取：{"title":"...","body":"...","deeplink":"...","key":"..."}——按 JSON
+    // 字符串规则扫描：反斜杠转义不终止取值，并还原 \\ \" \n \r \t（与编辑弹窗
+    // escapeJsonString 写侧成对：多行提示文本里的换行必须还原成真换行）。
     const auto extract = [&](const char* key) -> std::string {
-        std::string needle = std::string("\"") + key + "\":\"";
+        const std::string needle = std::string("\"") + key + "\":\"";
         std::size_t pos = actionJson.find(needle);
         if (pos == std::string::npos) return {};
         pos += needle.size();
-        std::size_t end = actionJson.find('"', pos);
-        if (end == std::string::npos) return {};
-        return actionJson.substr(pos, end - pos);
+        std::string value;
+        for (; pos < actionJson.size(); ++pos) {
+            const char c = actionJson[pos];
+            if (c == '"') return value;
+            if (c != '\\') {
+                value += c;
+                continue;
+            }
+            if (++pos >= actionJson.size()) break;
+            switch (actionJson[pos]) {
+                case 'n': value += '\n'; break;
+                case 'r': value += '\r'; break;
+                case 't': value += '\t'; break;
+                default: value += actionJson[pos]; break;  // \" \\ 及其余转义取字面字符
+            }
+        }
+        return {};  // 未闭合
     };
     const std::string title = extract("title");
     const std::string body = extract("body");
@@ -374,6 +389,36 @@ core::Result<RunOutcome> ActionRunner::run(const RunContext& ctx) {
         return core::Result<RunOutcome>::ok(std::move(out));
     }
 
+    if (ctx.actionKind == "alarm") {
+        // 闹钟：固定投内置 alarm 渠道，不看 channel_ids（闹钟自带呈现面，用户不必勾渠道）。
+        Delivery delivery;
+        const ActionText text = parseActionText(ctx.actionJson, ctx.ruleName);
+        delivery.title = text.title;
+        delivery.body = text.body;
+        delivery.level = 3;
+        delivery.runId = ctx.runId;
+        delivery.dedupeKey = ctx.originKey + ":" + std::to_string(ctx.plannedAt);
+        auto report = channels_.deliver(std::vector<std::string>{kChannelAlarm}, delivery);
+        if (report.isFail()) {
+            out.status = "failed";
+            out.error = report.errorMessage();
+            return core::Result<RunOutcome>::ok(std::move(out));
+        }
+        const auto& entries = report.value().entries;
+        const bool delivered = !entries.empty() && entries.front().receipt.isOk() &&
+            classifyReceipt(entries.front().receipt.value()) == ReceiptClass::kSuccess;
+        if (!delivered) {
+            out.status = "failed";
+            if (entries.empty()) out.error = "闹钟渠道分发报告为空";
+            else if (entries.front().receipt.isFail()) out.error = entries.front().receipt.errorMessage();
+            else out.error = "闹钟投递失败：" + entries.front().receipt.value().detail;
+            return core::Result<RunOutcome>::ok(std::move(out));
+        }
+        out.status = "success";
+        out.summary = "闹钟已触发";
+        return core::Result<RunOutcome>::ok(std::move(out));
+    }
+
     if (ctx.actionKind != "remind" && ctx.actionKind != "remind_open" &&
         ctx.actionKind != "webhook_only") {
         return core::Result<RunOutcome>::fail(
@@ -383,6 +428,14 @@ core::Result<RunOutcome> ActionRunner::run(const RunContext& ctx) {
 
     // remind / remind_open / webhook_only：统一按 channel_ids[] 分发（§4.3 反模式禁令：
     // 不在这里判渠道种类）。remind_open 额外产出 deeplink 载荷，跳转执行归 app 层。
+    // 提醒类动作零渠道 = 无处呈现：run 记 failed，不再以「已投递 0 个渠道」记成功
+    //（保存侧已红字拦，这里兜存量规则与绕过 UI 的写入）。
+    if (ctx.channelIds.empty()) {
+        out.status = "failed";
+        out.error = "提醒类动作未配置任何通知渠道";
+        return core::Result<RunOutcome>::ok(std::move(out));
+    }
+
     const ActionText text = parseActionText(ctx.actionJson, ctx.ruleName);
     Delivery delivery;
     delivery.title = text.title;
