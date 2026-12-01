@@ -354,25 +354,25 @@ REGISTER_TEST(sidebar_collapsed_compose,
     DOCTEST_CHECK(icon != nullptr);
     DOCTEST_CHECK(floatEq(icon->x, 22.0f));
 
-    // 折叠开关：正常档直径 28 正圆（radius=14）、常态 1px 圆框描边、50.6 预留区内
-    // 垂直居中后上提 4px：toggleY = H−50.6+11.3−4 = 956.7；折叠态水平居中：
-    // (72−28)/2=22。热区 = 绘制区外扩 4px：36×36
+    // 折叠开关：正常档直径 32 正圆（radius=16）、常态 1px 圆框描边、50.6 预留区内
+    // 垂直居中后上提 4px：toggleY = H−50.6+9.3−4 = 954.7；折叠态水平居中：
+    // (72−32)/2=20。热区 = 绘制区外扩 4px：40×40
     const auto* toggle = ui.find("app.sidebar.toggle");
     DOCTEST_CHECK(toggle != nullptr);
-    DOCTEST_CHECK(floatEq(toggle->x, 22.0f));
-    DOCTEST_CHECK(floatEq(toggle->y, 956.7f));  // 1000 − 50.6 + 11.3 − 4
-    DOCTEST_CHECK(floatEq(toggle->width.value, 28.0f));
-    DOCTEST_CHECK(floatEq(toggle->height.value, 28.0f));
-    DOCTEST_CHECK(floatEq(toggle->radius, 14.0f));
+    DOCTEST_CHECK(floatEq(toggle->x, 20.0f));
+    DOCTEST_CHECK(floatEq(toggle->y, 954.7f));  // 1000 − 50.6 + 9.3 − 4
+    DOCTEST_CHECK(floatEq(toggle->width.value, 32.0f));
+    DOCTEST_CHECK(floatEq(toggle->height.value, 32.0f));
+    DOCTEST_CHECK(floatEq(toggle->radius, 16.0f));
     DOCTEST_CHECK(floatEq(toggle->border.width, 1.0f));
     DOCTEST_CHECK(floatEq(toggle->border.color.r,
                           ::core::theme::current().colors.borderDefault.r));
     const auto* hot = ui.find("app.sidebar.toggle.hot");
     DOCTEST_REQUIRE(hot != nullptr);
-    DOCTEST_CHECK(floatEq(hot->x, 18.0f));  // 22 − 4
-    DOCTEST_CHECK(floatEq(hot->y, 952.7f));  // 956.7 − 4
-    DOCTEST_CHECK(floatEq(hot->width.value, 36.0f));  // 28 + 8
-    DOCTEST_CHECK(floatEq(hot->height.value, 36.0f));
+    DOCTEST_CHECK(floatEq(hot->x, 16.0f));  // 20 − 4
+    DOCTEST_CHECK(floatEq(hot->y, 950.7f));  // 954.7 − 4
+    DOCTEST_CHECK(floatEq(hot->width.value, 40.0f));  // 32 + 8
+    DOCTEST_CHECK(floatEq(hot->height.value, 40.0f));  // 32 + 8
     DOCTEST_CHECK(hot->onClick != nullptr);  // 点击回调在热区（视觉缩小不损命中）
 
     // 模块内容区宽度跟随侧边栏实际占宽
@@ -391,10 +391,10 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     // 141 回归缝（need186 §11.6 机制转义）：旧「越线整行不画」藏行退役，改由
     // 滚动区 viewport 裁剪保障「行永不绘制进按钮预留区」，被裁行滚动触达。
     // 矮窗（body 420，极紧档起点 80/行高 36/行距 2）+ 8 个平铺项：
-    //   contentH = 8×(36+2)−2 = 302；viewportH = 420−47.2−149.6 = 223.2 → 溢出 78.8px
-    //   （展开态 logo 占槽位 70% → 块高 133.6、导航起点 149.6），maxOffset = 78.8；滚到底
-    //   （offset=9.2）最后一行（Mcp，画布 y 266..302）完整可见，可见行底 =
-    //   149.6+302−78.8 = 372.8 ≤ toggle 上缘 420−47.2+11.1−4 = 379.9（不进按钮区）。
+    //   contentH = 8×(36+2)−2 = 302；viewportH = 420−47.2−124.4 = 248.4 → 溢出 53.6px
+    //   （展开态 logo 占槽位 55% → 块高 108.4、导航起点 124.4），maxOffset = 53.6；滚到底
+    //   最后一行（Mcp，画布 y 266..302）完整可见，可见行底 =
+    //   124.4+302−53.6 = 372.8 ≤ toggle 上缘 420−47.2+9.1−4 = 377.9（不进按钮区）。
     // 下文全部 y 是**侧栏局部坐标**（compose 内部口径）。macOS 系统标题栏让位
     // 30px 在 compose 入口扣掉（kSystemTitleBarInset），窗口高要把它加回去
     //（60caabaa 双机同步口径）。
@@ -432,7 +432,7 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     ui.layout(screen.width, screen.height);
 
     const float contentH = 8.0f * 38.0f - 2.0f;   // 302
-    const float viewportH = 420.0f - 47.2f - 149.6f;  // 223.2（展开态导航起点 149.6）
+    const float viewportH = 420.0f - 47.2f - 124.4f;  // 248.4（展开态导航起点 124.4）
 
     // 藏行退役：8 行全部在树（含旧口径越线不画的 Mcp），滚动触达
     DOCTEST_CHECK(ui.find("app.sidebar.item.Memory.hit") != nullptr);
@@ -443,24 +443,24 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     // offset clamp 收敛：9999 → 9.2 = contentH − viewportH（§11.6 建议②）
     const auto* nav = ui.find("app.sidebar.nav");
     DOCTEST_REQUIRE(nav != nullptr);
-    DOCTEST_CHECK(floatEq(nav->scrollOffset, 78.8f));
+    DOCTEST_CHECK(floatEq(nav->scrollOffset, 53.6f));
     DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, contentH - viewportH));
 
     // viewport 下界锚 = H − kToggleZoneH（守卫公式转义，§11.2）。
     // 注意坐标口径：builder y 是侧栏局部坐标，frame 是窗口绝对坐标（差
     // kExpectedBodyTop）——相对算术一律用 builder 值
-    DOCTEST_CHECK(floatEq(nav->y, 149.6f));  // navStart（极紧档，展开态 logo 117.6）
-    DOCTEST_CHECK(floatEq(nav->frame.height, viewportH));  // 223.2
+    DOCTEST_CHECK(floatEq(nav->y, 124.4f));  // navStart（极紧档，展开态 logo 92.4）
+    DOCTEST_CHECK(floatEq(nav->frame.height, viewportH));  // 248.4
 
     // 滚到底最后一行完整可见（画布 y 266..302，视口内 256.8..292.8 ⊆ [0,292.8]）
     DOCTEST_CHECK(mcpHit->y + 36.0f - nav->scrollOffset <= viewportH + 0.01f);
     DOCTEST_CHECK(mcpHit->y - nav->scrollOffset >= -0.01f);
     // 行永不进按钮预留区：滚到底可见内容底 ≤ toggle 上缘（141 结论保留，机制换
-    // viewport）。2026-11-25 极紧区 47.2 后整内容高不等式不再恒成立（382>376.8），
-    // 视口裁剪下的有效判据 = 内容底 − offset：80+302−9.2=372.8 ≤ zone 底 372.8 ≤ 钮上缘 376.8
+    // viewport）。视口裁剪下的有效判据 = 内容底 − offset：
+    // 124.4+302−53.6=372.8 ≤ zone 底 372.8 ≤ 钮上缘 377.9
     const auto* toggle = ui.find("app.sidebar.toggle");
     DOCTEST_REQUIRE(toggle != nullptr);
-    DOCTEST_CHECK(floatEq(toggle->y, 379.9f));  // H−47.2+11.1−4（极紧档）
+    DOCTEST_CHECK(floatEq(toggle->y, 377.9f));  // H−47.2+9.1−4（极紧档，钮 29）
     DOCTEST_CHECK(nav->y + contentH - nav->scrollOffset <= toggle->y + 0.01f);
 
     app::setNavScrollOffsetForTests(0.0f);  // offset 复位（进程级态）
@@ -493,17 +493,17 @@ REGISTER_TEST(sidebar_expanded_compose,
     //（.mark 矢量瓦，同 ui_kit::drawDevDeskLogo 契约），「DevDesk」文本改由自绘
     // 标题栏承载（app.titlebar.brand）。
     // bug165：W=1600→宽档 56 × H=1000 正常档不设限 → logo 56；品牌块加高 72
-    //（=56+16）、topPad −4=28——(200-56)/2=72、(133.6-117.6)/2=8
+    //（=56+16）、topPad −4=28——(200-56)/2=72、(108.4-92.4)/2=8
     const auto* brand = ui.find("app.sidebar.brand");
     DOCTEST_CHECK(brand != nullptr);
     DOCTEST_CHECK(floatEq(brand->y, 28.0f));
     const auto* mark = ui.find("app.sidebar.brand.mark");
     DOCTEST_CHECK(mark != nullptr);
-    DOCTEST_CHECK(floatEq(mark->x, 41.2f));  // (200-117.6)/2，行内水平居中
+    DOCTEST_CHECK(floatEq(mark->x, 53.8f));  // (200-92.4)/2，行内水平居中
     DOCTEST_CHECK(floatEq(mark->y, 8.0f));   // (72-56)/2，行内垂直居中
-    DOCTEST_CHECK(floatEq(mark->width.value, 117.6f));
+    DOCTEST_CHECK(floatEq(mark->width.value, 92.4f));
     DOCTEST_CHECK(ui.find("app.sidebar.brand.logo") == nullptr);  // 旧展开态 logo 子元素已并
-    // 导航起点 28+133.6+24=185.6（logo≥56 块加高 + topPad/gap −4 补偿链）；§11 行 y 为
+    // 导航起点 28+108.4+24=160.4（logo≥56 块加高 + topPad/gap −4 补偿链）；§11 行 y 为
     // 画布坐标（−navStart），首行贴视口顶
     DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Home.hit")->y, 0.0f));
     const auto* label = ui.find("app.sidebar.item.Home.label");
@@ -514,9 +514,9 @@ REGISTER_TEST(sidebar_expanded_compose,
     DOCTEST_CHECK(floatEq(icon->x, 28.0f));  // padX 16 + inset 12
 
     DOCTEST_CHECK(ui.find("app.sidebar.item.Home.tip") == nullptr);
-    // §10.2 正常档 + 2026-11-25 面积 −25%：钮 34.6、toggleY=H−50.6+4=953.4；水平 padX+8=24
+    // §10.2 正常档（2026-12-01 钮 32）：toggleY = 1000−50.6+9.3−4 = 954.7；水平 padX+8=24
     DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->x, 24.0f));
-    DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 956.7f));
+    DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 954.7f));
     DOCTEST_CHECK(floatEq(app::pageContentWidth(1600.0f), 1400.0f));
     DOCTEST_CHECK(floatEq(RecordingModule::lastScreenWidth, 1400.0f));
 
@@ -1058,7 +1058,7 @@ REGISTER_TEST(sidebar_height_adaptive_tiers,
     test_support::ScopedAppRouter scoped(&router);
 
     // 正常档：W=1600 → logo 56（宽档主导，钳内）→ 块高 72、topPad/gap −4 →
-    // 起点 28+72+24=124；步进 44；钮 34.6/区 50.6（§10.2 + 2026-11-25 面积 −25%）
+    // 起点 28+72+24=124；步进 44；钮 32/区 50.6（§10.2；2026-12-01 放大一档）
     {
         eui::Ui ui;
         ui.begin("tier_normal");
@@ -1068,15 +1068,15 @@ REGISTER_TEST(sidebar_height_adaptive_tiers,
         app::compose(ui, screen);
         ui.end();
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand")->y, 28.0f));  // 32−4 块加高补偿
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand.mark")->width.value, 117.6f));  // 槽位 70%
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand.mark")->width.value, 92.4f));  // 槽位 55%
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Home.hit")->y, 0.0f));
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Markdown.hit")->y, 44.0f));
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 956.7f));  // H−50.6+11.3−4
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->width.value, 28.0f));
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 954.7f));  // H−50.6+9.3−4
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->width.value, 32.0f));
     }
     // 紧凑档：topPad/brandNavGap 16 → logo 56（bug143 95cba613：高度档仅极紧兜底
     // 48；56≥56 → 块加高 72、topPad/gap −4=12）→ 起点 12+72+12=96；步进仍 44；
-    // 钮 31.2/区 47.2（2026-11-25 面积 −25%）
+    // 钮 29/区 47.2（2026-12-01 放大一档）
     {
         eui::Ui ui;
         ui.begin("tier_compact");
@@ -1086,14 +1086,14 @@ REGISTER_TEST(sidebar_height_adaptive_tiers,
         app::compose(ui, screen);
         ui.end();
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand")->y, 12.0f));  // 16−4 块加高补偿
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand.mark")->width.value, 117.6f));
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand.mark")->width.value, 92.4f));
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Home.hit")->y, 0.0f));
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Markdown.hit")->y, 44.0f));
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 659.9f));  // H−47.2+11.1−4
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->width.value, 25.0f));
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 657.9f));  // H−47.2+9.1−4
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->width.value, 29.0f));
     }
     // 极紧档：12/12/行高 36/行距 2 → 起点 80、步进 38；logo 48（95cba613 矮窗
-    // 兜底 48）、钮 31.2/区 47.2（2026-11-25 面积 −25%）
+    // 兜底 48）、钮 29/区 47.2（2026-12-01 放大一档）
     {
         eui::Ui ui;
         ui.begin("tier_tight");
@@ -1103,26 +1103,26 @@ REGISTER_TEST(sidebar_height_adaptive_tiers,
         app::compose(ui, screen);
         ui.end();
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand")->y, 8.0f));  // 12−4 块加高补偿
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand.mark")->width.value, 117.6f));
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.brand.mark")->width.value, 92.4f));
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Home.hit")->y, 0.0f));
         DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Markdown.hit")->y, 38.0f));
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 619.9f));  // H−47.2+11.1−4
-        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->width.value, 25.0f));
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->y, 617.9f));  // H−47.2+9.1−4
+        DOCTEST_CHECK(floatEq(ui.find("app.sidebar.toggle")->width.value, 29.0f));
     }
     app::setSidebarCollapsed(false);  // 复位进程级全局态
     app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
     return true;
 })
 
-// 展开态品牌 logo = 槽位可用空间的 70%（纯函数直测）：宽/高取小、下限 40 生效、
+// 展开态品牌 logo = 槽位可用空间的 55%（纯函数直测）：宽/高取小、下限 40 生效、
 // 极小或为负的可用高不越界。折叠带（72px）不走本函数（恒 48）。
 REGISTER_TEST(sidebar_expanded_logo_size_pure,
-              "sidebar: 展开态 logo 边长纯函数 = max(40, 0.7×min(槽宽, 槽高))", {
+              "sidebar: 展开态 logo 边长纯函数 = max(40, 0.55×min(槽宽, 槽高))", {
     // 200 宽侧栏：槽位宽 = 200 − 2×padX(16) = 168，高充裕 → 宽主导
-    DOCTEST_CHECK(floatEq(app::expandedLogoSize(168.0f, 600.0f), 117.6f));
+    DOCTEST_CHECK(floatEq(app::expandedLogoSize(168.0f, 600.0f), 92.4f));
     // 高主导：槽位高 < 槽位宽
-    DOCTEST_CHECK(floatEq(app::expandedLogoSize(168.0f, 100.0f), 70.0f));
-    DOCTEST_CHECK(floatEq(app::expandedLogoSize(100.0f, 100.0f), 70.0f));
+    DOCTEST_CHECK(floatEq(app::expandedLogoSize(168.0f, 100.0f), 55.0f));
+    DOCTEST_CHECK(floatEq(app::expandedLogoSize(100.0f, 100.0f), 55.0f));
     // 下限：可用高趋零 / 为负（极矮窗预算透支）恒 40
     DOCTEST_CHECK(floatEq(app::expandedLogoSize(168.0f, 40.0f), 40.0f));
     DOCTEST_CHECK(floatEq(app::expandedLogoSize(168.0f, 0.0f), 40.0f));
@@ -1131,11 +1131,11 @@ REGISTER_TEST(sidebar_expanded_logo_size_pure,
     return true;
 })
 
-// 展开态 logo 落位：与窗口宽无关（侧栏宽固定 → 槽位宽主导，恒 117.6）；极矮窗随
+// 展开态 logo 落位：与窗口宽无关（侧栏宽固定 → 槽位宽主导，恒 92.4）；极矮窗随
 // 槽位高收缩且不侵入开关预留区；品牌块与导航不重叠；折叠态不变（48 / 块高 56 /
 // topPad 32）。
 REGISTER_TEST(sidebar_expanded_logo_slot_ratio,
-              "sidebar: 展开态 logo = 槽位 70%（117.6）/ 矮窗收缩 / 折叠态 48 不变", {
+              "sidebar: 展开态 logo = 槽位 55%（92.4）/ 矮窗收缩 / 折叠态 48 不变", {
     app::setCustomTitlebarMode(false);
     app::setSidebarCollapsed(false);
     RecordingModule home(::core::PageId::Home, "首页");
@@ -1150,12 +1150,12 @@ REGISTER_TEST(sidebar_expanded_logo_slot_ratio,
     };
     // 极紧档槽位高 = H − 12 − 12 − 47.2 − 4×36 − 16 = H − 231.2 → 360/300 时 128.8 / 68.8
     const Case cases[] = {
-        {1000.0f, 1000.0f, 117.6f},  // 正常档窄窗
-        {2000.0f, 1000.0f, 117.6f},  // 正常档宽窗：不再随窗宽分档
-        {1600.0f, 700.0f, 117.6f},   // 紧凑档
-        {1600.0f, 600.0f, 117.6f},   // 极紧档（最小窗高 640 扣标题条）
-        {1600.0f, 360.0f, 90.16f},   // 极矮：高主导 0.7×128.8
-        {1600.0f, 300.0f, 48.16f},   // 极矮：高主导 0.7×68.8
+        {1000.0f, 1000.0f, 92.4f},  // 正常档窄窗
+        {2000.0f, 1000.0f, 92.4f},  // 正常档宽窗：不再随窗宽分档
+        {1600.0f, 700.0f, 92.4f},   // 紧凑档
+        {1600.0f, 600.0f, 92.4f},   // 极紧档（最小窗高 640 扣标题条）
+        {1600.0f, 360.0f, 70.84f},   // 极矮：高主导 0.55×128.8
+        {1600.0f, 300.0f, 40.0f},    // 极矮：高主导 0.55×68.8=37.84 不足下限、兜底 40
     };
     for (const Case& c : cases) {
         app::setSidebarCollapsed(false);
@@ -1260,7 +1260,7 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     DOCTEST_CHECK(floatEq(idle->shadow.offset.y, 1.0f));
     const auto* idleIcon = ui.find("app.sidebar.toggle.icon");
     DOCTEST_REQUIRE(idleIcon != nullptr);
-    DOCTEST_CHECK(floatEq(idleIcon->fontSize, 14.0f));  // 码点=钮径 50%（28×0.5）
+    DOCTEST_CHECK(floatEq(idleIcon->fontSize, 16.0f));  // 码点=钮径 50%（32×0.5）
     const auto* idleHot = ui.find("app.sidebar.toggle.hot");
     DOCTEST_REQUIRE(idleHot != nullptr);
     DOCTEST_CHECK(idleHot->onHoverChanged != nullptr);  // 交互回调在热区
@@ -1474,10 +1474,10 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
     router.registerModule(&about);
     test_support::ScopedAppRouter scoped(&router);
 
-    // ① H=680 紧凑档：logo 56 → 块加高、起点 96（95cba613）；bug368 方案 C 后
-    //   视口 = footerTop − navStart = (680−47.2−109) − 157.6 = 366.2，工作区 contentH =
+    // ① H=680 紧凑档：logo 92.4 → 块加高、起点 132.4；bug368 方案 C 后
+    //   视口 = footerTop − navStart = (680−47.2−109) − 132.4 = 391.4，工作区 contentH =
     //    10×44−4 = 436（9 平铺 + Release 分组头；系统组移出滚动流）
-    //   → 溢出 8.2，滚动组件出现（bug188：零宽不可见）
+    //   → 溢出 44.6，滚动组件出现（bug188：零宽不可见）
     {
         eui::Ui ui;
         ui.begin("scroll_680_collapsed");
@@ -1489,12 +1489,12 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         ui.layout(screen.width, screen.height);
         const auto* nav = ui.find("app.sidebar.nav");
         DOCTEST_REQUIRE(nav != nullptr);
-        DOCTEST_CHECK(floatEq(nav->y, 157.6f));  // navStart（紧凑档，展开态 logo 117.6）
-        DOCTEST_CHECK(floatEq(nav->frame.height, 366.2f));  // 523.8 − 157.6
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 436.0f - 366.2f));
+        DOCTEST_CHECK(floatEq(nav->y, 132.4f));  // navStart（紧凑档，展开态 logo 92.4）
+        DOCTEST_CHECK(floatEq(nav->frame.height, 391.4f));  // 523.8 − 132.4
+        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 436.0f - 391.4f));
     }
-    // ④ 展开 ReleaseGroup（+2 子行）→ 12 行 contentH = 12×44−4 = 524 > 427.8
-    //   → 滚动组件出现（bug188：零宽不可见）、offset 下界 = 96.2
+    // ④ 展开 ReleaseGroup（+2 子行）→ 12 行 contentH = 12×44−4 = 524 > 391.4
+    //   → 滚动组件出现（bug188：零宽不可见）、offset 下界 = 132.6
     app::toggleSidebarGroup(::core::PageId::ReleaseGroup);
     {
         eui::Ui ui;
@@ -1515,10 +1515,10 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         DOCTEST_REQUIRE(thumb != nullptr);
         DOCTEST_CHECK(floatEq(sb->frame.width, 0.0f));
         DOCTEST_CHECK(floatEq(thumb->frame.width, 0.0f));
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 524.0f - 366.2f));
+        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 524.0f - 391.4f));
     }
-    // ④ 收起 → contentKey 重测 10 行 → maxOffset 回 8.2（bug368 后分组收起仍溢出
-    //   8.2px：系统组不再吃滚动流，但视口同时减了 109）；offset 仍 0（当前页 Home 在顶部）
+    // ④ 收起 → contentKey 重测 10 行 → maxOffset 回 44.6（bug368 后分组收起仍溢出
+    //   44.6px：系统组不再吃滚动流，但视口同时减了 109）；offset 仍 0（当前页 Home 在顶部）
     app::toggleSidebarGroup(::core::PageId::ReleaseGroup);
     {
         eui::Ui ui;
@@ -1532,11 +1532,11 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         const auto* nav = ui.find("app.sidebar.nav");
         DOCTEST_REQUIRE(nav != nullptr);
         DOCTEST_CHECK(floatEq(nav->scrollOffset, 0.0f));
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 436.0f - 366.2f));
+        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 436.0f - 391.4f));
     }
     // ② H=560 极紧收起态：工作区 contentH = 10×38−2 = 378，
-    //   footerZoneH 99 → viewportH = (560−47.2−99) − 149.6 = 264.2 → 溢出 113.8；
-    //   offset 预置超界值 → clamp 到 113.8（§11.2；预置帧跳过自动滚入保持该值）
+    //   footerZoneH 99 → viewportH = (560−47.2−99) − 124.4 = 289.4 → 溢出 88.6；
+    //   offset 预置超界值 → clamp 到 88.6（§11.2；预置帧跳过自动滚入保持该值）
     app::setNavScrollOffsetForTests(9999.0f);
     {
         eui::Ui ui;
@@ -1549,8 +1549,8 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         ui.layout(screen.width, screen.height);
         const auto* nav = ui.find("app.sidebar.nav");
         DOCTEST_REQUIRE(nav != nullptr);
-        DOCTEST_CHECK(floatEq(nav->y, 149.6f));  // navStart（极紧档）
-        DOCTEST_CHECK(floatEq(nav->frame.height, 264.2f));  // footerTop 413.8 − 149.6
+        DOCTEST_CHECK(floatEq(nav->y, 124.4f));  // navStart（极紧档）
+        DOCTEST_CHECK(floatEq(nav->frame.height, 289.4f));  // footerTop 413.8 − 124.4
         // bug188：滚动条零宽（视觉全无），滚动能力保留（offset/maxOffset 下方断言）
         const auto* sb = ui.find("app.sidebar.nav.scroll");
         const auto* thumb = ui.find("app.sidebar.nav.scroll.thumb");
@@ -1558,8 +1558,8 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         DOCTEST_REQUIRE(thumb != nullptr);
         DOCTEST_CHECK(floatEq(sb->frame.width, 0.0f));
         DOCTEST_CHECK(floatEq(thumb->frame.width, 0.0f));
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 378.0f - 264.2f));
-        DOCTEST_CHECK(floatEq(nav->scrollOffset, 113.8f));  // clamp 收敛
+        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 378.0f - 289.4f));
+        DOCTEST_CHECK(floatEq(nav->scrollOffset, 88.6f));  // clamp 收敛
         // 滚到底最后一条工作行（ReleaseGroup 父项，画布 y 342..378）完整可见
         const auto* lastWorkHit = ui.find("app.sidebar.item.ReleaseGroup.hit");
         DOCTEST_REQUIRE(lastWorkHit != nullptr);

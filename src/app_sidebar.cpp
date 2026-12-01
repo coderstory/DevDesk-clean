@@ -199,9 +199,10 @@ float pageContentWidth(float windowWidth) {
     return windowWidth - sidebarWidth();
 }
 
-// 展开态品牌 logo 边长 = 槽位可用空间（扣内边距后的宽高取小）的 70%，下限 40
+// 展开态品牌 logo 边长 = 槽位可用空间（扣内边距后的宽高取小）的 55%，下限 40
+//（2026-12-01 老板令：70% 档观感偏大，缩一档；slotW=168 → 117.6→92.4）
 float expandedLogoSize(float slotW, float slotH) {
-    return std::max(40.0f, 0.7f * std::min(slotW, slotH));
+    return std::max(40.0f, 0.55f * std::min(slotW, slotH));
 }
 
 // 常驻侧边栏：row(侧边栏, 页面内容)，列出 Router 全部已注册模块，当前页高亮，点击 navigateTo。
@@ -269,19 +270,19 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
     float brandNavGap = 28.0f;
     float gap = 4.0f;
     float itemH = ui_kit::kNavItemH;  // 40（正常/紧凑档）
-    float toggleSize = 28.0f;  // 视觉钮径；热区 = 钮径外扩 4px，预留区不随钮缩
+    float toggleSize = 32.0f;  // 视觉钮径（2026-12-01 老板令：28→32 放大一档）；热区 = 钮径外扩 4px，预留区不随钮缩
     float toggleZoneH = 50.6f;  // 预留区（按钮在其内垂直居中后上提 4px）
     if (availH < 680.0f) {
         topPad = 12.0f;
         brandNavGap = 12.0f;
         gap = 2.0f;
         itemH = 36.0f;
-        toggleSize = 25.0f;
+        toggleSize = 29.0f;
         toggleZoneH = 47.2f;
     } else if (availH < 712.0f) {
         topPad = 16.0f;
         brandNavGap = 16.0f;
-        toggleSize = 25.0f;
+        toggleSize = 29.0f;
         toggleZoneH = 47.2f;
     }
     const float padX = t.sizes.spacingLarge;
