@@ -60,6 +60,13 @@ enum class ConfirmOutcome {
 // confirm 仅 Claimed 态可用；Ok 与 InvalidCode 均可能推进状态
 ConfirmOutcome confirmBindToken(BindToken& t, const std::string& code, std::int64_t nowSec);
 
+// need#583：桌面 QR 直扫确认（QR 内容 = otpauth URI，桌面持令牌本体，无 URL 占有
+// 证明环节）。与 confirmBindToken 的差异：claim 不是前置态而是对码通过后的推进
+// 步骤——错码保持 Unclaimed（绑定未完成、可整码重试），对码通过 = claim→confirm
+// 一次走完（终态 Used）。防爆破计数与 confirmBindToken 同源：累计 5 次错码 →
+// WrongCodes 终态。已 Claimed 的令牌同样可走本路径（web claim 过的半程绑定）。
+ConfirmOutcome confirmQrBindToken(BindToken& t, const std::string& code, std::int64_t nowSec);
+
 // ---------- TOTP（技术卡 §7.2） ----------
 
 inline constexpr int kTotpDigits = 6;

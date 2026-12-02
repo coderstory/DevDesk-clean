@@ -19,6 +19,18 @@ enum class WebBindState {
     Stopping,  // stop() 已摘服务器、正在等 httplib 工作线程 join（in-flight 请求可见）
 };
 
+// need#583 绑定面板状态机（UI 会话态，与服务无关）：展开/收起/锁定/错码计数都是
+// 面板状态，服务层只持 bound 与绑定令牌真值——快照三槽（bindPanel/
+// bindRemainingAttempts/bindLockUntil）由 module_settings 面板状态机每帧推导后
+// 覆写进采样副本（服务实现 snapshotLocked() 不填）。绑定真值一律读 bindTime/
+// qrMatrix/tokenRemainingSec，不得以本枚举替代服务真值。
+enum class WebBindPanelState {
+    Unbound,           // S1 未绑定·展开（QR+步骤+确认行）
+    UnboundCollapsed,  // S4 未绑定·收起（暂不绑定/解绑后落点）
+    Bound,             // S5 已绑定
+    Locked,            // S3 错码锁定（倒计时中）
+};
+
 // 只读快照：实现侧在 UI 主线程采样，消费方按值取走后再画（不得持锁渲染）
 struct WebAccessSnapshot {
     bool running = false;
@@ -33,6 +45,11 @@ struct WebAccessSnapshot {
     int qrSize = 0;
     int tokenRemainingSec = 0;           // 绑定令牌剩余秒数；0 = 无有效令牌
     std::string error;                   // bindState == Error 时的人话原因
+    // need#583 面板状态机三槽（module_settings 每帧覆写；默认值只在服务实现
+    // 构造的快照里出现——未覆写直接消费时按收起/满次数/未锁处理）
+    WebBindPanelState bindPanel = WebBindPanelState::UnboundCollapsed;
+    int bindRemainingAttempts = 5;      // 错码剩余可试次数（5 = 服务防爆破策略上限）
+    std::int64_t bindLockUntil = 0;     // unix 秒锁定截止；0 = 未锁定
 };
 
 // 未设置的字段 = 保持原值（补丁语义，唯一写入入口 writeSettings 消费）
@@ -57,6 +74,11 @@ public:
     virtual core::Result<void> refreshToken() = 0;
     // 撤销验证器绑定：清空票据表，所有网页登录立即失效
     virtual core::Result<void> revokeBinding() = 0;
+    // need#583：桌面六位码确认闭环（QR=otpauth 直扫后的验码收口，UI 待新设计接线）。
+    // 错误码语义与网页 bind.confirm 同源：Ok；ValidationError("bad_code")＝码错可重试；
+    // Conflict("bind_invalid")＝累计 5 次错码令牌作废；Conflict("bad_token"/"no_token")；
+    // Internal("persist_failed")＝绑定落库失败已回滚（令牌已重生成，需重新绑定）。
+    virtual core::Result<void> confirmBinding(const std::string& code) = 0;
     // 设置单一写入入口：校验 → 写内存 → 落库（失败回滚）→ 广播；网页与桌面面板共用
     virtual core::Result<void> writeSettings(const TerminalSettingsPatch& patch) = 0;
 };

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <system_error>
 #include <utility>
@@ -46,8 +47,12 @@ std::string stringifyOr(const JsonValue& value, const char* fallback) {
 }
 
 // cookie_key 在 app_secrets 中只存 hex 文本（value 列走 protect 后端，非明文文件）。
+// need#583 追加：TOTP 绑定同通道落库（totp_secret=hex 20B，totp_bound_at=unix 秒十
+// 进制文本）——绑定确认后写、撤销/换令牌清、启动时装载。
 constexpr const char* kCookieKeyService = "devdesk.web_terminal";
 constexpr const char* kCookieKeyAccount = "cookie_key";
+constexpr const char* kTotpSecretAccount = "totp_secret";
+constexpr const char* kTotpBoundAtAccount = "totp_bound_at";
 
 std::string hexFromBytes(const std::vector<std::uint8_t>& bytes) {
     static const char kHex[] = "0123456789abcdef";
@@ -152,6 +157,9 @@ WebTerminalService::WebTerminalService()
       gridEncoder_(std::make_unique<::terminal::web::WebGridEncoder>()) {
     // 票据落地：重启后浏览器凭本地票据免登录（P0-2 持久化）。损坏文件解析为空表。
     tickets_ = TicketStore::loadFromFile(core::paths::appDataDir() / "web_tickets.dat");
+    // need#583 追加：已绑定态从 app_secrets 装载（重启后验证器条目不作废、
+    // totp.login 验码链完整）；未落库 = 未绑定，库异常保持未绑定（restore 内判）
+    restoreTotpBinding();
     // cookie_key 不在此生成：必须从 app_secrets 载入/落库（重启后旧票据仍可验签）。
     if (devConfig_.autostart) {
         if (devConfig_.port > 0) port_ = devConfig_.port;
@@ -263,6 +271,8 @@ core::Result<void> WebTerminalService::refreshToken() {
     bindToken_ = token.value();
     hasBindToken_ = true;
     totpSecret_.clear();
+    // need#583：secret 被作废 → 持久化行同步清（存储镜像内存，防重启复活已废密钥）
+    clearPersistedTotpLocked();
     return core::Result<void>::ok();
 }
 
@@ -279,10 +289,119 @@ core::Result<void> WebTerminalService::revokeBinding() {
         bound_ = false;
         boundAt_ = 0;
         lastLogin_ = 0;
+        // need#583：删除绑定 = 验证器条目作废——持久化行必须一并清，否则重启后
+        // 旧绑定复活（用户语义：下次要重绑）
+        clearPersistedTotpLocked();
         persistTicketsLocked();
     }
     bridge_.publish("revoke", "{}", /*control=*/true);
     return core::Result<void>::ok();
+}
+
+core::Result<void> WebTerminalService::confirmBinding(const std::string& code) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!hasBindToken_) {
+        return core::Result<void>::fail(core::ErrorCode::Conflict, "no_token");
+    }
+    const auto now = nowSec();
+    // need#583：桌面确认走 QR 直扫组合验码（错码保持 Unclaimed 可重试，对码过
+    // claim→confirm 一次完成），错误码口径与网页 bind.confirm 同源。
+    const auto outcome = confirmQrBindToken(bindToken_, code, now);
+    if (outcome == ConfirmOutcome::NotClaimed) {
+        return core::Result<void>::fail(core::ErrorCode::Conflict, "bad_token");
+    }
+    if (outcome == ConfirmOutcome::InvalidCode) {
+        if (bindToken_.state == BindTokenState::Terminal) {
+            // 第 5 次错码令牌已作废：bind_invalid 而非 bad_code，UI 据此立即停输入
+            return core::Result<void>::fail(core::ErrorCode::Conflict, "bind_invalid");
+        }
+        return core::Result<void>::fail(core::ErrorCode::ValidationError, "bad_code");
+    }
+    if (!completeBindingLocked(now)) {
+        return core::Result<void>::fail(core::ErrorCode::Internal, "persist_failed");
+    }
+    return core::Result<void>::ok();
+}
+
+bool WebTerminalService::completeBindingLocked(std::int64_t now) {
+    totpSecret_ = bindToken_.secret;
+    if (persistTotpLocked(now)) {
+        bound_ = true;
+        boundAt_ = now;
+        return true;
+    }
+    // 落库失败回滚（settings 落库回滚先例）：不宣告完成、不留「重启即丢」的半绑定。
+    // 原令牌已被 confirm 消费，重生成一张待绑定令牌让用户整流程重来。
+    // 审查 P1：partial-write（secret 已落、bound_at 失败）必须清行——不清则重启
+    // restoreTotpBinding 复活半绑定（boundAt=0 误判未绑定，refreshToken 静默作废）。
+    clearPersistedTotpLocked();
+    totpSecret_.clear();
+    auto token = makeBindToken(now);
+    if (token.isOk()) {
+        bindToken_ = token.value();
+        hasBindToken_ = true;
+    }
+    LOG_ERROR("网页终端: TOTP 绑定落库失败，已回滚待重绑");
+    return false;
+}
+
+bool WebTerminalService::persistTotpLocked(std::int64_t now) const {
+    auto saved = core::secrets_store::set(kCookieKeyService, kTotpSecretAccount,
+                                          hexFromBytes(totpSecret_));
+    if (saved.isFail()) {
+        LOG_ERROR("网页终端: totp_secret 写入 app_secrets 失败: " + saved.errorMessage());
+        return false;
+    }
+    saved = core::secrets_store::set(kCookieKeyService, kTotpBoundAtAccount,
+                                     std::to_string(now));
+    if (saved.isFail()) {
+        // secret 行已写、bound_at 失败：行残留不影响语义（secret 在 = 已绑定，
+        // bound_at 缺失按 0 处理），但本次绑定按失败回滚并清行
+        LOG_ERROR("网页终端: totp_bound_at 写入 app_secrets 失败: " + saved.errorMessage());
+        return false;
+    }
+    return true;
+}
+
+void WebTerminalService::clearPersistedTotpLocked() const {
+    auto erased = core::secrets_store::erase(kCookieKeyService, kTotpSecretAccount);
+    if (erased.isFail()) {
+        LOG_ERROR("网页终端: totp_secret 清除失败（残留行重启会复活旧绑定）: " +
+                  erased.errorMessage());
+    }
+    erased = core::secrets_store::erase(kCookieKeyService, kTotpBoundAtAccount);
+    if (erased.isFail()) {
+        LOG_ERROR("网页终端: totp_bound_at 清除失败: " + erased.errorMessage());
+    }
+}
+
+void WebTerminalService::restoreTotpBinding() {
+    auto stored = core::secrets_store::get(kCookieKeyService, kTotpSecretAccount);
+    if (stored.isFail()) {
+        if (stored.errorCode() != core::ErrorCode::NotFound) {
+            // 库不可用/解不开：不静默当未绑定（会伪装成「从未绑定」），日志留痕
+            LOG_ERROR("网页终端: totp_secret 读取失败，绑定不还原: " +
+                      stored.errorMessage());
+        }
+        return;
+    }
+    auto secret = bytesFromHex(stored.value());
+    if (secret.empty()) {
+        LOG_ERROR("网页终端: app_secrets 中 totp_secret 形态非法（期望 hex），拒绝还原");
+        return;
+    }
+    std::int64_t boundAt = 0;
+    auto boundAtStored = core::secrets_store::get(kCookieKeyService, kTotpBoundAtAccount);
+    if (boundAtStored.isOk()) {
+        char* end = nullptr;
+        const long long parsed = std::strtoll(boundAtStored.value().c_str(), &end, 10);
+        if (end != nullptr && *end == '\0' && parsed > 0) {
+            boundAt = static_cast<std::int64_t>(parsed);
+        }
+    }
+    totpSecret_ = std::move(secret);
+    bound_ = true;
+    boundAt_ = boundAt;
 }
 
 core::Result<void> WebTerminalService::writeSettings(const core::TerminalSettingsPatch& patch) {
@@ -336,25 +455,27 @@ core::WebAccessSnapshot WebTerminalService::snapshotLocked() const {
     if (hasBindToken_) {
         const auto remaining = bindToken_.expireAt - nowSec();
         snap.tokenRemainingSec = remaining > 0 ? static_cast<int>(remaining) : 0;
-        // P0-1：绑定二维码来自真实令牌 URL（http://<ip>:<port>/#b=<token>）。
-        // 未绑定态每帧 snapshot 都会走到这里：按 URL 缓存矩阵，令牌/端口不变不重编。
+        // need#583：QR 直出 otpauth URI（标准 MFA——手机验证器扫码即添加条目，不再
+        // 经「扫码开网页→网页里点添加」的绕行）。payload 由 bindToken_.secret 纯函数
+        // 推导，snapshot 不改令牌状态（claim 推进在 confirmQrBindToken 内完成）。
+        // 按缓存矩阵，payload/端口不变不重编。
         if (!bound_ && bindToken_.state != BindTokenState::Terminal &&
             snap.tokenRemainingSec > 0) {
-            const std::string url = bindUrlLocked();
-            if (!url.empty() && url != qrCacheUrl_) {
+            const std::string payload = totpOtpauthUri(bindToken_.secret);
+            if (!payload.empty() && payload != qrCachePayload_) {
                 QrMatrix matrix;
                 ++qrEncodeCount_;
-                if (encode(url, QrEcLevel::L, matrix)) {
-                    qrCacheUrl_ = url;
+                if (encode(payload, QrEcLevel::L, matrix)) {
+                    qrCachePayload_ = payload;
                     qrCacheSize_ = matrix.size;
                     qrCacheModules_ = std::move(matrix.modules);
                 } else {
-                    qrCacheUrl_.clear();
+                    qrCachePayload_.clear();
                     qrCacheSize_ = 0;
                     qrCacheModules_.clear();
                 }
             }
-            if (!qrCacheUrl_.empty()) {
+            if (!qrCachePayload_.empty()) {
                 snap.qrSize = qrCacheSize_;
                 snap.qrMatrix = qrCacheModules_;
             }
@@ -897,9 +1018,9 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
             return makeInnerError(400, "bad_code");
         }
         if (!ensureCookieKeyLocked()) return makeInnerError(500, "key_unavailable");
-        totpSecret_ = bindToken_.secret;
-        bound_ = true;
-        boundAt_ = now;
+        // need#583：网页 confirm 与桌面 confirmBinding 共用绑定完成三件套（内存 +
+        // app_secrets 落库）；落库失败整体回滚（令牌已重生成），网页提示重绑。
+        if (!completeBindingLocked(now)) return makeInnerError(500, "persist_failed");
         auto issued = tickets_.issue(cookieKey_, now);
         if (!issued.isOk()) return makeInnerError(409, "too_many_tickets");
         lastLogin_ = now;
@@ -922,6 +1043,7 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
             bound_ = false;
             boundAt_ = 0;
             lastLogin_ = 0;
+            clearPersistedTotpLocked();  // need#583：撤销清持久化行，防重启复活
             persistTicketsLocked();
         }
         // 与桌面 revokeBinding() 同一广播路径：其他在线端收到 revoke 后清票据并进 revoked 态。
@@ -1314,6 +1436,11 @@ int WebTerminalService::qrEncodeCountForTest() const {
     return qrEncodeCount_;
 }
 
+std::string WebTerminalService::qrPayloadForTest() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return qrCachePayload_;
+}
+
 void WebTerminalService::setPortForTest(int port) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!running_) port_ = port;
@@ -1352,24 +1479,6 @@ void WebTerminalService::markDesktopRestart() {
         desktopRestarted_ = true;
     }
     if (sessionBridge_ != nullptr) sessionBridge_->markDesktopRestart();
-}
-
-std::string WebTerminalService::bindUrlLocked() const {
-    if (!hasBindToken_) return {};
-    std::string host;
-    for (const auto& addr : platform::localIpv4Addresses()) {
-        if (!platform::isLoopbackAddress(addr)) {
-            host = addr;
-            break;
-        }
-    }
-    if (host.empty()) {
-        const auto addrs = platform::localIpv4Addresses();
-        if (!addrs.empty()) host = addrs.front();
-    }
-    const int port = (running_ && server_) ? server_->actualPort() : port_;
-    if (host.empty() || port <= 0) return {};
-    return "http://" + host + ":" + std::to_string(port) + "/#b=" + bindToken_.token;
 }
 
 void WebTerminalService::persistTicketsLocked() const {

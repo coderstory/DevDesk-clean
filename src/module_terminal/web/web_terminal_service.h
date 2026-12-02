@@ -50,6 +50,7 @@ public:
     core::Result<void> stop() override;
     core::Result<void> refreshToken() override;
     core::Result<void> revokeBinding() override;
+    core::Result<void> confirmBinding(const std::string& code) override;
     core::Result<void> writeSettings(const core::TerminalSettingsPatch& patch) override;
 
     // ---- 路由入口（web_routes.cpp 调用）----
@@ -118,6 +119,9 @@ public:
     std::vector<std::uint8_t> cookieKeyForTest();
     // QR 编码调用计数：证明未绑定态重复 snapshot 命中缓存、不重编。
     int qrEncodeCountForTest() const;
+    // need#583：当前 QR 编码 payload（= otpauth URI；未绑定且未出码时为空）。
+    // 测试缝：payload 断言（otpauth 前缀）与桌面确认用码推导（URI 含 base32 secret）。
+    std::string qrPayloadForTest() const;
     TicketStore& ticketsForTest() { return tickets_; }
     // 测试缝：未运行时设监听端口；0 = 绑定任意空闲端口（测试免固定端口冲突）。
     void setPortForTest(int port);
@@ -149,7 +153,19 @@ private:
     std::string settingsJsonLocked() const;
     void broadcastSettingsLocked();
     std::string takeTabSnapshot() const;
-    std::string bindUrlLocked() const;
+    // 调用方须持 mutex_。绑定完成三件套：内存态 + app_secrets 落库（need#583 追加：
+    // 重启即丢 = 验证器条目作废，落库后 totp.login 验码链重启仍完整）。落库失败
+    // 整体回滚（totpSecret_/bound_ 不留半绑定态）并重生成绑定令牌（原令牌已被
+    // confirm 消费），返回 false——调用方须按绑定失败回报。
+    bool completeBindingLocked(std::int64_t now);
+    // 调用方须持 mutex_。TOTP secret（hex）+ 绑定时间落 app_secrets，与 cookie_key
+    // 同一 service 命名空间（系统机密存储禁项后的唯一通道）。
+    bool persistTotpLocked(std::int64_t now) const;
+    // 幂等清空持久化绑定（撤销/换令牌用；erase 本身幂等，失败仅日志不阻断流程）
+    void clearPersistedTotpLocked() const;
+    // 启动时装载持久化绑定（ctor 调用，无需 mutex_）。行缺失 = 未绑定；库不可用
+    // /形态非法 → 保持未绑定并 LOG_ERROR（不生成假态冒充，口径同 cookie_key）
+    void restoreTotpBinding();
     void persistTicketsLocked() const;
     void refreshAllowedHostsLocked();
 
@@ -190,8 +206,9 @@ private:
     int gridLastCursorRow_ = -1;
     int gridLastCursorCol_ = -1;
     std::string tabSnapshotJson_ = "{\"tabs\":[],\"activeId\":null}";
-    // 未绑定态 QR 缓存：键 = 绑定 URL（含令牌）。snapshot 每帧调用，令牌不变就不重编。
-    mutable std::string qrCacheUrl_;
+    // 未绑定态 QR 缓存：键 = 编码 payload（need#583 起 = otpauth URI，含 secret；
+    // 令牌刷新 → payload 变 → 重编一次）。snapshot 每帧调用，payload 不变不重编。
+    mutable std::string qrCachePayload_;
     mutable int qrCacheSize_ = 0;
     mutable std::vector<std::uint8_t> qrCacheModules_;
     mutable int qrEncodeCount_ = 0;

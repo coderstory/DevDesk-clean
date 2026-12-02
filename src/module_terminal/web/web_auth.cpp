@@ -121,6 +121,30 @@ ConfirmOutcome confirmBindToken(BindToken& t, const std::string& code, std::int6
     return ConfirmOutcome::InvalidCode;
 }
 
+ConfirmOutcome confirmQrBindToken(BindToken& t, const std::string& code, std::int64_t nowSec) {
+    // 终态/过期口径与 claimBindToken 同源；过期确认在此处转终态（claim 侧同款）
+    if (t.state == BindTokenState::Terminal) return ConfirmOutcome::NotClaimed;
+    if (nowSec > t.expireAt) {
+        t.state = BindTokenState::Terminal;
+        t.terminal = BindTokenTerminal::Expired;
+        return ConfirmOutcome::NotClaimed;
+    }
+    // 错码：不推进 Claimed（保持可重试的未确认态），计数走 confirmBindToken 同一
+    // 常量与同一段累计逻辑——错码路径不复用 confirmBindToken 的原因是它要求
+    // Claimed 前置，先 claim 再 confirm 会让首个错码把令牌推成 Claimed。
+    if (!verifyTotp(t.secret, code, nowSec)) {
+        ++t.confirmFailures;
+        if (t.confirmFailures >= kMaxConfirmFailures) {
+            t.state = BindTokenState::Terminal;
+            t.terminal = BindTokenTerminal::WrongCodes;
+        }
+        return ConfirmOutcome::InvalidCode;
+    }
+    // 对码通过：claim 必成（Terminal/过期已在上方排除），随后 confirm 消费令牌
+    (void)claimBindToken(t, nowSec);
+    return confirmBindToken(t, code, nowSec);
+}
+
 // ---------- TOTP ----------
 
 std::string base32Secret(const std::vector<std::uint8_t>& secret) {
