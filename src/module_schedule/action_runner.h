@@ -104,7 +104,7 @@ struct RunContext {
     int64_t plannedAt = 0;      // 原定触发时刻（补跑 = 历史时刻，非 now）
     int64_t nowUnix = 0;
     std::string originKey;      // "rule:<id>"，用于投递 dedupeKey 合成
-    std::string actionKind;     // remind/remind_open/run_task/webhook_only
+    std::string actionKind;     // remind/remind_open/run_task/webhook_only/alarm
     std::string actionJson;
     std::string ruleName;       // 提醒标题回退（action_json 无 title 时）
     std::vector<int64_t> channelIds;

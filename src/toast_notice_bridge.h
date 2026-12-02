@@ -1,6 +1,6 @@
 // src/toast_notice_bridge.h
-// app 层 toast 通知桥：函数指针缝 + 默认桩 + static_assert 签名哨兵（模式同
-// memory_mcp_bridge）。module_schedule 的 toast 渠道只经此桥投递应用级轻提示，
+// app 层 toast 通知桥：函数指针缝 + 默认桩 + static_assert 签名哨兵。
+// module_schedule 的 toast 渠道只经此桥投递应用级轻提示，
 // 不 include app_sidebar.h；实现 TU 只依赖标准库，tests / probe / live 编译
 // 它时不产生模块边。真实现由 main.cpp 装配段注入（转发 app::showAppNotice）。
 #pragma once

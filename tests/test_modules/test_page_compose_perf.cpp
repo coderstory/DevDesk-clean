@@ -4,7 +4,7 @@
 // 口径（2026-11-30）：
 //   - bug#470 首页 onPageEnter → HomeService::getStats（4 条 COUNT + recent/hourly）
 //     是同步直读库；本文件在 10 万行量级下实测并钉「不随行数线性」的不变量。
-//   - bug#471 mcp / wallpaper / release / settings 的每帧快照/有界读：同样实测。
+//   - bug#471 mcp / wallpaper / settings 的每帧快照/有界读：同样实测。
 // 阈值策略（对齐 test_md_mode_switch_perf 既有约定）：**阈值判定由人工按打印数字
 // 裁决**，代码里只留「回归绊线」——阈值取实测值的 10 倍以上余量，机器抖动不假红，
 // 但一旦查询退化成整表扫/全表物化（几十倍放大）必红。
@@ -18,9 +18,6 @@
 #include "core/time.h"
 #include "mcp_page_module.h"
 #include "module_home/home_service.h"
-#include "module_release/release_dialogs.h"
-#include "module_release/release_list_ui.h"
-#include "module_release/release_store.h"
 #include "module_wallpaper/core/image_library.h"
 #include "module_wallpaper/core/video_library.h"
 #include "module_wallpaper/platform/player_backend.h"
@@ -328,51 +325,6 @@ REGISTER_TEST(wallpaper_frame_snapshot_bounded,
                                   "ms 超绊线 20ms（实测 ~0.5ms，放大即回归）");
         mod->onStop();
     } while (false);
-    return true;
-})
-
-// ── bug#471 release：5000 条任务下一帧列表页（分页 10）耗时 ──────────────────
-REGISTER_TEST(release_frame_page_bounded,
-              "bug471: release 列表页 5000 任务下按页读广有界", {
-    test_support::TestEnv env(kPrefix, "release", true);
-    auto& db = env.db->db();
-    // plan_date 有「同日非作废唯一」索引 → 每行一天（5000 天 ≈ 13.7 年，跨年合法日期）
-    seedRows(db,
-             "INSERT INTO release_task (plan_date,status) VALUES (?, 'draft')",
-             5000, [](core::data::Statement& s, int i) {
-                 const std::time_t t = 1104537600LL + static_cast<std::time_t>(i) * 86400;
-                 std::tm local{};
-                 core::time::localTime(t, &local);
-                 char buf[16];
-                 std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d",
-                               local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
-                 (void)s.bind(1, std::string(buf));
-             });
-    module::release::ReleaseStore store(db);
-    module::release::ReleaseNewTaskDialogState dialog;
-    module::release::ReleaseListActions actions;
-
-    eui::Ui ui;
-    eui::Screen screen{792.0f, 640.0f};
-    double worst = 0.0;
-    std::vector<double> frames;
-    for (int i = 0; i < 8; ++i) {
-        const auto t0 = std::chrono::steady_clock::now();
-        ui.begin("rel_perf");
-        module::release::composeReleaseListPage(ui, screen, store, dialog, actions);
-        ui.end();
-        ui.layout(screen.width, screen.height);
-        const double ms = msSince(t0);
-        frames.push_back(ms);
-        if (i >= 3) worst = std::max(worst, ms);  // 前 3 帧含首屏装填
-    }
-    std::fprintf(stderr,
-                 "[bug471] release 5000 任务列表页: 前3帧=%.2f/%.2f/%.2fms "
-                 "稳态最差=%.2fms\n",
-                 frames[0], frames[1], frames[2], worst);
-    DOCTEST_CHECK_MESSAGE(worst < 20.0,
-                          "release 稳态帧 " + std::to_string(worst) +
-                              "ms 超绊线 20ms（实测 ~0.3ms，放大即回归）");
     return true;
 })
 

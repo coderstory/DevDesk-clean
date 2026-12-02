@@ -148,8 +148,7 @@ const CardSpec kCardSpecs[] = {
      0.0f, false, /*half=*/false, &drawWebAccessCard, nullptr},
     {kTabModules, "settings.card.modules", nullptr, CardHeightKind::ModulesGrid,
      0.0f, false, /*half=*/false, &drawModulesCard, nullptr},
-    // 提醒弹窗卡（模块 tab 半宽配对左卡）：两行分随 release / schedule 开关，
-    // 皆关则整卡不建——2026-12-01 老板指令：提醒类设置跟随各自模块的启停。
+    // 提醒弹窗卡（模块 tab 半宽配对左卡）：唯一行随 schedule 开关，关则整卡不建。
     {kTabModules, "settings.card.reminder", nullptr, CardHeightKind::Fixed,
      kReminderCardHeight, false, /*half=*/true, &drawReminderCard, nullptr},
     // 「记事本文件关联」卡（F-18，need263 批 4 棒 B，接管退役的 md 关联卡）：
@@ -535,18 +534,6 @@ public:
                      : "代理不再随应用启动（下次启动生效）");
         LOG_INFO("Settings: claudeProxyAutoStart → " +
                  std::string(on ? "true" : "false"));
-    }
-
-    // 「上线提醒弹窗」开关（默认关）：落库后经第三桥转发 release 引擎，
-    // 会话内即时生效（桥未装配 = 启动早期/测试环境，落库为主、无转发）。
-    void applyReminderPopup(bool on) {
-        cfg_.releaseReminderPopup = on;
-        persist();
-        setStatus(on ? "上线提醒弹窗已开启（即时生效）"
-                     : "上线提醒弹窗已关闭（即时生效）");
-        LOG_INFO("Settings: releaseReminderPopup → " +
-                 std::string(on ? "true" : "false"));
-        app::toggle::notifyReminderPopupSetting(on);
     }
 
     // 「调度全屏弹窗」开关（默认关）：落库后经第四桥转发 schedule 渠道开关，
@@ -1804,17 +1791,15 @@ public:
                         // 当前 tab 的卡区仍套 scrollView（4+ 卡总高可超小窗口可视高）。
                         // 半宽配对列宽桶（.c348 / .c648 …）：换窗宽后列宽变 → 配对行高随
                         // 对内卡高变，内容高缓存必须失效重测（UAT3 多列分栏）。
+                        const float cardGap = narrowCards ? t.sizes.spacingLarge
+                                                          : t.sizes.spacing;
                         float pairColW = contentW;
-                        ui_kit::columnX(contentW, t.sizes.spacingLarge,
-                                        &pairColW, nullptr);
+                        ui_kit::columnX(contentW, cardGap, &pairColW, nullptr);
                         components::scrollView(ui, "settings.cards.scroll")
                             .size(contentW, cardsH)
-                            // 卡间距：模块 tab 走 16 刻度（review 260 P3-3：
-                            // 模块卡↔配对行旧 8 实测被读成 14，未落 16 刻度）；
-                            // 其余 tab 维持 8（need224 gapY 16→8 口径不动）
-                            .gap(settingsTab_ == kTabModules
-                                     ? t.sizes.spacingLarge
-                                     : t.sizes.spacing)
+                            // 卡间距全 tab 统一 8px（与 drawCardRegion 同源，保模块 tab 零滚动）；
+                            // 仅窄窗单列堆叠档走 16px。
+                            .gap(cardGap)
                             .step(60.0f)
                             .theme(compTheme)
                             // contentKey 带 tab 索引 + 代理卡高 + 卡片显隐签名 + 列宽桶：
@@ -1826,9 +1811,10 @@ public:
                                         // MCP 门控态必须进签名：模块 Tab 打开 mcp → 回通用
                                         // Tab 时命中旧内容高缓存会裁掉 514 高的开启态内容
                                         (mcpOn ? "M" : "m") +
-                                        // F-18 引导行有无必须进签名：状态字生效切换时
-                                        // notepad 关联卡高变，旧缓存高失真（字母 D 避让 mcpOn 的 M/m）
+                                        // F-18 引导行有无及提醒卡显隐必须进签名：状态字切换或
+                                        // schedule 开关致提醒卡显隐/记事本落单时行高变化，防旧缓存失真
                                         (notepadAssocGuide ? "D" : "d") +
+                                        (reminderCardVisible(cfg_) ? "R" : "r") +
                                         ".c" +
                                         std::to_string(static_cast<int>(
                                             pairColW + 0.5f)) +
@@ -1984,7 +1970,6 @@ private:
         };
         a.setDropdownOpen = [this](Dropdown d, bool v) { setDropdownOpen(d, v); };
         a.applyProxyAutoStart = [this](bool on) { applyAutoStart(on); };
-        a.applyReminderPopup = [this](bool on) { applyReminderPopup(on); };
         a.applyFullscreenPopup = [this](bool on) { applyFullscreenPopup(on); };
         a.applyHourlyBackup = [this](bool on) { applyHourlyBackup(on); };
         a.applyProxyPort = [this] { applyProxyPort(); };
@@ -2132,9 +2117,17 @@ private:
     // 注册表卡高解析：Fixed = 表内常量；ProxyWarnings = 警告行数推导；FillRemainder = 剩余视口高。
     // 非 static：McpCard 档要读成员（mcpCardHeightFor）
     float cardHeight(const CardSpec& spec, float proxyH,
-                     float notepadAssocH, float remain) {
+                     float notepadAssocH, float remain,
+                     bool narrowCards = false) {
+        // bug#524：提醒卡与记事本关联卡非窄窗成对时同取配对行高，两卡等高顶对齐；
+        // 提醒卡不建（落单）或窄窗单列堆叠时各自回自身高，不留空洞。
+        const bool pairReminderNotepad =
+            !narrowCards && reminderCardVisible(cfg_);
         switch (spec.heightKind) {
         case CardHeightKind::Fixed:
+            if (pairReminderNotepad && spec.draw == &drawReminderCard) {
+                return reminderNotepadPairHeight(notepadAssocH);
+            }
             // spec.height 是 100% 档基准，运行期随生效字号放大：卡高不同步放大就会把尾行挤出卡外。
             return roundFs(spec.height);
         case CardHeightKind::ProxyWarnings:
@@ -2143,7 +2136,9 @@ private:
             return mcpCardHeightFor();
         case CardHeightKind::NotepadAssoc:
             // F-10：compose 按状态字四态 + 平台档算好（roundFs 已含）
-            return notepadAssocH;
+            return pairReminderNotepad
+                       ? reminderNotepadPairHeight(notepadAssocH)
+                       : notepadAssocH;
         case CardHeightKind::WebAccess:
             // need#490 W6：compose 按快照四态 + 删除确认行算好（roundFs 已含）
             return webAccessHeight_;
@@ -2246,11 +2241,10 @@ private:
         const int tab = (settingsTab_ >= 0 && settingsTab_ < kSettingTabCount)
                             ? settingsTab_
                             : kTabGeneral;
-        // 卡与卡纵向间距 8px（列表统一规范 §4.3：禁 ≥16 松散档）；模块 tab 走 16
-        // 刻度（review 260 P3-3）；窄窗堆叠档同 16（review 260 P2-2）。
-        const float gapY = (tab == kTabModules || narrowCards)
-                               ? t.sizes.spacingLarge
-                               : t.sizes.spacing;
+        // 卡与卡纵向间距全 tab 统一 8px（列表统一规范 §4.3，同步保模块 tab 零滚动）；
+        // 窄窗单列堆叠档维持 16px。
+        const float gapY =
+            narrowCards ? t.sizes.spacingLarge : t.sizes.spacing;
         // 窄窗堆叠只作用于模块 tab 的两张半宽卡（其它 tab 本就单列全宽）
         const bool narrowHalfStack = narrowCards && tab == kTabModules;
         float cardY = 0.0f;
@@ -2265,7 +2259,7 @@ private:
         auto flushLoneHalf = [&]() {
             if (pendingHalf == nullptr) return;
             const float h = cardHeight(*pendingHalf, proxyH, notepadAssocH,
-                                      cardsH - cardY);
+                                      cardsH - cardY, narrowCards);
             CardDrawArgs args{ui, pendingHalf->id, colW, h, t,
                               cardsTopY + cardY - cardsScrollOffset_, screenH,
                               in, a};
@@ -2273,14 +2267,14 @@ private:
             cardY += h + gapY;
             pendingHalf = nullptr;
         };
-        // 成对半宽卡：包一层全宽 row（行高 = max(对内卡高)，卡各持自身卡高——
-        // 右卡矮于行高时下方自然留白，不拉伸）。对内两卡 pageY 同为行顶（openUp 几何一致）。
+        // 成对半宽卡：包一层全宽 row（行高 = max(对内卡高)；提醒/记事本配对在
+        // cardHeight 侧统一为配对行高，两卡等高顶对齐）。对内两卡 pageY 同为行顶。
         auto flushHalfPair = [&](const CardSpec& rightSpec) {
             const CardSpec& leftSpec = *pendingHalf;
             const float hL = cardHeight(leftSpec, proxyH, notepadAssocH,
-                                        cardsH - cardY);
+                                        cardsH - cardY, narrowCards);
             const float hR = cardHeight(rightSpec, proxyH, notepadAssocH,
-                                        cardsH - cardY);
+                                        cardsH - cardY, narrowCards);
             const float rowH = std::max(hL, hR);
             const float rowY = cardY;
             ui.row(std::string("settings.cards.pair.") +
@@ -2316,7 +2310,8 @@ private:
                         /*narrow=*/true);
                 }
             }
-            return cardHeight(spec, proxyH, notepadAssocH, cardsH - cardY);
+            return cardHeight(spec, proxyH, notepadAssocH, cardsH - cardY,
+                              narrowCards);
         };
 
         for (const CardSpec& spec : kCardSpecs) {
@@ -2327,7 +2322,7 @@ private:
             if (spec.gate != nullptr && !moduleEnabled(cfg_, spec.gate)) {
                 continue;  // 模块关 → 整卡隐藏（不显示故障态）
             }
-            // 提醒弹窗卡两行分属 release / schedule：皆关才整卡不建（gate 列只容单键）
+            // 提醒弹窗卡唯一行属 schedule：关则整卡不建
             if (spec.draw == &drawReminderCard && !reminderCardVisible(cfg_)) {
                 continue;
             }

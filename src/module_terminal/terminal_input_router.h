@@ -4,7 +4,24 @@
 // 语义与抽缝前逐字等价（拖选锚点/头、滚动清选区、滚轮 3 行/档 + 小数余数）。
 #pragma once
 
+#include <algorithm>
+
 namespace terminal {
+
+// 网格左内边距（px）：term.body、colOf、IME 锚、选区、光标与搜索命中共用同一来源，
+// 防止点击/选区/光标与文字网格错列。
+constexpr float kTerminalGridPadLeft = 12.0f;
+
+// 页面坐标 pageX → 网格列号（扣除左内边距，负值钳到 0）。
+inline int gridColOf(double pageX, float cellW, float padLeft = kTerminalGridPadLeft) {
+    if (!(cellW > 0.0f)) return 0;
+    return std::max(0, static_cast<int>((pageX - static_cast<double>(padLeft)) / cellW));
+}
+
+// 网格局部列像素偏移（cellXOf 返回值）→ 页面 x 坐标（叠加左内边距）。
+inline float gridCellX(float cellOffsetX, float padLeft = kTerminalGridPadLeft) {
+    return padLeft + cellOffsetX;
+}
 
 struct CellPos {
     int row = 0;

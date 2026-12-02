@@ -85,7 +85,7 @@ inline std::string buildDefaultSystemPrompt(const std::string& workdir) {
     std::string branchText = branch.empty() ? "非 git 仓库" : branch;
 
     std::string prompt;
-    prompt += "你是 DevDesk 智能体，运行环境如下：\n";
+    prompt += "你是 DevDesk MCP 任务助手，运行环境如下：\n";
     prompt += "- 工作目录：" + workdir + "\n";
     prompt += "- git 分支：" + branchText + "\n";
     prompt += "- 操作系统：" + osName + "\n";

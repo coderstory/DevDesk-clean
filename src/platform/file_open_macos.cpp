@@ -118,4 +118,8 @@ core::Result<void> openPathOrUrl(const std::string& target) {
     return core::Result<void>::ok();
 }
 
+const char* openInFileManagerLabel() {
+    return "在访达中打开";
+}
+
 } // namespace platform::file_open

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <random>
@@ -160,6 +161,7 @@ void WallpaperService::start() {
         // 线程没起来时不能让快照永远停在「扫描中」；requestScanLocked 也会按 joinable 兜底。
         std::lock_guard<std::mutex> lock(mu_);
         snapshot_.scanning = false;
+        scanningGeneration_ = 0;
     }
 
     {
@@ -185,6 +187,8 @@ void WallpaperService::stop() {
         scanRequested_.store(false);
         // 使在飞扫描结果失效：否则它可能在 host.stop 之后才把结果 apply 回来。
         scanGeneration_.fetch_add(1, std::memory_order_relaxed);
+        snapshot_.scanning = false;
+        scanningGeneration_ = 0;
         stopPlaybackLocked();
         // hostStarted_ 与 started_ 同一纪律：只在 mu_ 内写——在飞 tick/scan 持
         // mu_ 读此位，锁外写是数据竞争（审计 F-2）。
@@ -884,20 +888,71 @@ void WallpaperService::requestScanLocked() {
         scanGeneration_.fetch_add(1, std::memory_order_relaxed);
         scanRequested_.store(false);
         snapshot_.scanning = false;
+        scanningGeneration_ = 0;
         return;
     }
-    scanGeneration_.fetch_add(1, std::memory_order_relaxed);
+    const std::uint64_t nextGen =
+        scanGeneration_.fetch_add(1, std::memory_order_relaxed) + 1;
     const std::string folder = currentFolderLocked();
     if (folder.empty()) {
         scanRequested_.store(false);
         snapshot_.scanning = false;
+        scanningGeneration_ = 0;
         snapshot_.availability = Availability::FolderUnconfigured;
         stopPlaybackLocked();
         return;
     }
+    // 请求-代配对（方案 a：保留 bool）：同一等待窗口内的多次请求合并到最新 generation，
+    // scanningGeneration_ 同步绑定到 nextGen，保证旧轮被取代退场时只清自身、不误清新轮，
+    // 而 scanLoop 立刻消费 scanRequested_ 续跑最新代次。
+    const bool wasScanning = snapshot_.scanning;
     scanRequested_.store(true);
     snapshot_.scanning = true;
+    scanningGeneration_ = nextGen;
+    // 看门狗按「scanning 连续为真」计时：只在由假转真时记起点，在飞扫描期间叠加的请求不续期。
+    if (!wasScanning) scanStartedAt_ = nowLocked();
     scanWaitCv_.notify_one();
+}
+
+void WallpaperService::clearScanningIfCurrentLocked(std::uint64_t generation) {
+    if (scanningGeneration_ == generation) {
+        snapshot_.scanning = false;
+        scanningGeneration_ = 0;
+    }
+}
+
+void WallpaperService::finishSupersededScanLocked(std::uint64_t generation) {
+    const std::uint64_t currentGen = scanGeneration_.load();
+    clearScanningIfCurrentLocked(generation);
+    if (!stopRequested_.load() && currentGen != generation) {
+        LOG_INFO("壁纸服务: 扫描被取代 old_gen=" + std::to_string(generation) +
+                 " new_gen=" + std::to_string(currentGen));
+    }
+}
+
+void WallpaperService::finishSupersededScan(std::uint64_t generation) {
+    std::lock_guard<std::mutex> lock(mu_);
+    finishSupersededScanLocked(generation);
+}
+
+void WallpaperService::checkScanWatchdogLocked(RotationClock::time_point now) {
+    if (!snapshot_.scanning) return;
+    if (now < scanStartedAt_) return;  // 防测试时钟回拨误触
+    const auto elapsed = now - scanStartedAt_;
+    if (elapsed < kScanWatchdogTimeout) return;
+
+    const std::uint64_t staleGen = scanningGeneration_;
+    const std::uint64_t nextGen =
+        scanGeneration_.fetch_add(1, std::memory_order_relaxed) + 1;
+    // 不动 scanRequested_：仍挂起的较新请求是用户最新意图，旧轮作废退场后照常消费，不丢一轮。
+    snapshot_.scanning = false;
+    scanningGeneration_ = 0;
+    const auto elapsedSec =
+        std::chrono::duration_cast<std::chrono::seconds>(elapsed).count();
+    LOG_WARN("壁纸服务: 扫描超时看门狗触发 stale_gen=" + std::to_string(staleGen) +
+             " next_gen=" + std::to_string(nextGen) +
+             " elapsed_s=" + std::to_string(elapsedSec) +
+             " folder=" + currentFolderLocked());
 }
 
 void WallpaperService::scanLoop() {
@@ -909,11 +964,11 @@ void WallpaperService::scanLoop() {
         if (stopRequested_.load()) break;
         if (!scanRequested_.load()) continue;
 
+        std::uint64_t generation = 0;
         try {
             std::string folder;
             WallpaperKind kind = WallpaperKind::Video;
             int minPixels = 3686400;
-            std::uint64_t generation = 0;
             {
                 std::lock_guard<std::mutex> lock(mu_);
                 if (!scanRequested_.exchange(false)) continue;
@@ -922,12 +977,22 @@ void WallpaperService::scanLoop() {
                 folder = currentFolderLocked();
                 minPixels = settings_.imageMinPixels;
                 if (folder.empty()) {
-                    snapshot_.scanning = false;
+                    clearScanningIfCurrentLocked(generation);
                     snapshot_.availability = Availability::FolderUnconfigured;
                     stopPlaybackLocked();
                     continue;
                 }
+                // 看门狗清位后仍挂起的请求被消费：本轮重新持有 scanning（否则扫描在跑而快照显示空闲）。
+                if (!snapshot_.scanning) {
+                    snapshot_.scanning = true;
+                    scanningGeneration_ = generation;
+                    scanStartedAt_ = nowLocked();
+                }
             }
+
+            const auto scanStartWall = std::chrono::steady_clock::now();
+            LOG_INFO("壁纸服务: 扫描开始 gen=" + std::to_string(generation) +
+                     " folder=" + folder);
 
             const auto shouldCancel = [this, generation] {
                 return stopRequested_.load() || scanGeneration_.load() != generation;
@@ -937,6 +1002,7 @@ void WallpaperService::scanLoop() {
                 return probeImageSize(image);
             };
 
+            std::size_t resultCount = 0;
             if (kind == WallpaperKind::Video) {
                 VideoScanResult result;
                 if (videoScanner_) {
@@ -944,7 +1010,10 @@ void WallpaperService::scanLoop() {
                 } else {
                     result = scanVideoLibrary(folder, kLibraryEntryCap, shouldCancel);
                 }
-                if (stopRequested_.load() || scanGeneration_.load() != generation) continue;
+                if (stopRequested_.load() || scanGeneration_.load() != generation) {
+                    finishSupersededScan(generation);
+                    continue;
+                }
                 // 混合池：同目录图片与视频平等入池（空视频纯图片目录也可轮换）。
                 ImageScanResult imageResult;
                 if (imageScanner_) {
@@ -953,10 +1022,19 @@ void WallpaperService::scanLoop() {
                     imageResult = scanImageLibrary(folder, minPixels, kLibraryEntryCap,
                                                    shouldCancel, sizeProbe);
                 }
-                if (stopRequested_.load() || scanGeneration_.load() != generation) continue;
-                std::lock_guard<std::mutex> lock(mu_);
-                if (scanGeneration_.load() != generation) continue;
-                applyVideoScanLocked(result, imageResult);
+                if (stopRequested_.load() || scanGeneration_.load() != generation) {
+                    finishSupersededScan(generation);
+                    continue;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    if (stopRequested_.load() || scanGeneration_.load() != generation) {
+                        finishSupersededScanLocked(generation);
+                        continue;
+                    }
+                    applyVideoScanLocked(result, imageResult);
+                }
+                resultCount = result.files.size() + imageResult.files.size();
             } else {
                 ImageScanResult result;
                 if (imageScanner_) {
@@ -965,20 +1043,46 @@ void WallpaperService::scanLoop() {
                     result = scanImageLibrary(folder, minPixels, kLibraryEntryCap,
                                               shouldCancel, sizeProbe);
                 }
-                if (stopRequested_.load() || scanGeneration_.load() != generation) continue;
-                std::lock_guard<std::mutex> lock(mu_);
-                if (scanGeneration_.load() != generation) continue;
-                applyImageScanLocked(result);
+                if (stopRequested_.load() || scanGeneration_.load() != generation) {
+                    finishSupersededScan(generation);
+                    continue;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(mu_);
+                    if (stopRequested_.load() || scanGeneration_.load() != generation) {
+                        finishSupersededScanLocked(generation);
+                        continue;
+                    }
+                    applyImageScanLocked(result);
+                }
+                resultCount = result.files.size();
             }
+
+            const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now() - scanStartWall)
+                                       .count();
+            LOG_INFO("壁纸服务: 扫描完成 gen=" + std::to_string(generation) +
+                     " elapsed_ms=" + std::to_string(elapsedMs) +
+                     " items=" + std::to_string(resultCount));
         } catch (const std::exception& error) {
             // 单次扫描异常不能让工作线程 terminate（注入扫描器/内存分配都可能抛）。
             LOG_ERROR(std::string("壁纸服务: 扫描线程异常: ") + error.what());
             std::lock_guard<std::mutex> lock(mu_);
-            if (!scanRequested_.load()) snapshot_.scanning = false;
+            if (generation != 0) {
+                clearScanningIfCurrentLocked(generation);
+            } else if (!scanRequested_.load()) {
+                snapshot_.scanning = false;
+                scanningGeneration_ = 0;
+            }
         } catch (...) {
             LOG_ERROR("壁纸服务: 扫描线程未知异常");
             std::lock_guard<std::mutex> lock(mu_);
-            if (!scanRequested_.load()) snapshot_.scanning = false;
+            if (generation != 0) {
+                clearScanningIfCurrentLocked(generation);
+            } else if (!scanRequested_.load()) {
+                snapshot_.scanning = false;
+                scanningGeneration_ = 0;
+            }
         }
     }
 }
@@ -993,11 +1097,12 @@ void WallpaperService::tickLoop() {
             std::lock_guard<std::mutex> lock(mu_);
             if (!started_) continue;
             pollPlayerErrorLocked();
-            // 让路轮询必须在轮换 early-continue 之前：暂停态下仍要盯住「条件解除」，
-            // 否则全屏关闭/插回电源后再也恢复不了。
+            // 让路轮询与扫描看门狗必须在轮换 early-continue 之前：暂停态/首次扫描未开播时
+            // 仍要盯住条件解除与超时兜底。
             pollYieldWatchersLocked();
-            if (!rotation_.isRunning() || rotation_.isPaused()) continue;
             const RotationClock::time_point now = nowLocked();
+            checkScanWatchdogLocked(now);
+            if (!rotation_.isRunning() || rotation_.isPaused()) continue;
             const std::optional<std::string> path = rotation_.tick(now);
             if (path.has_value()) loadItemLocked(*path, now);
         } catch (const std::exception& error) {
@@ -1013,6 +1118,7 @@ void WallpaperService::applyVideoScanLocked(const VideoScanResult& video,
     snapshot_.videoCount = static_cast<int>(video.files.size());
     snapshot_.poolImageCount = static_cast<int>(images.files.size());
     snapshot_.scanning = false;
+    scanningGeneration_ = 0;
     snapshot_.availability =
         evaluateAvailability(true, video.status,
                              snapshot_.videoCount + snapshot_.poolImageCount);
@@ -1040,6 +1146,7 @@ void WallpaperService::applyImageScanLocked(const ImageScanResult& result) {
     snapshot_.imageFiltered = result.filtered;
     snapshot_.poolImageCount = result.total;
     snapshot_.scanning = false;
+    scanningGeneration_ = 0;
     snapshot_.availability = evaluateAvailability(true, result.status, result.passing);
     if (snapshot_.availability != Availability::Playing) {
         stopPlaybackLocked();

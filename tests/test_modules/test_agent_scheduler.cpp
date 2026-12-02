@@ -1244,3 +1244,50 @@ REGISTER_TEST(scheduler_max_runs_disables_on_non_matching_minute,
     sched.stopAll();
     return true;
 })
+
+REGISTER_TEST(scheduler_writes_trigger_source_by_trigger_kind,
+              "scheduler: schedule / once / event / resident 各自落对应 trigger_source", {
+    test_support::TestDb tdb("agentsched", "trigsrc");
+    module::agent::AgentStore store(tdb.handle());
+    MockLlm llm;
+    llm.script = {endTurnResp(), endTurnResp(), endTurnResp(), endTurnResp()};
+    module::agent::AgentLoop loop(llm, core::ToolRegistry::instance(), store);
+    int64_t nowSec = 1760000040;
+    std::tm local{};
+    core::time::localTime(static_cast<std::time_t>(nowSec), &local);
+    const std::string cron = std::to_string(local.tm_min) + " " +
+                             std::to_string(local.tm_hour) + " * * *";
+    module::agent::Scheduler sched(store, loop, [&nowSec] { return nowSec; });
+
+    auto idSched = store.createTask("定时", "g", "schedule", "default", 5, false,
+                                    "{\"cron\":\"" + cron + "\"}");
+    auto idOnce = store.createTask("一次", "g", "once", "default", 5, false,
+                                   "{\"once_at\":" + std::to_string(nowSec) + "}");
+    auto idEvent = store.createTask("事件", "g", "event", "default", 5, false,
+                                    R"({"events":["todo.created"]})");
+    auto idRes = store.createTask("常驻", "g", "resident", "default", 5, false);
+    DOCTEST_REQUIRE(idSched.isOk() && idOnce.isOk() && idEvent.isOk() && idRes.isOk());
+
+    DOCTEST_REQUIRE(sched.tickNow().isOk());
+    sched.onEvent("todo.created");
+    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
+    sched.start();
+    sched.enqueueResident(idRes.value());
+
+    DOCTEST_REQUIRE(waitRunsSettled(store, idSched.value(), 1u));
+    DOCTEST_REQUIRE(waitRunsSettled(store, idOnce.value(), 1u));
+    DOCTEST_REQUIRE(waitRunsSettled(store, idEvent.value(), 1u));
+    DOCTEST_REQUIRE(waitRunsSettled(store, idRes.value(), 1u));
+
+    DOCTEST_CHECK_EQ(store.listRuns(idSched.value(), 1).value()[0].triggerSource,
+                     std::string("schedule"));
+    DOCTEST_CHECK_EQ(store.listRuns(idOnce.value(), 1).value()[0].triggerSource,
+                     std::string("once"));
+    DOCTEST_CHECK_EQ(store.listRuns(idEvent.value(), 1).value()[0].triggerSource,
+                     std::string("event"));
+    DOCTEST_CHECK_EQ(store.listRuns(idRes.value(), 1).value()[0].triggerSource,
+                     std::string("manual"));
+
+    sched.stopAll();
+    return true;
+})

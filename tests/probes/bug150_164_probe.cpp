@@ -186,12 +186,20 @@ int main(int argc, char* argv[]) {
     }
     composeFrame();
     composeFrame();
-    // need501 F9：C 款新节点防误删断言（.ind 顶指示条/.seam 下缘并入/.div 分隔线；
-    // .div 仅 i>0 存在，tab.1 存在时才断言）
-    FR indFr{}, seamFr{};
+    // need501 F9：tab 新节点防误删断言（.ind 底部指示条贴 tab 底缘 / 无 .seam /
+    // .div 分隔线；.div 仅 i>0 存在，tab.1 存在时才断言）
+    FR indFr{}, tabFr{};
     if (!frameOf("md.note.tab.0.ind", indFr) ||
-        !frameOf("md.note.tab.0.seam", seamFr)) {
-        std::cerr << "  need501 C 节点缺失（tab.0 .ind/.seam）\n";
+        !frameOf("md.note.tab.0", tabFr)) {
+        std::cerr << "  need501 tab 节点缺失（tab.0 / .ind）\n";
+        passed = false;
+    } else {
+        expect(std::fabs(indFr.y - tabFr.y - 34.0f) <= 0.01f,
+               "tab.0 .ind 应贴 tab 底缘（偏移 "
+                   + std::to_string(indFr.y - tabFr.y) + " != 34）");
+    }
+    if (ui != nullptr && ui->find("md.note.tab.0.seam") != nullptr) {
+        std::cerr << "  tab.0 .seam 仍存在（常规 tab 无连体卡下缘条）\n";
         passed = false;
     }
     FR oneFr{}, divFr{};

@@ -679,7 +679,7 @@ void drawBadge(eui::Ui& ui, const std::string& id, float x, float y,
         .size(scaled(kBadgeSize), scaled(kBadgeSize))
         .text(std::string(1, statusBadgeLetter(kind)))
         .fontSize(scaled(10.0f))
-        .fontWeight(700)
+        .fontWeight(700)  // 老板 2026-11-18 裁决豁免：状态角标保留 700
         .horizontalAlign(eui::HorizontalAlign::Center)
         .verticalAlign(eui::VerticalAlign::Center)
         .color(fg)

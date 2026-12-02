@@ -145,11 +145,16 @@ AgentLoop::AgentLoop(core::LlmEndpoint& llm, core::ToolRegistry& tools,
       onFinishFailure_(std::move(onFinishFailure)) {}
 
 Result<int64_t> AgentLoop::run(const AgentTask& task,
-                               std::atomic<bool>& cancelToken) {
-    // startRunExclusive = 全仓唯一「同 task 不并发」闸点（手动与 Scheduler/cron 都经此）；失败原样上抛
-    auto started = store_.startRunExclusive(task.id);
-    if (started.isFail()) return started;
-    const int64_t runId = started.value();
+                               std::atomic<bool>& cancelToken,
+                               const std::string& triggerSource,
+                               int64_t prestartedRunId) {
+    int64_t runId = prestartedRunId;
+    if (runId <= 0) {
+        // startRunExclusive = 全仓唯一「同 task 不并发」闸点（手动与 Scheduler/cron 都经此）；失败原样上抛
+        auto started = store_.startRunExclusive(task.id, triggerSource);
+        if (started.isFail()) return started;
+        runId = started.value();
+    }
 
     std::vector<core::LlmMessage> messages;   // 全量历史（Anthropic 无自动历史）
     int64_t seq = 0;

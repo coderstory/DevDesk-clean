@@ -26,8 +26,6 @@ constexpr const char* kKeyFontScale = "fontScalePercentV3";
 constexpr const char* kKeyLogRetention = "logRetentionDays";
 constexpr const char* kKeyProxyAutoStart = "claudeProxyAutoStart";
 constexpr const char* kKeyAutostart = "autostartEnabled";
-// 上线提醒弹窗总开关（默认关；缺键 = 存量库 → 默认关）
-constexpr const char* kKeyReleaseReminderPopup = "releaseReminderPopup";
 // 调度全屏弹窗总开关（默认关；缺键 = 存量库 → 默认关）
 constexpr const char* kKeyFullscreenPopup = "fullscreenPopup";
 // 数据库每小时自动备份（need455；缺键 = 存量库 → 默认开）
@@ -80,8 +78,7 @@ constexpr int kMaxWindowRestoreSide = 65535;
 const char* const kKnownModuleIds[] = {
     kModuleIdHome, kModuleIdMarkdown,     kModuleIdGit,   kModuleIdTodo,
     kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdSettings,
-    kModuleIdAgent, kModuleIdMemory, kModuleIdWallpaper, kModuleIdMcp,
-    kModuleIdTerminal, kModuleIdRelease};
+    kModuleIdWallpaper, kModuleIdMcp, kModuleIdTerminal};
 
 bool isKnownModuleId(const std::string& id) {
     for (const char* known : kKnownModuleIds) {
@@ -98,14 +95,9 @@ struct ModuleDefaultMigration {
     const char* moduleId;
 };
 constexpr ModuleDefaultMigration kModuleDefaultMigrations[] = {
-    {1, kModuleIdRelease},
     {2, kModuleIdSchedule},
     // v3：terminal（need:122）。v3 从未发版（全量本地工作），槽位安全复用。
     {3, kModuleIdTerminal},
-    // v3：memory（池 bug249）——f343f436 引入「记忆默认开」时漏登迁移行，漂移机器
-    // 一直补不回。自校验不看版本号，登行即被内容核对覆盖；豁免集语义同其它行
-    //（#246 前的历史显式关闭会被一次性补开，再关一次即落豁免集——老板 2026-11-09 拍板接受）。
-    {3, kModuleIdMemory},
     // v4：git（need:7 只读 git 管理器，默认启用）。v3 两行已随既有本地包落过盘，
     // git 落新槽位 v4，防「同一版本号两批不同默认清单」的歧义。
     {4, kModuleIdGit},
@@ -141,14 +133,13 @@ bool reconcileDefaultModules(std::vector<std::string>& ids,
 } // namespace
 
 std::vector<std::string> defaultEnabledModules() {
-    // agent 不在默认清单（跑 LLM 有成本，用户主动启用）；wallpaper 同默认关闭；
-    // mcp 后台监听端口，同样默认关闭（开关在设置 → 模块卡）。
-    // memory 默认开启：引擎未安装时页面只显引导态，零后台成本。
-    // release 默认启用（任务/基础配置两页共用该键）；schedule 默认启用
-    //（此前恒注册，开关卡补齐后存量配置经迁移 v2 并入）。
+    // wallpaper 默认关闭（平台能力因机而异）；mcp 后台监听端口，同样默认关闭
+    //（开关在设置 → 模块卡）。need#533 R1b：agent 独立页摘除，智能体任务区
+    // 随 MCP 开关注册（AgentModule 生命周期由装配层跟随 MCP 页接驳）。
+    // schedule 默认启用（此前恒注册，开关卡补齐后存量配置经迁移 v2 并入）。
     return {kModuleIdHome, kModuleIdMarkdown, kModuleIdGit, kModuleIdTodo,
-            kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdMemory,
-            kModuleIdTerminal, kModuleIdSettings, kModuleIdRelease};
+            kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdTerminal,
+            kModuleIdSettings};
 }
 
 bool moduleEnabled(const SettingsConfig& cfg, const std::string& moduleId) {
@@ -225,7 +216,48 @@ std::string aboutEuiNeoLine() {
 
 SettingsStore::SettingsStore(core::data::SqliteDb* db) : db_(db) {}
 
+// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 32 个；
+// #532 删上线提醒键 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2）。
+constexpr const char* kTopLevelKeys[] = {
+    kKeyTheme,
+    kKeyThemeMode,
+    kKeyEditorFontSize,
+    kKeyLogLevel,
+    kKeyFontScale,
+    kKeyLogRetention,
+    kKeyProxyAutoStart,
+    kKeyAutostart,
+    kKeyFullscreenPopup,
+    kKeyHourlyBackup,
+    kKeyFluidBackground,
+    kKeyHomeAnimEnabled,
+    kKeyProxyPort,
+    kKeyMcpPort,
+    kKeyMcpAllowDestructive,
+    kKeyWindowEffect,
+    kKeySidebarCollapsed,
+    kKeyNotepadAssocEnabled,
+    kKeyNotepadAssocEverEnabled,
+    kKeyAccentTheme,
+    kKeyWindowRestoreWidth,
+    kKeyWindowRestoreHeight,
+    kKeyWindowMaximized,
+    kKeyGlobalHotkeyWinToggleWindow,
+    kKeyGlobalHotkeyWinJumpTerminal,
+    kKeyGlobalHotkeyMacToggleWindow,
+    kKeyGlobalHotkeyMacJumpTerminal,
+    kKeyEnabledModules,
+    kKeyModuleDefaultsVersion,
+    kKeyUserDisabledModules,
+    kKeyWindowTranslucentOpacity,
+    kKeyWindowFrostedOpacity,
+};
+
 const char* SettingsStore::keyNamespace() { return "config.json:"; }
+
+std::size_t SettingsStore::topLevelKeyCount() {
+    return sizeof(kTopLevelKeys) / sizeof(kTopLevelKeys[0]);
+}
 
 SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
     SettingsConfig out = cfg;
@@ -591,12 +623,6 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
             v.errorCode(), v.errorMessage());
         if (v.value().isBool()) cfg.autostartEnabled = v.value().asBool();
     }
-    if (auto raw = readRow(kKeyReleaseReminderPopup); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyReleaseReminderPopup), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.releaseReminderPopup = v.value().asBool();
-    }
     if (auto raw = readRow(kKeyFullscreenPopup); raw.isOk()) {
         auto v = parseRow(configKey(kKeyFullscreenPopup), raw.value());
         if (v.isFail()) return core::Result<SettingsConfig>::fail(
@@ -850,8 +876,6 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyLogRetention, platform::json::makeInt(cfg.logRetentionDays)},
         {kKeyProxyAutoStart, platform::json::makeBool(cfg.claudeProxyAutoStart)},
         {kKeyAutostart, platform::json::makeBool(cfg.autostartEnabled)},
-        {kKeyReleaseReminderPopup,
-         platform::json::makeBool(cfg.releaseReminderPopup)},
         {kKeyFullscreenPopup, platform::json::makeBool(cfg.fullscreenPopup)},
         {kKeyHourlyBackup, platform::json::makeBool(cfg.hourlyBackupEnabled)},
         {kKeyFluidBackground, platform::json::makeBool(cfg.fluidBackgroundEnabled)},
@@ -887,6 +911,9 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyUserDisabledModules,
          platform::json::makeStringArray(cfg.userDisabledModules)},
     };
+    static_assert(sizeof(rows) / sizeof(rows[0]) ==
+                      sizeof(kTopLevelKeys) / sizeof(kTopLevelKeys[0]),
+                  "SettingsStore::save rows[] 必须与 kTopLevelKeys 保持同数");
 
     std::vector<core::appconfig::Entry> entries;
     std::vector<std::string> keep;

@@ -19,17 +19,10 @@ extern "C" ::core::Module* create_schedule_module();
 extern "C" ::core::Module* create_claude_module();
 extern "C" ::core::Module* create_settings_module();
 extern "C" ::core::Module* create_about_module();
-extern "C" ::core::Module* create_agent_module();
-extern "C" ::core::Module* create_memory_module();
 extern "C" ::core::Module* create_mcp_page_module();
 extern "C" ::core::Module* create_terminal_module();
 // 平台能力不支持时返回 nullptr（装配层按空实例跳过，页面不注册）
 extern "C" ::core::Module* create_wallpaper_module();
-// 上线模块：分组父项工厂恒返回 nullptr（不可导航，不注册进 Router，只用于侧边栏树）；
-// 两个子页各自独立实例，共用门控键 kModuleIdRelease。
-extern "C" ::core::Module* create_release_group_module();
-extern "C" ::core::Module* create_release_tasks_module();
-extern "C" ::core::Module* create_release_config_module();
 
 namespace app::registry {
 
@@ -53,16 +46,9 @@ inline constexpr ModuleEntry kModuleRegistry[] = {
     {::core::PageId::Todo,        module::settings::kModuleIdTodo,         "待办",   "\xEF\x81\x98", &create_todo_module},      // U+F058 fa-circle-check
     {::core::PageId::Schedule,    module::settings::kModuleIdSchedule, "定时",   "\xEF\x80\x97", &create_schedule_module},   // U+F017 fa-clock
     {::core::PageId::ClaudeProxy, module::settings::kModuleIdClaudeProxy,  "Claude", "\xEF\x80\xA1", &create_claude_module},     // U+F021 fa-arrows-rotate
-    {::core::PageId::Agent,       module::settings::kModuleIdAgent,        "智能体", "\xEF\x95\x84", &create_agent_module},      // U+F544 fa-robot
-    {::core::PageId::Memory,      module::settings::kModuleIdMemory,       "记忆",   "\xEF\x97\x9C", &create_memory_module},     // U+F5DC fa-brain
     {::core::PageId::Wallpaper,   module::settings::kModuleIdWallpaper,    "壁纸",   "\xEF\x80\xBE", &create_wallpaper_module},  // U+F03E fa-image
     {::core::PageId::Mcp,         module::settings::kModuleIdMcp,          "MCP",    "\xEF\x87\xA6", &create_mcp_page_module},   // U+F1E6 fa-plug
     {::core::PageId::Terminal,    module::settings::kModuleIdTerminal,     "终端",   "\xEF\x84\xA0", &create_terminal_module},   // U+F120 fa-terminal
-    // 上线：分组父项 + 两个可导航子页（父子三行同属 release 门控；父项工厂恒 nullptr）。
-    // 整组排在 Settings 之前（设置/关于固定收尾），枚举序与表序同步。
-    {::core::PageId::ReleaseGroup,  module::settings::kModuleIdRelease, "上线",     "\xEF\x84\xB5", &create_release_group_module},                                   // U+F135 fa-rocket
-    {::core::PageId::ReleaseTasks,  module::settings::kModuleIdRelease, "任务",     "\xEF\x82\xAE", &create_release_tasks_module, ::core::PageId::ReleaseGroup},  // U+F0AE fa-tasks
-    {::core::PageId::ReleaseConfig, module::settings::kModuleIdRelease, "基础配置", "\xEF\x80\x93", &create_release_config_module, ::core::PageId::ReleaseGroup}, // U+F013 fa-gear
     {::core::PageId::Settings,    nullptr,                          "设置",   "\xEF\x80\x93", &create_settings_module},    // U+F013 fa-gear
     {::core::PageId::About,       nullptr,                          "关于",   "\xEF\x81\x9A", &create_about_module},       // U+F05A fa-circle-info
 };

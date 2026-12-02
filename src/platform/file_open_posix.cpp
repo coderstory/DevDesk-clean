@@ -35,4 +35,8 @@ core::Result<void> openPathOrUrl(const std::string& target) {
                                     "xdg-open 打开链接失败 (exit=" + std::to_string(ret) + ")");
 }
 
+const char* openInFileManagerLabel() {
+    return "在文件管理器中打开";
+}
+
 } // namespace platform::file_open

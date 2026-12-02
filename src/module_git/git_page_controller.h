@@ -134,6 +134,8 @@ public:
     const std::vector<RecentRepoEntry>& recentRepoEntries() const { return recentEntries_; }
     // 仓行点击：当前仓=收起幂等不重载；失效仓=尝试重开（失败走 N1 错误块 §6.10②）
     void openRecentRepo(const std::string& repoPathUtf8);
+    // 外部模块桥入打开目录（例如终端右键「在 Git 模块打开」）：同仓幂等，非仓走校验落空态错误块
+    void openRepoPath(const std::string& repoPathUtf8);
 
     // ---- 视图读面（UI 线程，rows()/数据均为状态派生）----
     GitPagePhase phase() const { return phase_; }

@@ -97,7 +97,7 @@ main → module_*（Router 页面模块 + 独立子窗）
 - `core` ❌ 不依赖 `platform`，❌ 不调用 EUI-NEO 运行时行为（header-only 类型桥接例外：`eui::Color` 值类型 / `Ui`/`Screen` 签名透传 / `component_theme.h` 纯映射）
 - `platform` ✅ 可依赖 `core`
 - **不抛 C++ 异常**，错误统一走 `Result<T>`（`src/core/result.h`）
-- Router 页面模块在 `src/app_registry.h` 一行登记，顺序 = 注册顺序 = 侧边栏顺序；**枚举以 `kModuleRegistry` 为准**（当前：home / markdown / git / todo / schedule / claude_proxy / agent / memory / wallpaper（平台能力不支持时不注册）/ mcp / terminal / release 分组（任务 + 基础配置两子页）/ settings / about）。
+- Router 页面模块在 `src/app_registry.h` 一行登记，顺序 = 注册顺序 = 侧边栏顺序；**枚举以 `kModuleRegistry` 为准**（当前：home / markdown / git / todo / schedule / claude_proxy / wallpaper（平台能力不支持时不注册）/ mcp / terminal / settings / about；need#533 R1b 起智能体不再独立成页，任务区并入 MCP 页）。
 
 ## 七、编辑边界
 
@@ -148,7 +148,7 @@ main → module_*（Router 页面模块 + 独立子窗）
 
 插件源码 `~/dev/zcode-plugins/devflow`（另机 clone `coderstory/zcode-plugins`）；新项目初始化用插件的 `devflow-setup` skill。**改流程改插件，改约束改本文件 §一~§七。**
 
-## 十二、devflow 内建能力与宿主注记（setup 生成 0.43.0）
+## 十二、devflow 内建能力与宿主注记（setup 生成 0.45.0）
 
 - 接口级 E2E（`autoTestCapability`）：off——桌面 C++ 工程，无后端接口面
 - 前端 E2E（能力键 `webE2E`）：off——非前端工程，不启用

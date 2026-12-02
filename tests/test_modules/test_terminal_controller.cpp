@@ -2,6 +2,7 @@
 // 多会话管理单测（need241 v2）：fake TerminalBackend 注入 fail/exit/wake 序列 +
 // 多会话建/切/关路由语义。
 #include "doctest.h"
+#include "git_open_bridge.h"
 #include "module_terminal/module_terminal.h"
 #include "module_terminal/terminal_search.h"
 #include "module_terminal/terminal_text_util.h"
@@ -64,6 +65,12 @@ public:
         return out;
     }
     uint32_t pendingBells = 0;
+    std::string reportedWorkDir;
+    mutable int workingDirCalls = 0;
+    std::string workingDirectory() const override {
+        ++workingDirCalls;
+        return reportedWorkDir;
+    }
     // bug249 输出/退出唤醒缝：与平台后端同形状（reader 线程调一次 → 宿主出这一帧）
     std::function<void()> notify_;
     int notifyCalls = 0;
@@ -751,5 +758,77 @@ REGISTER_TEST(terminalBellBadge,
     DOCTEST_CHECK_EQ(c.at(a)->bells, 0u);
     c.setActive(b); // 查看即清
     DOCTEST_CHECK_EQ(c.at(b)->bells, 0u);
+    return true;
+})
+
+REGISTER_TEST(terminalWorkingDirectoryTracking,
+              "terminal controller: 当前目录优先取后端实时上报，无上报回落启动目录", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    // 用仓库当前真实存在的目录避免 workDirUsableForSpawn 拦截
+    const std::string startDir = ".";
+    c.setNewSessionOptions("", startDir, 1000);
+    const int idx = c.startSession();
+    DOCTEST_REQUIRE(idx == 0);
+    // 无 OSC 7 上报 → 回落启动目录
+    DOCTEST_CHECK_EQ(c.activeWorkingDirectory(), startDir);
+    // 后端上报新 cwd → 优先返回实时目录并同步会话 workDir 缓存
+    backend.last->reportedWorkDir = "/tmp/live-cwd";
+    c.pollAll();
+    DOCTEST_CHECK_EQ(c.at(idx)->workDir, "/tmp/live-cwd");
+    DOCTEST_CHECK_EQ(c.activeWorkingDirectory(), "/tmp/live-cwd");
+    return true;
+})
+
+REGISTER_TEST(terminalIdleFramesDoNotPollWorkingDirectory,
+              "terminal controller: P1-1 空闲帧不调 workingDirectory（防每帧 proc_pidinfo）", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    const int idx = c.startSession();
+    DOCTEST_REQUIRE(idx == 0);
+    // 首帧（gen 0 != lastGeneration -1）完成初始同步
+    c.pollAll();
+    DOCTEST_CHECK_EQ(backend.last->workingDirCalls, 1);
+
+    // 连续空闲帧（pendingGeneration 未变）：零次调用 workingDirectory
+    backend.last->workingDirCalls = 0;
+    for (int i = 0; i < 10; ++i) {
+        c.pollAll();
+    }
+    DOCTEST_CHECK_EQ(backend.last->workingDirCalls, 0);
+    return true;
+})
+
+REGISTER_TEST(terminalGitOpenBridgeForwarding,
+              "git_open_bridge: 默认桩返回 false，注入 handler 后转发非空路径并透传结果", {
+    static std::string received;
+    static int calls = 0;
+    static bool nextResult = true;
+    received.clear();
+    calls = 0;
+    nextResult = true;
+
+    app::git_open::setHandler(nullptr);
+    DOCTEST_CHECK_FALSE(app::git_open::openRepo("/tmp/ignored"));
+    DOCTEST_CHECK_EQ(calls, 0);
+
+    app::git_open::setHandler(+[](const std::string& path) -> bool {
+        received = path;
+        ++calls;
+        return nextResult;
+    });
+    DOCTEST_CHECK_FALSE(app::git_open::openRepo(""));  // 空路径不转发
+    DOCTEST_CHECK_EQ(calls, 0);
+    DOCTEST_CHECK(app::git_open::openRepo("/Users/dev/DevDesk"));
+    DOCTEST_CHECK_EQ(calls, 1);
+    DOCTEST_CHECK_EQ(received, "/Users/dev/DevDesk");
+
+    nextResult = false;
+    DOCTEST_CHECK_FALSE(app::git_open::openRepo("/Users/dev/DevDesk"));
+    DOCTEST_CHECK_EQ(calls, 2);
+
+    app::git_open::setHandler(nullptr);
     return true;
 })

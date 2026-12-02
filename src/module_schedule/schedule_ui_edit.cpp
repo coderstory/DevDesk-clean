@@ -249,7 +249,8 @@ core::Result<core::schedule::RuleSpec> validateAndParse(const EditFormState& f) 
         }
     }
     if (f.actionKind != "remind" && f.actionKind != "remind_open" &&
-        f.actionKind != "run_task" && f.actionKind != "webhook_only") {
+        f.actionKind != "run_task" && f.actionKind != "webhook_only" &&
+        f.actionKind != "alarm") {
         return failValidation("未知动作类型: " + f.actionKind);
     }
     if (f.actionKind == "run_task") {
@@ -291,6 +292,12 @@ core::Result<std::vector<int64_t>> previewNextFires(const EditFormState& form,
 
 core::Result<RuleRecord> buildRuleRecord(const EditFormState& form,
                                          const core::schedule::FireContext& ctx) {
+    // 提醒类动作全靠渠道呈现：零渠道 = 无处可弹却记成功。闹钟自带呈现面，不要求渠道。
+    // 校验放保存路径（同 doSave webhook_only 先例）：预览是只读反馈，先看时刻、保存才拦。
+    if ((form.actionKind == "remind" || form.actionKind == "remind_open") &&
+        form.channelIds.empty()) {
+        return core::propagate<RuleRecord>(failValidation("仅提醒必须勾选至少一个通知渠道"));
+    }
     const auto spec = validateAndParse(form);
     if (spec.isFail()) {
         return core::propagate<RuleRecord>(spec);
@@ -879,15 +886,37 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                 fy += 72.0f;
             }
 
-            // 动作四选（§4.3）+ 错过策略三选（§4.6）
+            // 动作五选（§4.3）+ 错过策略三选（§4.6）
             drawLabel(ui, "schedule.edit.action.label", x0, fy, "动作", t);
-            const struct { const char* key; const char* label; } kActions[4] = {
+            // remind/remind_open/alarm 的 actionJson 三字段重组：输入框只回调自己那一个字段，
+            // 其余字段保留现值（切换动作后已填内容不丢）。
+            const auto setActionField = [&st](const char* key, const std::string& value) {
+                std::string title = actionJsonField(st.form.actionJson, "title");
+                std::string body = actionJsonField(st.form.actionJson, "body");
+                std::string deeplink = actionJsonField(st.form.actionJson, "deeplink");
+                if (std::string(key) == "title") title = value;
+                else if (std::string(key) == "body") body = value;
+                else deeplink = value;
+                std::string json = "{";
+                const char* sep = "";
+                const auto append = [&](const char* k, const std::string& v) {
+                    if (v.empty()) return;
+                    json += std::string(sep) + "\"" + k + "\":\"" + escapeJsonString(v) + "\"";
+                    sep = ",";
+                };
+                append("title", title);
+                append("body", body);
+                append("deeplink", deeplink);
+                st.form.actionJson = json + "}";
+            };
+            const struct { const char* key; const char* label; } kActions[5] = {
                 {"remind", "仅提醒"}, {"remind_open", "提醒并打开"},
                 {"run_task", "静默执行"}, {"webhook_only", "仅投递"},
+                {"alarm", "闹钟"},
             };
-            for (int i = 0; i < 4; ++i) {
+            for (int i = 0; i < 5; ++i) {
                 drawKindTab(ui, "schedule.edit.action." + std::to_string(i),
-                            x0 + static_cast<float>(i) * (innerW / 4.0f), fy + 20.0f, innerW / 4.0f, 30.0f,
+                            x0 + static_cast<float>(i) * (innerW / 5.0f), fy + 20.0f, innerW / 5.0f, 30.0f,
                             kActions[i].label, st.form.actionKind == kActions[i].key, t,
                             [&st, k = std::string(kActions[i].key)] {
                                 st.form.actionKind = k;
@@ -895,7 +924,7 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
             }
             fy += 56.0f;
 
-            // 动作载荷动态区（§4.3）：remind 无载荷；remind_open = deeplink 输入 +
+            // 动作载荷动态区（§4.3）：remind/remind_open = 标题 + 正文；remind_open 另有 deeplink 输入 +
             // 常用页面点选（页面标识[:参数]，点选即整串填入）；run_task = 注册表
             // key 点选，写 {"key":...}（禁自由输入，从控件层消灭键名错写）。
             if (st.form.actionKind == "remind_open") {
@@ -907,9 +936,8 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                     .value(actionJsonField(st.form.actionJson, "deeplink"))
                     .fontSize(t.sizes.fontSizeBody)
                     .theme(themeTokens)
-                    .onChange([&st](const std::string& v) {
-                        st.form.actionJson =
-                            std::string("{\"deeplink\":\"") + escapeJsonString(v) + "\"}";
+                    .onChange([setActionField](const std::string& v) {
+                        setActionField("deeplink", v);
                     })
                     .build();
                 fy += 72.0f;
@@ -918,13 +946,39 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                 float px = x0;
                 for (const char* p : kPages) {
                     drawChannelChip(ui, std::string("schedule.edit.action.page.") + p,
-                                    px, fy, 96.0f, 30.0f, p, false, t, [&st, p] {
-                                        st.form.actionJson =
-                                            std::string("{\"deeplink\":\"") + p + "\"}";
+                                    px, fy, 96.0f, 30.0f, p, false, t, [setActionField, p] {
+                                        setActionField("deeplink", p);
                                     });
                     px += 104.0f;
                 }
                 fy += 56.0f;
+            }
+            if (st.form.actionKind == "remind" || st.form.actionKind == "remind_open") {
+                drawLabel(ui, "schedule.edit.action.title.label", x0, fy,
+                          "提醒标题（留空取规则名称）", t);
+                components::input(ui, "schedule.edit.action.title")
+                    .position(x0, fy + 20.0f)
+                    .size(innerW, 36.0f)
+                    .value(actionJsonField(st.form.actionJson, "title"))
+                    .fontSize(t.sizes.fontSizeBody)
+                    .theme(themeTokens)
+                    .onChange([setActionField](const std::string& v) {
+                        setActionField("title", v);
+                    })
+                    .build();
+                fy += 72.0f;
+                drawLabel(ui, "schedule.edit.action.body.label", x0, fy, "提醒内容", t);
+                components::input(ui, "schedule.edit.action.body")
+                    .position(x0, fy + 20.0f)
+                    .size(innerW, 36.0f)
+                    .value(actionJsonField(st.form.actionJson, "body"))
+                    .fontSize(t.sizes.fontSizeBody)
+                    .theme(themeTokens)
+                    .onChange([setActionField](const std::string& v) {
+                        setActionField("body", v);
+                    })
+                    .build();
+                fy += 72.0f;
             } else if (st.form.actionKind == "run_task") {
                 drawLabel(ui, "schedule.edit.action.task.label", x0, fy, "已注册任务", t);
                 if (host.taskKeys.empty()) {
@@ -952,9 +1006,28 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                     }
                 }
                 fy += 72.0f;
-            } else if (st.form.actionKind == "remind") {
-                drawLabel(ui, "schedule.edit.action.remind.label", x0, fy,
-                          "提醒内容取规则名称，无附加参数", t);
+            } else if (st.form.actionKind == "alarm") {
+                drawLabel(ui, "schedule.edit.action.alarm.body.label", x0, fy,
+                          "提示文本（留空显示「到点提醒：规则名」）", t);
+                components::input(ui, "schedule.edit.action.alarm.body")
+                    .position(x0, fy + 20.0f)
+                    .size(innerW, 88.0f)
+                    .value(actionJsonField(st.form.actionJson, "body"))
+                    .fontSize(t.sizes.fontSizeBody)
+                    .theme(themeTokens)
+                    .multiline(true)
+                    .onChange([setActionField](const std::string& v) {
+                        setActionField("body", v);
+                    })
+                    .build();
+                fy += 116.0f;
+                ui.text("schedule.edit.action.alarm.hint")
+                    .position(x0, fy)
+                    .size(innerW, 16.0f)
+                    .text("不发声，全屏晃动提醒，需手动关闭")
+                    .fontSize(t.sizes.fontSizeSmall - 1.0f)
+                    .color(t.colors.textTertiary)
+                    .build();
                 fy += 28.0f;
             }
             drawLabel(ui, "schedule.edit.policy.label", x0, fy, "错过策略", t);
@@ -971,27 +1044,30 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
             }
             fy += 56.0f;
 
-            // 渠道多选（列表项来自 host.channels = ChannelRegistry + schedule_channel）
-            drawLabel(ui, "schedule.edit.channels.label", x0, fy, "通知渠道", t);
-            {
-                float cx = x0;
-                for (size_t i = 0; i < host.channels.size(); ++i) {
-                    const auto& ch = host.channels[i];
-                    const bool on = std::find(st.form.channelIds.begin(),
-                                              st.form.channelIds.end(),
-                                              ch.id) != st.form.channelIds.end();
-                    const float cw = 96.0f;
-                    drawChannelChip(ui, "schedule.edit.channel." + std::to_string(i), cx,
-                                    fy + 20.0f, cw, 36.0f, ch.label, on, t, [&st, ch] {
-                                        auto& v = st.form.channelIds;
-                                        const auto it = std::find(v.begin(), v.end(), ch.id);
-                                        if (it == v.end()) v.push_back(ch.id);
-                                        else v.erase(it);
-                                    });
-                    cx += cw + 8.0f;
+            // 渠道多选（列表项来自 host.channels = ChannelRegistry + schedule_channel）；
+            // 闹钟自带全屏呈现、action_runner alarm 分支不读渠道：alarm 下整块不绘制、fy 不推进（无空洞）
+            if (st.form.actionKind != "alarm") {
+                drawLabel(ui, "schedule.edit.channels.label", x0, fy, "通知渠道", t);
+                {
+                    float cx = x0;
+                    for (size_t i = 0; i < host.channels.size(); ++i) {
+                        const auto& ch = host.channels[i];
+                        const bool on = std::find(st.form.channelIds.begin(),
+                                                  st.form.channelIds.end(),
+                                                  ch.id) != st.form.channelIds.end();
+                        const float cw = 96.0f;
+                        drawChannelChip(ui, "schedule.edit.channel." + std::to_string(i), cx,
+                                        fy + 20.0f, cw, 36.0f, ch.label, on, t, [&st, ch] {
+                                            auto& v = st.form.channelIds;
+                                            const auto it = std::find(v.begin(), v.end(), ch.id);
+                                            if (it == v.end()) v.push_back(ch.id);
+                                            else v.erase(it);
+                                        });
+                        cx += cw + 8.0f;
+                    }
                 }
+                fy += 72.0f;
             }
-            fy += 72.0f;
 
             // 实时预览接下来 5 次（经 nextFire 迭代；非法 spec 显示红字不落库）
             drawLabel(ui, "schedule.edit.preview.label", x0, fy, "接下来 5 次", t);

@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     }
 
     if (!probe::initializeWindowBackend()) return kSkipExitCode;
-    auto window = probe::makeWindow("wallpaper_delete_dialog_probe", 1200, 800);
+    auto window = probe::makeWindow("wallpaper_delete_dialog_probe", 460, 212);
     if (!window) {
         probe::terminateWindowBackend();
         return kSkipExitCode;
@@ -77,8 +77,8 @@ int main(int argc, char** argv) {
     core::dsl::Runtime runtime;
     runtime.initialize(window);
     const auto [logicalW, logicalH] = probe::windowLogicalSize(window);
-    const float w = logicalW > 1.0f ? logicalW : 1200.0f;
-    const float h = logicalH > 1.0f ? logicalH : 800.0f;
+    const float w = logicalW > 1.0f ? logicalW : 460.0f;
+    const float h = logicalH > 1.0f ? logicalH : 212.0f;
 
     bool passed = true;
 
@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
         probe::composeModuleFrame(runtime, window, "wallpaper-delete-dialog", w, h,
                                   [&](eui::Ui& u, const eui::Screen& screen) {
                                       ui = &u;
-                                      app::wallpaper_delete::drawDialog(u, screen);
+                                      app::wallpaper_delete::composeWindowForTest(u, screen);
                                   });
     };
 

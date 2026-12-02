@@ -14,6 +14,8 @@
 #include <thread>
 #include <utility>
 
+#include "module_agent/agent_store.h"
+#include "module_agent/agent_task_tools.h"
 #include "module_mcp/mcp_protocol.h"
 #include "module_mcp/mcp_session_store.h"
 #include "platform/json.h"
@@ -999,5 +1001,47 @@ REGISTER_TEST(mcp_protocol_readonly_tool_unaffected_by_gate,
     DOCTEST_REQUIRE_EQ(outcome.status, 200);
     DOCTEST_CHECK_EQ(tool->calls, 1);
     DOCTEST_CHECK(outcome.body.find("isError") == std::string::npos);
+    return true;
+})
+
+REGISTER_TEST(mcp_protocol_destructive_task_tool_double_gate,
+              "mcp protocol: F-7 破坏性动态任务工具受页头总开关协议层先拒后不调", {
+    test_support::TestDb tdb("mcpproto", "destrtask");
+    module::agent::AgentStore store(tdb.handle());
+    auto taskId = store.createTask("Cleanup", "删除临时文件", "manual", "default", 5, true);
+    DOCTEST_REQUIRE(taskId.isOk());
+
+    Fixture fixture;
+    int execCalls = 0;
+    module::agent::AgentTaskToolRegistry taskReg(
+        store, fixture.tools,
+        [&execCalls](int64_t, const std::string&) {
+            ++execCalls;
+            return core::Result<core::mcp::ToolResult>::ok(
+                core::mcp::ToolResult{false, "started"});
+        });
+    taskReg.syncAll();
+
+    const std::string toolName = "task_" + std::to_string(taskId.value()) + "_Cleanup";
+    const std::string req =
+        R"({"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":")" +
+        toolName + R"(","arguments":{}}})";
+    const std::string sid = fixture.openSession();
+    std::string ignored;
+
+    // 开关关闭（默认）：协议层先拒后不调，execCalls 恒为 0
+    fixture.protocol.setAllowDestructive(false);
+    auto denied = fixture.protocol.handlePost(req, sid, "", ignored);
+    DOCTEST_REQUIRE_EQ(denied.status, 200);
+    DOCTEST_CHECK_EQ(execCalls, 0);
+    DOCTEST_CHECK(denied.body.find("\"isError\":true") != std::string::npos);
+    DOCTEST_CHECK(denied.body.find("未授权") != std::string::npos);
+
+    // 开关开启：放行到执行链
+    fixture.protocol.setAllowDestructive(true);
+    auto allowed = fixture.protocol.handlePost(req, sid, "", ignored);
+    DOCTEST_REQUIRE_EQ(allowed.status, 200);
+    DOCTEST_CHECK_EQ(execCalls, 1);
+    DOCTEST_CHECK(allowed.body.find("started") != std::string::npos);
     return true;
 })

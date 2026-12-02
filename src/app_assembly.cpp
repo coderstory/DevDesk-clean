@@ -33,6 +33,7 @@ namespace {
 
 // 退出接线是否已挂（atexit 无法撤销，只记账不重复挂）
 bool g_exitHookArmed = false;
+app::assembly::ExtraExitStopHandler g_extraExitStop = nullptr;
 
 // argv 捕获门：仅第一次调用生效
 bool g_argvCaptureDone = false;
@@ -122,15 +123,15 @@ std::vector<GatedEntry> buildGatedEntries(
     return gated;
 }
 
+void setExtraExitStopHandler(ExtraExitStopHandler fn) {
+    g_extraExitStop = fn;
+}
+
 bool armExitHook() {
     if (g_exitHookArmed) {
         return false;
     }
-    std::atexit([] {
-        if (auto* r = ::core::appRouter()) {
-            r->stopAll();
-        }
-    });
+    std::atexit([] { runExitHook(); });
     g_exitHookArmed = true;
     return true;
 }
@@ -138,9 +139,15 @@ bool armExitHook() {
 bool exitHookArmed() { return g_exitHookArmed; }
 
 // 测试缝：退出接线记账门回厂（未挂）。atexit 不可撤销，只翻记账位使 armExitHook 可再触发
-void resetAssemblyGlobals() { g_exitHookArmed = false; }
+void resetAssemblyGlobals() {
+    g_exitHookArmed = false;
+    g_extraExitStop = nullptr;
+}
 
 void runExitHook() {
+    if (g_extraExitStop != nullptr) {
+        g_extraExitStop();
+    }
     if (auto* r = ::core::appRouter()) {
         r->stopAll();
     }

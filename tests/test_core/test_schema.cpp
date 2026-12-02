@@ -383,8 +383,7 @@ REGISTER_TEST(schema_agent_tables_columns,
         };
         DOCTEST_CHECK_EQ(columnDefs(db, "agent_tasks"), expectTasks);
 
-        // agent_runs 9 列：ended_at/tokens/error 全可空，运行中 / 未采集 / 无错误
-        // 与真实值区分
+        // agent_runs 10 列：ended_at/tokens/error 全可空，trigger_source 默认空串
         std::vector<std::string> expectRuns{
             "id:INTEGER:0:<none>",
             "task_id:INTEGER:1:<none>",
@@ -395,6 +394,7 @@ REGISTER_TEST(schema_agent_tables_columns,
             "input_tokens:INTEGER:0:<none>",
             "output_tokens:INTEGER:0:<none>",
             "error:TEXT:0:<none>",
+            "trigger_source:TEXT:1:''",
         };
         DOCTEST_CHECK_EQ(columnDefs(db, "agent_runs"), expectRuns);
 
@@ -856,5 +856,68 @@ REGISTER_TEST(schema_archive_done_today_stays,
                          std::to_string(archiveId)),
         0);
     DOCTEST_CHECK_EQ(countInt(db, "SELECT COUNT(*) AS v FROM todo_tasks"), 2);
+    return true;
+})
+
+REGISTER_TEST(schema_migrates_agent_runs_trigger_source_and_backfills,
+              "schema: 旧库缺 agent_runs.trigger_source 时幂等补列并按任务触发类型回填", {
+    auto path = test_support::tempDbPath(kDbPrefix, "trigsrc_mig");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    {
+        auto r = core::Database::open(path);
+        DOCTEST_REQUIRE(r.isOk());
+        auto& db = r.value().db();
+        DOCTEST_REQUIRE(r.value().migrate().isOk());
+
+        // 模拟旧版 9 列 agent_runs（不含 trigger_source）
+        DOCTEST_REQUIRE(db.exec("DROP TABLE agent_runs").isOk());
+        DOCTEST_REQUIRE(db.exec(
+            "CREATE TABLE agent_runs ("
+            " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " task_id INTEGER NOT NULL,"
+            " status TEXT NOT NULL,"
+            " started_at INTEGER NOT NULL,"
+            " ended_at INTEGER,"
+            " iterations INTEGER NOT NULL DEFAULT 0,"
+            " input_tokens INTEGER,"
+            " output_tokens INTEGER,"
+            " error TEXT,"
+            " FOREIGN KEY (task_id) REFERENCES agent_tasks(id) ON DELETE CASCADE)"
+        ).isOk());
+
+        DOCTEST_REQUIRE(db.exec(
+            "INSERT INTO agent_tasks (id,name,goal,trigger_type,created_at,updated_at) VALUES "
+            "(1,'定时任务','g','schedule',1,1),"
+            "(2,'一次任务','g','once',1,1),"
+            "(3,'事件任务','g','event',1,1),"
+            "(4,'手动任务','g','manual',1,1)").isOk());
+        DOCTEST_REQUIRE(db.exec(
+            "INSERT INTO agent_runs (id,task_id,status,started_at) VALUES "
+            "(10,1,'completed',100),"
+            "(11,2,'completed',101),"
+            "(12,3,'completed',102),"
+            "(13,4,'completed',103)").isOk());
+
+        // 首次迁移：补列并按 trigger_type 回填；二次迁移幂等无错
+        DOCTEST_REQUIRE(r.value().migrate().isOk());
+        DOCTEST_REQUIRE(r.value().migrate().isOk());
+
+        auto st = db.prepare(
+            "SELECT id, trigger_source FROM agent_runs ORDER BY id ASC");
+        DOCTEST_REQUIRE(st.isOk());
+        auto rows = st.value().fetchAll();
+        DOCTEST_REQUIRE(rows.isOk());
+        DOCTEST_REQUIRE_EQ(rows.value().size(), 4u);
+        DOCTEST_CHECK_EQ(rows.value()[0].getString("trigger_source").value(), std::string("schedule"));
+        DOCTEST_CHECK_EQ(rows.value()[1].getString("trigger_source").value(), std::string("once"));
+        DOCTEST_CHECK_EQ(rows.value()[2].getString("trigger_source").value(), std::string("event"));
+        DOCTEST_CHECK_EQ(rows.value()[3].getString("trigger_source").value(), std::string("manual"));
+    }
+
+    std::filesystem::remove(path, ec);
+    std::filesystem::remove(path.string() + "-wal", ec);
+    std::filesystem::remove(path.string() + "-shm", ec);
     return true;
 })

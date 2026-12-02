@@ -4,6 +4,7 @@
 // 右邻优先激活（无右邻则左邻）；会话序号进程内递增不复用。
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
@@ -36,6 +37,9 @@ inline bool needsFramePump(bool anyRunning, bool outputNotifyAvailable) {
 // 巡检发现）。550ms ≈ 1.8fps（≤2fps 硬上限），与 1100ms 闪烁周期正好两拍一翻转。
 // **不得回到 60fps 常驻出帧**（bug249 已验收口径）。
 inline constexpr int kIdleFrameTickMs = 550;
+// 有输出帧时的 cwd 刷新最小间隔（P1-1 #534）：空闲帧不轮询，连续输出也节流到 ≤2Hz，
+// 避免 macOS 无 OSC 7 时每帧穿透内核 proc_pidinfo 破空转 CPU 预算；右键动作另走按需实时读。
+inline constexpr int kCwdPollIntervalMs = 500;
 
 // 是否需要挂低频自唤醒（纯函数）：有通知路径时 Running 才挂（退出后/空闲归零）；
 // 无通知路径的平台已由 needsFramePump 常驻泵负责，不重复挂。
@@ -66,6 +70,9 @@ struct Session {
     int titleNumber = 0;       // 「终端 N」，进程内递增不复用
     std::string title;         // 用户/网页改名（优先展示）；空 = 回落到 oscTitle / 「终端 N」
     std::string oscTitle;      // OSC 0/2 上报的窗口标题（TUI/shell 自行设置；不覆盖用户改名）
+    std::string startWorkDir;  // 会话启动目录（空 = 用户主目录）
+    std::string workDir;       // 当前目录：后端 OSC 7 / 内核查询上报优先，空 = 回落 startWorkDir
+    std::chrono::steady_clock::time_point lastCwdPollAt{}; // 上次轮询 cwd 的时间戳（节流）
     uint32_t bells = 0;        // 未查看的 bell 次数（后台完成提示；切到该会话即清零）
 };
 
@@ -124,6 +131,8 @@ public:
     int activeScrollbackCount();
     bool activeScrollbackLine(int index, std::string& out);
     bool activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd, std::string& out);
+    // 激活会话当前工作目录：实时后端查询（OSC 7 / 内核 cwd）→ 缓存 workDir → 启动目录 → 用户主目录。
+    std::string activeWorkingDirectory() const;
 
     // M2 Task 8③：鼠标上报路由透传（页面交互层 → 激活会话后端）。行列 = 可视网格
     // cell 坐标（0 起）；button=左0/中1/右2，滚轮=4(上)/5(下) 按下+抬起成对上报。

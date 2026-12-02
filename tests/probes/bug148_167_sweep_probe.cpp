@@ -201,14 +201,10 @@ int main(int argc, char* argv[]) {
     core::theme::setFontScale(1.23f);
     passed &= capturePage(router, runtime, window, capture, ::core::PageId::Home,
                           "02-home-fs123-postsweep-" + themeTag, outDir, w, shot);
-    passed &= capturePage(router, runtime, window, capture, ::core::PageId::Memory,
-                          "03-memory-fs123-postsweep-" + themeTag, outDir, w, shot);
     // 回落默认档 1.0（老板另一路径：拖过去再拖回来）
     core::theme::setFontScale(1.0f);
     passed &= capturePage(router, runtime, window, capture, ::core::PageId::Home,
                           "04-home-fs100-back-" + themeTag, outDir, w, shot);
-    passed &= capturePage(router, runtime, window, capture, ::core::PageId::Memory,
-                          "05-memory-fs100-back-" + themeTag, outDir, w, shot);
 
     std::cout << (passed ? "bug148_167_sweep PASS [" : "bug148_167_sweep FAIL [")
               << themeTag << "]\n";

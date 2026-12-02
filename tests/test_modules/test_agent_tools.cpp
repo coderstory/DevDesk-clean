@@ -14,6 +14,7 @@
 
 #include "core/service_locator.h"
 #include "core/tool.h"
+#include "agent_section_bridge.h"
 #include "module_agent/agent_module.h"
 #include "module_agent/agent_store.h"
 #include "module_agent/agent_builtin_tools.h"
@@ -206,7 +207,7 @@ REGISTER_TEST(agent_module_registers_own_tool,
     module::agent::AgentModule::Deps deps;
     deps.db = &tdb.handle();
     deps.profileSource = &profile;
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    std::unique_ptr<module::agent::AgentModule> mod(new module::agent::AgentModule(deps));
 
     DOCTEST_CHECK(core::ToolRegistry::instance().find("app.stats").isFail());
     DOCTEST_CHECK(core::ToolRegistry::instance().find("app.notify").isFail());
@@ -266,7 +267,7 @@ REGISTER_TEST(agent_module_onstop_cancels_and_joins,
               R"("usage":{"input_tokens":1,"output_tokens":1}})";
         return core::Result<platform::http::Response>::ok(res);
     };
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    std::unique_ptr<module::agent::AgentModule> mod(new module::agent::AgentModule(deps));
     mod->onStart();
     DOCTEST_REQUIRE(core::ToolRegistry::instance().find("app.stats").isOk());
     DOCTEST_REQUIRE(core::ToolRegistry::instance().find("app.notify").isOk());
@@ -278,7 +279,13 @@ REGISTER_TEST(agent_module_onstop_cancels_and_joins,
         screen.height = 1000.0f;
         eui::Ui ui;
         ui.begin("agent_stop");
-        mod->compose(ui, screen);
+        mod->prepareTaskFrame();
+        const float secH = app::agent_section::sectionHeight(
+            screen.width,
+            {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+            core::theme::fontScale());
+        mod->composeSectionInto(ui, 0.0f, 0.0f, screen.width, secH);
+        mod->composeOverlaysInto(ui, screen);
         ui.end();
         const auto* runBtn = ui.find("agent.task." + std::to_string(taskId) +
                                      ".run.bg");
@@ -364,23 +371,29 @@ REGISTER_TEST(agent_module_ui_id_contract,
     module::agent::AgentModule::Deps deps;
     deps.db = &tdb.handle();
     deps.profileSource = &profile;
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    std::unique_ptr<module::agent::AgentModule> mod(new module::agent::AgentModule(deps));
     mod->onStart();
 
     const eui::Screen screen{1600.0f, 1000.0f};
     eui::Ui ui;
     ui.begin("agent_ui");
-    mod->compose(ui, screen);
+    mod->prepareTaskFrame();
+    const float secH0 = app::agent_section::sectionHeight(
+        screen.width,
+        {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+        core::theme::fontScale());
+    mod->composeSectionInto(ui, 0.0f, 0.0f, screen.width, secH0);
+    mod->composeOverlaysInto(ui, screen);
     ui.end();
 
-    DOCTEST_CHECK(ui.find("agent.page") != nullptr);
-    DOCTEST_CHECK(ui.find("agent.title") != nullptr);
+    DOCTEST_CHECK(ui.find("agent.section") != nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.title") != nullptr);
     // 新建入口是标题行「+ 新建任务」按钮（开弹窗），页内不再有 form.* 节点
     DOCTEST_CHECK(ui.find("agent.form.goal") == nullptr);
     DOCTEST_CHECK(ui.find("agent.form.create") == nullptr);
-    DOCTEST_CHECK(ui.find("agent.page.newTask") != nullptr);
-    DOCTEST_CHECK(ui.find("agent.tasklist") != nullptr);
-    DOCTEST_CHECK(ui.find("agent.tasklist.content") != nullptr);   // scrollView 内容列
+    DOCTEST_CHECK(ui.find("agent.section.newTask") != nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.body") != nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.body") != nullptr);   // scrollView 内容列
     DOCTEST_CHECK(ui.find("agent.task." + tid) != nullptr);
     DOCTEST_CHECK(ui.find("agent.task." + tid + ".title") != nullptr);
     // button 的文本挂在 <id>.text.normal 子元素上（逐态实现：core::Color 默认 alpha=1
@@ -392,7 +405,7 @@ REGISTER_TEST(agent_module_ui_id_contract,
     const auto* status = ui.find("agent.task." + tid + ".status");
     DOCTEST_REQUIRE(status != nullptr);
     DOCTEST_CHECK(status->text.find("成功") != std::string::npos);
-    DOCTEST_CHECK(ui.find("agent.dialog.detail.msgscroll") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.dialog.detail.msgs.body") == nullptr);
 
     {
         const auto* detailBtn = ui.find("agent.task." + tid + ".detail");
@@ -401,20 +414,31 @@ REGISTER_TEST(agent_module_ui_id_contract,
         detailBtn->onClick();
         eui::Ui ui2;
         ui2.begin("agent_ui2");
-        mod->compose(ui2, screen);
+        mod->prepareTaskFrame();
+        const float secH2 = app::agent_section::sectionHeight(
+            screen.width,
+            {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+            core::theme::fontScale());
+        mod->composeSectionInto(ui2, 0.0f, 0.0f, screen.width, secH2);
+        mod->composeOverlaysInto(ui2, screen);
         ui2.end();
         DOCTEST_CHECK(ui2.find("agent.dialog.detail") != nullptr);
-        DOCTEST_CHECK(ui2.find("agent.dialog.detail.header.meta") != nullptr);
-        // 切「运行详情」tab（方案 A 三档）：消息区默认折叠（D6），
-        // 先点 .msgs.toggle 再看消息行
-        DOCTEST_CHECK(ui2.find("agent.dialog.detail.msgscroll") == nullptr);
+        DOCTEST_CHECK(ui2.find("agent.dialog.detail.fact.trigger") != nullptr);
+        // 切「运行详情」tab：消息区默认折叠，先点 .msgs.toggle 再看消息行
+        DOCTEST_CHECK(ui2.find("agent.dialog.detail.msgs.body") == nullptr);
         const auto* navTab1 = ui2.find("agent.dialog.detail.nav.item.1.bg");
         DOCTEST_REQUIRE(navTab1 != nullptr);
         DOCTEST_REQUIRE(navTab1->onClick != nullptr);
         navTab1->onClick();
         eui::Ui ui2a;
         ui2a.begin("agent_ui2a");
-        mod->compose(ui2a, screen);
+        mod->prepareTaskFrame();
+        const float secH2a = app::agent_section::sectionHeight(
+            screen.width,
+            {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+            core::theme::fontScale());
+        mod->composeSectionInto(ui2a, 0.0f, 0.0f, screen.width, secH2a);
+        mod->composeOverlaysInto(ui2a, screen);
         ui2a.end();
         const auto* msgsToggle = ui2a.find("agent.dialog.detail.msgs.toggle");
         DOCTEST_REQUIRE(msgsToggle != nullptr);
@@ -422,9 +446,15 @@ REGISTER_TEST(agent_module_ui_id_contract,
         msgsToggle->onClick();
         eui::Ui ui2b;
         ui2b.begin("agent_ui2b");
-        mod->compose(ui2b, screen);
+        mod->prepareTaskFrame();
+        const float secH2b = app::agent_section::sectionHeight(
+            screen.width,
+            {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+            core::theme::fontScale());
+        mod->composeSectionInto(ui2b, 0.0f, 0.0f, screen.width, secH2b);
+        mod->composeOverlaysInto(ui2b, screen);
         ui2b.end();
-        DOCTEST_CHECK(ui2b.find("agent.dialog.detail.msgscroll") != nullptr);
+        DOCTEST_CHECK(ui2b.find("agent.dialog.detail.msgs.body") != nullptr);
         // msg.<i> 是容器元素：role 在 .badge、预览文本在 .preview
         const auto* badge0 = ui2b.find("agent.dialog.detail.msg.0.badge");
         DOCTEST_REQUIRE(badge0 != nullptr);
@@ -432,15 +462,21 @@ REGISTER_TEST(agent_module_ui_id_contract,
         const auto* preview0 = ui2b.find("agent.dialog.detail.msg.0.preview");
         DOCTEST_REQUIRE(preview0 != nullptr);
         DOCTEST_CHECK(preview0->text.find("把逾期待办全部完成") != std::string::npos);
-        const auto* closeBtn = ui2b.find("agent.dialog.detail.close");
+        const auto* closeBtn = ui2b.find("agent.dialog.detail.cancel.bg");
         DOCTEST_REQUIRE(closeBtn != nullptr);
         DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
         closeBtn->onClick();
         eui::Ui ui3;
         ui3.begin("agent_ui3");
-        mod->compose(ui3, screen);
+        mod->prepareTaskFrame();
+        const float secH3 = app::agent_section::sectionHeight(
+            screen.width,
+            {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+            core::theme::fontScale());
+        mod->composeSectionInto(ui3, 0.0f, 0.0f, screen.width, secH3);
+        mod->composeOverlaysInto(ui3, screen);
         ui3.end();
-        DOCTEST_CHECK(ui3.find("agent.dialog.detail.msgscroll") == nullptr);
+        DOCTEST_CHECK(ui3.find("agent.dialog.detail.msgs.body") == nullptr);
         DOCTEST_CHECK(ui3.find("agent.task." + tid + ".title") != nullptr);
     }
 
@@ -543,7 +579,7 @@ REGISTER_TEST(agent_module_onstop_stops_scheduler_runs,
                    R"("usage":{"input_tokens":10,"output_tokens":5}})";
         return core::Result<platform::http::Response>::ok(res);
     };
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    std::unique_ptr<module::agent::AgentModule> mod(new module::agent::AgentModule(deps));
     mod->onStart();
     fakeNow.store(3600 * 24 + 60);      // 推进一分钟 → tick 线程 ≤200ms 内探到翻转
     for (int i = 0; i < 500 && tool->calls.load() < 1; ++i)
@@ -596,7 +632,7 @@ REGISTER_TEST(agent_module_lazy_assembly_first_use,
                    R"("usage":{"input_tokens":1,"output_tokens":1}})";
         return core::Result<platform::http::Response>::ok(res);
     };
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    std::unique_ptr<module::agent::AgentModule> mod(new module::agent::AgentModule(deps));
     mod->onStart();   // 早退分支：LLM 通道未建，自带工具照常注册
     DOCTEST_REQUIRE(core::ToolRegistry::instance().find("app.stats").isOk());
     DOCTEST_REQUIRE(core::ToolRegistry::instance().find("app.notify").isOk());
@@ -610,7 +646,13 @@ REGISTER_TEST(agent_module_lazy_assembly_first_use,
     const eui::Screen screen{1600.0f, 1000.0f};
     eui::Ui ui;
     ui.begin("agent_lazy_assembly");
-    mod->compose(ui, screen);
+    mod->prepareTaskFrame();
+    const float secH0 = app::agent_section::sectionHeight(
+        screen.width,
+        {mod->taskCountForBridge(), mod->storeReadyForBridge()},
+        core::theme::fontScale());
+    mod->composeSectionInto(ui, 0.0f, 0.0f, screen.width, secH0);
+    mod->composeOverlaysInto(ui, screen);
     ui.end();
     const auto* runBtn =
         ui.find("agent.task." + std::to_string(manual.value()) + ".run.bg");
@@ -652,7 +694,7 @@ REGISTER_TEST(agent_module_registers_hot_list,
     module::agent::AgentModule::Deps deps;
     deps.db = &tdb.handle();
     deps.profileSource = &profile;
-    std::unique_ptr<::core::Module> mod(new module::agent::AgentModule(deps));
+    std::unique_ptr<module::agent::AgentModule> mod(new module::agent::AgentModule(deps));
 
     DOCTEST_CHECK(core::ToolRegistry::instance().find("hot.list").isFail());
     mod->onStart();

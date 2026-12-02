@@ -54,9 +54,10 @@ namespace {
 
 using InputState = components::input_detail::InputModel::InputState;
 
-constexpr float kToolbarH = 44.0f;   // 2 + 40 + 2（设计稿 §4.2）
-constexpr float kPromptH = 32.0f;    // 条件提示条（只读 / 大文件）
-constexpr float kStatusH = 28.0f;    // 状态栏
+constexpr float kToolbarH = 44.0f;       // 2 + 40 + 2（设计稿 §4.2）
+constexpr float kPromptH = 32.0f;        // 条件提示条（只读 / 大文件）
+constexpr float kStatusH = 28.0f;        // 状态栏
+constexpr float kContentInsetX = 12.0f;  // 编辑态与预览态共用内容左右内边距（工具条/提示条/状态栏保持 x=16 外栏轨）
 
 // 工具条按钮（本批两枚文本钮；图标钮规格批 3 与字体下拉一起收敛到设计稿 §4.2）。
 // active = 选中态高亮（F-19 换行钮 toggle 口径）：主色淡底 + 主色描边。
@@ -1251,8 +1252,8 @@ void drawPreviewSlot(
         return table->total;
     };
     components::scrollView(ui, kNotepadPreviewId)
-        .position(0.0f, editorTop)
-        .size(w, viewportH)
+        .position(kContentInsetX, editorTop)
+        .size(std::max(0.0f, w - kContentInsetX * 2.0f), viewportH)
         .theme(componentTheme)
         .offset(scroll)
         .onChange([&scroll](float v) { scroll = v; })
@@ -1815,7 +1816,7 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
                           .softWrap(s.wrapOn)  // F-19 换行钮实时口径（EUI 旋钮）
                           .fontSize(static_cast<float>(s.editorFontSize))
                           .fontFamily(s.fontFamily)  // 空 = 系统默认（F-09 即时生效）
-                          .inset(10.0f)
+                          .inset(kContentInsetX)
                           .theme(componentTheme)
                           .onChange([&s](const std::string& v) {
                               // 只读降级窗：不建编辑计账（输入回显被下帧 value 重置覆盖，脏态

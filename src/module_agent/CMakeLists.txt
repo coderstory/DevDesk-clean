@@ -17,6 +17,7 @@ add_library(devdesk_agent STATIC
     task_draft.cpp
     task_draft_job.cpp
     agent_builtin_tools.cpp
+    agent_task_tools.cpp
     agent_detail_dialog.cpp
     agent_module.cpp
     agent_module_schedule.cpp

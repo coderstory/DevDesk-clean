@@ -335,10 +335,6 @@ int main(int argc, char* argv[]) {
             case ::core::PageId::Schedule:
                 break;  // 恒注册但不在本探针注册集（壁纸探针只关心壁纸页）
             case ::core::PageId::ClaudeProxy: entry.module = &claude; break;
-            case ::core::PageId::Agent:
-                break;  // 默认关闭，门控清单本就不含
-            case ::core::PageId::Memory:
-                break;  // 默认开启但不在本探针注册集（壁纸探针只关心壁纸页）
             case ::core::PageId::Wallpaper:
                 defaultGatingHasWallpaper = true;
                 break;
@@ -348,10 +344,6 @@ int main(int argc, char* argv[]) {
                 break;  // 默认开启但不在本探针注册集（壁纸探针只关心壁纸页）
             case ::core::PageId::Git:
                 break;  // 默认开启但不在本探针注册集（need:7 批次二；壁纸探针无关页）
-            case ::core::PageId::ReleaseGroup:
-            case ::core::PageId::ReleaseTasks:
-            case ::core::PageId::ReleaseConfig:
-                break;  // 上线模块与本 probe 无关；父项行无实例
             case ::core::PageId::Settings: entry.module = settings.get(); break;
             case ::core::PageId::About: entry.module = &about; break;
         }

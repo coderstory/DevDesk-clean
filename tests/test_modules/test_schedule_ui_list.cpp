@@ -80,6 +80,7 @@ RuleRecord makeRule(const std::string& name, int64_t id,
     r.kind = "calendar";
     r.specJson = R"({"unit":"week","interval":2,"weekdays":[2],"time":"09:00","anchor_date":"2026-10-27"})";
     r.actionKind = "remind";
+    r.channelIds = {1};  // remind 须有渠道（零渠道保存被拦）
     r.actionJson = R"({"title":"站立会"})";
     r.nextFireAt = nextFireAt;
     return r;
@@ -366,6 +367,7 @@ REGISTER_TEST(schedule_edit_enabled_roundtrip,
     on.enabled = true;
     on.name = "启用往返";
     on.actionKind = "remind";   // RuleRecord 默认空串会被 validateAndParse 拒
+    on.channelIds = {1};       // remind 须有渠道（零渠道保存被拦）
     on.missedPolicy = "once";
     on.specJson = R"({"at":1761000000})";
     const auto f1 = module::schedule::ui::formFromRecord(on);

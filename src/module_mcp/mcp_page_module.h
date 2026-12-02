@@ -50,6 +50,9 @@ public:
     // Esc 关闭详情弹窗（与弹窗「关闭」按钮 + backdrop 点击三通道并存）
     bool onKeyEvent(const eui::KeyEvent& event) override;
 
+    // 页面进入（导航切入/重入）：页头卡复位为默认折叠
+    void onPageEnter() override;
+
     // 页面注销（模块开关关）时收割在途「试一下」线程：先停后注销的 join 收束点
     void onStop() override;
 
@@ -84,7 +87,7 @@ private:
     // 草稿 → 入参 JSON；校验失败返回 fail（文案点名缺哪个参数/类型错在哪）
     ::core::Result<std::string> buildArgsJson();
 
-    // 卡片 / 详情弹窗 / 「记忆」模块行绘制（compose 专用；id 契约 = 测试定位面）
+    // 卡片 / 详情弹窗 / 模块开关行绘制（compose 专用；id 契约 = 测试定位面）
     // cardWidth = 本帧按内容宽算出的卡片列宽（自适应 340–420，见 .cpp 的列宽算法）
     void drawToolCard(eui::Ui& ui,
                       const std::shared_ptr<::core::mcp::IMcpTool>& tool,
@@ -95,10 +98,7 @@ private:
     void drawDetailDialog(eui::Ui& ui, const eui::Screen& screen,
                           const core::theme::Tokens& t,
                           const components::theme::ThemeColorTokens& comp);
-    void drawMemoryModuleRow(eui::Ui& ui, float contentW,
-                             const core::theme::Tokens& t,
-                             const components::theme::ThemeColorTokens& comp);
-    // 「模块行」通用体：记忆行与破坏性工具行同构（全宽 64 高轻量行卡）。
+    // 「模块行」通用体（全宽 64 高轻量行卡）。
     // onToggle 必须**按值**持有：调用处构造的是临时 std::function，若按 const&
     // 传参再被 lambda 引用捕获，compose 返回后即悬垂。
     void drawToolSwitchRow(eui::Ui& ui, float contentW,
@@ -113,9 +113,31 @@ private:
         eui::Ui& ui, float contentW, const core::theme::Tokens& t,
         const components::theme::ThemeColorTokens& comp);
 
-    // ── 宿主安装区（need394 F-3：安装/卸载入口从详情弹窗外置到页头固定区）──
-    // 固定区不滚、全程可视：文件内容只在首次进页 / 安装卸载后 / 服务态或端口
-    // 变化时重读（barrier：不逐帧读 105KB 的 ~/.claude.json）。
+    // ── 页头卡折叠（默认收起宿主安装区；自包含，便于后续页内重排搬移）──
+    // 折叠态仅存本会话内存、不落库，每次进页（onPageEnter）复位为收起。
+    struct HeadLayout {
+        float pad = 0.0f;
+        float titleH = 0.0f;
+        float descH = 0.0f;
+        float statusH = 0.0f;
+        float titleY = 0.0f;
+        float descY = 0.0f;
+        float statusY = 0.0f;
+        float dividerY = 0.0f;
+        float labelY = 0.0f;
+        float labelH = 0.0f;
+        float hostRowH = 0.0f;
+        float hostRow1Y = 0.0f;
+        float hostRow2Y = 0.0f;
+        float cardH = 0.0f;
+        float headerH = 0.0f;
+    };
+    HeadLayout computeHeadLayout(const core::theme::Tokens& t) const;
+    bool headExpanded_ = false;
+
+    // ── 宿主安装区（位于页头卡可折叠区域内）──
+    // 文件内容只在首次进页 / 安装卸载后 / 服务态或端口变化时重读
+    //（barrier：不逐帧读 105KB 的 ~/.claude.json），与折叠态无关。
     enum class HostKind { Claude, Zcode };
     void refreshInstallStatesIfNeeded();
     void drawHostInstallRow(eui::Ui& ui, HostKind kind, float x, float y,
@@ -162,11 +184,8 @@ private:
 
     ::core::mcp::McpToolRegistry* registry_;
 
-    // 「记忆」模块行写盘失败反馈：setEnabled fail 时存原因、成功帧清空。
-    // 开关本身无内部态（每帧按桥 status 重绘），失败回弹零额外逻辑。
-    std::string memorySaveError_;
     // 「破坏性工具」开关写盘失败反馈：setAllowDestructive fail 时存原因、
-    // 成功帧清空（同记忆行：失败回弹 = 下一帧按桥 getter 重绘）。
+    // 成功帧清空（失败回弹 = 下一帧按桥 getter 重绘）。
     std::string destructiveSaveError_;
 
     // 详情态：keep-alive 指针 + 卡片 hover 集合（compose 每帧重建，成员只做存储）

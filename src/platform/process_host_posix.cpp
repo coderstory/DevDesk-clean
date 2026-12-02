@@ -80,7 +80,7 @@ core::Result<std::int64_t> spawnDetached(
             // ── 工作孙进程（过继给 launchd）──
             ::close(pidPipe[1]);  // 不持有回传管道
             // per-child 环境构造（与 process_host_win 的 per-child 环境块语义对齐）：
-            // 同名覆盖继承值，其余原样继承。密钥红线（telemem_config.h 契约）——
+            // 同名覆盖继承值，其余原样继承。密钥红线（secrets_store 契约）——
             // ANTHROPIC_API_KEY 等注入项只允许存在于「子进程环境」一条通道；严禁把
             // setenv 挪回 fork 之前的父进程（key 会常驻 DevDesk 主进程并被后续所有
             // 子进程——终端/git/sidecar——继承，等价于密钥外泄面）。

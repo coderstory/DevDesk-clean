@@ -56,6 +56,8 @@ public:
 
     // OSC 0/2 窗口标题（libvterm VTERM_PROP_TITLE；空 = 未设置）。UI 线程读，锁内拷贝。
     std::string title() const;
+    // OSC 7 上报的当前工作目录（空 = 尚未收到有效 OSC 7）。UI 线程读，锁内拷贝。
+    std::string workingDirectory() const;
     // bell（\a）计数（单调递增；宿主据此提示）。M2 Task 6。
     uint32_t bellCount() const;
     // bell 回调（feed 线程内同步调用；实现方不得反向调用本类避免重入死锁）
@@ -92,5 +94,14 @@ public:
 private:
     std::unique_ptr<Impl> impl_;
 };
+
+// 返回当前本机主机名（平台差异按 local_hostname_{win,posix}.cpp 拆分）。
+std::string localHostName();
+
+// 解析 OSC 7 payload（file://<host>/<percent-encoded-path>）为本地路径；
+// 仅接受空 host、localhost 或与 localHost 同主机名的 URI，远端/无效返回空串。
+std::string parseOsc7WorkingDirectory(const std::string& payload,
+                                      const std::string& localHost);
+std::string parseOsc7WorkingDirectory(const std::string& payload);
 
 } // namespace platform

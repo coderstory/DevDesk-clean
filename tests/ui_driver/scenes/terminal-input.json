@@ -1,44 +1,134 @@
 {
   "version": 1,
-  "settings": {"defaultWaitTimeoutMs": 5000},
+  "settings": {
+    "defaultWaitTimeoutMs": 5000
+  },
   "steps": [
-    {"type": "click", "id": "app.sidebar.item.Terminal.hit", "_comment": "进终端页（need#511 起进页不建会话，空态为默认第一印象）"},
-    {"type": "wait", "until": "exists", "id": "app.term.act.new.bg", "timeoutMs": 10000,
-     "_comment": "need#511：等页面切换落地再点（进页不再自动建会话，工具栏首帧即有 ＋ 钮；无此等待会撞切换中途）"},
-    {"type": "click", "id": "app.term.act.new.bg", "_comment": "need#511：显式点工具栏「＋ 新建」起会话（原 onPageEnter 自动建已废除）"},
-
-    {"type": "wait", "until": "exists", "id": "app.term.cursor", "timeoutMs": 60000,
-     "_comment": "会话已建判据：光标元素在 Running 且 cells 非空时建（vterm 构造期预填空白 cells，terminal_vterm_core.cpp:159——所以本步只证明会话 Running，不证明有输出；spawn 失败在此红）。60s（原 20s）：并发构建负载下 ConPTY spawn 就绪可超 20s（2026-11-18 CG 批实测假红一次），与步 3 的 pwsh 冷启动 6~30s 覆盖口径同源；真 spawn 失败 60s 后仍红，语义不变"},
-    {"type": "wait", "until": "text", "op": "nonempty", "timeoutMs": 60000,
-     "_comment": "shell 首屏判据 = 网格出现任意可见文本（跨平台不依赖 %, $, PS 字形；60s 覆盖 pwsh 冷启动 6~30s，need241 技术卡实测）。超时红 = 会话 Running 但从未有任何输出（产品候选）。坏环境的 pwsh 会话也有 conhost 初始化字节，本步不承担挂接判别"},
-    {"type": "wait", "ms": 1000,
-     "_comment": "首屏后稳定窗：shell 刚打印首屏尚未就绪读输入（启动期吞输入，探针同款规避）"},
-
-    {"type": "type", "text": "echo uidrv-need242-marker", "id": "app.term.input",
-     "_comment": "need242：id = 注入前 requestFocus 到捕获层（无焦点时 EUI 静默丢弃文本）"},
-    {"type": "key", "name": "Enter", "id": "app.term.input"},
-    {"type": "wait", "until": "text", "op": "contains", "text": "uidrv-need242-marker", "timeoutMs": 20000, "skipExit": 77,
-     "_comment": "回显上屏 = 文本链 TextInputEvent→writeToActive→PTY 闭环。超时 = 本环境 ConPTY 客户端挂接失效（工具 shell / MSYS 桥接控制台宿主限制：shell 挂到调用方控制台，键入永不被 shell 读到；2026-11-09 实证同一探针 exe 在真实控制台全绿）→ 77 跳过，截图即证据；平台层真相当由 terminal_conpty_win_probe 阶段 0/A/B 独立守护"},
-
-    {"type": "type", "text": "printf 'uidrv-AAA\\nuidrv-BBB\\nuidrv-CCC\\n'", "id": "app.term.input"},
-    {"type": "key", "name": "Enter", "id": "app.term.input"},
-    {"type": "wait", "until": "text", "op": "contains", "text": "uidrv-CCC", "timeoutMs": 8000},
-    {"type": "screenshot", "path": "terminal-input-01-echo.png"},
-
-    {"type": "drag", "from": "app.term.grid.row.0", "to": "app.term.grid.row.1", "steps": 12,
-     "_comment": "物理拖选 2 行（press→逐段 move→release，每段一帧）"},
-    {"type": "assert", "check": "exists", "id": "app.term.sel.0",
-     "_comment": "选区高亮 rect 落树 = 拖选链路走通（真死锁时此步不返回）。id 是视觉行号；bug245 修后指针→行映射已按页面原点对齐，拖 row.0→row.1 落 sel.0/sel.1"},
-    {"type": "screenshot", "path": "terminal-input-02-selection.png"},
-
-    {"type": "key", "name": "Shortcut+C", "id": "app.term.input",
-     "_comment": "有选区 → 模块级 onKeyEvent 复制（app 级 keyHandler→Router 兜底）"},
-    {"type": "screenshot", "path": "terminal-input-03-copied.png"},
-    {"type": "key", "name": "Shortcut+F", "id": "app.term.input",
-     "_comment": "M2 Task 2：Cmd/Ctrl+F 开搜索条（页面层先于模块收键）"},
-    {"type": "wait", "until": "exists", "id": "app.term.search.bar", "timeoutMs": 5000},
-    {"type": "key", "name": "Escape", "id": "app.term.input",
-     "_comment": "Esc 关搜索条（input onCancel 通道）；搜索匹配/高亮由 doctest 覆盖（collectMatchLines/findMatchColumns），driver 无法驱动 input 文本（#242 属已知限制）"},
-    {"type": "screenshot", "path": "terminal-input-04-search.png"}
+    {
+      "type": "click",
+      "id": "app.sidebar.item.Terminal.hit",
+      "_comment": "进终端页（need#511 起进页不建会话，空态为默认第一印象）"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.act.new.bg",
+      "timeoutMs": 10000,
+      "_comment": "need#511：等页面切换落地再点（进页不再自动建会话，工具栏首帧即有 ＋ 钮；无此等待会撞切换中途）"
+    },
+    {
+      "type": "click",
+      "id": "app.term.act.new.bg",
+      "_comment": "need#511：显式点工具栏「＋ 新建」起会话（原 onPageEnter 自动建已废除）"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.cursor",
+      "timeoutMs": 60000,
+      "_comment": "会话已建判据：光标元素在 Running 且 cells 非空时建（vterm 构造期预填空白 cells，terminal_vterm_core.cpp:159——所以本步只证明会话 Running，不证明有输出；spawn 失败在此红）。60s（原 20s）：并发构建负载下 ConPTY spawn 就绪可超 20s（2026-11-18 CG 批实测假红一次），与步 3 的 pwsh 冷启动 6~30s 覆盖口径同源；真 spawn 失败 60s 后仍红，语义不变"
+    },
+    {
+      "type": "wait",
+      "until": "text",
+      "op": "nonempty",
+      "timeoutMs": 60000,
+      "_comment": "shell 首屏判据 = 网格出现任意可见文本（跨平台不依赖 %, $, PS 字形；60s 覆盖 pwsh 冷启动 6~30s，need241 技术卡实测）。超时红 = 会话 Running 但从未有任何输出（产品候选）。坏环境的 pwsh 会话也有 conhost 初始化字节，本步不承担挂接判别"
+    },
+    {
+      "type": "wait",
+      "ms": 1000,
+      "_comment": "首屏后稳定窗：shell 刚打印首屏尚未就绪读输入（启动期吞输入，探针同款规避）"
+    },
+    {
+      "type": "type",
+      "text": "echo uidrv-need242-marker",
+      "id": "app.term.input",
+      "_comment": "need242：id = 注入前 requestFocus 到捕获层（无焦点时 EUI 静默丢弃文本）"
+    },
+    {
+      "type": "key",
+      "name": "Enter",
+      "id": "app.term.input"
+    },
+    {
+      "type": "wait",
+      "until": "text",
+      "op": "contains",
+      "text": "uidrv-need242-marker",
+      "timeoutMs": 20000,
+      "skipExit": 77,
+      "_comment": "回显上屏 = 文本链 TextInputEvent→writeToActive→PTY 闭环。超时 = 本环境 ConPTY 客户端挂接失效（工具 shell / MSYS 桥接控制台宿主限制：shell 挂到调用方控制台，键入永不被 shell 读到；2026-11-09 实证同一探针 exe 在真实控制台全绿）→ 77 跳过，截图即证据；平台层真相当由 terminal_conpty_win_probe 阶段 0/A/B 独立守护"
+    },
+    {
+      "type": "type",
+      "text": "printf 'uidrv-AAA\\nuidrv-BBB\\nuidrv-CCC\\n'",
+      "id": "app.term.input"
+    },
+    {
+      "type": "key",
+      "name": "Enter",
+      "id": "app.term.input"
+    },
+    {
+      "type": "wait",
+      "until": "text",
+      "op": "contains",
+      "text": "uidrv-CCC",
+      "timeoutMs": 8000
+    },
+    {
+      "type": "screenshot",
+      "path": "terminal-input-01-echo.png"
+    },
+    {
+      "type": "drag",
+      "from": "app.term.grid.row.0",
+      "to": "app.term.grid.row.1",
+      "steps": 12,
+      "_comment": "物理拖选 2 行（press→逐段 move→release，每段一帧）"
+    },
+    {
+      "type": "assert",
+      "check": "exists",
+      "id": "app.term.sel.0",
+      "_comment": "选区高亮 rect 落树 = 拖选链路走通（真死锁时此步不返回）。id 是视觉行号；bug245 修后指针→行映射已按页面原点对齐，拖 row.0→row.1 落 sel.0/sel.1"
+    },
+    {
+      "type": "screenshot",
+      "path": "terminal-input-02-selection.png"
+    },
+    {
+      "type": "key",
+      "name": "Shortcut+C",
+      "id": "app.term.input",
+      "_comment": "有选区 → 模块级 onKeyEvent 复制（app 级 keyHandler→Router 兜底）"
+    },
+    {
+      "type": "screenshot",
+      "path": "terminal-input-03-copied.png"
+    },
+    {
+      "type": "key",
+      "name": "Shortcut+F",
+      "id": "app.term.input",
+      "_comment": "M2 Task 2：Cmd/Ctrl+F 开搜索条（页面层先于模块收键）"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.search.bar",
+      "timeoutMs": 5000
+    },
+    {
+      "type": "key",
+      "name": "Escape",
+      "id": "app.term.input",
+      "_comment": "Esc 关搜索条（input onCancel 通道）；搜索匹配/高亮由 doctest 覆盖（collectMatchLines/findMatchColumns），driver 无法驱动 input 文本（#242 属已知限制）"
+    },
+    {
+      "type": "screenshot",
+      "path": "terminal-input-04-search.png"
+    }
   ]
 }

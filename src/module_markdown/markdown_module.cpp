@@ -258,13 +258,10 @@ void MarkdownModule::compose(eui::Ui& ui, const eui::Screen& screen)  {
         })
         .build();
 
-    // 池130：tab 带移出列流，按页坐标画在编辑列顶部——x = 树面板动画宽 + gap、
-    // 宽 = 编辑列宽（双栏 midW / 单栏 fullW），随 sideW lerp 逐帧连续无跳变；
-    // y = 页头下缘（root 顶距 0 → kHeaderH + kHeaderGap）。
+    // tab 带移出列流，按页坐标画在正文区顶部并横跨全宽（Split 态跨编辑+预览两列，
+    // 随 sideW lerp 逐帧连续无跳变；y = 页头下缘 = headerH + kHeaderGap）。
     if (!openNotes_.empty()) {
-        const float tabW = mode_ == ViewMode::Split
-                               ? midW
-                               : contentW - sideW - gap;
+        const float tabW = contentW - sideW - gap;
         drawNoteTabBar(ui, pad + sideW + gap,
                        ui_kit::density::headerH() + kHeaderGap, tabW, t, componentTheme);
     }

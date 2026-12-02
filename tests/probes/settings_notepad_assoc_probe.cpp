@@ -230,16 +230,15 @@ int main(int argc, char* argv[]) {
                 (void)screen;
                 uiPtr = &ui;
                 core::theme::Tokens t = core::theme::current();
-                const float hL =
-                    std::round(module::settings::kReminderCardHeight * 1.30f);
+                const float hR = module::settings::roundFs(
+                    module::settings::notepadAssocCardHeight(false, false));
+                const float pairH =
+                    module::settings::reminderNotepadPairHeight(hR);
                 module::settings::CardDrawArgs left{
-                    ui, "settings.card.reminder", kCardW, hL, t, 0.0f, 0.0f,
+                    ui, "settings.card.reminder", kCardW, pairH, t, 0.0f, 0.0f,
                     in, a};
                 module::settings::drawReminderCard(left);
-                const float hR = std::round(
-                    module::settings::notepadAssocCardHeight(false, false) *
-                    1.30f);
-                module::settings::CardDrawArgs right{ui, kCardId, kCardW, hR,
+                module::settings::CardDrawArgs right{ui, kCardId, kCardW, pairH,
                                                      t, 0.0f, 0.0f, in, a};
                 module::settings::drawNotepadAssocCard(right);
             });
@@ -261,7 +260,7 @@ int main(int argc, char* argv[]) {
                              : nullptr;
         const core::dsl::Element* swL =
             uiPtr != nullptr
-                ? uiPtr->find("settings.card.reminder.popup.sw.track")
+                ? uiPtr->find("settings.card.reminder.fs.sw.track")
                 : nullptr;
         expect(swL != nullptr && swR != nullptr, "两卡开关轨道元素缺失");
         if (swL != nullptr && swR != nullptr) {

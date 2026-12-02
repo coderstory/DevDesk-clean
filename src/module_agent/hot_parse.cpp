@@ -49,20 +49,14 @@ core::Result<pj::JsonValue> parseRoot(std::string_view json, const char* source)
 // 百度 hotScore / 头条 HotValue 传 true。
 bool jsonToInt64(const pj::JsonValue& value, bool allowString, int64_t& out) {
     if (value.isNumber()) {
+        // asDouble 已按 Kind 转换（need#533 修复：Int 存储不再恒 0），
+        // Int/Double 统一走同一数值守卫
         const double d = value.asDouble();
-        if (d != 0.0) {
-            // Int 分支 asDouble() 恒 0，统一在此按 double 处理；
-            // Double 0.0 落到下面的 asInt()（也是 0）。
-            if (!std::isfinite(d) || d < 0.0 || d >= 9223372036854775808.0) {
-                return false;
-            }
-            if (std::trunc(d) != d) return false;
-            out = static_cast<int64_t>(d);
-            return true;
+        if (!std::isfinite(d) || d < 0.0 || d >= 9223372036854775808.0) {
+            return false;
         }
-        const int64_t i = value.asInt();
-        if (i < 0) return false;
-        out = i;
+        if (std::trunc(d) != d) return false;
+        out = static_cast<int64_t>(d);
         return true;
     }
     if (!allowString || !value.isString()) return false;

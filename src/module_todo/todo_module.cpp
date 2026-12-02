@@ -104,7 +104,7 @@ public:
                     dbImportedDirty_.store(true, std::memory_order_release);
                 }
             });
-        // 智能体工具改了待办（A-7）：工具写路径不发 6 个业务事件（防事件型任务循环），
+        // MCP 工具改了待办：工具写路径不发 6 个业务事件（防事件型任务循环），
         // 只发专用事件；这里同样只置原子脏标记，compose 收割后台重读。
         toolChangedSub_ = ::core::event::bus().subscribe(
             ::core::event::kTodoChangedByTool, [this](const std::string&) {
@@ -650,7 +650,7 @@ public:
         return true;
     }
 
-    // 智能体工具集：service 与 tools 生命周期成对（service_ 存在 ⇒ todoTools_ 存在且已注册）；
+    // MCP 工具集：service 与 tools 生命周期成对（service_ 存在 ⇒ todoTools_ 存在且已注册）；
     // retryLoad 晚建 service 时同样要补注册，故收成两个小口
     void attachTools() {
         if (!service_ || todoTools_) return;
@@ -1671,7 +1671,7 @@ private:
     std::atomic<bool> dbImportedDirty_{false};
     std::atomic<bool> dbImportHandlersEnabled_{false};
     ::core::event::EventBus::Subscription dbImportedSub_;
-    // A-7：智能体工具改待办 → 置脏，compose 收割后台重读（与库导入同一条重载链）。
+    // MCP 工具改待办 → 置脏，compose 收割后台重读（与库导入同一条重载链）。
     std::atomic<bool> toolChangedDirty_{false};
     ::core::event::EventBus::Subscription toolChangedSub_;
     // 池405：db 导入后台重载线程。worker 只读 service 并写 reloadResult_，不碰 UI 成员；

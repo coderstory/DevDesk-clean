@@ -111,13 +111,14 @@ public:
     std::string id() const override { return id_; }
 
     int calls = 0;
+    std::optional<module::schedule::Delivery> last;  // 最近一次载荷（闹钟分发断言用）
     std::vector<module::schedule::Receipt> script;  // 依调用次序返回；越界用最后一个
     std::function<void()> hook;  // deliver 入口钩子（calls 已自增）：供用例从渠道内
                                  // 再入 runner 复现并发满；空 = 无行为（存量用例不受影响）
 
     core::Result<module::schedule::Receipt> deliver(
         const module::schedule::Delivery& delivery) override {
-        (void)delivery;
+        last = delivery;
         ++calls;  // 每次投递都计数（含 script 空的成功投递——断言把 calls 当投递次数）
         if (hook) hook();
         if (script.empty())
@@ -557,6 +558,76 @@ REGISTER_TEST(schedule_delivery_slot_busy_no_charge,
     DOCTEST_REQUIRE(rows.size() == 2);
     DOCTEST_CHECK(rows[0].getString("status").valueOr("") == "success");
     DOCTEST_CHECK(rows[1].getString("status").valueOr("") == "success");
+    return true;
+})
+
+// 防：闹钟动作在引擎侧被当未知动作 / 假成功——alarm 固定投内置 alarm 渠道（不看
+// channel_ids），入队即 run success；渠道未注册时 run 记 failed。转义还原：多行提示
+// 文本里的 \n 与 \" 必须还原成真换行/引号（否则窗里显示字面反斜杠）。
+REGISTER_TEST(schedule_action_alarm_dispatches_to_alarm_channel,
+              "动作分发: 闹钟 → 固定投 alarm 渠道且 run success, 渠道缺失 → failed", {
+    auto db = openMigrated("alarmaction");
+    module::schedule::ScheduleStore store(db.db());
+    TestChannels channels(store, "fake_remind");
+    auto alarm = std::make_unique<FakeChannel>(module::schedule::kChannelAlarm);
+    FakeChannel* alarmRaw = alarm.get();
+    (void)channels.registry.registerChannel(std::move(alarm));
+    module::schedule::InternalTaskRegistry tasks;
+    module::schedule::ActionRunner runner(store, channels.registry, tasks);
+
+    module::schedule::RunContext ctx;
+    ctx.runId = 7;
+    ctx.plannedAt = 1700000000;
+    ctx.nowUnix = 1700000001;
+    ctx.originKey = "rule:1";
+    ctx.actionKind = "alarm";
+    ctx.actionJson = R"({"body":"第一行\n含\"引号\""})";
+    ctx.ruleName = "喝水";
+    ctx.channelIds = {channels.channelRowId};  // 用户勾的渠道对闹钟无效：只投 alarm
+
+    auto outcome = runner.run(ctx);
+    DOCTEST_REQUIRE(outcome.isOk());
+    DOCTEST_CHECK(outcome.value().status == "success");
+    DOCTEST_CHECK(alarmRaw->calls == 1);
+    DOCTEST_CHECK(channels.fake->calls == 0);  // 不走 channel_ids
+    DOCTEST_REQUIRE(alarmRaw->last.has_value());
+    DOCTEST_CHECK(alarmRaw->last->title == "喝水");  // title 回退规则名
+    DOCTEST_CHECK(alarmRaw->last->body == "第一行\n含\"引号\"");
+    DOCTEST_CHECK(alarmRaw->last->level == 3);
+    DOCTEST_CHECK(alarmRaw->last->dedupeKey == "rule:1:1700000000");
+
+    // 渠道未注册（宿主未装配）：run 记 failed，不留「已投递 0 个渠道」式假成功
+    module::schedule::ChannelRegistry bare;
+    module::schedule::ActionRunner bareRunner(store, bare, tasks);
+    auto missing = bareRunner.run(ctx);
+    DOCTEST_REQUIRE(missing.isOk());
+    DOCTEST_CHECK(missing.value().status == "failed");
+    DOCTEST_CHECK_FALSE(missing.value().error.empty());
+    return true;
+})
+
+// 防：仅提醒零渠道仍记 success（老板实测：动作选「仅提醒」未勾渠道 → 卡片显示成功
+// 但什么都没发生）。保存侧已红字拦，引擎侧对存量/绕过 UI 的规则同样记 failed。
+REGISTER_TEST(schedule_action_remind_without_channels_fails,
+              "动作分发: 提醒类动作零渠道 → run failed（不再假成功）", {
+    auto db = openMigrated("remindnochan");
+    module::schedule::ScheduleStore store(db.db());
+    TestChannels channels(store, "fake_remind");
+    module::schedule::InternalTaskRegistry tasks;
+    module::schedule::ActionRunner runner(store, channels.registry, tasks);
+
+    module::schedule::RunContext ctx;
+    ctx.runId = 8;
+    ctx.plannedAt = 1700000000;
+    ctx.nowUnix = 1700000001;
+    ctx.originKey = "rule:2";
+    ctx.actionKind = "remind";
+    ctx.ruleName = "无渠道提醒";
+
+    auto outcome = runner.run(ctx);
+    DOCTEST_REQUIRE(outcome.isOk());
+    DOCTEST_CHECK(outcome.value().status == "failed");
+    DOCTEST_CHECK(channels.fake->calls == 0);
     return true;
 })
 

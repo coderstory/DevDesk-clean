@@ -102,13 +102,14 @@ void cardDesc(eui::Ui& ui, const std::string& id, const core::theme::Tokens& t,
         .build();
 }
 
-// 状态胶囊（need155 §5.1 L3）：高 22、字 fs(11)/600、radiusPill，左置 6px 圆点
-//（点色 = 字色：success 态绿点、中性态灰点）。宽 = 左右 10 + 点 6 + 点距 6 +
-// 文本实宽（运行期测量，同开关文字口径）。
+// 状态胶囊（need155 §5.1 L3）：默认高 22（全站胶囊规范），字 fs(11)/600、
+// radiusPill，左置 6px 圆点（点色 = 字色：success 态绿点、中性态灰点）。宽 =
+// 左右 10 + 点 6 + 点距 6 + 文本实宽（运行期测量，同开关文字口径）。
+// heightBase 供局部例外（如代理卡标题行 28 等高对齐）覆写，不改全站默认高。
 void statusPill(eui::Ui& ui, const std::string& id, const core::theme::Tokens& t,
                 float x, float y, const std::string& text, const core::Color& bg,
-                const core::Color& fg, float* outW) {
-    const float pillH = roundFs(22.0f);
+                const core::Color& fg, float* outW, float heightBase = 22.0f) {
+    const float pillH = roundFs(heightBase);
     const float textW =
         core::TextPrimitive::measureTextWidth(text, {}, fs(11.0f), 600);
     const float pillW = 10.0f + 6.0f + 6.0f + textW + 10.0f;
@@ -503,25 +504,16 @@ void drawModulesCard(const CardDrawArgs& args) {
          "定时调度任务，到点自动触发动作与通知"},
         {kModuleIdClaudeProxy, "Claude 配置切换器",
          "Profile 管理 + 本地代理（关闭后 8888 不再监听）"},
-        {kModuleIdAgent, "智能体",
-         "任务列表 + 手动触发运行（依赖 Claude 代理提供模型通道）"},
-        {kModuleIdMemory, "记忆",
-         "telemem 记忆引擎面板（引擎未安装时仅显示引导，无后台成本）"},
         // 池151：MCP 开关从标题行归位常规格（第 8 格）
         {kModuleIdMcp, "MCP", "MCP 服务器接入配置与管理"},
         // 池#371：终端开关（与 git 格同批补位）
         {kModuleIdTerminal, "终端",
          "内嵌本地终端，支持历史回看与搜索定位"},
-        // 上线：一个开关控制「任务」+「基础配置」两个子页（多页模块共用门控键）
-        {kModuleIdRelease, "上线",
-         "任务执行与基础配置（两个子页同开同关）"},
     };
     constexpr int kToggleCount = static_cast<int>(sizeof(kToggleable) / sizeof(kToggleable[0]));
-    // 壁纸末格（2026-10-27 用户真机拍板：独立全宽卡废除，收进常规网格）：
-    // 可见性判据与整卡时代同源 platform::wallpaper::supported()——不支持时整格
-    // 不建（网格自然回落常规格数，卡高注册表同判据同源），末格按格机制自然流。
-    // 元素根 id 保留 settings.card.wallpaper.*（探针/测试锚不换）。
-    // 池#371 后常规格 = 10（git/终端补位），壁纸格恒为末格。
+    static_assert(kToggleCount == kModuleToggleBaseCount,
+                  "kToggleable 行数必须与 settings_ui_logic.h::kModuleToggleBaseCount 一致");
+    // 壁纸末格可见性与 platform::wallpaper::supported() 同源，元素根 id 保留 settings.card.wallpaper.*。
     static const ModuleMeta kWallpaperToggle = {
         kModuleIdWallpaper, "壁纸",
         "动态桌面壁纸（视频 / 图片），开启后随 DevDesk 启动"};
@@ -545,14 +537,7 @@ void drawModulesCard(const CardDrawArgs& args) {
                      "开关即时生效：关闭后该模块代码不再执行，侧边栏入口与"
                      "页面当帧更新");
 
-            // 开关格（B6/F-69-3：列数/格高内容派生）：≤1.15 档常规 4 列（池#371
-            // 修：10/11 格 4 列 3 行收行数，保模块 tab 零滚动；≤8 格回两列，
-            // 行主序 0/1 同行异列）；>1.15 档降单列——放大后多列格宽放不下
-            // name/desc。
-            // 窄窗（review 260 P3-2）：<960 档降 2 列 + 描述 2 行 + 超长
-            // tooltip（多列格宽把模块名截成「Claude 配置…」）。
-            // 开关控件几何沿用 44×24（UAT3 由 80×32 收敛口径），在格内垂直居中。
-            // 格宽/右格 x 走 ui_kit::columnX 单一来源（gap 16）。
+            // 开关格列数/格高与 modulesCardCols 同源：>6 格 4 列、≤6 格 2 列，窄窗 2 列，>1.15 档单列。
             const bool narrow = args.narrow;
             const int gridCols = modulesCardCols(cellCount, narrow);
             const float nameH = modulesNameH();
@@ -756,12 +741,14 @@ void drawProxyCard(const CardDrawArgs& args) {
                 .onChange([f = a.applyProxyAutoStart](bool v) { f(v); })
                 .build();
 
-            // 带1 状态胶囊（D2/D4）：运行状态（含实际端口）+ 接管状态；范式=基准
-            // §4.3 胶囊（高 22、字 fs(11)/600、radiusPill、左置 6px 圆点）。
+            // 带1 状态胶囊（D2/D4）：运行状态（含实际端口）+ 接管状态。
+            // bug#524 老板裁决（局部例外）：全站胶囊默认高 22，仅代理卡标题行两胶囊
+            // 与标题行（band1H = 28）等高且上下边对齐（pillY = band1Y），消除视觉偏矮。
             const bool running = svc && svc->isProxyRunning();
             const bool managed = in.takeoverManaged;
-            const float pillH = roundFs(22.0f);
-            const float pillY = band1Y + (band1H - pillH) * 0.5f;
+            constexpr float kProxyPillH = 28.0f;
+            const float pillH = roundFs(kProxyPillH);
+            const float pillY = band1Y;
             const float runX = 28.0f + titleW + 12.0f;
             float runW = 0.0f;
             statusPill(ui, id + ".pill.run", t, runX, pillY,
@@ -773,7 +760,7 @@ void drawProxyCard(const CardDrawArgs& args) {
                                            0.12f)
                            : t.colors.hover,
                        running ? t.colors.success : t.colors.textTertiary,
-                       &runW);
+                       &runW, kProxyPillH);
             float takeW = 0.0f;
             statusPill(ui, id + ".pill.takeover", t, runX + runW + kPillGap,
                        pillY, managed ? "已接管" : "未接管",
@@ -782,7 +769,7 @@ void drawProxyCard(const CardDrawArgs& args) {
                                            0.12f)
                            : t.colors.hover,
                        managed ? t.colors.success : t.colors.textTertiary,
-                       &takeW);
+                       &takeW, kProxyPillH);
             // 接管路径/机制收 tooltip（D4，不入版面）：已接管=接管文件路径；
             // 未接管=接管机制一句话。锚=胶囊中心（同 stack 作用域坐标）、
             // bounds=卡盒（气泡钳卡内），写法=claude_ui_list 名称 tooltip 先例。
@@ -1092,13 +1079,11 @@ void drawMcpCard(const CardDrawArgs& args) {
         .build();
 }
 
-// 提醒弹窗卡（模块 tab 半宽配对左卡，need260 设计 §2.2）：上线提醒 + 调度全屏
-// 两个弹窗总开关（均默认关）。全屏置顶提醒窗曾压住主窗标题栏致「无法最小化」
-// （BUG 复盘），默认关 = 无入口不自动弹。
-// 三带格律：标题 y16 / 说明 y40 / 开关行 y64、y108（行距 16 刻度）；两开关同一
-// 分栏：label 列 112 + 16 → 开关（#132 D-4 反转 need260「右锚 w−72」——半宽/堆叠
-// 宽卡下右锚让标签与开关脱开成 150~360 纯空白）。B6：行 y/行盒随 roundFs 派生，
-// 开关 44×24 字面值不缩放（放大档行盒高过开关 → 居中补位）。
+// 提醒弹窗卡（模块 tab 半宽配对左卡）：#532 后仅留「调度全屏弹窗」单开关行（默认关）。
+// 全屏置顶提醒窗曾压住主窗标题栏致「无法最小化」，默认关 = 无入口不自动弹。
+// 三带格律：标题 y16 / 说明 y40 / 开关行 y64（窄窗说明 2 行→y80）；开关左锚 label 列
+// 112 + 16（半宽/堆叠宽卡下右锚会让标签与开关脱开成纯空白）。B6：行 y/行盒随 roundFs
+// 派生，开关 44×24 字面值不缩放（放大档行盒高过开关 → 居中补位）。
 void drawReminderCard(const CardDrawArgs& args) {
     eui::Ui& ui = args.ui;
     const std::string& id = args.id;
@@ -1176,15 +1161,9 @@ void drawReminderCard(const CardDrawArgs& args) {
                                 swW, swH, t, on);
             };
             const float row1Y = narrow ? 80.0f : 64.0f;
-            // 两行分随各自模块开关：模块关则该行不建，可见行自上顺排（卡高不变）
+            // 行随 schedule 开关：关则该行不建
             float rowY = row1Y;
-            if (moduleEnabled(in.cfg, kModuleIdRelease)) {
-                drawSwitchRow(id + ".popup", "上线提醒弹窗", rowY,
-                              in.cfg.releaseReminderPopup,
-                              [f = a.applyReminderPopup](bool v) { f(v); });
-                rowY += 44.0f;
-            }
-            // 行距 16（行盒 28 + 16 = pitch 44）；卡高 = 行 2 底 + 16 下边距
+            // 单行开关：卡高 = 行底（64+28=92 / 窄窗 80+28=108）+ 16 下边距 = 108 / 124
             if (moduleEnabled(in.cfg, kModuleIdSchedule)) {
                 drawSwitchRow(id + ".fs", "调度全屏弹窗", rowY,
                               in.cfg.fullscreenPopup,

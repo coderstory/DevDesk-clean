@@ -33,8 +33,6 @@
 #include "core/sqlite_db.h"
 #include "core/theme.h"
 #include "module_markdown/markdown_module_test_seam.h"
-#include "module_memory/engine/telemem_config.h"
-#include "module_memory/proposals/proposal_store.h"
 #include "module_todo/todo_service.h"
 
 #include <algorithm>
@@ -68,9 +66,8 @@ double msSince(Clock::time_point t0) {
 
 constexpr const char* kSlugs[] = {
     "home",     "markdown", "git",           "todo",     "schedule",
-    "claude_proxy", "agent", "memory",        "wallpaper", "mcp",
-    "terminal", "release_group", "release_tasks", "release_config",
-    "settings", "about",
+    "claude_proxy", "wallpaper", "mcp",
+    "terminal", "settings", "about",
 };
 static_assert(sizeof(kSlugs) / sizeof(kSlugs[0]) ==
                   sizeof(::app::registry::kModuleRegistry) /
@@ -154,59 +151,6 @@ bool seedCallLogs(core::data::SqliteDb& db, int count, bool badRecent) {
     return tx.isOk();
 }
 
-// P2 增长采样：记忆面板 pending 无上限（proposal_store.cpp:370 listPending
-// 全量返回），每帧 snapshot() 锁内全量拷贝 + 1s 档 listPending 解码。
-// 直插自家 proposals.db 造 pending 行（数据根已由 DataRootEnv 隔离到临时目录）。
-bool seedProposals(int count) {
-    const auto dir = module::memory::engine::memoryDataDir();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    const auto dbFile = dir / "proposals.db";
-    {
-        auto st = module::memory::proposals::ProposalStore::open(dbFile);
-        if (st.isFail()) {
-            std::cout << "SEED_PROPOSALS open-fail=" << st.errorMessage() << "\n";
-            return false;
-        }
-    }
-    auto db = core::data::SqliteDb::open(dbFile);
-    if (db.isFail()) {
-        std::cout << "SEED_PROPOSALS sqlite-fail=" << db.errorMessage() << "\n";
-        return false;
-    }
-    const int64_t now = static_cast<int64_t>(std::time(nullptr));
-    auto tx = db.value().transaction([&]() -> core::Result<void> {
-        auto prep = db.value().prepare(
-            "INSERT OR REPLACE INTO memory_proposals(id,schema_version,kind,"
-            "target_ids,result_text,result_type,result_project_id,evidence,"
-            "confidence,source,source_trust,created_at,expires_at,status,"
-            "decided_at,applied_at,base_version,undo_of) VALUES("
-            "?,1,'add','[\"m1\"]',?,'scratch','proj','[]',0.9,'infer','low',"
-            "?,?,'pending',NULL,NULL,-1,'')");
-        if (prep.isFail()) {
-            return core::Result<void>::fail(prep.errorCode(), prep.errorMessage());
-        }
-        auto& stmt = prep.value();
-        for (int i = 0; i < count; ++i) {
-            // 正文长度按真实提案量级（~200 字符）造，字符串拷贝量随之线性
-            std::string text = "提案 · 「新增」待你审核（探针造数 #" +
-                               std::to_string(i) + "）";
-            text.append(180, 'x');
-            if (stmt.bind(1, std::string("prop_probe_") + std::to_string(i)).isFail() ||
-                stmt.bind(2, text).isFail() ||
-                stmt.bind(3, now - static_cast<int64_t>(i)).isFail() ||
-                stmt.bind(4, now + 30 * 24 * 3600).isFail() ||
-                stmt.step().isFail() || stmt.reset().isFail()) {
-                return core::Result<void>::fail(core::ErrorCode::Internal,
-                                                "proposal insert");
-            }
-        }
-        return core::Result<void>::ok();
-    });
-    std::cout << "SEED_PROPOSALS pending=" << count << " ok="
-              << (tx.isOk() ? 1 : 0) << " dir=" << dir.string() << "\n";
-    return tx.isOk();
-}
 
 int seedTodos(test_support::MdHeadlessEnv& env, int count) {
     module::todo::TodoService svc(env.db->db());
@@ -270,7 +214,6 @@ int main() {
     const int proposalsCount = envInt("BUG401_PROPOSALS", 0);
     seedNotes(mdEnv.dir, notesCount);
     if (callLogs > 0) seedCallLogs(mdEnv.db->db(), callLogs, badRecent);
-    if (proposalsCount > 0) seedProposals(proposalsCount);
 
     ::core::Router router;
     std::vector<std::unique_ptr<::core::Module>> mods;
@@ -319,7 +262,7 @@ int main() {
 
     for (std::size_t i = 0; i < mods.size(); ++i) {
         const auto& e = ::app::registry::kModuleRegistry[i];
-        if (mods[i] == nullptr || std::string(kSlugs[i]) == "release_group") {
+        if (mods[i] == nullptr) {
             std::cout << "PAGE " << kSlugs[i] << " skipped=no-instance\n";
             continue;
         }
@@ -376,24 +319,6 @@ int main() {
                       << " todayCount=" << countMs
                       << " lastRate=" << msSince(tq2) << "\n";
         }
-    }
-
-    // Memory：跨过 1s 刷新节流后的首个 compose（proposals/ledger 查询 + 全量快照）
-    {
-        router.navigateTo(::core::PageId::Memory);
-        composeOnce(runtime, window, w, h);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-        const auto t0 = Clock::now();
-        const double ms = composeOnce(runtime, window, w, h);
-        std::cout << "MEM_REFRESH_FRAME frame=" << ms << " (sleep1100)"
-                  << " total=" << msSince(t0) << "\n";
-        // 稳态每帧成本：compose 只读 snapshot()（锁内全量拷贝）——pending 无上限时
-        // 拷贝量随提案数线性（放大源见 clue45/池201 提案风暴）。
-        std::vector<double> steady;
-        for (int i = 0; i < 5; ++i) steady.push_back(composeOnce(runtime, window, w, h));
-        std::cout << "MEM_STEADY proposals=" << proposalsCount
-                  << " max=" << *std::max_element(steady.begin(), steady.end())
-                  << " median=" << medianOf(steady, 0) << "\n";
     }
 
     // 增长推演②：markdown 全量 rescan 墙钟 + 同期 UI 帧。

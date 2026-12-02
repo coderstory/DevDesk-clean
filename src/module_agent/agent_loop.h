@@ -44,8 +44,11 @@ public:
     using FinishFailureFn = std::function<void(int64_t runId, std::string reason)>;
     AgentLoop(core::LlmEndpoint& llm, core::ToolRegistry& tools, AgentStore& store,
               NowMsFn nowMs = {}, FinishFailureFn onFinishFailure = {});
-    // 同步跑一次（调用方在工作线程调），落库 agent_runs/agent_messages；失败不抛
-    Result<int64_t> run(const AgentTask& task, std::atomic<bool>& cancelToken);
+    // 同步跑一次（调用方在工作线程调），落库 agent_runs/agent_messages；失败不抛。
+    // prestartedRunId > 0 时复用调用方已原子占位的 running runId（异步外部调用路径）
+    Result<int64_t> run(const AgentTask& task, std::atomic<bool>& cancelToken,
+                        const std::string& triggerSource = "manual",
+                        int64_t prestartedRunId = 0);
 private:
     core::LlmEndpoint& llm_;
     core::ToolRegistry& tools_;

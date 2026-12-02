@@ -34,6 +34,8 @@ inline constexpr const char* kChannelFullscreen = "fullscreen";
 inline constexpr const char* kChannelToast = "toast";
 inline constexpr const char* kChannelOs = "os";
 inline constexpr const char* kChannelSilent = "silent";
+// 闹钟渠道：不进用户可勾选的渠道表、无 schedule_channel 配置行，由 actionKind="alarm" 的规则固定投递。
+inline constexpr const char* kChannelAlarm = "alarm";
 
 // 一次调度触发要投递的通知载荷。level 语义：0 信息 / 1 成功 / 2 警告 /
 // 3 错误（与 platform::notify::Level 枚举序对齐，映射由各渠道决定）。
@@ -116,7 +118,7 @@ private:
 // 默认配置的 wecom webhook——key 未配置时投递回 missing_secret 回执，不发请求）。
 std::unique_ptr<Channel> makeBuiltinChannel(const std::string& id);
 
-// 标准装配：注册五个内置渠道。宿主模块 onStart 调用一次。
+// 标准装配：注册六个内置渠道。宿主模块 onStart 调用一次。
 void registerBuiltinChannels(ChannelRegistry& registry);
 
 // ---- 测试缝（仅测试使用；生产装配走 makeBuiltinChannel）----
@@ -141,5 +143,16 @@ std::unique_ptr<Channel> makeFullscreenChannelForTest(ChannelWindowUpdater updat
                                                       ChannelNowFn now,
                                                       bool respectGlobalGate = false);
 std::unique_ptr<Channel> makeToastChannelForTest(ChannelToastSink sink);
+
+// 闹钟渠道开窗回调：items = 闹钟队列快照（窗只显示 front）；notifyCreated = 窗口真实
+// 创建后调用（超时未回调 → 渠道放弃本次开窗并降级）；notifyClosed = 窗口销毁后调用。
+using AlarmWindowUpdater = std::function<void(
+    const std::vector<Delivery>&, const std::function<void()>& notifyCreated,
+    const std::function<void()>& notifyClosed)>;
+// 闹钟开窗失败的降级落点（生产 = 应用内 toast 桥）
+using AlarmFallbackSink = std::function<void(const std::string&, const std::string&)>;  // title, body
+std::unique_ptr<Channel> makeAlarmChannelForTest(AlarmWindowUpdater updater,
+                                                 AlarmFallbackSink fallback,
+                                                 ChannelNowFn now);
 
 }  // namespace module::schedule

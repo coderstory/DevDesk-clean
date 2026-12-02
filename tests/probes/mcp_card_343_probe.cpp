@@ -88,7 +88,7 @@ int main(int argc, char* argv[]) {
         "web_fetch_archive_site",
         "抓取网页内容并归档为 Markdown 快照，支持批量抓取与超时控制"));
     (void)reg.registerTool(std::make_shared<ProbeTool>(
-        "memory_search", "查询本机长期记忆库"));
+        "notes_search", "检索本地长期笔记"));
     (void)reg.registerTool(std::make_shared<ProbeTool>(
         "codegraph_explore_repository",
         "按符号与调用关系检索代码仓库，返回带行号的相关源码片段与调用路径"));
@@ -130,36 +130,31 @@ int main(int argc, char* argv[]) {
         passed = false;
     }
 
-    // 页头「破坏性工具」开关行：存在、行高 64、开关右轨与记忆行同一条右缘线
-    //（两行同构复用 drawToolSwitchRow，右缘漂移 = 行卡几何被改坏）。
+    // 页头「破坏性工具」开关行：存在、行高 64、开关右轨贴行卡右缘
     {
-        const auto* memRow = ui == nullptr ? nullptr : ui->find("mcp.module.memory");
-        const auto* memTrack =
-            ui == nullptr ? nullptr : ui->find("mcp.module.memory.toggle.track");
         const auto* dRow =
             ui == nullptr ? nullptr : ui->find("mcp.module.destructive");
         const auto* dTrack = ui == nullptr
                                  ? nullptr
                                  : ui->find("mcp.module.destructive.toggle.track");
-        if (memRow == nullptr || memTrack == nullptr || dRow == nullptr ||
-            dTrack == nullptr) {
-            std::cerr << "mcp_card_343_probe: 页头模块行缺失\n";
+        if (dRow == nullptr || dTrack == nullptr) {
+            std::cerr << "mcp_card_343_probe: 破坏性行缺失\n";
             passed = false;
         } else {
-            if (std::fabs(dRow->height.value - 64.0f) > 0.5f) {
-                std::cerr << "mcp_card_343_probe: 破坏性行高 "
-                          << dRow->height.value << "（期望 64）\n";
+            if (dRow->height.value != 64.0f) {
+                std::cerr << "mcp_card_343_probe: 破坏性行高非 64\n";
                 passed = false;
             }
-            const float memRight = memTrack->frame.x + memTrack->frame.width;
-            const float dRight = dTrack->frame.x + dTrack->frame.width;
-            if (std::fabs(memRight - dRight) > 0.5f) {
-                std::cerr << "mcp_card_343_probe: 开关右轨未对齐 记忆行 "
-                          << memRight << " / 破坏性行 " << dRight << "\n";
+            const float rightEdge = dRow->frame.x + dRow->frame.width;
+            const float trackRight = dTrack->frame.x + dTrack->frame.width;
+            if ((rightEdge - trackRight) < 0.0f ||
+                (rightEdge - trackRight) > 24.0f) {
+                std::cerr << "mcp_card_343_probe: 开关右轨未贴行卡右缘\n";
                 passed = false;
             }
         }
     }
+
 
     if (!shot.empty() && passed) {
         probe::FrameCapture capture(window);

@@ -203,6 +203,66 @@ REGISTER_TEST(md_note_tab_close_activation_migration,
     return true;
 })
 
+// 文件 tab 为常规 tab：选中态只靠底部 2px 指示条（贴 tab 底缘）+ 600 字重，
+// 底板与未选一致（无圆角 / 描边），无连体卡下缘条；未选中无指示条。
+REGISTER_TEST(md_note_tab_indicator_bottom_regular_tab,
+              "markdown: note tab indicator sits at tab bottom edge, no seam, no card radius/border on active bg", {
+    test_support::MdHeadlessEnv env("devdesk_md_ui_", "tabind", "ui_test.db");
+    DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "a.md", "# 甲\n"));
+    DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "b.md", "# 乙\n"));
+
+    std::unique_ptr<::core::Module> mod(create_markdown_module());
+    mod->onStart();
+
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        // EUI-NEO ui.end() 仅清布局栈不排版，读 Element::frame 必须先 layout
+        ui.layout(screen);
+    };
+
+    // 开两篇（后开的激活），再点 tab.0 底板把激活移回首个
+    frame("t0");
+    for (int i = 1; i <= 2; ++i) {
+        const auto* row = ui.find("md.tree.node." + std::to_string(i) + ".row");
+        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE(row->onClick != nullptr);
+        row->onClick();
+        frame("topen");
+    }
+    const auto* bg0 = ui.find("md.note.tab.0.bg");
+    DOCTEST_REQUIRE(bg0 != nullptr);
+    DOCTEST_REQUIRE(bg0->onClick != nullptr);
+    bg0->onClick();
+    frame("t_active0");
+
+    const auto* tab0 = ui.find("md.note.tab.0");
+    const auto* ind0 = ui.find("md.note.tab.0.ind");
+    const auto* bg0r = ui.find("md.note.tab.0.bg");
+    DOCTEST_REQUIRE(tab0 != nullptr);
+    DOCTEST_REQUIRE(ind0 != nullptr);    // 激活 = tab.0
+    DOCTEST_REQUIRE(bg0r != nullptr);
+    DOCTEST_CHECK_MESSAGE(
+        std::fabs(ind0->frame.y - tab0->frame.y - 34.0f) < 0.01f,
+        "ind.y=" + std::to_string(ind0->frame.y) +
+            " tab.y=" + std::to_string(tab0->frame.y) +
+            " tab.h=" + std::to_string(tab0->frame.height) +
+            " ind.h=" + std::to_string(ind0->frame.height));  // 36 - 2：贴底
+    DOCTEST_CHECK_EQ(ind0->frame.height, 2.0f);
+    DOCTEST_CHECK(std::fabs((ind0->frame.y + ind0->frame.height) -
+                            (tab0->frame.y + tab0->frame.height)) < 0.01f);    // 下缘与 tab 齐平
+    DOCTEST_CHECK(ui.find("md.note.tab.0.seam") == nullptr);
+    DOCTEST_CHECK_EQ(bg0r->radius, 0.0f);          // 选中底板无圆角
+    DOCTEST_CHECK(bg0r->border.width <= 0.0f);     // 选中底板无描边
+    DOCTEST_CHECK(ui.find("md.note.tab.1.ind") == nullptr);  // 未激活无指示条
+    return true;
+})
+
 // 行分类扫描器
 
 using module::markdown::scanHeadings;
@@ -10251,5 +10311,108 @@ REGISTER_TEST(md_preview_materialize_prefix_zero_budget,
                       .truncated);
     DOCTEST_CHECK(module::markdown::mdPreviewMaterializePrefix(doc, blocks, 1024, 0)
                       .blocks.empty());
+    return true;
+})
+
+REGISTER_TEST(md_split_column_alignment,
+              "markdown_module: Split 态两列壳顶/内边距/底部齐平且 tab 带横跨两列 + Preview 态不回归", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "split_align", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n\nhello\n"));
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "# B\n\nworld\n"));
+
+    std::unique_ptr<::core::Module> mod(create_markdown_module());
+    mod->onStart();
+
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&]() {
+        ui.begin("sp_align");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen);
+    };
+
+    frame();
+    for (int i = 1; i <= 2; ++i) {
+        const auto* row = ui.find("md.tree.node." + std::to_string(i) + ".row");
+        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE(row->onClick != nullptr);
+        row->onClick();
+        frame();
+    }
+
+    const eui::KeyEvent p =
+        test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
+    bool split = false;
+    for (int i = 0; i < 4 && !split; ++i) {
+        frame();
+        split = ui.find(kEditorInputId) != nullptr &&
+                ui.find("md.preview.scroll") != nullptr;
+        if (!split) mod->onKeyEvent(p);
+    }
+    DOCTEST_REQUIRE(split);
+
+    const auto* tabs = ui.find("md.note.tabs");
+    const auto* editor = ui.find("md.editor");
+    const auto* preview = ui.find("md.preview");
+    const auto* edShell = ui.find("md.editor.shell");
+    const auto* pvShell = ui.find("md.preview.shell");
+    const auto* edInput = ui.find(kEditorInputId);
+    const auto* pvScroll = ui.find("md.preview.scroll");
+    DOCTEST_REQUIRE(tabs != nullptr);
+    DOCTEST_REQUIRE(editor != nullptr);
+    DOCTEST_REQUIRE(preview != nullptr);
+    DOCTEST_REQUIRE(edShell != nullptr);
+    DOCTEST_REQUIRE(pvShell != nullptr);
+    DOCTEST_REQUIRE(edInput != nullptr);
+    DOCTEST_REQUIRE(pvScroll != nullptr);
+
+    const float twoColSpan =
+        (preview->frame.x + preview->frame.width) - editor->frame.x;
+    DOCTEST_CHECK(std::fabs(tabs->frame.x - editor->frame.x) < 0.01f);
+    DOCTEST_CHECK(std::fabs(tabs->frame.width - twoColSpan) < 0.5f);
+
+    DOCTEST_CHECK(std::fabs(edShell->frame.y - pvShell->frame.y) < 0.01f);
+    DOCTEST_CHECK(std::fabs(edShell->frame.height - pvShell->frame.height) < 0.01f);
+    DOCTEST_CHECK(std::fabs(edShell->frame.y -
+                            (tabs->frame.y + tabs->frame.height)) < 0.01f);
+
+    const float edInsetL = edInput->frame.x - editor->frame.x;
+    const float pvInsetL = pvScroll->frame.x - preview->frame.x;
+    DOCTEST_CHECK(std::fabs(pvInsetL - edInsetL) < 0.01f);
+    DOCTEST_CHECK(std::fabs(pvScroll->frame.width - edInput->frame.width) < 0.01f);
+
+    const float edBottom = edInput->frame.y + edInput->frame.height;
+    const float pvBottom = pvScroll->frame.y + pvScroll->frame.height;
+    DOCTEST_CHECK(std::fabs(pvBottom - edBottom) < 0.01f);
+
+    // 单栏 Preview 态不回归：tab 满宽、壳顶齐 tab 底、预览左内边距同源
+    bool previewOnly = false;
+    for (int i = 0; i < 4 && !previewOnly; ++i) {
+        mod->onKeyEvent(p);
+        frame();
+        previewOnly = ui.find(kEditorInputId) == nullptr &&
+                      ui.find("md.preview.scroll") != nullptr;
+    }
+    DOCTEST_REQUIRE(previewOnly);
+    const auto* tabsP = ui.find("md.note.tabs");
+    const auto* previewP = ui.find("md.preview");
+    const auto* pvShellP = ui.find("md.preview.shell");
+    const auto* pvScrollP = ui.find("md.preview.scroll");
+    DOCTEST_REQUIRE(tabsP != nullptr);
+    DOCTEST_REQUIRE(previewP != nullptr);
+    DOCTEST_REQUIRE(pvShellP != nullptr);
+    DOCTEST_REQUIRE(pvScrollP != nullptr);
+    DOCTEST_CHECK(std::fabs(tabsP->frame.x - previewP->frame.x) < 0.01f);
+    DOCTEST_CHECK(std::fabs(tabsP->frame.width - previewP->frame.width) < 0.5f);
+    DOCTEST_CHECK(std::fabs(pvShellP->frame.y -
+                            (tabsP->frame.y + tabsP->frame.height)) < 0.01f);
+    DOCTEST_CHECK(std::fabs((pvScrollP->frame.x - previewP->frame.x) - edInsetL) <
+                  0.01f);
+
+    mod->onStop();
     return true;
 })

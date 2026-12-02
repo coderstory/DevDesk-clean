@@ -67,6 +67,36 @@ core::Result<KindColumnHit> findKindColumn(core::data::SqliteDb& db, const std::
     return core::Result<KindColumnHit>::ok(hit);
 }
 
+// 幂等补列：老库 agent_runs 缺 trigger_source 时执行 ALTER 并按任务 trigger_type
+// 推断回填历史行（schedule/daily→schedule、once→once、event→event、其余→manual）。
+core::Result<void> ensureAgentRunsTriggerSource(core::data::SqliteDb& db) {
+    auto info = db.prepare("PRAGMA table_info(agent_runs)");
+    if (info.isFail()) return core::propagate<void>(info);
+    auto rows = info.value().fetchAll();
+    if (rows.isFail()) return core::propagate<void>(rows);
+    for (const auto& row : rows.value()) {
+        auto colName = row.getString("name");
+        if (colName.isOk() && colName.value() == "trigger_source") {
+            return core::Result<void>::ok();
+        }
+    }
+    return db.transaction([&db]() -> core::Result<void> {
+        auto altered = db.exec(
+            "ALTER TABLE agent_runs ADD COLUMN trigger_source TEXT NOT NULL DEFAULT ''");
+        if (altered.isFail()) return altered;
+        return db.exec(
+            "UPDATE agent_runs SET trigger_source = COALESCE(("
+            " SELECT CASE t.trigger_type"
+            "  WHEN 'schedule' THEN 'schedule'"
+            "  WHEN 'daily' THEN 'schedule'"
+            "  WHEN 'once' THEN 'once'"
+            "  WHEN 'event' THEN 'event'"
+            "  ELSE 'manual'"
+            " END FROM agent_tasks t WHERE t.id = agent_runs.task_id"
+            "), '') WHERE trigger_source = ''");
+    });
+}
+
 } // namespace
 
 core::Result<void> archiveDoneTasksBeforeToday(core::data::SqliteDb& db) {
@@ -140,6 +170,11 @@ core::Result<void> migrate(core::data::SqliteDb& db) {
     if (r.isFail()) {
         LOG_ERROR("Database schema 应用失败: " + r.errorMessage());
         return r;
+    }
+    auto trigSrcMig = ensureAgentRunsTriggerSource(db);
+    if (trigSrcMig.isFail()) {
+        LOG_ERROR("agent_runs.trigger_source 补列失败: " + trigSrcMig.errorMessage());
+        return trigSrcMig;
     }
     // 冷启动归档清扫是业务规则（H30），与 schema 升级无关：每进程随启动跑一次。
     auto archiveMig = archiveDoneTasksBeforeToday(db);

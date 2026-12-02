@@ -180,23 +180,20 @@ void MarkdownModule::drawPreviewColumn(eui::Ui& ui,
                        const components::theme::ThemeColorTokens& componentTheme,
                        float gap) {
     (void)gap;
-    // 池130：纯预览态 tab 带压在本列顶上（与 tab 同 x/宽），Split 态 tab 只压编辑列
-    const float topInset = (mode_ == ViewMode::Preview) ? tabBandInset() : 0.0f;
+    // 与编辑列共用 tabBandInset/kTextColumnInsetX/kStatusBarH，保证双栏顶/左右/底三向齐平。
+    const float topInset = tabBandInset();
     ui.stack("md.preview").size(midW, bodyH).content([&] {
-        // 池128 单层玻璃壳（与编辑列同款三件套，见 drawGlassShell）；壳常驻——
-        // 空态也铺（编辑列壳常驻同口径，空态也有画布边界；旧 .bg 列底亦恒画）
         {
             const float shellH = std::max(0.0f, bodyH - topInset);
             drawGlassShell(ui, "md.preview.shell", 0.0f, topInset, midW,
                            shellH, t);
         }
 
-        float pvX = 20.0f;
-        float pvW = midW - 40.0f;
-        // 阅读态列宽随列宽自适应（2026-11-11 用户拍板：废 760 定宽阅读列，
-        // 全屏/最大化后正文须铺满列宽，池 bug#4；Split 态本就无 clamp，两态同径）
-        const float pvY = topInset + 16.0f;
-        const float pvH = std::max(0.0f, bodyH - pvY - 16.0f);
+        const float pvX = kTextColumnInsetX;
+        const float pvW = midW - kTextColumnInsetX * 2.0f;
+        const float pvY = topInset + kTextColumnInsetX;
+        const float pvH =
+            std::max(0.0f, bodyH - pvY - kStatusBarH - kTextColumnInsetX);
 
         if (currentPath_.empty()) {
             ui.text("md.preview.hint")

@@ -2,7 +2,9 @@
 // M2 Task 1：输入路由抽缝等价性——拖选锚点/头、滚动清选区、滚轮档位换算与钳制。
 // 断言口径对齐抽缝前 terminal_page.cpp 的 press/move/release/onScroll 逐行语义。
 #include "doctest.h"
+#include "module_terminal/terminal_context_menu.h"
 #include "module_terminal/terminal_input_router.h"
+#include "platform/file_open.h"
 
 REGISTER_TEST(inputRouterDragSelect,
               "terminal input router: 拖选锚点/头与选区有效性", {
@@ -73,5 +75,95 @@ REGISTER_TEST(inputRouterScrollClearsSelection,
     DOCTEST_CHECK_EQ(r.scrollBy(1.0f, 5, 100), 8);
     DOCTEST_CHECK_FALSE(r.hasSelection());
     DOCTEST_CHECK_FALSE(r.pressing());
+    return true;
+})
+
+REGISTER_TEST(gridLeftPaddingColAndCellX,
+              "terminal grid padding: 12px 左内边距下 colOf 换算正确且首格 x == 12", {
+    constexpr float cellW = 8.0f;
+    DOCTEST_CHECK_EQ(terminal::kTerminalGridPadLeft, 12.0f);
+    // 左内边距区间（pageX < 12）与首格起点（pageX == 12）都落第 0 列
+    DOCTEST_CHECK_EQ(terminal::gridColOf(0.0, cellW), 0);
+    DOCTEST_CHECK_EQ(terminal::gridColOf(11.9, cellW), 0);
+    DOCTEST_CHECK_EQ(terminal::gridColOf(12.0, cellW), 0);
+    DOCTEST_CHECK_EQ(terminal::gridColOf(19.9, cellW), 0);
+    // 越过首格进入第 1 列与第 3 列
+    DOCTEST_CHECK_EQ(terminal::gridColOf(20.0, cellW), 1);
+    DOCTEST_CHECK_EQ(terminal::gridColOf(12.0 + cellW * 3.5, cellW), 3);
+    // 首格页面 x 坐标恰为 12px，后续列同源叠加
+    DOCTEST_CHECK_EQ(terminal::gridCellX(0.0f), 12.0f);
+    DOCTEST_CHECK_EQ(terminal::gridCellX(cellW * 3.0f), 36.0f);
+    return true;
+})
+
+REGISTER_TEST(terminalContextMenuSpecAndOrder,
+              "terminal context menu: 7 项 + 2 分隔线顺序、图标、复制启用态与平台文案", {
+    using terminal::TerminalCtxAction;
+    const std::string fmLabel = platform::file_open::openInFileManagerLabel();
+    DOCTEST_CHECK_FALSE(fmLabel.empty());
+
+    const auto noSel = terminal::buildTerminalContextMenuEntries(false, fmLabel);
+    DOCTEST_REQUIRE(noSel.size() == 9u);
+    DOCTEST_CHECK_FALSE(noSel[0].isSeparator);
+    DOCTEST_CHECK(noSel[0].action == TerminalCtxAction::Copy);
+    DOCTEST_CHECK_EQ(noSel[0].label, "复制");
+    DOCTEST_CHECK_TRUE(noSel[0].disabled);
+
+    DOCTEST_CHECK_FALSE(noSel[1].isSeparator);
+    DOCTEST_CHECK(noSel[1].action == TerminalCtxAction::Paste);
+    DOCTEST_CHECK_EQ(noSel[1].label, "粘贴");
+    DOCTEST_CHECK_FALSE(noSel[1].disabled);
+
+    DOCTEST_CHECK_TRUE(noSel[2].isSeparator);
+
+    DOCTEST_CHECK(noSel[3].action == TerminalCtxAction::OpenInGit);
+    DOCTEST_CHECK_EQ(noSel[3].label, "在 Git 模块打开");
+    DOCTEST_CHECK(noSel[4].action == TerminalCtxAction::OpenInFileManager);
+    DOCTEST_CHECK_EQ(noSel[4].label, fmLabel);
+    DOCTEST_CHECK(noSel[5].action == TerminalCtxAction::CopyPath);
+    DOCTEST_CHECK_EQ(noSel[5].label, "复制当前路径");
+
+    DOCTEST_CHECK_TRUE(noSel[6].isSeparator);
+
+    DOCTEST_CHECK(noSel[7].action == TerminalCtxAction::Clear);
+    DOCTEST_CHECK_EQ(noSel[7].label, "清屏");
+    DOCTEST_CHECK(noSel[8].action == TerminalCtxAction::Search);
+    DOCTEST_CHECK_EQ(noSel[8].label, "搜索");
+
+    int actionCount = 0;
+    for (const auto& entry : noSel) {
+        if (!entry.isSeparator) {
+            DOCTEST_CHECK(entry.icon != 0u);
+            ++actionCount;
+        }
+    }
+    DOCTEST_CHECK_EQ(actionCount, 7);
+
+    // 有选区时「复制」启用
+    const auto withSel = terminal::buildTerminalContextMenuEntries(true, fmLabel);
+    DOCTEST_REQUIRE(!withSel.empty());
+    DOCTEST_CHECK_FALSE(withSel[0].disabled);
+    return true;
+})
+
+REGISTER_TEST(terminalContextMenuAnchorConversion,
+              "terminal context menu anchor: X/Y 同步扣页面原点且 physical 坐标先除 scale", {
+    // Logical 空间：不再重复除 scale，X 扣 pageOriginX、Y 扣 pageOriginY
+    const core::MenuAnchor logical =
+        terminal::terminalMenuAnchorForPointer(300.0, 180.0, false, 2.0, 220.0f, 40.0f);
+    DOCTEST_CHECK_EQ(logical.x, 80.0f);
+    DOCTEST_CHECK_EQ(logical.y, 140.0f);
+
+    // Physical 空间（Retina 2x）：先 /2 再扣页面原点
+    const core::MenuAnchor physical =
+        terminal::terminalMenuAnchorForPointer(600.0, 360.0, true, 2.0, 220.0f, 40.0f);
+    DOCTEST_CHECK_EQ(physical.x, 80.0f);
+    DOCTEST_CHECK_EQ(physical.y, 140.0f);
+
+    // 非正 scale 退化按 1.0 处理
+    const core::MenuAnchor degenerate =
+        terminal::terminalMenuAnchorForPointer(300.0, 180.0, true, 0.0, 220.0f, 40.0f);
+    DOCTEST_CHECK_EQ(degenerate.x, 80.0f);
+    DOCTEST_CHECK_EQ(degenerate.y, 140.0f);
     return true;
 })

@@ -32,12 +32,12 @@ inline constexpr const char* kTodoMoved = "todo.moved";
 inline constexpr const char* kTodoCompleted = "todo.completed";
 inline constexpr const char* kTodoUncompleted = "todo.uncompleted";
 inline constexpr const char* kTodoDeleted = "todo.deleted";
-// 非界面写路径（智能体工具）改了待办：只广播「数据变了」，供看板/首页/自动同步
-// 重读缓存。刻意与上面 6 个写路径事件分开——事件型智能体任务订阅的是那 6 个，
+// 非界面写路径（MCP 工具）改了待办：只广播「数据变了」，供看板/首页/自动同步
+// 重读缓存。刻意与上面 6 个写路径事件分开——事件型 MCP 任务订阅的是那 6 个，
 // 本事件不得触发任务，否则「工具写 → 事件 → 起运行 → 再写」会循环。
 inline constexpr const char* kTodoChangedByTool = "todo.changed_by_tool";
 // ↑ 本事件带 payload（B-9 / P2-15）：`{"taskId":N,"op":"create|update|move|complete|delete","source":"tool"}`。
-// 事件型智能体任务订阅的是上面 6 个界面写路径事件；本事件刻意不触发它们（防互循环），
+// 事件型 MCP 任务订阅的是上面 6 个界面写路径事件；本事件刻意不触发它们（防互循环），
 // payload 只供看板/首页/自动同步等重读方定位到具体哪条任务。
 // 笔记写路径：写盘成功 / 磁盘文件删除成功 / 新建成功 / 重命名成功。
 inline constexpr const char* kMdSaved = "md.saved";

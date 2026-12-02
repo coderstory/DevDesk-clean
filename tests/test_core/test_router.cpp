@@ -344,7 +344,7 @@ REGISTER_TEST(router_navigate_nothing_registered_stays, "router: 全未注册时
 REGISTER_TEST(router_unregister_and_idempotent_register,
               "router: unregisterModule 移除注册；register/unregister 双向幂等", {
     ::core::Router router;
-    StubModule a(::core::PageId::Agent, "agent");
+    StubModule a(::core::PageId::Terminal, "terminal");
     StubModule b(::core::PageId::About, "about");
     router.registerModule(&a);
     router.registerModule(&a);            // 重复注册
@@ -416,24 +416,20 @@ REGISTER_TEST(core_window_to_compose_degenerate_and_legacy,
 // PageId 枚举序是侧边栏顺序与 Router 分发依赖的契约，重排会静默改变默认导航顺序。
 // 断言写成显式钉死预期序：`PageId::Todo >= 0` 这类对 enum class 的比较恒真，验证不了
 // 任何顺序。
-// 2026-10 重排：调度在 Todo 之后；Mcp 与上线分组（父项 + 两个子页）整组插在
-// Wallpaper 与 Settings 之间，设置/关于固定收尾。既有 11 项的枚举值不再连续
-//（Settings/About 后移 3 位），故这里改为逐位比对完整顺序数组——下标即枚举值，
-// 同时锁序与锁值。
+// 逐位比对完整顺序数组：下标即枚举值，同时锁序与锁值。
 REGISTER_TEST(core_pageid_order,
-              "core: PageId ordering contract (Home<Markdown<Git<Todo<Schedule<ClaudeProxy<Agent<Memory<Wallpaper<Mcp<Terminal<ReleaseGroup<ReleaseTasks<ReleaseConfig<Settings<About)", {
+              "core: PageId ordering contract (Home<Markdown<Git<Todo<Schedule<ClaudeProxy<Wallpaper<Mcp<Terminal<Settings<About)", {
     using core::PageId;
     const PageId kExpectedOrder[] = {
         PageId::Home,         PageId::Markdown,      PageId::Git,
         PageId::Todo,         PageId::Schedule,      PageId::ClaudeProxy,
-        PageId::Agent,        PageId::Memory,        PageId::Wallpaper,
-        PageId::Mcp,          PageId::Terminal,      PageId::ReleaseGroup,
-        PageId::ReleaseTasks, PageId::ReleaseConfig, PageId::Settings,
+        PageId::Wallpaper,
+        PageId::Mcp,          PageId::Terminal,      PageId::Settings,
         PageId::About,
     };
     constexpr int kExpectedCount =
         static_cast<int>(sizeof(kExpectedOrder) / sizeof(kExpectedOrder[0]));
-    DOCTEST_REQUIRE_EQ(kExpectedCount, 16);
+    DOCTEST_REQUIRE_EQ(kExpectedCount, 11);
     // 显式完整顺序数组：逐位断言「枚举值 == 下标」，少项/多项/换位都会红
     for (int i = 0; i < kExpectedCount; ++i) {
         DOCTEST_CHECK_EQ(static_cast<int>(kExpectedOrder[i]), i);
@@ -441,80 +437,32 @@ REGISTER_TEST(core_pageid_order,
     return true;
 })
 
-// 重排只做「插入」不做「重排」：上线组插入前的既有 11 项
-//（Home/Markdown/Todo/Schedule/ClaudeProxy/Agent/Memory/Wallpaper/Mcp/Settings/About）
-// 相对顺序必须原样保留，只有尾部两项整体下移 3 位。
-// 侧边栏「看起来顺序变了」的锅只能由上线分组背，既有项不得被顺手调序。
-REGISTER_TEST(core_pageid_existing_eleven_order_shifted,
-              "core: 既有 11 项相对顺序不变，Git/Terminal/上线组为新插入不背锅，Settings/About 收尾", {
-    using core::PageId;
-    const PageId kNewOrder[] = {
-        PageId::Home,         PageId::Markdown,      PageId::Git,
-        PageId::Todo,         PageId::Schedule,      PageId::ClaudeProxy,
-        PageId::Agent,        PageId::Memory,        PageId::Wallpaper,
-        PageId::Mcp,          PageId::ReleaseGroup,  PageId::ReleaseTasks,
-        PageId::ReleaseConfig, PageId::Settings,     PageId::About,
-    };
-    const PageId kExistingEleven[] = {
-        PageId::Home,     PageId::Markdown, PageId::Todo,      PageId::Schedule,
-        PageId::ClaudeProxy, PageId::Agent, PageId::Memory,    PageId::Wallpaper,
-        PageId::Mcp,      PageId::Settings, PageId::About,
-    };
-    // 从新序里滤掉上线三行，剩下的必须与既有契约序逐位相同
-    PageId filtered[11] = {};
-    int filteredCount = 0;
-    for (PageId page : kNewOrder) {
-        if (page == PageId::ReleaseGroup || page == PageId::ReleaseTasks ||
-            page == PageId::ReleaseConfig || page == PageId::Terminal ||
-            page == PageId::Git) {
-            continue;  // 上线三行与 2026-11 新插入的 Terminal/need:7 Git 均不背既有序的锅
-        }
-        DOCTEST_REQUIRE(filteredCount < 11);
-        filtered[filteredCount++] = page;
-    }
-    DOCTEST_REQUIRE_EQ(filteredCount, 11);
-    for (int i = 0; i < 11; ++i) {
-        DOCTEST_CHECK(filtered[i] == kExistingEleven[i]);
-    }
-    // Git 插入 Markdown 之后占 2（need:7 决策④）；插入点前 Home/Markdown 值不变，
-    // 插入点后既有项枚举值各 +1（Todo=3 起）——锁值防后续无序插入。
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Home), 0);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Markdown), 1);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Git), 2);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Todo), 3);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Mcp), 9);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Terminal), 10);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::Settings), 14);
-    DOCTEST_CHECK_EQ(static_cast<int>(PageId::About), 15);
-    return true;
-})
-
 // registerModule 按 PageId 枚举序插入，不是 append 末尾：活门控 off→on 重注册后侧边栏
 // 条目要回表序原位。枚举序 == kModuleRegistry 表序
 REGISTER_TEST(router_register_inserts_table_order,
-              "router: 乱序注册仍得表序（Agent 先注册、Markdown 后注册 → modules() 序为表序）", {
+              "router: 乱序注册仍得表序（Terminal 先注册、Markdown 后注册 → modules() 序为表序）", {
     ::core::Router router;
-    StubModule agent(::core::PageId::Agent, "agent");
+    StubModule terminal(::core::PageId::Terminal, "terminal");
     StubModule markdown(::core::PageId::Markdown, "markdown");
     StubModule home(::core::PageId::Home, "home");
-    // 乱序注册：Agent(5) 最先、Markdown(1) 其次、Home(0) 最后
-    router.registerModule(&agent);
+    // 乱序注册：Terminal 最先、Markdown 其次、Home 最后
+    router.registerModule(&terminal);
     router.registerModule(&markdown);
     router.registerModule(&home);
 
     const auto& mods = router.modules();
     DOCTEST_CHECK_EQ(mods.size(), static_cast<size_t>(3));
-    // Markdown 排在 Agent 前，尽管 Agent 先注册
+    // Markdown 排在 Terminal 前，尽管 Terminal 先注册
     DOCTEST_CHECK(mods[0] == &home);
     DOCTEST_CHECK(mods[1] == &markdown);
-    DOCTEST_CHECK(mods[2] == &agent);
+    DOCTEST_CHECK(mods[2] == &terminal);
     DOCTEST_CHECK(static_cast<int>(mods[0]->pageId()) <
                   static_cast<int>(mods[1]->pageId()));
     DOCTEST_CHECK(static_cast<int>(mods[1]->pageId()) <
                   static_cast<int>(mods[2]->pageId()));
 
     // 重复注册仍幂等，modules().size() 不变
-    router.registerModule(&agent);
+    router.registerModule(&terminal);
     DOCTEST_CHECK_EQ(mods.size(), static_cast<size_t>(3));
     return true;
 })

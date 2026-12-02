@@ -27,12 +27,16 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -70,6 +74,43 @@ wp::WallpaperSnapshot waitForSnapshot(
     }
     return service.snapshot();
 }
+
+// 可控阻塞扫描闸（bug#531 复现与时序编排用）：每次扫描进入后登记序号并等待放行。
+struct BlockingScanGate {
+    std::mutex mu;
+    std::condition_variable cv;
+    int entered = 0;
+    int allowed = 0;
+
+    void waitGate() {
+        std::unique_lock<std::mutex> lock(mu);
+        const int ticket = ++entered;
+        cv.notify_all();
+        cv.wait(lock, [this, ticket] { return allowed >= ticket; });
+    }
+
+    bool waitEntered(int target, int timeoutMs = 4000) {
+        std::unique_lock<std::mutex> lock(mu);
+        return cv.wait_for(lock, std::chrono::milliseconds(timeoutMs),
+                           [this, target] { return entered >= target; });
+    }
+
+    void release(int upTo) {
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            if (upTo > allowed) allowed = upTo;
+        }
+        cv.notify_all();
+    }
+
+    void releaseAll() { release(1000000); }
+};
+
+// 析构时自动放行闸门：确保任何 DOCTEST_REQUIRE 提前返回都不卡死 service.stop() 的 join。
+struct ScanGateGuard {
+    BlockingScanGate& gate;
+    ~ScanGateGuard() { gate.releaseAll(); }
+};
 
 bool hasPlayerCall(const wp::NullPlayerBackend& player, const std::string& op) {
     for (const wp::NullPlayerBackend::Call& call : player.calls()) {
@@ -1719,5 +1760,413 @@ REGISTER_TEST(wallpaper_core_service_fda_alert_once,
     clean.start();
     DOCTEST_CHECK_FALSE(clean.snapshot().fdaAlert);
     clean.stop();
+    return true;
+})
+
+// 防（bug#531 时序 1）：视频段扫描阻塞中再选目录，旧轮被取代退场时不得误清新轮 scanning，
+// 且最终 scanning 回到 false、快照与播放器均落到最新目录。
+REGISTER_TEST(wallpaper_core_service_scan_superseded_video_stage,
+              "wallpaper core: bug#531 扫描进行中再选目录（视频段被取代）不卡 scanning 且落最新结果", {
+    test_support::TempDir dir("wallpaper_scan_superseded_video");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path dirA = dir.path / "videos_a";
+    const fs::path dirB = dir.path / "videos_b";
+    fs::create_directories(dirA);
+    fs::create_directories(dirB);
+
+    const std::string normA = wp::folder_policy::normalizeFolderPath(dirA.string());
+    const std::string normB = wp::folder_policy::normalizeFolderPath(dirB.string());
+
+    BlockingScanGate videoGate;
+    auto player = std::make_unique<wp::NullPlayerBackend>();
+    wp::NullPlayerBackend* playerRaw = player.get();
+
+    wp::WallpaperService service;
+    ScanGateGuard releaseGate{videoGate};
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::move(player));
+    service.setVideoScannerForTest([&videoGate, normA](const std::string& folder) {
+        videoGate.waitGate();
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        if (wp::folder_policy::normalizeFolderPath(folder) == normA) {
+            result.files = {(fs::path(folder) / "a1.mp4").make_preferred().string()};
+        } else {
+            result.files = {(fs::path(folder) / "b1.mp4").make_preferred().string(),
+                            (fs::path(folder) / "b2.mp4").make_preferred().string(),
+                            (fs::path(folder) / "b3.mp4").make_preferred().string()};
+        }
+        return result;
+    });
+    service.setImageScannerForTest([](const std::string&, int) {
+        return wp::ImageScanResult{};
+    });
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(dirA.string(), &error),
+                            "selectFolder A 失败: " + error);
+    DOCTEST_REQUIRE(videoGate.waitEntered(1));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    // 轮次 1 仍阻塞在视频段时切换目录到 B：触发新代次请求。
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(dirB.string(), &error),
+                            "selectFolder B 失败: " + error);
+    videoGate.release(1);
+
+    // 轮次 1 退场后轮次 2 进入扫描：此时 scanning 必须保持 true（旧轮不得误清新轮）。
+    DOCTEST_REQUIRE(videoGate.waitEntered(2));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    videoGate.release(2);
+    const wp::WallpaperSnapshot snapshot = waitForSnapshot(
+        service, [](const wp::WallpaperSnapshot& s) {
+            return !s.scanning && s.availability == wp::Availability::Playing;
+        });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
+    DOCTEST_CHECK_EQ(wp::folder_policy::normalizeFolderPath(snapshot.folderPath), normB);
+    DOCTEST_CHECK_EQ(snapshot.videoCount, 3);
+    DOCTEST_CHECK_EQ(fs::path(loadedPath(*playerRaw)).filename().string(), std::string("b1.mp4"));
+    service.stop();
+    return true;
+})
+
+// 防（bug#531 时序 2）：混合池视频段已完成、阻塞在图片段时连续触发 rescan + 多次选目录
+//（A -> B -> C 合并请求），旧轮在图片段复核处被取代后不卡 scanning，结果落到最新目录 C。
+REGISTER_TEST(wallpaper_core_service_scan_superseded_image_stage_coalesced,
+              "wallpaper core: bug#531 混合池图片段被多次请求合并取代后不卡 scanning 且落最新目录", {
+    test_support::TempDir dir("wallpaper_scan_superseded_img_stage");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path dirA = dir.path / "mix_a";
+    const fs::path dirB = dir.path / "mix_b";
+    const fs::path dirC = dir.path / "mix_c";
+    fs::create_directories(dirA);
+    fs::create_directories(dirB);
+    fs::create_directories(dirC);
+
+    const std::string normA = wp::folder_policy::normalizeFolderPath(dirA.string());
+    const std::string normC = wp::folder_policy::normalizeFolderPath(dirC.string());
+
+    BlockingScanGate imageGate;
+    wp::WallpaperService service;
+    ScanGateGuard releaseGate{imageGate};
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    service.setVideoScannerForTest([normA, normC](const std::string& folder) {
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        const std::string norm = wp::folder_policy::normalizeFolderPath(folder);
+        if (norm == normA) {
+            result.files = {(fs::path(folder) / "a.mp4").make_preferred().string()};
+        } else if (norm == normC) {
+            result.files = {(fs::path(folder) / "c1.mp4").make_preferred().string(),
+                            (fs::path(folder) / "c2.mp4").make_preferred().string()};
+        } else {
+            result.files = {(fs::path(folder) / "b.mp4").make_preferred().string()};
+        }
+        return result;
+    });
+    service.setImageScannerForTest([&imageGate, normC](const std::string& folder, int) {
+        imageGate.waitGate();
+        wp::ImageScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        if (wp::folder_policy::normalizeFolderPath(folder) == normC) {
+            result.files = {(fs::path(folder) / "c_pic.jpg").make_preferred().string()};
+            result.total = 1;
+            result.passing = 1;
+        }
+        return result;
+    });
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(dirA.string(), &error),
+                            "selectFolder A 失败: " + error);
+    DOCTEST_REQUIRE(imageGate.waitEntered(1));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    // 在混合池图片段阻塞期间连续发起多次扫描请求（合并窗口内 A -> B -> C）。
+    service.rescan();
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(dirB.string(), &error),
+                            "selectFolder B 失败: " + error);
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(dirC.string(), &error),
+                            "selectFolder C 失败: " + error);
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    imageGate.releaseAll();
+    const wp::WallpaperSnapshot snapshot = waitForSnapshot(
+        service, [&normC](const wp::WallpaperSnapshot& s) {
+            return !s.scanning && s.availability == wp::Availability::Playing &&
+                   wp::folder_policy::normalizeFolderPath(s.folderPath) == normC;
+        });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
+    DOCTEST_CHECK_EQ(wp::folder_policy::normalizeFolderPath(snapshot.folderPath), normC);
+    DOCTEST_CHECK_EQ(snapshot.videoCount, 2);
+    DOCTEST_CHECK_EQ(snapshot.poolImageCount, 1);
+    DOCTEST_CHECK_EQ(snapshot.poolCount, 3);
+    service.stop();
+    return true;
+})
+
+// 防（bug#531 时序 3）：纯图片模式阻塞中再次 rescan 被新代次取代不卡 scanning，
+// 且扫描进行中 stop() 停机后不残留 scanning == true。
+REGISTER_TEST(wallpaper_core_service_scan_superseded_image_mode_and_stop,
+              "wallpaper core: bug#531 图片模式被取代不卡 scanning 且 stop 中断不残留", {
+    test_support::TempDir dir("wallpaper_scan_superseded_image_mode");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path imgDir = dir.path / "images";
+    fs::create_directories(imgDir);
+
+    BlockingScanGate imageGate;
+    std::atomic<int> imageCalls{0};  // 先于 service 声明：析构晚于扫描线程
+    wp::WallpaperService service;
+    ScanGateGuard releaseGate{imageGate};
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    service.setImageScannerForTest([&imageGate, &imageCalls](const std::string& folder, int) {
+        wp::ImageScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.total = 5;
+        if (++imageCalls == 1) {
+            // 首轮：5 张全过（将被取代丢弃）。
+            result.files = {(fs::path(folder) / "p1.png").make_preferred().string(),
+                            (fs::path(folder) / "p2.png").make_preferred().string(),
+                            (fs::path(folder) / "p3.png").make_preferred().string(),
+                            (fs::path(folder) / "p4.png").make_preferred().string(),
+                            (fs::path(folder) / "p5.png").make_preferred().string()};
+            result.passing = 5;
+        } else {
+            // 后续轮：仅 2 张过档（最新请求的结果）。
+            result.files = {(fs::path(folder) / "k1.png").make_preferred().string(),
+                            (fs::path(folder) / "k2.png").make_preferred().string()};
+            result.passing = 2;
+        }
+        result.filtered = result.total - result.passing;
+        imageGate.waitGate();
+        return result;
+    });
+
+    service.start();
+    service.setKind(wp::WallpaperKind::Image);
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(imgDir.string(), &error),
+                            "selectFolder images 失败: " + error);
+    DOCTEST_REQUIRE(imageGate.waitEntered(1));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    // 扫描阻塞中再次请求（等价用户点「重新扫描」）：新代次取代旧轮。
+    service.rescan();
+    imageGate.release(1);
+
+    DOCTEST_REQUIRE(imageGate.waitEntered(2));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    imageGate.release(2);
+    const wp::WallpaperSnapshot snapshot = waitForSnapshot(
+        service, [](const wp::WallpaperSnapshot& s) {
+            return !s.scanning && s.availability == wp::Availability::Playing;
+        });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_EQ(snapshot.imagePassing, 2);
+    DOCTEST_CHECK_EQ(snapshot.imageFiltered, 3);
+
+    // 时序 3b：扫描阻塞中 stop()，停机后 scanning 必须为 false。
+    service.rescan();
+    DOCTEST_REQUIRE(imageGate.waitEntered(3));
+    DOCTEST_CHECK(service.snapshot().scanning);
+    std::thread unblocker([&imageGate] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        imageGate.releaseAll();
+    });
+    service.stop();
+    unblocker.join();
+    DOCTEST_CHECK_FALSE(service.snapshot().scanning);
+    return true;
+})
+
+// 防（bug#531 看门狗）：真实磁盘/远端挂载扫描长时间卡死时，tickLoop 看门狗超过
+// kScanWatchdogTimeout 后强制清 scanning 并作废旧代次；旧扫描事后返回不得覆盖快照，
+// 用户仍可重新触发扫描并正常恢复。
+REGISTER_TEST(wallpaper_core_service_scan_watchdog_recovers_stuck_scan,
+              "wallpaper core: bug#531 扫描超时看门狗清 scanning 作废旧轮且允许重扫", {
+    test_support::TempDir dir("wallpaper_scan_watchdog");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    fs::create_directories(videoRoot);
+
+    const wp::RotationClock::time_point baseTime = wp::RotationClock::now();
+    std::atomic<std::int64_t> fakeSeconds{0};
+    std::atomic<int> videoCalls{0};
+    std::atomic<bool> firstScanExited{false};
+    BlockingScanGate videoGate;
+
+    wp::WallpaperService service;
+    ScanGateGuard releaseGate{videoGate};
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    service.setClockForTest([baseTime, &fakeSeconds] {
+        return baseTime + std::chrono::seconds(fakeSeconds.load());
+    });
+    service.setVideoScannerForTest(
+        [&videoGate, &videoCalls, &firstScanExited](const std::string& folder) {
+            const int call = ++videoCalls;
+            wp::VideoScanResult result;
+            result.status = wp::LibraryScanStatus::Ok;
+            if (call == 1) {
+                videoGate.waitGate();
+                result.files = {(fs::path(folder) / "stale.mp4").make_preferred().string()};
+                firstScanExited.store(true);
+                return result;
+            }
+            result.files = {(fs::path(folder) / "fresh1.mp4").make_preferred().string(),
+                            (fs::path(folder) / "fresh2.mp4").make_preferred().string()};
+            return result;
+        });
+    service.setImageScannerForTest([](const std::string&, int) {
+        return wp::ImageScanResult{};
+    });
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder 失败: " + error);
+    DOCTEST_REQUIRE(videoGate.waitEntered(1));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    // 低于阈值（119s）：看门狗不得误触。
+    fakeSeconds.store(wp::WallpaperService::kScanWatchdogTimeout.count() - 1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    DOCTEST_CHECK(service.snapshot().scanning);
+
+    // 超过阈值（121s）：看门狗在下一拍（250ms）清 scanning 并递增代次。
+    fakeSeconds.store(wp::WallpaperService::kScanWatchdogTimeout.count() + 1);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(
+        service, [](const wp::WallpaperSnapshot& s) { return !s.scanning; }, 2000);
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+
+    // 放行卡住的旧扫描：因代次已被看门狗作废，其结果不得落入快照。
+    videoGate.releaseAll();
+    const auto exitDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
+    while (!firstScanExited.load() && std::chrono::steady_clock::now() < exitDeadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    DOCTEST_REQUIRE(firstScanExited.load());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    snapshot = service.snapshot();
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_EQ(snapshot.videoCount, 0);
+    DOCTEST_CHECK(snapshot.availability != wp::Availability::Playing);
+
+    // 看门狗释放后用户再次重扫：应正常完成并播放最新结果。
+    service.rescan();
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
+    DOCTEST_CHECK_EQ(snapshot.videoCount, 2);
+    service.stop();
+    return true;
+})
+
+// 防（bug#531 回归）：正常视频/图片扫描流程与单次扫描异常恢复均不受新收尾逻辑影响。
+REGISTER_TEST(wallpaper_core_service_scan_normal_and_exception_recovery,
+              "wallpaper core: bug#531 正常视频/图片扫描与扫描异常恢复不受影响", {
+    test_support::TempDir dir("wallpaper_scan_normal");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    const fs::path imageRoot = dir.path / "images";
+    fs::create_directories(videoRoot);
+    fs::create_directories(imageRoot);
+
+    std::atomic<int> videoCalls{0};
+    std::atomic<int> imageCalls{0};
+    std::atomic<bool> throwNextImageScan{false};
+
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    service.setVideoScannerForTest([&videoCalls](const std::string& folder) {
+        ++videoCalls;
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(fs::path(folder) / "v1.mp4").make_preferred().string(),
+                        (fs::path(folder) / "v2.mp4").make_preferred().string()};
+        return result;
+    });
+    service.setImageScannerForTest(
+        [&imageCalls, &throwNextImageScan, &imageRoot](const std::string& folder, int) {
+            ++imageCalls;
+            if (throwNextImageScan.exchange(false)) {
+                throw std::runtime_error("simulated scan failure");
+            }
+        wp::ImageScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        if (wp::folder_policy::normalizeFolderPath(folder) ==
+            wp::folder_policy::normalizeFolderPath(imageRoot.string())) {
+            result.files = {(fs::path(folder) / "i1.jpg").make_preferred().string(),
+                            (fs::path(folder) / "i2.png").make_preferred().string()};
+            result.total = 2;
+            result.passing = 2;
+        } else {
+            result.files = {(fs::path(folder) / "mix.jpg").make_preferred().string()};
+            result.total = 1;
+            result.passing = 1;
+        }
+        return result;
+    });
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder video 失败: " + error);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_EQ(snapshot.videoCount, 2);
+    DOCTEST_CHECK_EQ(snapshot.poolImageCount, 1);
+    DOCTEST_CHECK_EQ(snapshot.poolCount, 3);
+
+    service.rescan();
+    snapshot = waitForSnapshot(service, [&videoCalls](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing && videoCalls.load() >= 2;
+    });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_EQ(snapshot.videoCount, 2);
+
+    // 切图片模式正常扫描 + 抛异常后 scanning 仍能正确清零并允许重扫恢复。
+    service.setKind(wp::WallpaperKind::Image);
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(imageRoot.string(), &error),
+                            "selectFolder image 失败: " + error);
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_EQ(snapshot.imagePassing, 2);
+
+    throwNextImageScan.store(true);
+    const int callsBeforeThrow = imageCalls.load();
+    service.rescan();
+    snapshot = waitForSnapshot(service, [&throwNextImageScan, &imageCalls, callsBeforeThrow](
+                                            const wp::WallpaperSnapshot& s) {
+        return !s.scanning && !throwNextImageScan.load() && imageCalls.load() > callsBeforeThrow;
+    });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_FALSE(throwNextImageScan.load());
+
+    const int callsBeforeRecover = imageCalls.load();
+    service.rescan();
+    snapshot = waitForSnapshot(service, [&imageCalls, callsBeforeRecover](
+                                            const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing &&
+               imageCalls.load() > callsBeforeRecover;
+    });
+    DOCTEST_CHECK_FALSE(snapshot.scanning);
+    DOCTEST_CHECK_EQ(snapshot.imagePassing, 2);
+    DOCTEST_CHECK(imageCalls.load() > callsBeforeRecover);
+    service.stop();
     return true;
 })

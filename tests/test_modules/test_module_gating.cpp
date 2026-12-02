@@ -3,8 +3,8 @@
 // 跨文件前提：
 //   - home 与 settings 恒启用：moduleEnabled 谓词里硬编码，sanitized 也会强制补齐，
 //     两者都不是配置里的普通项，从 enabledModules 里删掉也照样开着。
-//   - agent 默认关（跑 LLM 有成本）、wallpaper 默认关；memory 默认开（引擎未装时只显
-//     引导态）、release/schedule/terminal/git 默认开。默认清单是 10 项，改动会让本文件
+//   - agent 默认关（跑 LLM 有成本）、wallpaper 默认关；schedule/terminal/git 默认开。
+//   默认清单是 8 项，改动会让本文件
 //     的 size()==10 断言红（need:7 批次二 git 入清单迁移 v4）。
 //   - 生产装配在 main.cpp getRouter()，本文件的注册段是它的复制品；改了那边这里不会自动跟。
 #include "doctest.h"
@@ -62,7 +62,7 @@ bool writeRawConfig(const std::string& json) {
 }
 
 // 手改配置若模拟「当前版本」写出的内容，必须带迁移标记——否则 load 按存量升级
-// 路径把 release 并入清单（见 gating_module_defaults_migration），下面的过滤/
+// 路径把迁移表新默认并入清单（见 gating_module_defaults_migration），下面的过滤/
 // 补齐断言会被迁移行为污染。body 是 JSON 对象的其余字段（逗号分隔）。
 std::string currentVersionSeed(const std::string& body) {
     return "{\"moduleDefaultsVersion\": " +
@@ -77,20 +77,17 @@ std::string currentVersionSeed(const std::string& body) {
 REGISTER_TEST(gating_config_defaults, "gating: enabledModules 缺省默认清单（agent 默认关）+ 恒启用项", {
     using namespace module::settings;
     const SettingsConfig cfg;  // 默认构造 = 字段缺失的回退语义
-    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<size_t>(8));
     for (const char* id : {module::settings::kModuleIdHome,
                            module::settings::kModuleIdMarkdown,
                            module::settings::kModuleIdGit,
                            module::settings::kModuleIdTodo,
                            module::settings::kModuleIdSchedule,
                            module::settings::kModuleIdClaudeProxy,
-                           module::settings::kModuleIdMemory,
                            module::settings::kModuleIdTerminal,
-                           module::settings::kModuleIdSettings,
-                           module::settings::kModuleIdRelease}) {
+                           module::settings::kModuleIdSettings}) {
         DOCTEST_CHECK(moduleEnabled(cfg, id));
     }
-    DOCTEST_CHECK(!moduleEnabled(cfg, kModuleIdAgent));
     DOCTEST_CHECK(!moduleEnabled(cfg, kModuleIdWallpaper));
     // wallpaper 是已知 ID：sanitized 保留显式启用，但绝不自动补进默认清单
     SettingsConfig withWallpaper = cfg;
@@ -123,16 +120,16 @@ REGISTER_TEST(gating_terminal_full_chain,
 
     // ① v2 存量形态（带 v2 标记、无 terminal）→ load 迁移并入 terminal
     // 池 bug246 起自校验按内容核对：本清单连 v2 引入的 schedule 也缺（漂移态），
-    // 所以 schedule + terminal + memory 一起补；need:7 批次二起 git（迁移 v4）
-    // 也并入 = 10 项。
+    // 所以 schedule + terminal 一起补；need:7 批次二起 git（迁移 v4）
+    // 也并入 = 8 项。
     DOCTEST_REQUIRE(writeRawConfig(
         "{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
-        "\"claude_proxy\", \"settings\", \"memory\", \"release\"], "
+        "\"claude_proxy\", \"settings\"], "
         "\"moduleDefaultsVersion\": 2}"));
     const SettingsConfig upgraded = store.load();
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdTerminal));
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdSchedule));
-    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(8));
     DOCTEST_CHECK_EQ(test_support::readRawConfigRow(::core::appDatabase(),
                                                     (std::string(SettingsStore::keyNamespace()) +
                                                      "moduleDefaultsVersion")
@@ -159,7 +156,7 @@ REGISTER_TEST(gating_terminal_full_chain,
 })
 
 REGISTER_TEST(gating_module_defaults_migration,
-              "gating: 存量 5 项配置升级 → release/schedule 默认启用并写版本标记；关掉后不再重开", {
+              "gating: 存量 5 项配置升级 → schedule 默认启用并写版本标记；关掉后不再重开", {
     using namespace module::settings;
     test_support::TestEnv env(kCfgPrefix, "migrate", /*registerAppDb=*/true);
     const SettingsStore store(::core::appDatabase());
@@ -171,14 +168,11 @@ REGISTER_TEST(gating_module_defaults_migration,
         "{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
         "\"claude_proxy\", \"settings\"]}"));
     const SettingsConfig upgraded = store.load();
-    DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdRelease));  // 升级即开
     // v2 迁移：schedule（此前恒注册）并入存量清单
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdSchedule));
-    // 池 bug249：memory 也登了迁移行 → 存量漂移机器升级即补开（本单要的效果）
-    DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdMemory));
     // need:7 批次二：git 登迁移行 v4 → 存量升级即并入
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdGit));
-    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(8));
     // 迁移标记已回写 → 下次 load 不再迁移
     DOCTEST_CHECK_EQ(test_support::readRawConfigRow(::core::appDatabase(),
                                                     versionKey.c_str()),
@@ -190,15 +184,12 @@ REGISTER_TEST(gating_module_defaults_migration,
     SettingsConfig userOff;
     userOff.enabledModules = {kModuleIdHome, kModuleIdMarkdown, kModuleIdTodo,
                               kModuleIdClaudeProxy, kModuleIdSettings};
-    userOff.userDisabledModules = {kModuleIdRelease, kModuleIdSchedule,
-                                   kModuleIdTerminal, kModuleIdMemory,
+    userOff.userDisabledModules = {kModuleIdSchedule, kModuleIdTerminal,
                                    kModuleIdGit};
     DOCTEST_REQUIRE(store.save(userOff).isOk());
     const SettingsConfig reloaded = store.load();
-    DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdRelease));
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdSchedule));
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdTerminal));
-    DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdMemory));
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdGit));
     DOCTEST_CHECK_EQ(reloaded.enabledModules.size(), static_cast<size_t>(5));
 
@@ -206,7 +197,6 @@ REGISTER_TEST(gating_module_defaults_migration,
     DOCTEST_REQUIRE(writeRawConfig(
         "{\"enabledModules\": [\"home\", \"settings\"]}"));
     const SettingsConfig sparse = store.load();
-    DOCTEST_CHECK(moduleEnabled(sparse, kModuleIdRelease));
     DOCTEST_CHECK_FALSE(moduleEnabled(sparse, kModuleIdTodo));
     DOCTEST_CHECK_FALSE(moduleEnabled(sparse, kModuleIdMarkdown));
     return true;
@@ -225,13 +215,13 @@ REGISTER_TEST(gating_reconcile_when_version_up_to_date,
 
     DOCTEST_REQUIRE(writeRawConfig(
         "{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
-        "\"claude_proxy\", \"memory\", \"settings\", \"release\", "
+        "\"claude_proxy\", \"settings\", "
         "\"schedule\"], \"moduleDefaultsVersion\": " +
         std::to_string(kModuleDefaultsVersion) + "}"));
     const SettingsConfig loaded = store.load();
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTerminal));   // 补回
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdGit));        // 同批迁移行一并补回
-    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(8));
     // 内存态之外还要真回写：重启后不再依赖再次自校验
     const std::string modsRow =
         test_support::readRawConfigRow(
@@ -273,7 +263,7 @@ REGISTER_TEST(gating_reconcile_respects_user_disabled,
     const SettingsConfig reloaded = store.load();
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdTerminal));
     // 同一次 load 的其它默认模块不受影响（没有顺手把整表重开）
-    DOCTEST_CHECK(moduleEnabled(reloaded, kModuleIdRelease));
+    DOCTEST_CHECK(moduleEnabled(reloaded, kModuleIdGit));
     DOCTEST_CHECK(moduleEnabled(reloaded, kModuleIdSchedule));
 
     // 用户又重新打开 terminal → 豁免自动失效（sanitized 归一），关它就还能正常关
@@ -301,7 +291,7 @@ REGISTER_TEST(gating_reconcile_drift_not_laundered_into_exemption,
     // 漂移态：版本号到位、清单缺 terminal、无豁免记录
     const std::string drifted =
         "{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
-        "\"claude_proxy\", \"memory\", \"settings\", \"release\", "
+        "\"claude_proxy\", \"settings\", "
         "\"schedule\"], \"moduleDefaultsVersion\": " +
         std::to_string(kModuleDefaultsVersion) + "}";
     DOCTEST_REQUIRE(writeRawConfig(drifted));
@@ -311,8 +301,7 @@ REGISTER_TEST(gating_reconcile_drift_not_laundered_into_exemption,
     DOCTEST_REQUIRE(writeRawConfig(drifted));
     SettingsConfig snap;
     snap.enabledModules = {kModuleIdHome, kModuleIdMarkdown, kModuleIdTodo,
-                           kModuleIdClaudeProxy, kModuleIdMemory,
-                           kModuleIdSettings, kModuleIdRelease,
+                           kModuleIdClaudeProxy, kModuleIdSettings,
                            kModuleIdSchedule};
     snap.sidebarCollapsed = true;   // 无关字段，模拟侧栏折叠的 save
     DOCTEST_REQUIRE(store.save(snap).isOk());
@@ -324,50 +313,6 @@ REGISTER_TEST(gating_reconcile_drift_not_laundered_into_exemption,
 
     // 随后 load 照常自校验补回
     DOCTEST_CHECK(moduleEnabled(store.load(), kModuleIdTerminal));
-    return true;
-})
-
-// 池 bug249：memory 是「后转默认」模块（f343f436 改默认清单时漏登迁移行），漂移
-// 机器一直补不回。登行后与 terminal 同语义：自校验补回 + 豁免集尊重（两钉分列）。
-REGISTER_TEST(gating_reconcile_memory_missing_readded,
-              "gating: bug249——版本到位清单缺 memory 且无豁免 → load 自校验补回", {
-    using namespace module::settings;
-    test_support::TestEnv env(kCfgPrefix, "reconcile-mem", /*registerAppDb=*/true);
-    const SettingsStore store(::core::appDatabase());
-
-    // 漂移态：版本号到位、清单缺 memory、无豁免记录（种子形态同 bug246 钉子）
-    DOCTEST_REQUIRE(writeRawConfig(
-        "{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
-        "\"claude_proxy\", \"settings\", \"release\", \"schedule\"], "
-        "\"moduleDefaultsVersion\": " +
-        std::to_string(kModuleDefaultsVersion) + "}"));
-    DOCTEST_CHECK(moduleEnabled(store.load(), kModuleIdMemory));
-    // 既有迁移行同一次 load 一并核对，不受新行影响
-    DOCTEST_CHECK(moduleEnabled(store.load(), kModuleIdTerminal));
-    return true;
-})
-
-REGISTER_TEST(gating_reconcile_memory_exempt_stays_off,
-              "gating: bug249——用户显式关闭 memory（豁免集含 memory）→ load 不重开", {
-    using namespace module::settings;
-    test_support::TestEnv env(kCfgPrefix, "reconcile-mem-off", /*registerAppDb=*/true);
-    const SettingsStore store(::core::appDatabase());
-
-    // 模拟用户关闭动作双写（清单删 ID + 豁免集加 ID，同 settings_module 契约）
-    SettingsConfig cfg;
-    cfg.enabledModules.erase(
-        std::remove(cfg.enabledModules.begin(), cfg.enabledModules.end(),
-                    std::string(kModuleIdMemory)),
-        cfg.enabledModules.end());
-    cfg.userDisabledModules.push_back(kModuleIdMemory);
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-
-    const SettingsConfig reloaded = store.load();
-    DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdMemory));
-    // 其它默认模块不被连带重开/误伤
-    DOCTEST_CHECK(moduleEnabled(reloaded, kModuleIdTerminal));
-    DOCTEST_CHECK(moduleEnabled(reloaded, kModuleIdRelease));
-    DOCTEST_CHECK(moduleEnabled(reloaded, kModuleIdSchedule));
     return true;
 })
 
@@ -388,7 +333,7 @@ REGISTER_TEST(gating_reconcile_no_write_amplification,
     // 反证：缺模块的库 load 必须真写（否则上一断言可能是「根本没写路径」）
     DOCTEST_REQUIRE(writeRawConfig(
         "{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
-        "\"claude_proxy\", \"memory\", \"settings\", \"release\", "
+        "\"claude_proxy\", \"settings\", "
         "\"schedule\"], \"moduleDefaultsVersion\": " +
         std::to_string(kModuleDefaultsVersion) + "}"));
     const uint64_t beforeFix = env.handle().writeVersion();
@@ -407,8 +352,8 @@ REGISTER_TEST(gating_config_roundtrip, "gating: enabledModules 保存-加载往�
     SettingsConfig cfg;
     cfg.enabledModules = {kModuleIdMarkdown, kModuleIdHome, kModuleIdSettings};
     // 默认模块全关 → 按用户关闭契约记豁免（否则 load 自校验会补回，池 bug246/249）
-    cfg.userDisabledModules = {kModuleIdRelease, kModuleIdSchedule,
-                               kModuleIdTerminal, kModuleIdMemory, kModuleIdGit};
+    cfg.userDisabledModules = {kModuleIdSchedule, kModuleIdTerminal,
+                               kModuleIdGit};
     const SettingsStore store(::core::appDatabase());
     DOCTEST_CHECK(store.save(cfg).isOk());
     const SettingsConfig loaded = store.load();
@@ -429,12 +374,12 @@ REGISTER_TEST(gating_config_unknown_ids_filtered, "gating: 未知模块 ID 忽�
     (void)0;
     const auto file = test_support::tempConfigFile(kCfgPrefix, "unknown");
     // 手改 config 写入未知 ID + 漏掉恒启用项 + 重复项。
-    // 默认模块（release/schedule/terminal/memory/git）缺席要显式记进豁免集，否则 load 的
+    // 默认模块（schedule/terminal/git）缺席要显式记进豁免集，否则 load 的
     // 内容自校验（池 bug246/249）会把它们补回来，下面的条数断言就测不到过滤本意了。
     DOCTEST_REQUIRE(writeRawConfig(currentVersionSeed(
         "\"enabledModules\": [\"home\", \"todo\", \"bogus\", \"todo\"], "
-        "\"userDisabledModules\": [\"release\", \"schedule\", \"terminal\", "
-        "\"memory\", \"git\"]")));
+        "\"userDisabledModules\": [\"schedule\", \"terminal\", "
+        "\"git\"]")));
     const SettingsConfig loaded = SettingsStore(::core::appDatabase()).load();
     DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(3));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTodo));
@@ -456,7 +401,6 @@ REGISTER_TEST(gating_config_empty_array, "gating: 空数组 = 四工具模块全
     DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdMarkdown));
     DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdTodo));
     DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdClaudeProxy));
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdAgent));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdHome));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSettings));
     std::error_code ec;
@@ -488,11 +432,9 @@ REGISTER_TEST(gating_config_corrupt_falls_back, "gating: 字段损坏回退默�
     DOCTEST_REQUIRE(test_support::writeRawConfigRow(
         ::core::appDatabase(), kEnabledModulesRow.c_str(), "{not json at all"));
     loaded = SettingsStore(::core::appDatabase()).load();
-    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(8));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMarkdown));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMemory));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSchedule));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdRelease));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTerminal));
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdGit));
     std::error_code ec;
@@ -510,8 +452,7 @@ REGISTER_TEST(gating_registration_respects_config, "gating: 关闭模块不注�
     SettingsConfig cfg;
     cfg.enabledModules = {kModuleIdHome, kModuleIdMarkdown, kModuleIdSettings};
     // 默认模块全关 → 按用户关闭契约记豁免（否则 load 自校验会补回，池 bug246/249）
-    cfg.userDisabledModules = {kModuleIdRelease, kModuleIdSchedule,
-                               kModuleIdTerminal, kModuleIdMemory};
+    cfg.userDisabledModules = {kModuleIdSchedule, kModuleIdTerminal};
     DOCTEST_CHECK(SettingsStore(::core::appDatabase()).save(cfg).isOk());
 
     // 复制 main.cpp getRouter() 的装配门控；那边改了这里不会自动跟

@@ -13,11 +13,9 @@
 #include "core/window_effect_state.h"  // 侧栏底 alpha 按窗口效果档位（UAT2 B 批）
 #include "core/window_geometry.h"  // 窗体记忆账本（UAT6：compose 每帧记账还原态尺寸）
 #include "core/window_layout.h"  // need:296 D4：回退态 inset/窗圆角三平台访问器
-#include "module_agent/agent_module.h"
-#include "module_memory/memory_module.h"  // 需-9：用量告警每帧判定驱动（M3 同款）
 #include "platform/window_visibility.h"  // 主窗可见态（平台接口隔离，业务层零 Win32）
-#include "quit_save_bridge.h"  // 退出丢稿确认弹窗（need:291）主窗 compose 尾部绘制
-#include "wallpaper_delete_bridge.h"  // 壁纸素材删除确认弹窗 + 结果 drain（need356）
+#include "agent_section_bridge.h"  // need#533 R1b：run-end poll 缝（AgentModule 组件化）
+#include "wallpaper_delete_bridge.h"  // 壁纸素材删除结果 drain（need356）
 #include "settings_config.h"
 #include <components/scrollview.h>  // need186 §11：导航滚动区（EUI 全站 scrollView idiom）
 #include <ui_kit/logo.h>  // 图标批 2026-10-20：brand 行/标题栏几何 logo（C 方案终端窗 >_）
@@ -1041,27 +1039,10 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     }
     ::core::Router* router = ::core::appRouter();
     if (!router) return;
-    // 智能体 run 结束通知拉取（fix round）：迁移检测与通知发放都不依赖智能体页可见性——
-    // 每帧在此 poll（页内 compose 的 refreshData 只在 Agent 页跑）；取走语义 = 模块入队、
-    // 这里拉空即止。app 通道单实例：后发顶替先发（同帧多通知只显示最后一条，可接受——
-    // notifiedRunIds_ 保证每条至少入队一次，用户回页仍能在任务列表看到终态）。
-    for (::core::Module* m : router->modules()) {
-        if (m->pageId() != ::core::PageId::Agent) continue;
-        if (auto* agent = dynamic_cast<::module::agent::AgentModule*>(m)) {
-            agent->pollRunEnd();
-            while (auto notice = agent->takeRunEndNotice()) {
-                showAppNotice(notice->first, notice->second);
-            }
-        }
-    }
-    // 需-9 用量告警判定驱动（M3 同款装配层每帧 poll）：判定与投递不依赖记忆页
-    // 可见性（PanelState 内部 5s 节流；出口 = toast 桥 + platform::notify 在模块内）。
-    for (::core::Module* m : router->modules()) {
-        if (m->pageId() != ::core::PageId::Memory) continue;
-        if (auto* mem = dynamic_cast<::module::memory::MemoryModule*>(m)) {
-            mem->pollUsageAlerts();
-        }
-    }
+    // 智能体 run 结束通知拉取（need#533 R1b）：AgentModule 降为装配层持有的组件、
+    // 不在 Router 里，迁移检测与通知发放的页无关维护改经桥缝轮询——实例由 main.cpp
+    // 持有并注册 handler（poll + 拉空通知 + showAppNotice），未装配时桩 no-op。
+    app::agent_section::pollRunEnd();
     // 首帧一次性落真实 contentScale：窗口创建前查不到（首次 update 前恒 1.0）；Screen::scale 与
     // app::contentScale() 同源同值（物理 = 逻辑 × scale）
     static const bool scaleLogged = [&screen]() {
@@ -1145,14 +1126,6 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
                            scale, cornerRadiusLogical);
     // #196 交叉淡化盖顶：主界面帧画完后，splash 以递减透明度叠顶（0.9~1.2s 窗口期；
     // 窗口期外零元素零开销）。放最顶：淡化期间 splash 覆盖含窗口边框在内的全部内容。
-    // 退出丢稿确认弹窗（need:291）：guard 拦截退出后置开态，此处盖顶绘制
-    //（dialog zIndex 1200——EUI 按子树 max zIndex 排兄弟，页内 toast z1100 抬高
-    // 上界，取 1000 会被盖+点击截胡，实测依据见 quit_save_bridge.cpp 注释）；
-    // 未开 = 零开销早退。splash 只在启动 1.2s 内存在，退出确认发生在其后，
-    // 两者无共存窗口。
-    app::quit_save::drawConfirmDialog(ui, screen);
-    // 壁纸素材删除确认弹窗（need356 F-02）：同 #156 危险变体壳，z=1200 盖过页内 overlay。
-    app::wallpaper_delete::drawDialog(ui, screen);
     ui_kit::drawSplashOverlay(ui, screen);
 }
 

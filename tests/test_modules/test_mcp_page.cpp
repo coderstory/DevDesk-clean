@@ -13,8 +13,10 @@
 #include "core/module_interface.h"
 #include "core/paths.h"  // need244/审计 P1-2：真文件定位走生产契约
 #include "core/theme.h"
+#include "agent_section_bridge.h"  // need#533：嵌任务区桥用例（app 层缝）
+#include "module_agent/agent_module.h"   // B-2 回归钉：真桥安装 + refreshCount 缝
+#include "module_agent/agent_store.h"    // 在跑 run 种子
 #include "mcp_service_bridge.h"
-#include "memory_mcp_bridge.h"
 #include "settings_config.h"
 #include "test_support.h"  // need244：setEnvVar 隔离 ~/.claude.json
 
@@ -45,6 +47,7 @@ public:
     std::string name() const override { return name_; }
     std::string description() const override { return desc_; }
     std::string inputSchemaJson() const override { return schema_; }
+    bool isDestructive() const override { return destructive; }
 
     core::Result<core::mcp::ToolResult> execute(
         const std::string& argumentsJson) override {
@@ -69,6 +72,7 @@ public:
     int executeCalls = 0;
     int sleepMs = 0;
     bool businessFail = false;
+    bool destructive = false;
     std::string lastArgs;  // 池146：记录收到的入参 JSON（组装断言）
     std::string okText;    // 非空时替代默认成功文案（多行结果用例）
     std::thread::id executeThreadId;
@@ -840,24 +844,6 @@ REGISTER_TEST(mcp_page_default_ctor_reads_global_registry,
     return true;
 })
 
-// 记忆 MCP 桥 recording 桩（RAII 复位，防桩残留串扰）。
-bool g_memSwitchOn = false;
-app::memory_mcp::LiveStatus memStatusRec() {
-    return app::memory_mcp::LiveStatus{g_memSwitchOn};
-}
-core::Result<void> memSetEnabledRec(bool on) {
-    g_memSwitchOn = on;
-    return core::Result<void>::ok();
-}
-struct MemoryBridgeGuard {
-    MemoryBridgeGuard() {
-        app::memory_mcp::setHandlers(&memStatusRec, &memSetEnabledRec);
-    }
-    ~MemoryBridgeGuard() { app::memory_mcp::setHandlers(nullptr, nullptr); }
-    MemoryBridgeGuard(const MemoryBridgeGuard&) = delete;
-    MemoryBridgeGuard& operator=(const MemoryBridgeGuard&) = delete;
-};
-
 // 「破坏性工具」桥 recording 桩（同 MemoryBridgeGuard：RAII 复位防串扰）。
 bool g_allowDestructive = false;
 bool allowDestructiveRec() { return g_allowDestructive; }
@@ -885,89 +871,7 @@ bool trackIsPrimary(const core::dsl::Element* track) {
            track->color.b == t.colors.primary.b;
 }
 
-// 防：模块行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹（记忆 MCP 行）。
-REGISTER_TEST(mcp_page_memory_module_row,
-              "mcp_page: 记忆模块行全宽 64 高、标题/说明/开关齐全；桥失败 → 行内红字且轨道回弹；桥成功 → 轨道点亮", {
-    core::mcp::McpToolRegistry reg;
-    McpPageModule mod(reg);
-    const eui::Screen screen = makeScreen();
-    {
-        eui::Ui ui;  // 默认桩（未装配）：开关 = 关
-        composeFrame(mod, ui, screen, "mcp_memrow_1");
-        const auto* row = ui.find("mcp.module.memory");
-        DOCTEST_REQUIRE(row != nullptr);
-        // 全宽行卡（非 340 网格卡）：contentW = 1200 - 页边距 64，行高 64
-        DOCTEST_CHECK_EQ(row->width.value, 1136.0f);
-        DOCTEST_CHECK_EQ(row->height.value, 64.0f);
-        const auto* title = ui.find("mcp.module.memory.title");
-        DOCTEST_REQUIRE(title != nullptr);
-        DOCTEST_CHECK_EQ(title->text, std::string("记忆"));
-        const auto* desc = ui.find("mcp.module.memory.desc");
-        DOCTEST_REQUIRE(desc != nullptr);
-        DOCTEST_CHECK(desc->text.find("memory_search") != std::string::npos);
-        const auto* toggle = ui.find("mcp.module.memory.toggle.hit");
-        DOCTEST_REQUIRE(toggle != nullptr);
-        DOCTEST_REQUIRE(toggle->onClick != nullptr);
-        const auto* track = ui.find("mcp.module.memory.toggle.track");
-        DOCTEST_REQUIRE(track != nullptr);
-        DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 默认桩 = 关
-    }
-    {
-        eui::Ui ui;  // 桥未装配时点击：setEnabled fail → 红字 + 轨道回弹（仍灰）
-        composeFrame(mod, ui, screen, "mcp_memrow_2");
-        ui.find("mcp.module.memory.toggle.hit")->onClick();
-        composeFrame(mod, ui, screen, "mcp_memrow_3");
-        const auto* desc = ui.find("mcp.module.memory.desc");
-        DOCTEST_REQUIRE(desc != nullptr);
-        DOCTEST_CHECK_MESSAGE(
-            desc->text.find("保存失败") != std::string::npos,
-            "写盘失败红字缺失: " + desc->text);
-        const auto& t = core::theme::current();
-        DOCTEST_CHECK(desc->textColor.r == t.colors.errorText.r);
-        DOCTEST_CHECK(desc->textColor.g == t.colors.errorText.g);
-        DOCTEST_CHECK(desc->textColor.b == t.colors.errorText.b);
-        const auto* track = ui.find("mcp.module.memory.toggle.track");
-        DOCTEST_REQUIRE(track != nullptr);
-        DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 回弹
-    }
-    {
-        MemoryBridgeGuard guard;
-        g_memSwitchOn = false;
-        eui::Ui ui;  // 桥已装配：点击 → 成功 → 下一帧轨道点亮、红字让位回说明
-        composeFrame(mod, ui, screen, "mcp_memrow_4");
-        ui.find("mcp.module.memory.toggle.hit")->onClick();
-        DOCTEST_CHECK(g_memSwitchOn);  // onChange(true) 真到达桥
-        composeFrame(mod, ui, screen, "mcp_memrow_5");
-        const auto* track = ui.find("mcp.module.memory.toggle.track");
-        DOCTEST_REQUIRE(track != nullptr);
-        DOCTEST_CHECK_TRUE(trackIsPrimary(track));
-        const auto* desc = ui.find("mcp.module.memory.desc");
-        DOCTEST_REQUIRE(desc != nullptr);
-        DOCTEST_CHECK(desc->text.find("保存失败") == std::string::npos);
-    }
-    {
-        // 130% 字号档行盒不重叠（PRD §7 自设判据）：说明行 y 必须随字号缩放，
-        // 与标题盒保持间隙且行底不越 64 盒（R4 防回归）
-        core::theme::setFontScale(1.3f);
-        eui::Ui ui;
-        composeFrame(mod, ui, screen, "mcp_memrow_6");
-        const auto* title = ui.find("mcp.module.memory.title");
-        const auto* desc = ui.find("mcp.module.memory.desc");
-        DOCTEST_REQUIRE(title != nullptr);
-        DOCTEST_REQUIRE(desc != nullptr);
-        DOCTEST_CHECK_MESSAGE(
-            desc->y >= title->y + title->height.value,
-            "130% 档标题/说明行盒重叠：标题底 " +
-                std::to_string(title->y + title->height.value) + " 说明顶 " +
-                std::to_string(desc->y));
-        DOCTEST_CHECK_MESSAGE(desc->y + desc->height.value <= 64.0f,
-                              "130% 档说明行越出 64 行盒：底 " +
-                                  std::to_string(desc->y + desc->height.value));
-        core::theme::setFontScale(1.0f);
-    }
-    return true;
-})
-
+// 防：破坏性工具行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹。
 // 防：破坏性工具行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹 / 图标误用记忆行码点。
 REGISTER_TEST(mcp_page_destructive_row,
               "mcp_page: 破坏性工具行 64 高/标题说明/开关；桥失败红字回弹；桥成功点亮", {
@@ -993,13 +897,10 @@ REGISTER_TEST(mcp_page_destructive_row,
         const auto* track = ui.find("mcp.module.destructive.toggle.track");
         DOCTEST_REQUIRE(track != nullptr);
         DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 默认桩 = 关
-        // 图标必须是警示三角（fa-triangle-exclamation），不得与记忆行 fa-brain 撞码点
+        // 图标必须是警示三角（fa-triangle-exclamation）
         const auto* icon = ui.find("mcp.module.destructive.icon");
         DOCTEST_REQUIRE(icon != nullptr);
         DOCTEST_CHECK_EQ(icon->text, eui::utf8(0xF071));
-        const auto* memIcon = ui.find("mcp.module.memory.icon");
-        DOCTEST_REQUIRE(memIcon != nullptr);
-        DOCTEST_CHECK(icon->text != memIcon->text);
     }
     {
         eui::Ui ui;  // 桥未装配时点击：setAllowDestructive fail → 红字 + 轨道回弹
@@ -1121,21 +1022,118 @@ void openDetailOf(McpPageModule& mod, eui::Ui& ui, const eui::Screen& screen,
 
 } // namespace
 
-// 设计真值源（need394 设计 §3.1/§3.3）：页头宿主安装区行盒与右锛钮尺寸。
-// 断言引用常量名不写布位魔数（布位迁移不破断言）。
+// 页头宿主安装区行盒、折叠/展开卡高与右锚钮尺寸常量。
 namespace hostDesign {
 constexpr float kRowH = 36.0f;
 constexpr float kRowGap = 8.0f;
 constexpr float kBtnW = 160.0f;
 constexpr float kBtnH = 32.0f;
-constexpr float kCardH = 248.0f;  // §3.1（含底距 24）
+constexpr float kCollapsedCardH = 118.0f;    // 状态行底 94 + 底距 24
+constexpr float kCardH = 248.0f;             // 展开态卡高（含底距 24）
+constexpr float kCollapsedHeaderH = 240.0f;  // 118 + 64 + 26 + 2×16（need#533 R1a：开关行/区头下沉滚动区）
+constexpr float kExpandedHeaderH = 370.0f;   // 248 + 64 + 26 + 2×16
 constexpr float kHeadPad = 24.0f;
 }  // namespace hostDesign
 
-// need394 F-3：安装/卸载入口外置页头固定区——两宿主行镜像（Claude 上 / ZCode
-// 下，行距 8），右锛钮 160×32 右缘对齐卡内边距，页头卡高 248
+bool clickHeadCollapse(McpPageModule& mod, eui::Ui& ui,
+                       const eui::Screen& screen, const char* tag) {
+    const auto* btn = ui.find("mcp.head.collapse");
+    if (btn == nullptr || btn->onClick == nullptr) return false;
+    btn->onClick();
+    composeFrame(mod, ui, screen, tag);
+    return true;
+}
+
+// 页头卡默认折叠（收起宿主安装区）；点折叠钮展开、再点收起；
+// 固定区高与列表滚动区高随折叠态同步派生；onPageEnter 复位为默认收起。
+REGISTER_TEST(mcp_page_head_collapse_toggle,
+              "mcp_page: 页头卡默认折叠（卡高 < 展开态），点折叠钮展开、再点收起，列表区高随之派生", {
+    core::mcp::McpToolRegistry reg;
+    std::shared_ptr<FakeTool> alpha, beta;
+    seedTwoTools(reg, alpha, beta);
+    McpPageModule mod(reg);
+    const eui::Screen screen = makeScreen();
+    BridgeGuard bridge;
+    g_bridge = BridgeState{};
+    g_bridge.running = true;
+    g_bridge.port = 8888;
+    CcConfigGuard cfg(true);
+    eui::Ui ui;
+    composeFrame(mod, ui, screen, "mcp_head_col_1");
+
+    // 1. 默认折叠态：卡高 118 < 展开态 248；标题/副标题/状态行/破坏性行在场；宿主区未挂
+    const auto* headCollapsed = ui.find("mcp.head");
+    DOCTEST_REQUIRE(headCollapsed != nullptr);
+    DOCTEST_CHECK_EQ(headCollapsed->frame.height, hostDesign::kCollapsedCardH);
+    DOCTEST_CHECK(headCollapsed->frame.height < hostDesign::kCardH);
+    DOCTEST_CHECK_NE(ui.find("mcp.title"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.subtitle"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.status.text"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.module.destructive"), nullptr);
+    const auto* collapseBtn = ui.find("mcp.head.collapse");
+    DOCTEST_REQUIRE(collapseBtn != nullptr);
+    DOCTEST_REQUIRE(collapseBtn->onClick != nullptr);
+    const auto* collapseIcon = ui.find("mcp.head.collapse.icon");
+    DOCTEST_REQUIRE(collapseIcon != nullptr);
+    DOCTEST_CHECK_EQ(collapseIcon->text, eui::utf8(0xF078u));
+    DOCTEST_CHECK_EQ(collapseIcon->transform.rotate, 0.0f);
+    DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.head.host.label") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.head.host.zcode.btn.bg") == nullptr);
+    const auto* listCollapsed = ui.find("mcp.list.scroll");
+    DOCTEST_REQUIRE(listCollapsed != nullptr);
+    const float expectedCollapsedListH =
+        screen.height - hostDesign::kCollapsedHeaderH - hostDesign::kHeadPad;
+    DOCTEST_CHECK_EQ(listCollapsed->frame.height, expectedCollapsedListH);
+
+    // 2. 点折叠钮后展开：卡高 248，宿主安装区挂出，chevron 旋转 180°，列表区高相应收缩
+    DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_2"));
+    const auto* headExpanded = ui.find("mcp.head");
+    DOCTEST_REQUIRE(headExpanded != nullptr);
+    DOCTEST_CHECK_EQ(headExpanded->frame.height, hostDesign::kCardH);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.claude.btn.bg"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.btn.bg"), nullptr);
+    const auto* collapseIconOpen = ui.find("mcp.head.collapse.icon");
+    DOCTEST_REQUIRE(collapseIconOpen != nullptr);
+    DOCTEST_CHECK(collapseIconOpen->transform.rotate > 3.0f);
+    const auto* listExpanded = ui.find("mcp.list.scroll");
+    DOCTEST_REQUIRE(listExpanded != nullptr);
+    const float expectedExpandedListH =
+        screen.height - hostDesign::kExpandedHeaderH - hostDesign::kHeadPad;
+    DOCTEST_CHECK_EQ(listExpanded->frame.height, expectedExpandedListH);
+    DOCTEST_CHECK(expectedCollapsedListH > expectedExpandedListH);
+
+    // 3. 再点收起：回到 118，宿主安装区卸载，chevron 归零，列表区恢复完整高度
+    DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_3"));
+    const auto* headClosedAgain = ui.find("mcp.head");
+    DOCTEST_REQUIRE(headClosedAgain != nullptr);
+    DOCTEST_CHECK_EQ(headClosedAgain->frame.height, hostDesign::kCollapsedCardH);
+    DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
+    const auto* collapseIconClosed = ui.find("mcp.head.collapse.icon");
+    DOCTEST_REQUIRE(collapseIconClosed != nullptr);
+    DOCTEST_CHECK_EQ(collapseIconClosed->transform.rotate, 0.0f);
+    const auto* listClosedAgain = ui.find("mcp.list.scroll");
+    DOCTEST_REQUIRE(listClosedAgain != nullptr);
+    DOCTEST_CHECK_EQ(listClosedAgain->frame.height, expectedCollapsedListH);
+
+    // 4. 展开后重新进页（onPageEnter）复位为收起态
+    DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_4"));
+    DOCTEST_CHECK_EQ(ui.find("mcp.head")->frame.height, hostDesign::kCardH);
+    mod.onPageEnter();
+    composeFrame(mod, ui, screen, "mcp_head_col_5");
+    DOCTEST_CHECK_EQ(ui.find("mcp.head")->frame.height,
+                     hostDesign::kCollapsedCardH);
+    DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
+    return true;
+})
+
+// 展开态页头两宿主行镜像（Claude 上 / ZCode 下，行距 8），右锚钮 160×32 右缘对齐卡内边距，卡高 248
 REGISTER_TEST(mcp_page_host_rows_geometry,
-              "mcp_page: need394 页头两宿主行镜像——钮 160×32 右锛对齐，行序 Claude 上/ZCode 下，卡高 248", {
+              "mcp_page: 展开态页头两宿主行镜像——钮 160×32 右锚对齐，行序 Claude 上/ZCode 下，卡高 248", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -1148,6 +1146,7 @@ REGISTER_TEST(mcp_page_host_rows_geometry,
     CcConfigGuard cfg(true);
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_host_geo");
+    DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_host_geo_open"));
 
     const auto* claude = ui.find("mcp.head.host.claude.btn.bg");
     const auto* zcode = ui.find("mcp.head.host.zcode.btn.bg");
@@ -1201,6 +1200,7 @@ REGISTER_TEST(mcp_page_host_install_then_uninstall,
     CcConfigGuard cfg(true);
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_cc_inst");
+    DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_cc_inst_open"));
 
     const auto* label = buttonLabel(ui, "mcp.head.host.claude.btn");
     DOCTEST_REQUIRE(label != nullptr);
@@ -1252,6 +1252,7 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         CcConfigGuard cfg(true);
         eui::Ui ui;
         composeFrame(mod, ui, screen, "mcp_cc_gate_1");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_cc_gate_1_open"));
         DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg")->disabled);
         const auto* hint = ui.find("mcp.head.host.claude.hint");
         DOCTEST_REQUIRE(hint != nullptr);
@@ -1268,6 +1269,7 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         CcConfigGuard cfg(false);
         eui::Ui ui;
         composeFrame(mod, ui, screen, "mcp_cc_gate_2");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_cc_gate_2_open"));
         DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg")->disabled);
         const auto* hint = ui.find("mcp.head.host.claude.hint");
         DOCTEST_REQUIRE(hint != nullptr);
@@ -1306,6 +1308,7 @@ REGISTER_TEST(mcp_page_claude_click_on_real_config_copy,
     }
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_cc_real");
+    DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_cc_real_open"));
 
     const auto* label = buttonLabel(ui, "mcp.head.host.claude.btn");
     DOCTEST_REQUIRE(label != nullptr);
@@ -1406,9 +1409,9 @@ REGISTER_TEST(mcp_page_dialog_no_install_rows,
 })
 
 // need394 F-4：卡片图标族新增 todo_*/md_* 两族（设计 §4.1 具体 FA 码点）——
-// 名族匹配顺序 todo → md_ → memory → fetch/web → server/info → cube 兜底
+// 名族匹配顺序 todo → md_ → fetch/web → server/info → cube 兜底
 REGISTER_TEST(mcp_page_tool_icon_family,
-              "mcp_page: need394 图标族——todo_*=list-check、md_*=file-lines、memory=brain、fetch/web=globe、server/info=server", {
+              "mcp_page: need394 图标族——todo_*=list-check、md_*=file-lines、fetch/web=globe、server/info=server", {
     core::mcp::McpToolRegistry reg;
     struct Entry {
         const char* name;
@@ -1419,7 +1422,6 @@ REGISTER_TEST(mcp_page_tool_icon_family,
         {"todo_complete", 0xF0AE},
         {"md_search", 0xF15C},          // fa-file-lines
         {"md_list_tags", 0xF15C},
-        {"memory_search", 0xF5DC},      // fa-brain
         {"web_fetch_markdown", 0xF0AC},  // fa-globe
         {"devdesk_server_info", 0xF233},  // fa-server
         {"mystery_tool", 0xF1B2},        // fa-cube 兜底
@@ -1445,5 +1447,243 @@ REGISTER_TEST(mcp_page_tool_icon_family,
         DOCTEST_CHECK_MESSAGE(icon->text == eui::utf8(e.glyph),
                               std::string("码点不符: ") + e.name);
     }
+    return true;
+})
+
+
+// ── need#533 R1a：MCP 页嵌智能体任务区（桥）────────────────────────
+
+// 桥桩 RAII：注册/解绑 app::agent_section 四槽（探针矩形 + 计数可编程）。
+namespace {
+int g_probeTaskCount = -1;
+bool g_probeStoreReady = false;
+void probeComposeSection(eui::Ui& ui, float x, float y, float w, float h) {
+    ui.rect("mcp.embed.probe")
+        .position(x, y)
+        .size(w, h)
+        .color(core::theme::current().colors.primarySoftBg)
+        .build();
+}
+void probeComposeOverlays(eui::Ui& ui, const eui::Screen& screen) {
+    (void)ui;
+    (void)screen;
+}
+bool probeOnKey(const eui::KeyEvent& event) {
+    (void)event;
+    return false;
+}
+app::agent_section::SectionMeasure probeMeasure() {
+    return {g_probeTaskCount, g_probeStoreReady};
+}
+struct AgentSectionGuard {
+    AgentSectionGuard() {
+        app::agent_section::setHandlers(&probeMeasure, &probeComposeSection,
+                                        &probeComposeOverlays, &probeOnKey);
+    }
+    ~AgentSectionGuard() {
+        app::agent_section::setHandlers(nullptr, nullptr, nullptr, nullptr);
+    }
+    AgentSectionGuard(const AgentSectionGuard&) = delete;
+    AgentSectionGuard& operator=(const AgentSectionGuard&) = delete;
+};
+}  // namespace
+
+// 防：任务区未注册时不画（不留空洞）；注册后画在破坏性开关行之上（PRD §七
+// 自上而下契约：任务区 → 破坏性行 → 工具区头）。
+REGISTER_TEST(mcp_page_embed_task_section_register_toggle,
+              "mcp_page: 桥注册后任务区出现在破坏性行之上；未注册整块不建", {
+    core::mcp::McpToolRegistry reg;
+    std::shared_ptr<FakeTool> alpha, beta;
+    seedTwoTools(reg, alpha, beta);
+    McpPageModule mod(reg);
+    const eui::Screen screen = makeScreen();
+    BridgeGuard bridge;
+    g_bridge = BridgeState{};
+    g_bridge.running = true;
+    g_bridge.port = 8888;
+    CcConfigGuard cfg(true);
+
+    {
+        // 1. 未注册：无任务区节点，破坏性行仍照常（页不空洞）
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_embed_off");
+        DOCTEST_CHECK(ui.find("mcp.embed.task") == nullptr);
+        const auto* row = ui.find("mcp.module.destructive");
+        DOCTEST_REQUIRE(row != nullptr);
+    }
+    {
+        // 2. 注册（2 任务）：任务区在场，且底缘 ≤ 破坏性行顶缘（在其上方）
+        AgentSectionGuard section;
+        g_probeTaskCount = 2;
+        g_probeStoreReady = true;
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_embed_on");
+        const auto* embed = ui.find("mcp.embed.task");
+        DOCTEST_REQUIRE(embed != nullptr);
+        const auto* probe = ui.find("mcp.embed.probe");
+        DOCTEST_REQUIRE(probe != nullptr);
+        const auto* row = ui.find("mcp.module.destructive");
+        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_CHECK(std::fabs(probe->frame.height - embed->frame.height) <
+                  mcpDesign::kEps);
+        DOCTEST_CHECK(embed->frame.y + embed->frame.height <=
+                      row->frame.y + 0.5f);
+        // 区高公式单源：2 任务 × 1200 宽内容 → 列数按 gridColumns(340,560,8,3)
+        // 推导（1200 视口 − 2×32 页边 = 1136 内容宽 → 3 列 1 行）
+        const float expectH = app::agent_section::sectionHeight(
+            embed->frame.width, {2, true}, core::theme::fontScale());
+        DOCTEST_CHECK(std::fabs(embed->frame.height - expectH) < mcpDesign::kEps);
+    }
+    return true;
+})
+
+// 防：任务卡网格断点漂移（设计 §6 硬值：≥1036 三列 / 688–1035 两列 / <688 一列，
+// 经 sectionHeight 的行数换算钉死）。
+REGISTER_TEST(mcp_page_embed_task_grid_breakpoints,
+              "mcp_page: 任务网格断点 3/2/1 列——sectionHeight 按行数钉死", {
+    AgentSectionGuard section;
+    g_probeStoreReady = true;
+    // 断点硬值（设计 §6）由 sectionHeight 的行数换算钉死——该函数是 compose 的
+    // 区高单源，公式红 = 页面 stack 高红：
+    const float scale = core::theme::fontScale();
+    const float head = app::agent_section::kSectionHeadH * scale;
+    const float card = app::agent_section::kCardH * scale;
+    const float gap = app::agent_section::kGridGap * scale;
+    // 1100 → 3 列；7 任务 = 3 行；800 → 2 列；5 任务 = 3 行；600 → 1 列；3 任务 = 3 行
+    const float h3 = app::agent_section::sectionHeight(1100.0f, {7, true}, scale);
+    const float h2 = app::agent_section::sectionHeight(800.0f, {5, true}, scale);
+    const float h1 = app::agent_section::sectionHeight(600.0f, {3, true}, scale);
+    DOCTEST_CHECK(std::fabs(h3 - (head + 3 * card + 2 * gap)) < mcpDesign::kEps);
+    DOCTEST_CHECK(std::fabs(h2 - (head + 3 * card + 2 * gap)) < mcpDesign::kEps);
+    DOCTEST_CHECK(std::fabs(h1 - (head + 3 * card + 2 * gap)) < mcpDesign::kEps);
+    // 列数断点反向钉：同一任务数在不同宽下列数变化 → 行数变化 → 总高变化
+    // 7 任务：1100 宽 3 列 3 行；700 宽 2 列 4 行；600 宽 1 列 7 行
+    const float w2 = app::agent_section::sectionHeight(700.0f, {7, true}, scale);
+    const float w1 = app::agent_section::sectionHeight(600.0f, {7, true}, scale);
+    DOCTEST_CHECK(std::fabs(w2 - (head + 4 * card + 3 * gap)) < mcpDesign::kEps);
+    DOCTEST_CHECK(std::fabs(w1 - (head + 7 * card + 6 * gap)) < mcpDesign::kEps);
+    return true;
+})
+
+REGISTER_TEST(mcp_page_task_tool_projection_card_and_click,
+              "mcp_page: task_* 工具投影卡首 chip 为任务 + 机器人图标 + 点击路由任务详情 + 注销即消失", {
+    core::mcp::McpToolRegistry reg;
+    auto taskTool = std::make_shared<FakeTool>(
+        "task_7_daily_sync", "MCP 任务：Daily Sync——巡检待办",
+        R"({"type":"object","properties":{"input":{"type":"string"}},"required":[]})");
+    auto destrTaskTool = std::make_shared<FakeTool>(
+        "task_8_cleanup", "MCP 任务：Cleanup——清理缓存",
+        R"({"type":"object","properties":{"input":{"type":"string"}},"required":[]})");
+    destrTaskTool->destructive = true;
+    DOCTEST_REQUIRE(reg.registerTool(taskTool).isOk());
+    DOCTEST_REQUIRE(reg.registerTool(destrTaskTool).isOk());
+
+    McpPageModule mod(reg);
+    const eui::Screen screen = makeScreen();
+    BridgeGuard bridge;
+    g_bridge = BridgeState{};
+    g_bridge.running = true;
+    g_bridge.port = 8931;
+
+    static int64_t s_openedTaskId = 0;
+    s_openedTaskId = 0;
+    app::agent_section::setOpenTaskDetailHandler([](int64_t tid) { s_openedTaskId = tid; });
+    struct OpenGuard {
+        ~OpenGuard() { app::agent_section::setOpenTaskDetailHandler(nullptr); }
+    } openGuard;
+    // R2-lite 投影闸：本用例的 task_* 假工具模拟 agent 侧已注册（测试桩按名放行）
+    app::agent_section::setTaskToolNamePredicate(
+        [](const std::string& n) {
+            return app::agent_section::parseTaskToolId(n).has_value();
+        });
+    struct NameGuard {
+        ~NameGuard() { app::agent_section::setTaskToolNamePredicate(nullptr); }
+    } nameGuard;
+
+    eui::Ui ui;
+    composeFrame(mod, ui, screen, "mcp_task_proj_1");
+    DOCTEST_REQUIRE_NE(ui.find("mcp.card.task_7_daily_sync"), nullptr);
+    const auto* taskChip = ui.find("mcp.card.task_7_daily_sync.tag.task");
+    DOCTEST_REQUIRE_NE(taskChip, nullptr);
+    DOCTEST_CHECK_EQ(taskChip->text, std::string("任务"));
+    DOCTEST_CHECK_EQ(ui.find("mcp.card.task_7_daily_sync.tag.builtin"), nullptr);
+    const auto* icon = ui.find("mcp.card.task_7_daily_sync.icon");
+    DOCTEST_REQUIRE_NE(icon, nullptr);
+    DOCTEST_CHECK_EQ(icon->text, eui::utf8(0xF544));
+
+    const auto* destrChip = ui.find("mcp.card.task_8_cleanup.tag.destructive");
+    DOCTEST_REQUIRE_NE(destrChip, nullptr);
+    DOCTEST_CHECK_EQ(destrChip->text, std::string("破坏性"));
+
+    // 点击 task_* 投影卡走 openTaskDetail 桥缝，不开内置 mcp.dialog.detail
+    const auto* hit = ui.find("mcp.card.task_7_daily_sync.hit");
+    DOCTEST_REQUIRE_NE(hit, nullptr);
+    hit->onClick();
+    DOCTEST_CHECK_EQ(s_openedTaskId, 7);
+    eui::Ui ui2;
+    composeFrame(mod, ui2, screen, "mcp_task_proj_2");
+    // 组件化后弹窗节点恒在场（open 驱动 opacity 显隐）——关态断言 = panel opacity 0
+    const auto* closedPanel = ui2.find("mcp.dialog.detail.panel");
+    DOCTEST_REQUIRE(closedPanel != nullptr);
+    DOCTEST_CHECK_EQ(closedPanel->opacity, 0.0f);
+
+    // 注销后投影卡立即消失
+    reg.unregisterTool("task_7_daily_sync");
+    eui::Ui ui3;
+    composeFrame(mod, ui3, screen, "mcp_task_proj_3");
+    DOCTEST_CHECK_EQ(ui3.find("mcp.card.task_7_daily_sync"), nullptr);
+    DOCTEST_REQUIRE_NE(ui3.find("mcp.card.task_8_cleanup"), nullptr);
+    return true;
+})
+
+
+// need#533 B-2 回归钉（非空转版）：真 McpPageModule::compose 的 scrollView 回调
+// 无 contentKey、EUI 每帧进回调 2-3 次——measure（含 prepareTaskFrame 副作用）
+// 若写在回调内，uiPolling_ 期间每帧会免节流刷 2-3 次（bug418 复发）。
+// 断言：在跑 run（uiPolling_ 恒真）下每帧 refreshCount 恰 +1、三帧 +3。
+REGISTER_TEST(mcp_page_embed_measure_once_per_frame_with_running_run,
+              "mcp_page: 在跑 run 下真 compose 每帧 refreshData 恰一次（measure 回调外单次量高回归钉）", {
+    test_support::TestDb tdb("mcppage", "embedmeasure");
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    module::agent::AgentModule agentMod(deps);
+    agentMod.onStart();   // 真实安装桥（measure 跳板 + 谓词）
+    module::agent::AgentStore store(tdb.handle());
+    auto task = store.createTask("在跑任务", "目标", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(task.isOk());
+    auto run = store.startRunExclusive(task.value());
+    DOCTEST_REQUIRE(run.isOk());   // 在跑 run：uiPolling_ 恒真不被清
+
+    core::mcp::McpToolRegistry reg;
+    std::shared_ptr<FakeTool> alpha, beta;
+    seedTwoTools(reg, alpha, beta);
+    McpPageModule mod(reg);
+    const eui::Screen screen = makeScreen();
+    BridgeGuard bridge;
+    g_bridge = BridgeState{};
+    g_bridge.running = true;
+    g_bridge.port = 8931;
+    CcConfigGuard cfg(true);
+
+    agentMod.setUiPollingForTest(true);
+    eui::Ui ui;
+    composeFrame(mod, ui, screen, "mcp_embed_measure_1");
+    const int64_t afterFrame1 = agentMod.refreshCountForTest();
+    composeFrame(mod, ui, screen, "mcp_embed_measure_2");
+    const int64_t afterFrame2 = agentMod.refreshCountForTest();
+    composeFrame(mod, ui, screen, "mcp_embed_measure_3");
+    const int64_t afterFrame3 = agentMod.refreshCountForTest();
+
+    DOCTEST_CHECK_MESSAGE(afterFrame1 - 0 >= 1,
+                          "首帧量取应触发一次刷新（实际 " +
+                              std::to_string(afterFrame1) + "）");
+    DOCTEST_CHECK_MESSAGE(afterFrame2 - afterFrame1 == 1,
+                          "第 2 帧应恰刷 1 次（实测 +" +
+                              std::to_string(afterFrame2 - afterFrame1) + "）");
+    DOCTEST_CHECK_MESSAGE(afterFrame3 - afterFrame2 == 1,
+                          "第 3 帧应恰刷 1 次（实测 +" +
+                              std::to_string(afterFrame3 - afterFrame2) + "）");
+    agentMod.setUiPollingForTest(false);
+    agentMod.onStop();
     return true;
 })

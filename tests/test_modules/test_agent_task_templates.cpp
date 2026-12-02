@@ -4,7 +4,7 @@
 // 且 goal 里引用的工具名全部在生产注册清单内（防臆造工具名——模板文案改出未注册工具即红）。
 // 注册清单口径（need 219 预设批后）：registerAgentBuiltinTools 14 件 + AgentModule
 // 同款工厂 app.now / app.notify / agent.runs + todo×6 / claude×3（各自模块批次类真
-// 注册）+ schedule.runs / memory.stats / memory.health / mcp.health（预设批新工具，
+// 注册）+ schedule.runs / mcp.health（预设批新工具，
 // 生产工厂真注册，store 挂 TestDb 临时库——本文件只取「名字在注册清单」语义，
 // 不触发执行）。
 // 用例名前缀 agent_task_tpl_（--filter agent_task_tpl 可定向跑）。
@@ -24,7 +24,6 @@
 #include "module_claude_proxy/claude_service.h"
 #include "module_claude_proxy/claude_tools.h"
 #include "module_mcp/mcp_health_tool.h"
-#include "module_memory/agent_tools.h"
 #include "module_schedule/schedule_runs_tool.h"
 #include "module_schedule/schedule_store.h"
 #include "module_todo/todo_service.h"
@@ -81,12 +80,6 @@ struct AgentToolRegistration {
             std::make_unique<module::agent::AgentStore>(tdb.handle());
         (void)core::ToolRegistry::instance().registerTool(
             module::agent::makeAgentRunsTool(*agentStore));
-        // memory 两工具路径注入（注册阶段不触文件系统，占位路径即可）
-        (void)core::ToolRegistry::instance().registerTool(
-            module::memory::makeMemoryStatsTool("contract-tpl/proposals.db",
-                                                "contract-tpl/usage_ledger.db"));
-        (void)core::ToolRegistry::instance().registerTool(
-            module::memory::makeMemoryHealthTool());
         (void)core::ToolRegistry::instance().registerTool(
             module::mcp::makeMcpHealthTool());
         const auto after = registeredToolNames();
@@ -232,7 +225,7 @@ REGISTER_TEST(agent_task_tpl_morning_check,
     DOCTEST_CHECK(module::agent::parseCron(tpl.cron).isOk());
 
     const std::string p9(tpl.goal);
-    for (const char* toolName : {"memory.health", "mcp.health", "schedule.runs",
+    for (const char* toolName : {"mcp.health", "schedule.runs",
                                  "agent.runs", "todo.list", "app.notify",
                                  "fs.write"}) {
         DOCTEST_CHECK_MESSAGE(p9.find(toolName) != std::string::npos,

@@ -174,13 +174,16 @@ Result<AgentTaskRow> AgentStore::getTask(int64_t id) {
     return taskRowFrom(row.value());
 }
 
-Result<int64_t> AgentStore::startRun(int64_t taskId) {
+Result<int64_t> AgentStore::startRun(int64_t taskId,
+                                     const std::string& triggerSource) {
     std::lock_guard<std::recursive_mutex> lock(db_.mutex());
-    auto st = db_.prepare("INSERT INTO agent_runs(task_id,status,started_at) VALUES(?,?,?)");
+    auto st = db_.prepare(
+        "INSERT INTO agent_runs(task_id,status,started_at,trigger_source)"
+        " VALUES(?,?,?,?)");
     if (st.isFail()) return propagate<int64_t>(st);
     const int64_t now = static_cast<int64_t>(std::time(nullptr));
     auto& s = st.value();
-    auto ok = bindAll(s, taskId, std::string("running"), now);
+    auto ok = bindAll(s, taskId, std::string("running"), now, triggerSource);
     if (ok.isFail()) return propagate<int64_t>(ok);
     auto step = s.step();
     if (step.isFail()) return propagate<int64_t>(step);
@@ -188,11 +191,20 @@ Result<int64_t> AgentStore::startRun(int64_t taskId) {
         static_cast<int64_t>(sqlite3_last_insert_rowid(db_.handle())));
 }
 
-Result<int64_t> AgentStore::startRunExclusive(int64_t taskId) {
-    // 查存在性 → 插行同一把锁内（跨线程原子）；手动启动与 Scheduler/cron 派发都经 AgentLoop::run → 这里
+Result<int64_t> AgentStore::startRunExclusive(int64_t taskId,
+                                              const std::string& triggerSource) {
+    return startRunExclusiveWithExisting(taskId, triggerSource, nullptr);
+}
+
+Result<int64_t> AgentStore::startRunExclusiveWithExisting(
+    int64_t taskId, const std::string& triggerSource,
+    int64_t* existingRunIdOut) {
+    // 查存在性 → 插行同一把锁内（跨线程原子）；手动启动、Scheduler 与外部 MCP 调用都经此闸
     std::lock_guard<std::recursive_mutex> lock(db_.mutex());
+    if (existingRunIdOut != nullptr) *existingRunIdOut = 0;
     auto st = db_.prepare(
-        "SELECT 1 FROM agent_runs WHERE task_id=? AND status='running' LIMIT 1");
+        "SELECT id FROM agent_runs WHERE task_id=? AND status='running'"
+        " ORDER BY started_at DESC, id DESC LIMIT 1");
     if (st.isFail()) return propagate<int64_t>(st);
     auto& s = st.value();
     if (auto r = s.bind(1, taskId); r.isFail()) {
@@ -203,9 +215,16 @@ Result<int64_t> AgentStore::startRunExclusive(int64_t taskId) {
         return propagate<int64_t>(running);
     }
     if (running.value()) {
+        if (existingRunIdOut != nullptr) {
+            auto row = s.currentRow();
+            if (row.isOk()) {
+                auto idVal = row.value().getInt64("id");
+                if (idVal.isOk()) *existingRunIdOut = idVal.value();
+            }
+        }
         return Result<int64_t>::fail(ErrorCode::AlreadyExists, "任务已在运行");
     }
-    return startRun(taskId);   // 锁内 → 与上面的查同样原子
+    return startRun(taskId, triggerSource);   // 锁内 → 与上面的查同样原子
 }
 
 Result<void> AgentStore::updateTask(int64_t id, const std::string& name,
@@ -460,7 +479,7 @@ Result<std::vector<AgentRunRow>> AgentStore::listRuns(int64_t taskId, int limit)
     auto st = db_.prepare(
         // id DESC 兜底：started_at 秒精度，同秒两 run 并列时 LIMIT 窗口可能返回较旧那条；id 单调故 (started_at, id) 确定
         "SELECT id,task_id,status,started_at,ended_at,iterations,input_tokens,"
-        "output_tokens,error FROM agent_runs WHERE task_id=?"
+        "output_tokens,error,trigger_source FROM agent_runs WHERE task_id=?"
         " ORDER BY started_at DESC, id DESC LIMIT ?");
     if (st.isFail()) {
         return propagate<std::vector<AgentRunRow>>(st);
@@ -532,6 +551,9 @@ Result<std::vector<AgentRunRow>> AgentStore::listRuns(int64_t taskId, int limit)
             }
             r.error = std::move(v);
         }
+        if (auto e = rowStr(row, "trigger_source", r.triggerSource)) {
+            return Result<std::vector<AgentRunRow>>::fail(e->first, e->second);
+        }
         out.push_back(std::move(r));
     }
     return Result<std::vector<AgentRunRow>>::ok(std::move(out));
@@ -546,7 +568,7 @@ Result<std::vector<AgentRunInfoRow>> AgentStore::listRunsFiltered(
     std::lock_guard<std::recursive_mutex> lock(db_.mutex());
     std::string sql =
         "SELECT r.id,r.task_id,t.name AS task_name,r.status,r.started_at,"
-        "r.ended_at,r.iterations,r.error FROM agent_runs r "
+        "r.ended_at,r.iterations,r.error,r.trigger_source FROM agent_runs r "
         "JOIN agent_tasks t ON t.id = r.task_id WHERE 1=1";
     if (status.empty()) {
         // 缺省排除 running：工具调用发生在 running run 内，排除即自指排除
@@ -639,6 +661,10 @@ Result<std::vector<AgentRunInfoRow>> AgentStore::listRunsFiltered(
                                                                   e->second);
             }
             r.error = v;
+        }
+        if (auto e = rowStr(row, "trigger_source", r.triggerSource)) {
+            return Result<std::vector<AgentRunInfoRow>>::fail(e->first,
+                                                              e->second);
         }
         out.push_back(std::move(r));
     }

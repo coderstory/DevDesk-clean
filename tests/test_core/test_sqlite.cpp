@@ -350,7 +350,7 @@ REGISTER_TEST(sqlite_wal_late_stmt,
 
 // need:309 审计 P2②：退出摘牌先于后台 join 的顺序探针。
 // appDatabase() 是裸指针访问器，atomic 只保可见性不保生命周期——关闭序里若连接先析构而
-// 后台线程（telemem 引擎 / wecom 投递，均经 secrets_store → appDatabase）仍在跑，读到就是
+// 后台线程（wecom 投递等，均经 secrets_store → appDatabase）仍在跑，读到就是
 // UAF。修法 = 摘牌（置空访问器）：join 收不干净的异常路径此后按「未注册」降级。
 // 形状按真实关闭序：① 注册态后台线程经 secrets_store 读到真连接 → ② 摘牌（线程仍在跑，
 // 即 join 尚未发生）→ ③ 连接析构 → ④ 线程继续消费：没有摘牌就是拿已析构连接 prepare

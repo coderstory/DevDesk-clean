@@ -111,4 +111,8 @@ core::Result<void> openPathOrUrl(const std::string& target) {
             std::to_string(static_cast<long>(GetLastError())) + ")");
 }
 
+const char* openInFileManagerLabel() {
+    return "在资源管理器中打开";
+}
+
 } // namespace platform::file_open

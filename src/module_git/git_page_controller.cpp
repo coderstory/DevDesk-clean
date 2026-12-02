@@ -198,6 +198,15 @@ void GitPageController::openRecentRepo(const std::string& repoPathUtf8) {
     validateAsync(repoPathUtf8, /*fromMemory=*/false);
 }
 
+void GitPageController::openRepoPath(const std::string& repoPathUtf8) {
+    repoDropdownVisible_ = false;
+    if (repoPathUtf8.empty()) return;
+    if (phase_ == GitPagePhase::Ready && repoPathUtf8 == workdirUtf8_) {
+        return;
+    }
+    validateAsync(repoPathUtf8, /*fromMemory=*/false);
+}
+
 void GitPageController::onStart() {
     if (!recentLoaded_) {
         recentRepos_ = GitRepoStore::load().recentRepos;  // 最近仓历史一次性载入

@@ -37,7 +37,7 @@ using ProcessRunner = std::function<core::Result<ProcessResult>(
 ProcessRunner systemProcessRunner();
 
 // 测试缝（bug202）：非空 = 单测注入的假 runner 接管 systemProcessRunner()——
-// 所有经此 spawn 的子进程（telemem 安装链、python 版本探测等）走假实现，零真
+// 所有经此 spawn 的子进程（python 版本探测等）走假实现，零真
 // 进程。各平台 systemProcessRunner() 实现头部消费本槽；生产代码禁写。
 // 用法：保存旧值 → 覆写 → 作用域结束还原（std::function 空 = 未接管）。
 inline ProcessRunner& systemProcessRunnerForTest() {

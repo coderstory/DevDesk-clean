@@ -15,14 +15,6 @@
 | window_layout | ✅ | ✅ | ✅ |
 | theme_deepen | — | ✅ | ✅ |（need356：Windows 颜色加深因子，posix 恒 1.0）
 
-## module_memory/engine/
-
-| 能力 | posix | win |
-|---|---|---|
-| llama_host | ✅ | ✅ |
-| python_locator | ✅ | ✅ |
-| telemem_process | ✅ | ✅ |
-
 ## module_settings/、module_wallpaper/ 与 terminal 两族（2026-11-18 need:296 D4 修订）
 
 | 能力 | macos | posix | win | 备注 |

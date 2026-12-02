@@ -14,12 +14,14 @@ std::unique_ptr<Channel> makeFullscreenChannel();
 std::unique_ptr<Channel> makeToastChannel();
 std::unique_ptr<Channel> makeOsNotificationChannel();
 std::unique_ptr<Channel> makeSilentChannel();
+std::unique_ptr<Channel> makeAlarmChannel();
 
 std::unique_ptr<Channel> makeBuiltinChannel(const std::string& id) {
     if (id == kChannelFullscreen) return makeFullscreenChannel();
     if (id == kChannelToast) return makeToastChannel();
     if (id == kChannelOs) return makeOsNotificationChannel();
     if (id == kChannelSilent) return makeSilentChannel();
+    if (id == kChannelAlarm) return makeAlarmChannel();
     if (id == kChannelWecom) {
         // 默认配置装配（per-row config 的装配缝仍是 registerWecomChannel）：
         // key 未配置时 deliver 即回 missing_secret 回执，不发请求
@@ -30,7 +32,7 @@ std::unique_ptr<Channel> makeBuiltinChannel(const std::string& id) {
 
 void registerBuiltinChannels(ChannelRegistry& registry) {
     for (const char* id : {kChannelFullscreen, kChannelToast, kChannelOs,
-                           kChannelSilent, kChannelWecom}) {
+                           kChannelSilent, kChannelAlarm, kChannelWecom}) {
         auto channel = makeBuiltinChannel(id);
         if (!channel) continue;
         auto result = registry.registerChannel(std::move(channel));

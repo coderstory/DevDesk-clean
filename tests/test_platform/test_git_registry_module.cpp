@@ -55,9 +55,9 @@ REGISTER_TEST(gitRegistryRowAndOrder, "注册表：Git 行存在 + 门控键 + �
 })
 
 REGISTER_TEST(gitGatingDefaultEnabled, "门控：git 默认启用（迁移 v4）+ moduleEnabled 谓词 + 可被显式关闭", {
-    // 默认清单含 git 且尺寸同步（本批 9→10，与 test_module_gating 断言同源维护）
+    // 默认清单含 git 且与 defaultEnabledModules() 同源（随模块增删自动同步，不再写死数量）
     const SettingsConfig cfg;
-    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<size_t>(10));
+    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), defaultEnabledModules().size());
     DOCTEST_CHECK(moduleEnabled(cfg, kModuleIdGit));
     DOCTEST_CHECK_EQ(kModuleDefaultsVersion, 4);
     // 显式关闭语义

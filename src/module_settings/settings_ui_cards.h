@@ -116,7 +116,6 @@ struct SettingsCardActions {
     std::function<void(int)> applyLogLevelPreset;             // 日志级别档
     std::function<void(int)> applyEditorFontPreset;           // 编辑器字号档
     std::function<void(bool)> applyAutostartEnabled;          // 开机自启动开关（UAT6）
-    std::function<void(bool)> applyReminderPopup;             // 上线提醒弹窗开关（默认关）
     std::function<void(bool)> applyFullscreenPopup;           // 调度全屏弹窗开关（默认关）
     std::function<void(bool)> applyHourlyBackup;              // 数据库每小时自动备份开关（need455，默认开）
     std::function<void(bool)> applyFluidBackgroundEnabled;   // 动态背景开关（UAT6 活体流质）

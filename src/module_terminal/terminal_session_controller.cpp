@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "core/logging.h"
+#include "platform/terminal_launch.h"
 #include "terminal_settings.h"
 
 namespace terminal {
@@ -69,7 +70,10 @@ void SessionController::installHandle_(Session& s,
 
 int SessionController::spawnInto_(Session& s) {
     // 同步路径（restartSession / 新建 TAB）；进页走 startSessionAsync 不占 UI 帧
-    auto result = spawnHandle_(newSessionShell_, newSessionWorkDir_, s.rows, s.cols);
+    const std::string& launchDir =
+        s.startWorkDir.empty() ? newSessionWorkDir_ : s.startWorkDir;
+    if (s.startWorkDir.empty()) s.startWorkDir = launchDir;
+    auto result = spawnHandle_(newSessionShell_, launchDir, s.rows, s.cols);
     if (result.isFail()) {
         s.state = SessionState::Failed;
         s.error = result.errorMessage();
@@ -85,6 +89,7 @@ int SessionController::startSession() {
     s.titleNumber = nextTitleNumber_++;
     s.rows = count() > 0 ? sessions_.back().rows : 0;
     s.cols = count() > 0 ? sessions_.back().cols : 0;
+    s.startWorkDir = newSessionWorkDir_;
     spawnInto_(s);
     sessions_.push_back(std::move(s));
     activeIndex_ = static_cast<int>(sessions_.size()) - 1;
@@ -109,6 +114,7 @@ int SessionController::startSessionAsyncAt(const std::string& workDir) {
     s.titleNumber = nextTitleNumber_++;
     s.rows = count() > 0 ? sessions_.back().rows : 0;
     s.cols = count() > 0 ? sessions_.back().cols : 0;
+    s.startWorkDir = workDir;
     s.state = SessionState::Starting;
     SpawnRequest req;
     req.titleNumber = s.titleNumber;
@@ -307,6 +313,16 @@ void SessionController::pollAll() {
         }
         s.lastGeneration = gen;
         s.frame = s.handle->poll();
+        // P1-1 (#534)：仅在有新输出帧且超过节流间隔时刷新 cwd 缓存，空闲帧零系统调用；
+        // 右键菜单等用户显式动作经 activeWorkingDirectory() 按需直读最新值。
+        const auto now = std::chrono::steady_clock::now();
+        if (s.lastCwdPollAt == std::chrono::steady_clock::time_point{} ||
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - s.lastCwdPollAt)
+                    .count() >= kCwdPollIntervalMs) {
+            s.lastCwdPollAt = now;
+            const std::string liveDir = s.handle->workingDirectory();
+            if (!liveDir.empty()) s.workDir = liveDir;
+        }
         // M2 Task 6：OSC 0/2 标题 → 标签名（空值/未接后端保持原名；改名代数触发页缓存重建）
         // OSC 标题只写 oscTitle：用户改名（title）优先，不能被每帧 OSC 覆盖
         const std::string handleTitle = s.handle->title();
@@ -358,6 +374,18 @@ bool SessionController::activeSelectionText(int rowStart, int colStart, int rowE
     Session* s = active();
     return s && s->handle ? s->handle->selectionText(rowStart, colStart, rowEnd, colEnd, out)
                           : false;
+}
+
+std::string SessionController::activeWorkingDirectory() const {
+    const Session* s = active();
+    if (s == nullptr) return {};
+    if (s->handle != nullptr) {
+        const std::string live = s->handle->workingDirectory();
+        if (!live.empty()) return live;
+    }
+    if (!s->workDir.empty()) return s->workDir;
+    if (!s->startWorkDir.empty()) return s->startWorkDir;
+    return platform::terminal::homeDir();
 }
 
 bool SessionController::activeMouseReporting() const {

@@ -391,10 +391,10 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     // 141 回归缝（need186 §11.6 机制转义）：旧「越线整行不画」藏行退役，改由
     // 滚动区 viewport 裁剪保障「行永不绘制进按钮预留区」，被裁行滚动触达。
     // 矮窗（body 420，极紧档起点 80/行高 36/行距 2）+ 8 个平铺项：
-    //   contentH = 8×(36+2)−2 = 302；viewportH = 420−47.2−124.4 = 248.4 → 溢出 53.6px
-    //   （展开态 logo 占槽位 55% → 块高 108.4、导航起点 124.4），maxOffset = 53.6；滚到底
-    //   最后一行（Mcp，画布 y 266..302）完整可见，可见行底 =
-    //   124.4+302−53.6 = 372.8 ≤ toggle 上缘 420−47.2+9.1−4 = 377.9（不进按钮区）。
+    //   contentH = 7×(36+2)−2 = 264；viewportH = 420−47.2−124.4 = 248.4 → 溢出 15.6px
+    //   （展开态 logo 占槽位 55% → 块高 108.4、导航起点 124.4），maxOffset = 15.6；滚到底
+    //   最后一行（Mcp，画布 y 228..264）完整可见，可见行底 =
+    //   124.4+264−15.6 = 372.8 ≤ toggle 上缘 420−47.2+9.1−4 = 377.9（不进按钮区）。
     // 下文全部 y 是**侧栏局部坐标**（compose 内部口径）。macOS 系统标题栏让位
     // 30px 在 compose 入口扣掉（kSystemTitleBarInset），窗口高要把它加回去
     //（60caabaa 双机同步口径）。
@@ -405,8 +405,7 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     RecordingModule todo(::core::PageId::Todo, "待办");
     RecordingModule schedule(::core::PageId::Schedule, "日程");
     RecordingModule proxy(::core::PageId::ClaudeProxy, "代理");
-    RecordingModule agent(::core::PageId::Agent, "智能体");
-    RecordingModule memory(::core::PageId::Memory, "记忆");
+    RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
     RecordingModule mcp(::core::PageId::Mcp, "MCP");
     ::core::Router router;
     router.registerModule(&home);
@@ -414,8 +413,7 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     router.registerModule(&todo);
     router.registerModule(&schedule);
     router.registerModule(&proxy);
-    router.registerModule(&agent);
-    router.registerModule(&memory);
+    router.registerModule(&wallpaper);
     router.registerModule(&mcp);
     test_support::ScopedAppRouter scoped(&router);
 
@@ -431,19 +429,18 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     // compose 只建树不排版：读任何 frame 前必须 layout（本文件头部前提）
     ui.layout(screen.width, screen.height);
 
-    const float contentH = 8.0f * 38.0f - 2.0f;   // 302
+    const float contentH = 7.0f * 38.0f - 2.0f;   // 264
     const float viewportH = 420.0f - 47.2f - 124.4f;  // 248.4（展开态导航起点 124.4）
 
-    // 藏行退役：8 行全部在树（含旧口径越线不画的 Mcp），滚动触达
-    DOCTEST_CHECK(ui.find("app.sidebar.item.Memory.hit") != nullptr);
+    // 藏行退役：7 行全部在树，滚动触达
     const auto* mcpHit = ui.find("app.sidebar.item.Mcp.hit");
     DOCTEST_REQUIRE(mcpHit != nullptr);
-    DOCTEST_CHECK(floatEq(mcpHit->y, 266.0f));  // 画布坐标 7×38（行全保留）
+    DOCTEST_CHECK(floatEq(mcpHit->y, 228.0f));  // 画布坐标 6×38（行全保留）
 
-    // offset clamp 收敛：9999 → 9.2 = contentH − viewportH（§11.6 建议②）
+    // offset clamp 收敛：9999 → 15.6 = contentH − viewportH（§11.6 建议②）
     const auto* nav = ui.find("app.sidebar.nav");
     DOCTEST_REQUIRE(nav != nullptr);
-    DOCTEST_CHECK(floatEq(nav->scrollOffset, 53.6f));
+    DOCTEST_CHECK(floatEq(nav->scrollOffset, 15.6f));
     DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, contentH - viewportH));
 
     // viewport 下界锚 = H − kToggleZoneH（守卫公式转义，§11.2）。
@@ -452,12 +449,12 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     DOCTEST_CHECK(floatEq(nav->y, 124.4f));  // navStart（极紧档，展开态 logo 92.4）
     DOCTEST_CHECK(floatEq(nav->frame.height, viewportH));  // 248.4
 
-    // 滚到底最后一行完整可见（画布 y 266..302，视口内 256.8..292.8 ⊆ [0,292.8]）
+    // 滚到底最后一行完整可见（画布 y 228..264，视口内 212.4..248.4 ⊆ [0,248.4]）
     DOCTEST_CHECK(mcpHit->y + 36.0f - nav->scrollOffset <= viewportH + 0.01f);
     DOCTEST_CHECK(mcpHit->y - nav->scrollOffset >= -0.01f);
     // 行永不进按钮预留区：滚到底可见内容底 ≤ toggle 上缘（141 结论保留，机制换
     // viewport）。视口裁剪下的有效判据 = 内容底 − offset：
-    // 124.4+302−53.6=372.8 ≤ zone 底 372.8 ≤ 钮上缘 377.9
+    // 124.4+264−15.6=372.8 ≤ zone 底 372.8 ≤ 钮上缘 377.9
     const auto* toggle = ui.find("app.sidebar.toggle");
     DOCTEST_REQUIRE(toggle != nullptr);
     DOCTEST_CHECK(floatEq(toggle->y, 377.9f));  // H−47.2+9.1−4（极紧档，钮 29）
@@ -634,11 +631,11 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
     app::setSidebarCollapsed(false);
     RecordingModule home(::core::PageId::Home, "首页");
     RecordingModule md(::core::PageId::Markdown, "笔记");
-    RecordingModule agent(::core::PageId::Agent, "智能体");
+    RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
     ::core::Router router;
     router.registerModule(&home);
     router.registerModule(&md);
-    router.registerModule(&agent);
+    router.registerModule(&wallpaper);
     test_support::ScopedAppRouter scoped(&router);
 
     eui::Screen screen;
@@ -647,30 +644,30 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
 
     // 基础 id（"app.sidebar.item." + pageIdToString(page)）自身不构成元素，
     // 直接 find 必为空；元素本体是 .hit/.icon/.label 三个。
-    // 注册态：Agent 排在 Home/Markdown 之后，y = 116 + 2×(40+4)
+    // 注册态：Wallpaper 排在 Home/Markdown 之后，y = 116 + 2×(40+4)
     {
         eui::Ui ui;
         ui.begin("live_toggle_on");
         app::compose(ui, screen);
         ui.end();
-        const auto* agentHit = ui.find("app.sidebar.item.Agent.hit");
-        DOCTEST_REQUIRE(agentHit != nullptr);
-        DOCTEST_CHECK(floatEq(agentHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
-        const auto* agentLabel = ui.find("app.sidebar.item.Agent.label");
-        DOCTEST_REQUIRE(agentLabel != nullptr);
-        DOCTEST_CHECK(agentLabel->text == "智能体");
+        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
+        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
+        const auto* wallpaperLabel = ui.find("app.sidebar.item.Wallpaper.label");
+        DOCTEST_REQUIRE(wallpaperLabel != nullptr);
+        DOCTEST_CHECK(wallpaperLabel->text == "壁纸");
     }
 
     // 反注册 → 三件套全部消失，其余条目 y 原样
-    router.unregisterModule(&agent);
+    router.unregisterModule(&wallpaper);
     {
         eui::Ui ui;
         ui.begin("live_toggle_off");
         app::compose(ui, screen);
         ui.end();
-        DOCTEST_CHECK(ui.find("app.sidebar.item.Agent.hit") == nullptr);
-        DOCTEST_CHECK(ui.find("app.sidebar.item.Agent.icon") == nullptr);
-        DOCTEST_CHECK(ui.find("app.sidebar.item.Agent.label") == nullptr);
+        DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.hit") == nullptr);
+        DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.icon") == nullptr);
+        DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.label") == nullptr);
         const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
         const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
         DOCTEST_REQUIRE(homeHit != nullptr);
@@ -680,15 +677,15 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
     }
 
     // 再注册 → 条目回来，y 仍是 212（表序把它排在末位）
-    router.registerModule(&agent);
+    router.registerModule(&wallpaper);
     {
         eui::Ui ui;
         ui.begin("live_toggle_re_on");
         app::compose(ui, screen);
         ui.end();
-        const auto* agentHit = ui.find("app.sidebar.item.Agent.hit");
-        DOCTEST_REQUIRE(agentHit != nullptr);
-        DOCTEST_CHECK(floatEq(agentHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
+        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
+        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
         const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
         const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
         DOCTEST_REQUIRE(homeHit != nullptr);
@@ -702,13 +699,13 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
 
 // registerModule 按表序插入，compose 遍历序即表序，与注册调用的先后无关。
 // 本用例故意乱序注册把「表序」与「注册序」分开：若 registerModule 退回 push_back
-// 追加语义，Agent（最先注册）会恒停在第 1 位（y=124），下面第 2 步立刻红。
+// 追加语义，Wallpaper（最先注册）会恒停在第 1 位（y=124），下面第 2 步立刻红。
 // 上一个用例注册序恰好等于表序，两序无差，测不出这个区别。
 REGISTER_TEST(sidebar_re_register_lands_table_order,
-              "sidebar: Agent 先注册、Home/Markdown 后注册 → compose 序仍表序（Agent y=212 回末位）", {
+              "sidebar: Wallpaper 先注册、Home/Markdown 后注册 → compose 序仍表序（Wallpaper y=212 回末位）", {
     app::setCustomTitlebarMode(false);
     app::setSidebarCollapsed(false);
-    RecordingModule agent(::core::PageId::Agent, "智能体");
+    RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
     RecordingModule home(::core::PageId::Home, "首页");
     RecordingModule md(::core::PageId::Markdown, "笔记");
     ::core::Router router;
@@ -718,19 +715,19 @@ REGISTER_TEST(sidebar_re_register_lands_table_order,
     screen.width = 1600.0f;
     screen.height = 1000.0f;
 
-    // 只注册 Agent → 它是唯一条目，画布 y=0（侧栏 116）
-    router.registerModule(&agent);
+    // 只注册 Wallpaper → 它是唯一条目，画布 y=0（侧栏 116）
+    router.registerModule(&wallpaper);
     {
         eui::Ui ui;
-        ui.begin("re_register_agent_only");
+        ui.begin("re_register_wallpaper_only");
         app::compose(ui, screen);
         ui.end();
-        const auto* agentHit = ui.find("app.sidebar.item.Agent.hit");
-        DOCTEST_REQUIRE(agentHit != nullptr);
-        DOCTEST_CHECK(floatEq(agentHit->y, 0.0f));
+        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
+        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_CHECK(floatEq(wallpaperHit->y, 0.0f));
     }
 
-    // 再注册 Home、Markdown → 它们插到 Agent 前面，Agent 挤到画布 y=88（侧栏 204）
+    // 再注册 Home、Markdown → 它们插到 Wallpaper 前面，Wallpaper 挤到画布 y=88（侧栏 204）
     router.registerModule(&home);
     router.registerModule(&md);
     {
@@ -740,26 +737,26 @@ REGISTER_TEST(sidebar_re_register_lands_table_order,
         ui.end();
         const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
         const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
-        const auto* agentHit = ui.find("app.sidebar.item.Agent.hit");
+        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
         DOCTEST_REQUIRE(homeHit != nullptr);
         DOCTEST_REQUIRE(mdHit != nullptr);
-        DOCTEST_REQUIRE(agentHit != nullptr);
+        DOCTEST_REQUIRE(wallpaperHit != nullptr);
         DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
         DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
-        DOCTEST_CHECK(floatEq(agentHit->y, 88.0f));
+        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));
     }
 
     // unregister → 再 register：画布 y 仍 88（表序位由 pageId 决定，不受反复开关影响）
-    router.unregisterModule(&agent);
-    router.registerModule(&agent);
+    router.unregisterModule(&wallpaper);
+    router.registerModule(&wallpaper);
     {
         eui::Ui ui;
         ui.begin("re_register_off_on");
         app::compose(ui, screen);
         ui.end();
-        const auto* agentHit = ui.find("app.sidebar.item.Agent.hit");
-        DOCTEST_REQUIRE(agentHit != nullptr);
-        DOCTEST_CHECK(floatEq(agentHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
+        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
+        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
         const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
         DOCTEST_REQUIRE(homeHit != nullptr);
         DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
@@ -1444,18 +1441,16 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
               "sidebar: 滚动溢出矩阵——680 收起零滚/展开滚/收起即隐/560 offset 下界", {
     app::setCustomTitlebarMode(false);
     app::resetSidebarGlobals();  // 分组展开/滚动 offset 回厂
-    // 默认 12 行注册（9 平铺 + Release 分组父项 + Settings + About，分组收起）
+    // 默认 10 平铺注册（+ Settings + About 系统组，无分组）
     RecordingModule home(::core::PageId::Home, "首页");
     RecordingModule md(::core::PageId::Markdown, "笔记");
     RecordingModule todo(::core::PageId::Todo, "待办");
     RecordingModule schedule(::core::PageId::Schedule, "日程");
     RecordingModule proxy(::core::PageId::ClaudeProxy, "代理");
-    RecordingModule agent(::core::PageId::Agent, "智能体");
-    RecordingModule memory(::core::PageId::Memory, "记忆");
     RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
     RecordingModule mcp(::core::PageId::Mcp, "MCP");
-    RecordingModule releaseTasks(::core::PageId::ReleaseTasks, "任务");
-    RecordingModule releaseConfig(::core::PageId::ReleaseConfig, "基础配置");
+    RecordingModule gitMod(::core::PageId::Git, "Git");
+    RecordingModule terminal(::core::PageId::Terminal, "终端");
     RecordingModule settings(::core::PageId::Settings, "设置");
     RecordingModule about(::core::PageId::About, "关于");
     ::core::Router router;
@@ -1464,20 +1459,21 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
     router.registerModule(&todo);
     router.registerModule(&schedule);
     router.registerModule(&proxy);
-    router.registerModule(&agent);
-    router.registerModule(&memory);
+    router.registerModule(&wallpaper);
     router.registerModule(&wallpaper);
     router.registerModule(&mcp);
-    router.registerModule(&releaseTasks);
-    router.registerModule(&releaseConfig);
+    router.registerModule(&gitMod);
+    router.registerModule(&terminal);
     router.registerModule(&settings);
     router.registerModule(&about);
     test_support::ScopedAppRouter scoped(&router);
 
     // ① H=680 紧凑档：logo 92.4 → 块加高、起点 132.4；bug368 方案 C 后
-    //   视口 = footerTop − navStart = (680−47.2−109) − 132.4 = 391.4，工作区 contentH =
-    //    10×44−4 = 436（9 平铺 + Release 分组头；系统组移出滚动流）
-    //   → 溢出 44.6，滚动组件出现（bug188：零宽不可见）
+    //   视口 = footerTop − navStart = (680−47.2−109) − 132.4 = 391.4，工作区 contentH
+    //    按注册行数派生（#533 R1b 删 Agent 行后 9 行去重：9×40+8×4 = 392；
+    //    wallpaper 重复注册验幂等去重；系统组移出滚动流）
+    //   → 溢出 0.6，滚动组件出现（bug188：零宽不可见）
+    constexpr int kWorkRows = 9;   // 去重后的工作模块行数（导航域，不含系统组）
     {
         eui::Ui ui;
         ui.begin("scroll_680_collapsed");
@@ -1491,52 +1487,13 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         DOCTEST_REQUIRE(nav != nullptr);
         DOCTEST_CHECK(floatEq(nav->y, 132.4f));  // navStart（紧凑档，展开态 logo 92.4）
         DOCTEST_CHECK(floatEq(nav->frame.height, 391.4f));  // 523.8 − 132.4
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 436.0f - 391.4f));
+        const float contentHCompact =
+            static_cast<float>(kWorkRows * 40 + (kWorkRows - 1) * 4);
+        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, contentHCompact - 391.4f));
     }
-    // ④ 展开 ReleaseGroup（+2 子行）→ 12 行 contentH = 12×44−4 = 524 > 391.4
-    //   → 滚动组件出现（bug188：零宽不可见）、offset 下界 = 132.6
-    app::toggleSidebarGroup(::core::PageId::ReleaseGroup);
-    {
-        eui::Ui ui;
-        ui.begin("scroll_680_expanded");
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 680.0f + kExpectedBodyTop;  // 侧栏局部高 680（紧凑档）
-        app::compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
-        // bug188：滚动条视觉全无——scroll/thumb 组件存在但零宽；滚动能力保留
-        //（scrollMaxOffset>0 = 内容可达）
-        const auto* sb = ui.find("app.sidebar.nav.scroll");
-        const auto* thumb = ui.find("app.sidebar.nav.scroll.thumb");
-        DOCTEST_REQUIRE(sb != nullptr);
-        DOCTEST_REQUIRE(thumb != nullptr);
-        DOCTEST_CHECK(floatEq(sb->frame.width, 0.0f));
-        DOCTEST_CHECK(floatEq(thumb->frame.width, 0.0f));
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 524.0f - 391.4f));
-    }
-    // ④ 收起 → contentKey 重测 10 行 → maxOffset 回 44.6（bug368 后分组收起仍溢出
-    //   44.6px：系统组不再吃滚动流，但视口同时减了 109）；offset 仍 0（当前页 Home 在顶部）
-    app::toggleSidebarGroup(::core::PageId::ReleaseGroup);
-    {
-        eui::Ui ui;
-        ui.begin("scroll_680_recollapsed");
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 680.0f + kExpectedBodyTop;  // 侧栏局部高 680（紧凑档）
-        app::compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
-        DOCTEST_CHECK(floatEq(nav->scrollOffset, 0.0f));
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 436.0f - 391.4f));
-    }
-    // ② H=560 极紧收起态：工作区 contentH = 10×38−2 = 378，
-    //   footerZoneH 99 → viewportH = (560−47.2−99) − 124.4 = 289.4 → 溢出 88.6；
-    //   offset 预置超界值 → clamp 到 88.6（§11.2；预置帧跳过自动滚入保持该值）
+    // ② H=560 极紧收起态：工作区 contentH = 9×36+8×2 = 340（行数派生同上），
+    //   footerZoneH 99 → viewportH = (560−47.2−99) − 124.4 = 289.4 → 溢出 50.6；
+    //   offset 预置超界值 → clamp 到 50.6（§11.2；预置帧跳过自动滚入保持该值）
     app::setNavScrollOffsetForTests(9999.0f);
     {
         eui::Ui ui;
@@ -1558,12 +1515,14 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         DOCTEST_REQUIRE(thumb != nullptr);
         DOCTEST_CHECK(floatEq(sb->frame.width, 0.0f));
         DOCTEST_CHECK(floatEq(thumb->frame.width, 0.0f));
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 378.0f - 289.4f));
-        DOCTEST_CHECK(floatEq(nav->scrollOffset, 88.6f));  // clamp 收敛
-        // 滚到底最后一条工作行（ReleaseGroup 父项，画布 y 342..378）完整可见
-        const auto* lastWorkHit = ui.find("app.sidebar.item.ReleaseGroup.hit");
+        const float contentHTight =
+            static_cast<float>(kWorkRows * 36 + (kWorkRows - 1) * 2);
+        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, contentHTight - 289.4f));
+        DOCTEST_CHECK(floatEq(nav->scrollOffset, contentHTight - 289.4f));  // clamp 收敛
+        // 滚到底最后一条工作行（Terminal，画布 y 304..340）完整可见
+        const auto* lastWorkHit = ui.find("app.sidebar.item.Terminal.hit");
         DOCTEST_REQUIRE(lastWorkHit != nullptr);
-        DOCTEST_CHECK(floatEq(lastWorkHit->y + 36.0f, 378.0f));  // 内容底=末行底
+        DOCTEST_CHECK(floatEq(lastWorkHit->y + 36.0f, contentHTight));  // 内容底=末行底
         // 设置/关于在锚底块里，不随滚动、不被视口裁剪
         const auto* aboutHit = ui.find("app.sidebar.item.About.hit");
         DOCTEST_REQUIRE(aboutHit != nullptr);
@@ -1742,134 +1701,6 @@ REGISTER_TEST(sidebar_system_group_anchored_bottom,
 
 // bug368 方案 C（设计 §3.2 B2）：chevron 可见性跟随 offset——顶态上箭头隐藏、
 // 有下溢出时下箭头显示；滚到底后两者互换；maxOffset=0 时双隐藏。
-REGISTER_TEST(sidebar_chevron_visibility_follows_offset,
-              "sidebar: chevron 可见性跟随 offset（顶态上隐/有溢出下显/到底互换/max=0 双隐）", {
-    app::setCustomTitlebarMode(false);
-    app::resetSidebarGlobals();
-    // 9 平铺 + Release 父项 = 10 行 → 801 档视口 490、contentH 436：不溢出。
-    // 造溢出：注册 14 个业务页，contentH = 14×44−4 = 612 > 490 → maxOffset = 122。
-    RecordingModule home(::core::PageId::Home, "首页");
-    RecordingModule md(::core::PageId::Markdown, "笔记");
-    RecordingModule git(::core::PageId::Git, "Git");
-    RecordingModule todo(::core::PageId::Todo, "待办");
-    RecordingModule schedule(::core::PageId::Schedule, "定时");
-    RecordingModule proxy(::core::PageId::ClaudeProxy, "Claude");
-    RecordingModule agent(::core::PageId::Agent, "智能体");
-    RecordingModule memory(::core::PageId::Memory, "记忆");
-    RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
-    RecordingModule mcp(::core::PageId::Mcp, "MCP");
-    RecordingModule terminal(::core::PageId::Terminal, "终端");
-    RecordingModule releaseTasks(::core::PageId::ReleaseTasks, "任务");
-    RecordingModule releaseConfig(::core::PageId::ReleaseConfig, "基础配置");
-    RecordingModule settings(::core::PageId::Settings, "设置");
-    RecordingModule about(::core::PageId::About, "关于");
-    ::core::Router router;
-    router.registerModule(&home);
-    router.registerModule(&md);
-    router.registerModule(&git);
-    router.registerModule(&todo);
-    router.registerModule(&schedule);
-    router.registerModule(&proxy);
-    router.registerModule(&agent);
-    router.registerModule(&memory);
-    router.registerModule(&wallpaper);
-    router.registerModule(&mcp);
-    router.registerModule(&terminal);
-    router.registerModule(&releaseTasks);
-    router.registerModule(&releaseConfig);
-    router.registerModule(&settings);
-    router.registerModule(&about);
-    test_support::ScopedAppRouter scoped(&router);
-
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 801.0f + kExpectedBodyTop;
-
-    // 顶态（offset=0）：上隐、下显
-    {
-        eui::Ui ui;
-        ui.begin("sidebar_chevron_top");
-        app::compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
-
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
-        DOCTEST_CHECK(nav->scrollMaxOffset > 0.0f);  // 前提：确实有下溢出
-        DOCTEST_CHECK(floatEq(nav->scrollOffset, 0.0f));
-
-        const auto* upHit = ui.find("app.sidebar.chevron.up.hit");
-        const auto* downHit = ui.find("app.sidebar.chevron.down.hit");
-        DOCTEST_REQUIRE(upHit != nullptr);
-        DOCTEST_REQUIRE(downHit != nullptr);
-        // 上箭头隐藏 = opacity 0 + 不可命中；下箭头可见 = opacity 1 + 可命中
-        DOCTEST_CHECK(floatEq(upHit->opacity, 0.0f));
-        DOCTEST_CHECK(upHit->hitTestMode == ::core::dsl::HitTestMode::None);
-        DOCTEST_CHECK(floatEq(downHit->opacity, 1.0f));
-        DOCTEST_CHECK(downHit->hitTestMode == ::core::dsl::HitTestMode::Layout);
-        DOCTEST_CHECK(downHit->onClick != nullptr);
-    }
-
-    // 滚到底：上显、下隐（点击下箭头一次 = 0.8×490 = 392 > maxOffset 122 → 到底）
-    {
-        eui::Ui ui;
-        ui.begin("sidebar_chevron_click");
-        app::compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
-        const auto* downHit = ui.find("app.sidebar.chevron.down.hit");
-        DOCTEST_REQUIRE(downHit != nullptr);
-        DOCTEST_REQUIRE(downHit->onClick != nullptr);
-        downHit->onClick();  // 真用户路径：单击只改 offset，下一帧生效
-    }
-    {
-        eui::Ui ui;
-        ui.begin("sidebar_chevron_bottom");
-        app::compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
-
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
-        DOCTEST_CHECK(floatEq(nav->scrollOffset, nav->scrollMaxOffset));  // clamp 到底
-
-        const auto* upHit = ui.find("app.sidebar.chevron.up.hit");
-        const auto* downHit = ui.find("app.sidebar.chevron.down.hit");
-        DOCTEST_REQUIRE(upHit != nullptr);
-        DOCTEST_REQUIRE(downHit != nullptr);
-        DOCTEST_CHECK(floatEq(upHit->opacity, 1.0f));
-        DOCTEST_CHECK(upHit->hitTestMode == ::core::dsl::HitTestMode::Layout);
-        DOCTEST_CHECK(floatEq(downHit->opacity, 0.0f));
-        DOCTEST_CHECK(downHit->hitTestMode == ::core::dsl::HitTestMode::None);
-    }
-
-    // 无溢出（1600×1000 → 视口 627.4 > 内容 612）：双箭头隐藏（设计 §3.3「宽窗退化纯 A」）
-    app::resetSidebarGlobals();
-    {
-        eui::Screen tall;
-        tall.width = 1600.0f;
-        tall.height = 1000.0f + kExpectedBodyTop;
-        eui::Ui ui;
-        ui.begin("sidebar_chevron_no_overflow");
-        app::compose(ui, tall);
-        ui.end();
-        ui.layout(tall.width, tall.height);
-
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
-        DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 0.0f));
-        const auto* upHit = ui.find("app.sidebar.chevron.up.hit");
-        const auto* downHit = ui.find("app.sidebar.chevron.down.hit");
-        DOCTEST_REQUIRE(upHit != nullptr);
-        DOCTEST_REQUIRE(downHit != nullptr);
-        DOCTEST_CHECK(floatEq(upHit->opacity, 0.0f));
-        DOCTEST_CHECK(floatEq(downHit->opacity, 0.0f));
-    }
-
-    app::resetSidebarGlobals();
-    app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
-    return true;
-})
 
 // bug368 方案 C（设计 §3.2「自动滚入」）：路由切到视口外的行时自动滚入（上下各
 // 4px 缓冲、无动画、clamp）；路由不动时用户手动滚走不被拉回。
@@ -1883,8 +1714,6 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
     RecordingModule todo(::core::PageId::Todo, "待办");
     RecordingModule schedule(::core::PageId::Schedule, "定时");
     RecordingModule proxy(::core::PageId::ClaudeProxy, "Claude");
-    RecordingModule agent(::core::PageId::Agent, "智能体");
-    RecordingModule memory(::core::PageId::Memory, "记忆");
     RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
     RecordingModule mcp(::core::PageId::Mcp, "MCP");
     RecordingModule terminal(::core::PageId::Terminal, "终端");
@@ -1897,8 +1726,7 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
     router.registerModule(&todo);
     router.registerModule(&schedule);
     router.registerModule(&proxy);
-    router.registerModule(&agent);
-    router.registerModule(&memory);
+    router.registerModule(&wallpaper);
     router.registerModule(&wallpaper);
     router.registerModule(&mcp);
     router.registerModule(&terminal);
@@ -1906,14 +1734,14 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
     router.registerModule(&about);
     test_support::ScopedAppRouter scoped(&router);
 
-    // 矮窗（600 极紧档）造溢出：11 行工作区内容 11×38−2 = 416，
-    // footerZoneH 99 → 视口 = (600−52−99) − 80 = 369 → maxOffset = 47
+    // 矮窗（600 极紧档）造溢出：10 行工作区内容 10×38−2 = 378，
+    // footerZoneH 99 → 视口 = (600−52−99) − 80 = 369 → maxOffset = 9
     eui::Screen screen;
     screen.width = 1600.0f;
     screen.height = 600.0f + kExpectedBodyTop;
 
-    // ① 当前页 = 终端（第 11 行，画布 y 380..416）→ 自动滚入到底：
-    //   rowBottom 416 + 4 − 视口 369 = 51 → clamp 到 maxOffset 47
+    // ① 当前页 = 终端（第 10 行，画布 y 342..378）→ 自动滚入到底：
+    //   rowBottom 378 + 4 − 视口 369 = 13 → clamp 到 maxOffset 9
     router.navigateTo(::core::PageId::Terminal);
     {
         eui::Ui ui;

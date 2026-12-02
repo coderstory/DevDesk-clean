@@ -63,13 +63,9 @@ ImageFit fitFromJson(const std::string& text, ImageFit fallback) {
     return fallback;
 }
 
-// json 封装对外只有 T_Number：整数与浮点在内部是两个 kind，asDouble() 只对浮点有效、
-// asInt() 只对整数有效。组合读取：非零 double 优先，否则退回整数（两者都为 0 时结果仍是 0）。
+// asDouble 按 Kind 转换（Int/Double 都出真值，need533），旧「Int 恒 0」双分支兜底冗余
 double numberValue(const platform::json::JsonValue& value) {
-    if (!value.isNumber()) return 0.0;
-    const double asDouble = value.asDouble();
-    if (asDouble != 0.0) return asDouble;
-    return static_cast<double>(value.asInt());
+    return value.isNumber() ? value.asDouble() : 0.0;
 }
 
 std::string stringValue(const platform::json::JsonObject& object, const char* key,

@@ -13,6 +13,7 @@
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（同 agent_e2e_probe）
 #include "test_support.h"
 
+#include "agent_section_bridge.h"
 #include "module_agent/agent_module.h"
 #include "module_agent/agent_store.h"
 
@@ -112,7 +113,16 @@ int main(int argc, char* argv[]) {
         probe::composeModuleFrame(runtime, window, pageId, w, h,
                                   [&](eui::Ui& u, const eui::Screen& screen) {
                                       ui = &u;
-                                      mod.compose(u, screen);
+                                      mod.prepareTaskFrame();
+                                      const float secH =
+                                          app::agent_section::sectionHeight(
+                                              screen.width,
+                                              {mod.taskCountForBridge(),
+                                               mod.storeReadyForBridge()},
+                                              core::theme::fontScale());
+                                      mod.composeSectionInto(
+                                          u, 0.0f, 0.0f, screen.width, secH);
+                                      mod.composeOverlaysInto(u, screen);
                                   });
     };
 
@@ -137,7 +147,8 @@ int main(int argc, char* argv[]) {
                               &x1, &y1, &w1, &h1);
     const bool f2ok = frameOf("agent.task." + std::to_string(idB) + ".bg",
                               &x2, &y2, &w2, &h2);
-    const bool pok = frameOf("agent.tasklist.panel", &px0, &py0, &pw, &ph);
+    // need#533 组件化后原独立页容器 agent.tasklist.panel 退役，网格宿主迁至 agent.section.body
+    const bool pok = frameOf("agent.section.body", &px0, &py0, &pw, &ph);
     if (!f1ok || !f2ok || !pok) {
         std::cerr << "b1_material_probe: 元素缺失 card1=" << f1ok
                   << " card2=" << f2ok << " panel=" << pok << "\n";

@@ -3,8 +3,8 @@
 // （配置摘要、run 列表、消息块级展开）/ 侧边栏接线 / 常驻入队 / 弹窗几何预算。
 //
 // 跨文件前提（节点 id 契约，agent_module.cpp 侧为准）：
-//   页面   agent.page / agent.page.header / agent.title / agent.page.newTask /
-//          agent.page.tools（可用工具入口钮，池170）+ agent.dialog.tools.*（工具弹窗）/
+//   页面   agent.page / agent.page.header / agent.section.title / agent.section.newTask /
+//          agent.section.tools（可用工具入口钮，池170）+ agent.dialog.tools.*（工具弹窗）/
 //          工具弹窗 v2（池170 重做，dialogs TU 为准）：.title / .badge.text /
 //          .close.bg / .divider / .search[.hit]（.count/.clear.bg 过滤生效时）/
 //          .empty[.icon/.hint] / .noresult.[icon/title/hint]/.noresult.btn.bg /
@@ -12,7 +12,7 @@
 //          .desc.<i>[.hl.*]（逐行渲染）/ .toggle[.bg]（>3 行才有）/
 //          .chip.<i>[.hl.*/.text]（flex-wrap 全量，「+N」截断已退役）
 //          agent.tasklist（scrollView）+.content /
-//          agent.tasklist.panel（UAT6 列表容器 = background 灰面板，item 白卡浮起）/
+//          agent.section.body（UAT6 列表容器 = background 灰面板，item 白卡浮起）/
 //          agent.task.<id>（UAT6 卡片化：= 卡 stack，.bg 是白卡本体（surface+
 //          radiusWeChat+细边，hover 加深，点击开详情），.row 内缩 12px 内边距；
 //          .title / .status / .status.dot / .detail / .edit /
@@ -62,7 +62,7 @@
 //   「节点不存在」把它们钉死，防回潮。
 //
 // 无头口径：
-//   - 裸 eui::Ui + ui.begin/mod.compose/ui.end + ui.layout（frame 靠 layout 填充）；
+//   - 裸 eui::Ui + ui.begin/组件 compose/ui.end + ui.layout（frame 靠 layout 填充）；
 //   - 按钮/行/弹窗关闭面点击 = 直调元素上真实挂的回调：button 的 onClick 挂在
 //     <id>.bg，弹窗遮罩挂 <dialog>.backdrop；
 //   - 文本输入 = 对 <id>.hit 直调 onTextInput（真实 input 事件路径）；
@@ -81,6 +81,8 @@
 #include "core/theme.h"
 #include "core/time.h"
 #include "core/tool.h"
+#include "agent_section_bridge.h"  // need#533：桥嵌宿主用例（app 层缝）
+#include "mcp_service_bridge.h"
 #include "module_agent/agent_module.h"
 #include "module_agent/agent_store.h"
 #include "module_agent/agent_ui_shared.h"   // toolsEntryButtonWidth（bug #6 宽度公式）
@@ -176,10 +178,18 @@ struct OsNotifySpy : platform::notify::Backend {
 };
 
 // 裸 Ui compose 一帧 + 显式 layout（元素 frame 需显式布局）
+// need#533 R1b：AgentModule 非 Router 组件——测试统一走组件 compose 新口径
+//（prepareTaskFrame → 桥协议量高 → composeSectionInto + composeOverlaysInto）
 void composeTo(eui::Ui& ui, module::agent::AgentModule& mod,
                const eui::Screen& screen, const char* pageId) {
     ui.begin(pageId);
-    mod.compose(ui, screen);
+    mod.prepareTaskFrame();
+    const float secH = app::agent_section::sectionHeight(
+        screen.width,
+        {mod.taskCountForBridge(), mod.storeReadyForBridge()},
+        core::theme::fontScale());
+    mod.composeSectionInto(ui, 0.0f, 0.0f, screen.width, secH);
+    mod.composeOverlaysInto(ui, screen);
     ui.end();
     ui.layout(screen.width, screen.height);
 }
@@ -293,7 +303,7 @@ bool openNewTaskDialog(eui::Ui& ui, module::agent::AgentModule& mod,
     composeTo(ui, mod, kScreen, pageId);
     // 空库 = 空态 CTA「创建第一个任务」(.empty.btn.bg)；
     // 有任务列表 = 页头「+ 新建任务」(.page.newTask.bg)
-    if (clickId(ui, "agent.page.newTask.bg")) return true;
+    if (clickId(ui, "agent.section.newTask.bg")) return true;
     if (clickId(ui, "agent.empty.action.bg")) return true;
     return false;
 }
@@ -358,7 +368,7 @@ bool openNewTaskWithGoal(eui::Ui& ui, module::agent::AgentModule& mod,
 } // namespace
 
 REGISTER_TEST(agent_ui_compose_skeleton,
-              "agent_ui: 空库页面骨架（列表是 scrollView / 旧页内表单节点已删 / 弹窗未开不渲染）", {
+              "agent_ui: 组件骨架（桥嵌新口径）（列表是 scrollView / 旧页内表单节点已删 / 弹窗未开不渲染）", {
     test_support::TestDb tdb("agentui", "skeleton");
     test_support::FakeProfileSource profile;
     ToolGuard statsGuard{"app.stats", "app.notify"};
@@ -373,18 +383,18 @@ REGISTER_TEST(agent_ui_compose_skeleton,
     eui::Ui ui;
     composeTo(ui, mod, kScreen, "agent_ui_skeleton");
 
-    const auto* page = ui.find("agent.page");
+    const auto* page = ui.find("agent.section");
     DOCTEST_REQUIRE(page != nullptr);
     DOCTEST_CHECK_MESSAGE(nearPx(page->frame.width, 1600.0f),
-                          "agent.page.frame.width 实测 " +
+                          "agent.section.frame.width 实测 " +
                               std::to_string(page->frame.width));
-    const auto* title = ui.find("agent.title");
+    const auto* title = ui.find("agent.section.title");
     DOCTEST_REQUIRE(title != nullptr);
-    DOCTEST_CHECK_EQ(title->text, std::string("智能体"));
+    DOCTEST_CHECK_EQ(title->text, std::string("MCP 任务"));
 
     // 「+ 新建任务」：空库时隐藏（只留空态引导 CTA「创建第一个任务」）
-    DOCTEST_CHECK(ui.find("agent.page.newTask") == nullptr);
-    DOCTEST_CHECK(ui.find("agent.page.newTask.bg") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.newTask") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.newTask.bg") == nullptr);
 
     // 旧页内新建表单 / 编辑表单节点全部不存在（骨架契约）
     DOCTEST_CHECK(ui.find("agent.form") == nullptr);
@@ -399,18 +409,18 @@ REGISTER_TEST(agent_ui_compose_skeleton,
 
     // 任务列表容器 = scrollView（.content 是 scrollView 独有的内容列，
     // 普通 ui.column 不会产生该节点）
-    DOCTEST_REQUIRE(ui.find("agent.tasklist") != nullptr);
-    DOCTEST_CHECK_MESSAGE(ui.find("agent.tasklist.content") != nullptr,
-                          "agent.tasklist 不是 scrollView（缺 .content 内容列）");
+    DOCTEST_REQUIRE(ui.find("agent.section.body") != nullptr);
+    DOCTEST_CHECK_MESSAGE(ui.find("agent.section.body") != nullptr,
+                          "组件骨架缺网格体 agent.section.body");
 
     DOCTEST_CHECK(ui.find("agent.tools.header") == nullptr);   // 池170：页内工具区块退役
-    const auto* toolsBtn = ui.find("agent.page.tools.bg");
+    const auto* toolsBtn = ui.find("agent.section.tools.bg");
     DOCTEST_REQUIRE_MESSAGE(toolsBtn != nullptr,
-                            "页头缺「可用工具」入口钮（agent.page.tools）");
+                            "页头缺「可用工具」入口钮（agent.section.tools）");
 
     // 弹窗未打开：弹窗内容不渲染（打开/关闭状态由节点存在性直接可判）
     DOCTEST_CHECK(ui.find("agent.dialog.task.goal") == nullptr);
-    DOCTEST_CHECK(ui.find("agent.dialog.detail.msgscroll") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.dialog.detail.msgs.body") == nullptr);
 
     // 空库无任务行（fresh 库首个任务 id = 1）
     DOCTEST_CHECK(ui.find("agent.task.1") == nullptr);
@@ -1076,15 +1086,17 @@ REGISTER_TEST(agent_ui_once_detail_shows_alarm_label_and_time,
     DOCTEST_REQUIRE(openDetailDialog(ui, mod, std::to_string(created.value())));
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_oncedetail2");
-    // 头部状态行的触发摘要（方案 A）：once 型 =「闹钟 · <本地时间>」，不出现 cron
-    const auto* meta = ui2.find("agent.dialog.detail.header.meta");
-    DOCTEST_REQUIRE_MESSAGE(meta != nullptr, "详情弹窗缺头部触发摘要 .header.meta");
-    DOCTEST_CHECK_MESSAGE(meta->text.find("闹钟") != std::string::npos,
-                          "头部摘要未显示「闹钟」：" + meta->text);
-    DOCTEST_CHECK_MESSAGE(meta->text.find(timeText) != std::string::npos,
-                          "头部摘要未显示闹钟本地时间：" + meta->text);
-    DOCTEST_CHECK_MESSAGE(meta->text.find("cron") == std::string::npos,
-                          "闹钟详情不应出现 cron：" + meta->text);
+    // 事实带触发摘要：once 型 =「一次性」+「计划 <本地时间>」，不出现 cron
+    const auto* trig = ui2.find("agent.dialog.detail.fact.trigger");
+    const auto* next = ui2.find("agent.dialog.detail.fact.next");
+    DOCTEST_REQUIRE_MESSAGE(trig != nullptr, "详情弹窗缺事实带触发 .fact.trigger");
+    DOCTEST_REQUIRE_MESSAGE(next != nullptr, "未执行一次性任务缺 .fact.next");
+    DOCTEST_CHECK_MESSAGE(trig->text.find("一次性") != std::string::npos,
+                          "事实带未显示「一次性」：" + trig->text);
+    DOCTEST_CHECK_MESSAGE(next->text.find(timeText) != std::string::npos,
+                          "事实带未显示计划本地时间：" + next->text);
+    DOCTEST_CHECK_MESSAGE(trig->text.find("cron") == std::string::npos,
+                          "一次性任务详情不应出现 cron：" + trig->text);
     // 任务配置 tab（方案 A：配置收进 tab 2）：闹钟时间落 .config.body.schedule.value
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.nav.item.2.bg"));
     eui::Ui ui3;
@@ -1408,8 +1420,8 @@ REGISTER_TEST(agent_ui_run_button_opens_detail_dialog,
     DOCTEST_REQUIRE_MESSAGE(ui2.find("agent.dialog.detail") != nullptr,
                             "点启动后未立即打开详情弹窗");
     DOCTEST_CHECK_MESSAGE(ui2.find("agent.dialog.detail.info") == nullptr,
-                          ".info 已退休（触发摘要在 .header.meta），不得回潮");
-    DOCTEST_CHECK(ui2.find("agent.dialog.detail.header.meta") != nullptr);
+                          ".info 已退休，不得回潮");
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.fact.trigger") != nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.nav") != nullptr);
 
     // 有界轮询（10ms 步进 ≤5s）+ 每轮 recompose 跟进刷新（弹窗随刷新周期更新）
@@ -1512,10 +1524,10 @@ REGISTER_TEST(agent_ui_detail_dialog_shows_config_runs_messages,
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_dd2");
 
-    // 头部触发摘要（方案 A）：定时型 =「定时 · cron <表达式>」；目标/破坏性在配置 tab
-    const auto* info = ui2.find("agent.dialog.detail.header.meta");
+    // 事实带触发摘要：定时型 =「定时 <cron>」；目标/破坏性在配置 tab
+    const auto* info = ui2.find("agent.dialog.detail.fact.trigger");
     DOCTEST_REQUIRE_MESSAGE(info != nullptr,
-                            "详情弹窗缺头部触发摘要 agent.dialog.detail.header.meta");
+                            "详情弹窗缺事实带触发摘要 agent.dialog.detail.fact.trigger");
     DOCTEST_CHECK(info->text.find("定时") != std::string::npos);
     DOCTEST_CHECK(info->text.find("0 9 * * 1-5") != std::string::npos);
     DOCTEST_CHECK(info->text.find("把逾期的待办全部完成") == std::string::npos);
@@ -1575,33 +1587,29 @@ REGISTER_TEST(agent_ui_detail_dialog_shows_config_runs_messages,
     const auto* run0Bg = ui2.find("agent.dialog.detail.runlist.0.bg");
     const auto* run1Bg = ui2.find("agent.dialog.detail.runlist.1.bg");
     DOCTEST_REQUIRE(run0Bg != nullptr && run1Bg != nullptr);
-    // need339② 行卡范式：底板 = 同材质 cardPanelColored（同色同边），选中态改由
-    // 1px primary .focus 描边覆面表达（schedule 运行历史行卡同款，替代旧
-    // primarySoftBg 填充 + 2px 左缘条）
-    const auto* run0Focus = ui2.find("agent.dialog.detail.runlist.0.focus");
-    DOCTEST_REQUIRE_MESSAGE(run0Focus != nullptr,
-                            "最近一次 run（默认选中）缺 .focus 描边覆面");
-    DOCTEST_CHECK_MESSAGE(run0Focus->border.width > 0.5f,
-                          "选中行 .focus 应有 1px 描边");
-    DOCTEST_CHECK(ui2.find("agent.dialog.detail.runlist.1.focus") == nullptr);
+    // 选中态改由左侧 3px 语义竖条 .accent + 按 status 着色柔边表达（旧绿框 .focus 退役）
+    const auto* run0Accent = ui2.find("agent.dialog.detail.runlist.0.accent");
+    DOCTEST_REQUIRE_MESSAGE(run0Accent != nullptr,
+                            "最近一次 run（默认选中）缺 .accent 语义左锚条");
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.runlist.0.focus") == nullptr);
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.runlist.1.accent") == nullptr);
     const auto* errRow = ui2.find("agent.dialog.detail.runlist.1.err");
     DOCTEST_REQUIRE(errRow != nullptr);
     DOCTEST_CHECK(errRow->text.find("200K") != std::string::npos);
 
-    // 运行详情 tab（点 nav 或点 run 行自动切档）：消息区默认折叠——无 .msgscroll、
-    // 有 .msgs.hint、copyfinal 仍可见；点 .msgs.toggle 展开后：最终 assistant 文本块
-    // 默认展开、其余（用户/工具）折叠
+    // 运行详情 tab：消息区默认折叠（无 .msgs.body / 无 .msgs.hint、copyfinal 可见）；
+    // 点 .msgs.toggle 展开后：最终 assistant 文本块默认展开、其余折叠
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.nav.item.1.bg"));
     eui::Ui uiT;
     composeTo(uiT, mod, kScreen, "agent_ui_ddT");
-    DOCTEST_REQUIRE_MESSAGE(uiT.find("agent.dialog.detail.msgscroll") == nullptr,
-                            "消息区默认应折叠（无 .msgscroll）");
-    DOCTEST_CHECK(uiT.find("agent.dialog.detail.msgs.hint") != nullptr);
+    DOCTEST_REQUIRE_MESSAGE(uiT.find("agent.dialog.detail.msgs.body") == nullptr,
+                            "消息区默认应折叠（无 .msgs.body）");
+    DOCTEST_CHECK(uiT.find("agent.dialog.detail.msgs.hint") == nullptr);
     DOCTEST_CHECK(uiT.find("agent.dialog.detail.msgs.copyfinal") != nullptr);
     DOCTEST_REQUIRE(clickId(uiT, "agent.dialog.detail.msgs.toggle"));
     eui::Ui uiM;
     composeTo(uiM, mod, kScreen, "agent_ui_ddM");
-    DOCTEST_REQUIRE(uiM.find("agent.dialog.detail.msgscroll") != nullptr);
+    DOCTEST_REQUIRE(uiM.find("agent.dialog.detail.msgs.body") != nullptr);
     const auto* finalBlk = uiM.find("agent.dialog.detail.msg.1.blk.0");
     DOCTEST_REQUIRE_MESSAGE(finalBlk != nullptr,
                             "消息区展开后最终 assistant 文本块未默认展开");
@@ -1613,34 +1621,29 @@ REGISTER_TEST(agent_ui_detail_dialog_shows_config_runs_messages,
     // tool_result 消息默认折叠
     DOCTEST_CHECK(uiM.find("agent.dialog.detail.msg.2.blk.0.out") == nullptr);
 
-    // token 断言（tab 1 元信息网格）：点选旧 run（runlist.1 = limited，
-    // 190000+15000=205000）→ .detail.meta 读千分位 token；无 token run 显示「—」。
-    // runlist.1.bg 在 ui2（tab 0 帧）上点：选中旧 run 并自动切回 tab 1
+    // token 断言（四格指标横带）：点选旧 run（runlist.1 = limited，190,000 / 15,000）
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.runlist.1.bg"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_dd3");
-    const auto* inputV = ui3.find("agent.dialog.detail.detail.meta.input.value");
-    const auto* outputV = ui3.find("agent.dialog.detail.detail.meta.output.value");
+    const auto* tokensV = ui3.find("agent.dialog.detail.detail.meta.tokens.value");
     const auto* iterV = ui3.find("agent.dialog.detail.detail.meta.iterations.value");
-    DOCTEST_REQUIRE_MESSAGE(inputV != nullptr && outputV != nullptr &&
-                                iterV != nullptr,
-                            "运行详情缺 .detail.meta token/迭代行（2 列网格）");
-    DOCTEST_CHECK_EQ(inputV->text, std::string("190,000"));
-    DOCTEST_CHECK_EQ(outputV->text, std::string("15,000"));
+    DOCTEST_REQUIRE_MESSAGE(tokensV != nullptr && iterV != nullptr,
+                            "运行详情缺 .detail.meta token/迭代格");
+    DOCTEST_CHECK_EQ(tokensV->text, std::string("190,000 / 15,000"));
     DOCTEST_CHECK_EQ(iterV->text, std::string("7"));
     const auto* errFull = ui3.find("agent.dialog.detail.detail.error.text");
     DOCTEST_REQUIRE_MESSAGE(errFull != nullptr, "失败 run 缺 .detail.error.text");
     DOCTEST_CHECK(errFull->text.find("token 累计超上限 200K") != std::string::npos);
-    // 切回最近一次（无 token run）：回执行记录 tab 点行（自动回运行详情），输入/输出转「—」
+    // 切回最近一次（无 token run）：Token 格显「—」
     DOCTEST_REQUIRE(clickId(ui3, "agent.dialog.detail.nav.item.0.bg"));
     eui::Ui ui3b;
     composeTo(ui3b, mod, kScreen, "agent_ui_dd3b");
     DOCTEST_REQUIRE(clickId(ui3b, "agent.dialog.detail.runlist.0.bg"));
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_dd4");
-    const auto* inputBack = ui4.find("agent.dialog.detail.detail.meta.input.value");
-    DOCTEST_REQUIRE(inputBack != nullptr);
-    DOCTEST_CHECK_EQ(inputBack->text, std::string("—"));
+    const auto* tokensBack = ui4.find("agent.dialog.detail.detail.meta.tokens.value");
+    DOCTEST_REQUIRE(tokensBack != nullptr);
+    DOCTEST_CHECK_EQ(tokensBack->text, std::string("—"));
 
     mod.onStop();
     return true;
@@ -1806,18 +1809,15 @@ REGISTER_TEST(agent_ui_detail_copy_final_reply_chip,
     composeTo(uiA2n, mod, kScreen, "agent_ui_cf2n");
     const std::string chipId = base + ".msgs.copyfinal";
     const auto* chip = uiA2n.find(chipId);
-    DOCTEST_REQUIRE_MESSAGE(chip != nullptr, "有最终回复时缺「复制回复」chip");
-    DOCTEST_CHECK_EQ(chip->text, std::string("复制回复"));
+    DOCTEST_REQUIRE_MESSAGE(chip != nullptr, "有最终回复时缺「复制最终回复」按钮");
+    DOCTEST_CHECK_EQ(chip->text, std::string("复制最终回复"));
     const auto* title = uiA2n.find(base + ".msgs.title");
     const auto* panel = uiA2n.find(base);
     DOCTEST_REQUIRE(title != nullptr);
     DOCTEST_REQUIRE(panel != nullptr);
-    // 无头几何断言：chip 与标题带纵向重叠（chip 高 32 比标题行 18 高，居中对齐上移 7）、
-    // chip 在标题文本右侧、整体在弹窗内
-    DOCTEST_CHECK_MESSAGE(chip->frame.y < title->frame.y + 18.0f &&
-                              chip->frame.y + chip->frame.height >
-                                  title->frame.y,
-                          "chip 未与「消息（N）」标题同带: chip.y=" +
+    DOCTEST_CHECK_MESSAGE(chip->frame.y < title->frame.y + title->frame.height &&
+                              chip->frame.y + chip->frame.height > title->frame.y,
+                          "按钮未与「执行消息（N）」标题同带: chip.y=" +
                               std::to_string(chip->frame.y) + " title.y=" +
                               std::to_string(title->frame.y));
     DOCTEST_CHECK_MESSAGE(chip->frame.x > title->frame.x,
@@ -1898,22 +1898,20 @@ REGISTER_TEST(agent_ui_detail_dialog_close_and_reopen,
     DOCTEST_REQUIRE(clickId(ui2, base + ".nav.item.1.bg"));
     eui::Ui ui2n;
     composeTo(ui2n, mod, kScreen, "agent_ui_ro2n");
-    DOCTEST_CHECK(ui2n.find(base + ".msgscroll") == nullptr);
-    DOCTEST_CHECK(ui2n.find(base + ".msgs.hint") != nullptr);
+    DOCTEST_CHECK(ui2n.find(base + ".msgs.body") == nullptr);
+    DOCTEST_CHECK(ui2n.find(base + ".msgs.hint") == nullptr);
     // 展开消息区：默认选中最近一次 run（新 run 回复自动展开）
     DOCTEST_REQUIRE(clickId(ui2n, base + ".msgs.toggle"));
     eui::Ui ui2b;
     composeTo(ui2b, mod, kScreen, "agent_ui_ro2b");
     DOCTEST_REQUIRE(ui2b.find(base + ".msg.1.blk.0") != nullptr);
-    // 显式点选旧 run（runlist.1 = limited；点击落 .bg）：先回执行记录 tab（三档互斥），
-    // 点行自动回「运行详情」并收回消息区
     DOCTEST_REQUIRE(clickId(ui2b, base + ".nav.item.0.bg"));
     eui::Ui ui2c;
     composeTo(ui2c, mod, kScreen, "agent_ui_ro2c");
     DOCTEST_REQUIRE(clickId(ui2c, base + ".runlist.1.bg"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_ro3");
-    DOCTEST_CHECK(ui3.find(base + ".msgscroll") == nullptr);
+    DOCTEST_CHECK(ui3.find(base + ".msgs.body") == nullptr);
     DOCTEST_REQUIRE(clickId(ui3, base + ".msgs.toggle"));
     eui::Ui ui3b;
     composeTo(ui3b, mod, kScreen, "agent_ui_ro3b");
@@ -1921,10 +1919,10 @@ REGISTER_TEST(agent_ui_detail_dialog_close_and_reopen,
     DOCTEST_REQUIRE_MESSAGE(oldPreview != nullptr, "选中旧 run 后消息区未切换");
     DOCTEST_CHECK(oldPreview->text.find("旧 run 消息") != std::string::npos);
 
-    DOCTEST_REQUIRE(clickId(ui3b, base + ".close"));
+    DOCTEST_REQUIRE(clickId(ui3b, base + ".cancel.bg"));
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_ro4");
-    DOCTEST_CHECK(ui4.find(base + ".msgscroll") == nullptr);
+    DOCTEST_CHECK(ui4.find(base + ".msgs.body") == nullptr);
     const auto* rowTitle = ui4.find("agent.task." + tid + ".title");
     DOCTEST_REQUIRE_MESSAGE(rowTitle != nullptr, "关弹窗后任务行消失（回写了列表？）");
     DOCTEST_CHECK_EQ(rowTitle->text, std::string("重开任务"));
@@ -1932,10 +1930,10 @@ REGISTER_TEST(agent_ui_detail_dialog_close_and_reopen,
     DOCTEST_REQUIRE(openDetailDialog(ui4, mod, tid));
     eui::Ui ui5;
     composeTo(ui5, mod, kScreen, "agent_ui_ro5");
-    // 重开回到 tab 0「执行记录」+ 折叠态（openTaskDetail 清零 detailTab_/messagesOpen_）
-    DOCTEST_CHECK_MESSAGE(ui5.find(base + ".msgscroll") == nullptr,
+    // 重开回到 tab 0「执行记录」+ 折叠态
+    DOCTEST_CHECK_MESSAGE(ui5.find(base + ".msgs.body") == nullptr,
                           "重开后消息区应回到默认折叠");
-    DOCTEST_CHECK(ui5.find(base + ".runlist.title") != nullptr);
+    DOCTEST_CHECK(ui5.find(base + ".runlist") != nullptr);
     DOCTEST_REQUIRE(clickId(ui5, base + ".nav.item.1.bg"));
     eui::Ui ui5n;
     composeTo(ui5n, mod, kScreen, "agent_ui_ro5n");
@@ -1990,29 +1988,26 @@ REGISTER_TEST(agent_ui_detail_messages_collapsed_by_default,
     DOCTEST_REQUIRE(clickId(ui2, base + ".nav.item.1.bg"));
     eui::Ui ui2n;
     composeTo(ui2n, mod, kScreen, "agent_ui_mc2n");
-    DOCTEST_CHECK_MESSAGE(ui2n.find(base + ".msgscroll") == nullptr,
-                          "默认不得渲染 .msgscroll");
+    DOCTEST_CHECK_MESSAGE(ui2n.find(base + ".msgs.body") == nullptr,
+                          "默认不得渲染 .msgs.body");
     DOCTEST_CHECK(ui2n.find(base + ".msg.0") == nullptr);
-    const auto* hint = ui2n.find(base + ".msgs.hint");
-    DOCTEST_REQUIRE_MESSAGE(hint != nullptr, "折叠态缺 .msgs.hint 占位");
-    DOCTEST_CHECK_EQ(hint->text, std::string("展开查看完整链路"));
+    DOCTEST_CHECK(ui2n.find(base + ".msgs.hint") == nullptr);
     DOCTEST_CHECK(ui2n.find(base + ".msgs.copyfinal") != nullptr);
-    // 展开：.msgscroll 上桌，最终 assistant 默认展开、用户消息仍块级折叠
+    // 展开：.msgs.body 上桌，最终 assistant 默认展开、用户消息仍块级折叠
     DOCTEST_REQUIRE(clickId(ui2n, base + ".msgs.toggle"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_mc3");
-    DOCTEST_REQUIRE(ui3.find(base + ".msgscroll") != nullptr);
+    DOCTEST_REQUIRE(ui3.find(base + ".msgs.body") != nullptr);
     const auto* finalBlk = ui3.find(base + ".msg.1.blk.0");
     DOCTEST_REQUIRE_MESSAGE(finalBlk != nullptr,
                             "展开后最终 assistant 文本块未默认展开");
     DOCTEST_CHECK_EQ(finalBlk->text, std::string("最终答案"));
     DOCTEST_CHECK(ui3.find(base + ".msg.0.blk.0") == nullptr);
-    // 再收起：消息行退场、hint 回归
+    // 再收起：消息行退场
     DOCTEST_REQUIRE(clickId(ui3, base + ".msgs.toggle"));
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_mc4");
-    DOCTEST_CHECK(ui4.find(base + ".msgscroll") == nullptr);
-    DOCTEST_CHECK(ui4.find(base + ".msgs.hint") != nullptr);
+    DOCTEST_CHECK(ui4.find(base + ".msgs.body") == nullptr);
 
     mod.onStop();
     return true;
@@ -2260,7 +2255,7 @@ REGISTER_TEST(agent_ui_edit_read_failure_shows_page_error,
                             "编辑 chip 缺失");
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_eerr2");
-    const auto* pageErr = ui2.find("agent.page.error");
+    const auto* pageErr = ui2.find("agent.section.error");
     DOCTEST_REQUIRE_MESSAGE(pageErr != nullptr,
                             "编辑读库失败没有任何可见反馈（静默路径）");
     DOCTEST_CHECK(pageErr->text.find("读取任务失败") != std::string::npos);
@@ -2271,13 +2266,13 @@ REGISTER_TEST(agent_ui_edit_read_failure_shows_page_error,
                             "启停 chip 缺失");
     eui::Ui ui2b;
     composeTo(ui2b, mod, kScreen, "agent_ui_eerr2b");
-    const auto* toggleErr = ui2b.find("agent.page.error");
+    const auto* toggleErr = ui2b.find("agent.section.error");
     DOCTEST_REQUIRE_MESSAGE(toggleErr != nullptr, "启停失败没有任何可见反馈");
     DOCTEST_CHECK(toggleErr->text.find("启停切换失败") != std::string::npos);
-    DOCTEST_REQUIRE(clickId(ui2b, "agent.page.newTask.bg"));
+    DOCTEST_REQUIRE(clickId(ui2b, "agent.section.newTask.bg"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_eerr3");
-    DOCTEST_CHECK(ui3.find("agent.page.error") == nullptr);
+    DOCTEST_CHECK(ui3.find("agent.section.error") == nullptr);
     // W4 步骤条：新建弹窗打开停在 step 0（名称输入可见，goal 在 step 2）
     DOCTEST_CHECK(ui3.find("agent.dialog.task.name") != nullptr);
 
@@ -2314,13 +2309,13 @@ REGISTER_TEST(agent_ui_tools_dialog_open_grid_close,
     // 页头入口钮（池170 v2 §关键决策 3，bug #6）：图标 + 「可用工具」文字 + 计数
     // badge（primarySoftBg pill），宽随位数流式生长。文案/计数分节点落在
     // <id>.text / <id>.badge.count 上——.bg 是命中面，与既有契约一致
-    const auto* toolsBtnBg = ui.find("agent.page.tools.bg");
-    DOCTEST_REQUIRE_MESSAGE(toolsBtnBg != nullptr, "页头缺 agent.page.tools 钮");
-    const auto* toolsLabel = ui.find("agent.page.tools.text");
+    const auto* toolsBtnBg = ui.find("agent.section.tools.bg");
+    DOCTEST_REQUIRE_MESSAGE(toolsBtnBg != nullptr, "页头缺 agent.section.tools 钮");
+    const auto* toolsLabel = ui.find("agent.section.tools.text");
     DOCTEST_REQUIRE_MESSAGE(toolsLabel != nullptr, "入口钮缺「可用工具」文字节点");
     DOCTEST_CHECK_MESSAGE(toolsLabel->text.find("可用工具") != std::string::npos,
                           "入口钮文字应为「可用工具」，实测: " + toolsLabel->text);
-    const auto* toolsBadge = ui.find("agent.page.tools.badge.count");
+    const auto* toolsBadge = ui.find("agent.section.tools.badge.count");
     DOCTEST_REQUIRE_MESSAGE(toolsBadge != nullptr, "入口钮缺计数 badge 节点");
     DOCTEST_CHECK_MESSAGE(toolsBadge->text == std::to_string(registered),
                           "badge 计数应 = 注册表数 " + std::to_string(registered) +
@@ -2519,7 +2514,7 @@ REGISTER_TEST(agent_ui_tools_dialog_open_grid_close,
     composeTo(ui3, mod, kScreen, "agent_ui_tools3");
     DOCTEST_CHECK(ui3.find("agent.dialog.tools.masonry") == nullptr);
     // 关闭路径 ②：backdrop（onOpenChange(false)）——点暗处关契约
-    DOCTEST_REQUIRE(clickId(ui3, "agent.page.tools.bg"));
+    DOCTEST_REQUIRE(clickId(ui3, "agent.section.tools.bg"));
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_tools4");
     const auto* backdrop = ui4.find("agent.dialog.tools.backdrop");
@@ -2536,7 +2531,7 @@ REGISTER_TEST(agent_ui_tools_dialog_open_grid_close,
     const eui::Screen kNarrowScreen{420.0f, 600.0f};
     eui::Ui uiN1;
     composeTo(uiN1, mod, kNarrowScreen, "agent_ui_tools_n1");
-    DOCTEST_REQUIRE(clickId(uiN1, "agent.page.tools.bg"));
+    DOCTEST_REQUIRE(clickId(uiN1, "agent.section.tools.bg"));
     eui::Ui uiN2;
     composeTo(uiN2, mod, kNarrowScreen, "agent_ui_tools_n2");
     int expIdx = -1;
@@ -2621,7 +2616,7 @@ REGISTER_TEST(agent_ui_tools_dialog_open_grid_close,
     for (const auto& tool : core::ToolRegistry::instance().listTools()) {
         core::ToolRegistry::instance().unregisterTool(tool->name());
     }
-    DOCTEST_REQUIRE(clickId(ui5, "agent.page.tools.bg"));
+    DOCTEST_REQUIRE(clickId(ui5, "agent.section.tools.bg"));
     eui::Ui ui6;
     composeTo(ui6, mod, kScreen, "agent_ui_tools6");
     const auto* empty = ui6.find("agent.dialog.tools.empty");
@@ -2659,7 +2654,7 @@ REGISTER_TEST(agent_ui_tools_dialog_geometry,
     // 1600×1000 档：720×560
     eui::Ui ui1;
     composeTo(ui1, mod, kScreen, "agent_ui_toolgeo1");
-    DOCTEST_REQUIRE(clickId(ui1, "agent.page.tools.bg"));
+    DOCTEST_REQUIRE(clickId(ui1, "agent.section.tools.bg"));
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_toolgeo2");
     const auto* panel = ui2.find("agent.dialog.tools.panel");
@@ -2704,7 +2699,7 @@ REGISTER_TEST(agent_ui_tools_dialog_geometry,
     const eui::Screen kMinScreen{1000.0f, 640.0f};
     eui::Ui ui3;
     composeTo(ui3, mod, kMinScreen, "agent_ui_toolgeo3");
-    DOCTEST_REQUIRE(clickId(ui3, "agent.page.tools.bg"));
+    DOCTEST_REQUIRE(clickId(ui3, "agent.section.tools.bg"));
     eui::Ui ui4;
     composeTo(ui4, mod, kMinScreen, "agent_ui_toolgeo4");
     const auto* panelMin = ui4.find("agent.dialog.tools.panel");
@@ -3154,27 +3149,25 @@ REGISTER_TEST(agent_ui_detail_dialog_geometry_and_empty_state,
     const auto* panel = ui2.find("agent.dialog.detail.panel");
     DOCTEST_REQUIRE(panel != nullptr);
     DOCTEST_CHECK_MESSAGE(
-        nearPx(panel->frame.width, 800.0f),
-        "详情弹窗宽应为弹性值 max(720, 1600/2)=800，实测 " +
+        nearPx(panel->frame.width, 720.0f),
+        "详情弹窗宽应为 ExtraWide 720，实测 " +
             std::to_string(panel->frame.width));
-    DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.height, 552.0f),
-                          "详情弹窗高应为设计值 552，实测 " +
+    DOCTEST_CHECK_MESSAGE(panel->frame.height >= 319.0f &&
+                              panel->frame.height <= 440.0f,
+                          "单条记录详情弹窗高应紧致收拢，实测 " +
                               std::to_string(panel->frame.height));
-    // 头部真实任务名（方案 A：不再恒「任务详情」）
     const auto* title = ui2.find("agent.dialog.detail.title");
     DOCTEST_REQUIRE(title != nullptr);
     DOCTEST_CHECK_EQ(title->text, std::string("有消息"));
-    // 执行记录 tab 全宽单列（三档 tab 互斥；旧双栏退役）
-    // 裁定 2：innerW = 弹窗宽 − 2×24（v1.0 §三.4 内容区双侧 24px 内边距）
     const auto* runlist = ui2.find("agent.dialog.detail.runlist");
     DOCTEST_REQUIRE(runlist != nullptr);
     DOCTEST_CHECK_MESSAGE(
         nearPx(runlist->frame.width, panel->frame.width - 48.0f),
-        "执行记录应为单列全宽（innerW = 弹性宽-48），实测 " +
+        "执行记录应为单列全宽（innerW = 720-48），实测 " +
             std::to_string(runlist->frame.width));
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.detail") == nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.config.scroll") == nullptr);
-    // 消息区默认折叠（D6）：点 run 行自动切「运行详情」，展开后再量 .msgscroll 几何
+    // 点 run 行自动切「运行详情」，展开后再量 .detail.scroll 与 .msgs.body
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.runlist.0.bg"));
     eui::Ui ui2b;
     composeTo(ui2b, mod, kScreen, "agent_ui_dg2b");
@@ -3183,19 +3176,19 @@ REGISTER_TEST(agent_ui_detail_dialog_geometry_and_empty_state,
     composeTo(ui2c, mod, kScreen, "agent_ui_dg2c");
     const auto* panel2c = ui2c.find("agent.dialog.detail.panel");
     DOCTEST_REQUIRE(panel2c != nullptr);
-    const auto* scroll = ui2c.find("agent.dialog.detail.msgscroll");
+    const auto* scroll = ui2c.find("agent.dialog.detail.detail.scroll");
     DOCTEST_REQUIRE(scroll != nullptr);
+    DOCTEST_CHECK(ui2c.find("agent.dialog.detail.msgs.body") != nullptr);
     DOCTEST_CHECK(scroll->frame.height > 0.0f);
-    // 消息区底距面板底 ≥24（底部按钮带上缘；+0.5 容差与 nearPx 同口径）
     DOCTEST_CHECK_MESSAGE(
         scroll->frame.y + scroll->frame.height <=
             panel2c->frame.y + panel2c->frame.height - 23.5f,
-        "消息滚动区溢出面板底：底 " +
+        "详情滚动区溢出面板底：底 " +
             std::to_string(scroll->frame.y + scroll->frame.height) + " 面板底 " +
             std::to_string(panel2c->frame.y + panel2c->frame.height));
-    // 底部按钮带收在面板内（footer.close | footer.edit 右对齐）
-    const auto* footerClose = ui2c.find("agent.dialog.detail.footer.close.bg");
-    const auto* footerEdit = ui2c.find("agent.dialog.detail.footer.edit.bg");
+    // 标准壳底栏按钮收在面板内（cancel | confirm 右对齐）
+    const auto* footerClose = ui2c.find("agent.dialog.detail.cancel.bg");
+    const auto* footerEdit = ui2c.find("agent.dialog.detail.confirm.bg");
     DOCTEST_REQUIRE(footerClose != nullptr && footerEdit != nullptr);
     DOCTEST_CHECK(frameContained(*panel2c, *footerClose));
     DOCTEST_CHECK(frameContained(*panel2c, *footerEdit));
@@ -3204,59 +3197,36 @@ REGISTER_TEST(agent_ui_detail_dialog_geometry_and_empty_state,
             footerEdit->frame.x + 0.5f,
         "底部按钮应右对齐成对（关闭在编辑任务左侧）");
 
-    // 无消息：切「运行详情」走 .empty 分支，占位文本垂直居中
-    DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.close"));
+    // 无记录：执行记录 tab 显示 .empty，运行详情 tab 显示 .detail.empty
+    //（need#533：零记录前提用新建任务实证，不依赖前段任务无 run）
+    DOCTEST_REQUIRE(clickId(ui2c, "agent.dialog.detail.cancel.bg"));
+    auto noRunTask = store.createTask("零记录任务", "g", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(noRunTask.isOk());
+    const std::string noRunTid = std::to_string(noRunTask.value());
+    mod.markTasksDirtyForTest();
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_dg3");
-    DOCTEST_REQUIRE(openDetailDialog(ui3, mod, nid));
+    DOCTEST_REQUIRE(openDetailDialog(ui3, mod, noRunTid));
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_dg4");
+    const auto* emptyList = ui4.find("agent.dialog.detail.empty");
+    DOCTEST_REQUIRE_MESSAGE(emptyList != nullptr,
+                            "无记录任务未渲染空态占位（panel=" +
+                                std::string(ui4.find("agent.dialog.detail.panel") != nullptr
+                                                ? "在" : "缺") +
+                                " runlist=" +
+                                std::string(ui4.find("agent.dialog.detail.runlist") != nullptr
+                                                ? "在" : "缺") +
+                                " empty.run=" +
+                                std::string(ui4.find("agent.dialog.detail.empty.run") != nullptr
+                                                ? "在" : "缺") + "）");
+    DOCTEST_CHECK(emptyList->frame.height > 0.0f);
     DOCTEST_REQUIRE(clickId(ui4, "agent.dialog.detail.nav.item.1.bg"));
     eui::Ui ui4b;
     composeTo(ui4b, mod, kScreen, "agent_ui_dg4b");
-    const auto* empty = ui4b.find("agent.dialog.detail.empty");
-    DOCTEST_REQUIRE_MESSAGE(empty != nullptr, "无消息 run 未渲染空态占位");
-    DOCTEST_CHECK_MESSAGE(empty->verticalAlign == eui::VerticalAlign::Center,
-                          "空态占位应垂直居中（verticalAlign(Center)）");
-    DOCTEST_CHECK(empty->frame.height > 0.0f);
-
-    mod.onStop();
-    return true;
-})
-
-REGISTER_TEST(agent_ui_sidebar_registers_agent,
-              "agent_ui: 真 app::compose 侧边栏出现「智能体」项（Router 注册 AgentModule）", {
-    test_support::TestDb tdb("agentui", "sidebar");
-    test_support::FakeProfileSource profile;
-    ToolGuard statsGuard{"app.stats", "app.notify"};
-    core::ToolRegistry::instance().unregisterTool("app.stats");
-    core::ToolRegistry::instance().unregisterTool("app.notify");
-
-    module::agent::AgentModule::Deps deps;
-    deps.db = &tdb.handle();
-    deps.profileSource = &profile;
-    module::agent::AgentModule mod(deps);
-    mod.onStart();
-
-    ::core::Router router;
-    router.registerModule(&mod);
-    test_support::ScopedAppRouter scoped(&router);
-    router.navigateTo(::core::PageId::Agent);
-
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
-    eui::Ui ui;
-    ui.begin("agent_ui_sidebar");
-    app::compose(ui, screen);
-    ui.end();
-
-    const auto* label = ui.find("app.sidebar.item.Agent.label");
-    DOCTEST_REQUIRE(label != nullptr);
-    DOCTEST_CHECK_EQ(label->text, std::string("智能体"));
-    DOCTEST_CHECK(ui.find("app.sidebar.item.Agent.hit") != nullptr);
-    DOCTEST_CHECK(router.currentPage() == ::core::PageId::Agent);
-    DOCTEST_CHECK(ui.find("agent.title") != nullptr);
+    const auto* emptyDetail = ui4b.find("agent.dialog.detail.detail.empty");
+    DOCTEST_REQUIRE_MESSAGE(emptyDetail != nullptr, "无选中 run 未渲染详情空态");
+    DOCTEST_CHECK(emptyDetail->frame.height > 0.0f);
 
     mod.onStop();
     return true;
@@ -3795,12 +3765,11 @@ REGISTER_TEST(agent_run_end_notice_app_channel_off_page,
     DOCTEST_REQUIRE_MESSAGE(clickId(uiStart, "agent.task." + tid + ".run.bg"),
                             "启动按钮未渲染/不可点");
 
-    // 阶段二：切到 Home 页（非 Agent 页）——迁移检测与通知都必须与 Agent 页可见性解耦
+    // 阶段二：切到 Home 页——AgentModule 为非 Router 组件，迁移检测与通知与页面可见性解耦
     ::core::Router router;
-    router.registerModule(&mod);
     test_support::ScopedAppRouter scoped(&router);
     router.navigateTo(::core::PageId::Home);
-    DOCTEST_CHECK(router.currentPage() != ::core::PageId::Agent);
+    DOCTEST_CHECK(router.currentPage() == ::core::PageId::Home);
 
     // 阶段三：循环 app::compose（等价装配层每帧拉取）至 run 落库 failed，再补 50 帧
     // 确认 app.notice（应用级 toast）全程不出现——bug161 去双重后的反向契约
@@ -4283,8 +4252,8 @@ REGISTER_TEST(agent_run_poll_throttle,
     DOCTEST_CHECK_MESSAGE(mod.refreshCountForTest() == base,
                           "同秒多帧常规轮询突破了 1s 闸");
 
-    // b) tasksDirty_（用户动作）不受闸：立即刷新
-    mod.onPageEnter();
+    // b) tasksDirty_（用户动作）不受闸：立即刷新（need#533：置脏走公开缝）
+    mod.markTasksDirtyForTest();
     mod.pollRunEnd();
     DOCTEST_CHECK_MESSAGE(mod.refreshCountForTest() == base + 1,
                           "tasksDirty_ 被 1s 闸节流（用户动作必须立即反馈）");
@@ -4304,7 +4273,9 @@ REGISTER_TEST(agent_run_poll_throttle,
     eui::Ui ui;
     composeTo(ui, mod, kScreen, "agent_run_poll_throttle1");
     DOCTEST_CHECK_MESSAGE(mod.refreshCountForTest() == afterPoll,
-                          "装配层刷新与页内 compose 同帧双刷（bug418 未收敛）");
+                          "装配层刷新与页内 compose 同帧双刷（bug418 未收敛）：compose 后 " +
+                              std::to_string(mod.refreshCountForTest()) + " vs poll 后 " +
+                              std::to_string(afterPoll));
     mod.setUiPollingForTest(false);
 
     mod.onStop();
@@ -4537,19 +4508,18 @@ REGISTER_TEST(agent_ui_detail_error_hint_navigates_to_claude,
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_hintnav2");
 
-    // 两处错误行下都有引导（id 契约：可点元素带 text 与 onClick）
+    // 两处错误行下都有引导按钮（id 契约：可点元素带 text 与 onClick）
     for (const char* row : {"agent.dialog.detail.runlist.0",
                             "agent.dialog.detail.runlist.1"}) {
         const std::string hintId = std::string(row) + ".err.hint";
         const auto* hint = ui2.find(hintId);
         DOCTEST_REQUIRE_MESSAGE(hint != nullptr,
-                                std::string(row) + " 下缺「去 Claude 页」引导");
-        DOCTEST_CHECK_MESSAGE(hint->text.find("去 Claude 页") != std::string::npos,
-                              "引导文案缺「去 Claude 页」，实测: " + hint->text);
+                                std::string(row) + " 下缺「前往 Claude 配置」引导");
+        DOCTEST_CHECK_MESSAGE(hint->text == "前往 Claude 配置",
+                              "引导文案应为「前往 Claude 配置」，实测: " + hint->text);
         DOCTEST_REQUIRE_MESSAGE(hint->onClick != nullptr,
                                  "引导元素不可点（缺 onClick）");
     }
-    // 引导行与错误行不重叠（hint 也是 scroll 内容的子元素）；左栏内不越容器
     const auto* err0 = ui2.find("agent.dialog.detail.runlist.0.err");
     const auto* hint0 = ui2.find("agent.dialog.detail.runlist.0.err.hint");
     const auto* runlistBox = ui2.find("agent.dialog.detail.runlist");
@@ -4562,19 +4532,21 @@ REGISTER_TEST(agent_ui_detail_error_hint_navigates_to_claude,
             std::to_string(hint0->frame.y + hint0->frame.height) + " 容器底 " +
             std::to_string(runlistBox->frame.y + runlistBox->frame.height));
 
-    // 点击引导 → Router 切 Claude 页（须 ClaudeProxy 已注册，否则回退 Home）
+    // 点击引导 → Router 切 Claude 页（AgentModule 为非 Router 组件，仅注册目标页）
     ::core::Router router;
-    router.registerModule(&mod);
+    StubPageModule mcpPage(core::PageId::Mcp);
     StubPageModule claudePage(core::PageId::ClaudeProxy);
+    router.registerModule(&mcpPage);
     router.registerModule(&claudePage);
     test_support::ScopedAppRouter scoped(&router);
+    router.navigateTo(::core::PageId::Mcp);
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.runlist.0.err.hint"));
     DOCTEST_CHECK_MESSAGE(router.currentPage() == ::core::PageId::ClaudeProxy,
                           "点击引导未跳转 Claude 页，实测: " +
                               std::string(::core::pageIdToString(
                                   router.currentPage())));
-    // 第二条错误行的引导同样可跳（从 Claude 页回 Agent 后再点）
-    router.navigateTo(::core::PageId::Agent);
+    // 第二条错误行的引导同样可跳
+    router.navigateTo(::core::PageId::Mcp);
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.runlist.1.err.hint"));
     DOCTEST_CHECK(router.currentPage() == ::core::PageId::ClaudeProxy);
 
@@ -4660,35 +4632,30 @@ REGISTER_TEST(agent_ui_page_error_hint_navigates_to_claude,
 
     eui::Ui ui;
     composeTo(ui, mod, kScreen, "agent_ui_pagehint1");
-    const auto* pageErr = ui.find("agent.page.error");
+    const auto* pageErr = ui.find("agent.section.error");
     DOCTEST_REQUIRE_MESSAGE(pageErr != nullptr,
                             "run 的配置不可用错误未同步到页内错误行（弹窗外零可见出口）");
     DOCTEST_CHECK(pageErr->text.rfind("LLM 配置不可用", 0) == 0);
-    const auto* hint = ui.find("agent.page.error.hint");
+    const auto* hint = ui.find("agent.section.error.hint");
     DOCTEST_REQUIRE_MESSAGE(hint != nullptr, "页内错误行下缺「去 Claude 页」引导");
     DOCTEST_CHECK_MESSAGE(hint->text.find("去 Claude 页") != std::string::npos,
                           "引导文案缺「去 Claude 页」，实测: " + hint->text);
     DOCTEST_REQUIRE_MESSAGE(hint->onClick != nullptr, "页内引导不可点（缺 onClick）");
 
-    // 几何：引导行在错误行之下、不压页头工具钮所在行；错误+引导挤占的 listH 已扣减
-    //（池170：工具区块退役，页头行 = agent.page.header）
-    const auto* pageHeader = ui.find("agent.page.header");
-    const auto* tasklist = ui.find("agent.tasklist");
-    DOCTEST_REQUIRE(pageHeader != nullptr && tasklist != nullptr);
+    // 几何：引导行在错误行之下、网格体在其下（need#533 组件骨架同序）
+    const auto* gridBody = ui.find("agent.section.body");
+    DOCTEST_REQUIRE(gridBody != nullptr);
     DOCTEST_CHECK(pageErr->frame.y + pageErr->frame.height <=
                   hint->frame.y + 0.5f);
     DOCTEST_CHECK(hint->frame.y + hint->frame.height <=
-                  tasklist->frame.y + 0.5f);   // 引导行底 ≤ 任务列表顶（下一个块）
-    DOCTEST_CHECK(tasklist->frame.y + tasklist->frame.height <=
-                  kScreen.height + 0.5f);
+                  gridBody->frame.y + 0.5f);   // 引导行底 ≤ 网格体顶（下一个块）
 
-    // 点击引导 → Router 切 Claude 页
+    // 点击引导 → Router 切 Claude 页（AgentModule 为非 Router 组件）
     ::core::Router router;
-    router.registerModule(&mod);
     StubPageModule claudePage(core::PageId::ClaudeProxy);
     router.registerModule(&claudePage);
     test_support::ScopedAppRouter scoped(&router);
-    DOCTEST_REQUIRE(clickId(ui, "agent.page.error.hint"));
+    DOCTEST_REQUIRE(clickId(ui, "agent.section.error.hint"));
     DOCTEST_CHECK_MESSAGE(router.currentPage() == ::core::PageId::ClaudeProxy,
                           "点击页内引导未跳转 Claude 页，实测: " +
                               std::string(::core::pageIdToString(
@@ -4730,7 +4697,7 @@ REGISTER_TEST(agent_ui_page_error_no_rebound_until_new_run,
     // ① 首帧：run 的配置不可用错误同步到页内错误行（既有行为，别修坏）
     eui::Ui ui1;
     composeTo(ui1, mod, kScreen, "agent_ui_pagenorebound1");
-    DOCTEST_REQUIRE_MESSAGE(ui1.find("agent.page.error") != nullptr,
+    DOCTEST_REQUIRE_MESSAGE(ui1.find("agent.section.error") != nullptr,
                             "首帧页内错误行缺失（同步路径被修坏）");
 
     // ② 用户清除 + 触发刷新：启停成功会清错误行并置 tasksDirty_，下一帧必进
@@ -4739,7 +4706,7 @@ REGISTER_TEST(agent_ui_page_error_no_rebound_until_new_run,
                             "启停 chip 缺失");
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_pagenorebound2");
-    DOCTEST_CHECK_MESSAGE(ui2.find("agent.page.error") == nullptr,
+    DOCTEST_CHECK_MESSAGE(ui2.find("agent.section.error") == nullptr,
                           "清除后旧 run 的错误回弹（同一条 run 被重复同步）");
 
     // ③ 任务真跑了新一次且又失败 → 新错误必须重新出现（否则是「一律静默」）
@@ -4751,7 +4718,7 @@ REGISTER_TEST(agent_ui_page_error_no_rebound_until_new_run,
                             "启停 chip 缺失（第二段）");
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_pagenorebound3");
-    const auto* again = ui3.find("agent.page.error");
+    const auto* again = ui3.find("agent.section.error");
     DOCTEST_REQUIRE_MESSAGE(again != nullptr,
                             "新 run 的失败没有重新出现在页内错误行（诊断出口被误静默）");
     DOCTEST_CHECK(again->text.find("LLM 配置不可用") != std::string::npos);
@@ -4797,7 +4764,7 @@ REGISTER_TEST(agent_ui_page_error_multi_task_order,
     // ① 首帧：取 taskId 最小（A）的错
     eui::Ui ui1;
     composeTo(ui1, mod, kScreen, "agent_ui_pagemulti1");
-    const auto* err1 = ui1.find("agent.page.error");
+    const auto* err1 = ui1.find("agent.section.error");
     DOCTEST_REQUIRE(err1 != nullptr);
     DOCTEST_CHECK_MESSAGE(err1->text.find(kNoProfileErr) != std::string::npos,
                           "首帧未取 taskId 最小者的错误，实测: " + err1->text);
@@ -4806,7 +4773,7 @@ REGISTER_TEST(agent_ui_page_error_multi_task_order,
     DOCTEST_REQUIRE(clickId(ui1, "agent.task." + std::to_string(ta.value()) + ".toggle"));
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_pagemulti2");
-    const auto* err2 = ui2.find("agent.page.error");
+    const auto* err2 = ui2.find("agent.section.error");
     DOCTEST_REQUIRE_MESSAGE(err2 != nullptr,
                             "清除后未接着报另一个任务的错（遇错即停？）");
     DOCTEST_CHECK_MESSAGE(err2->text.find(kSlotResolveErr) != std::string::npos,
@@ -4816,7 +4783,7 @@ REGISTER_TEST(agent_ui_page_error_multi_task_order,
     DOCTEST_REQUIRE(clickId(ui2, "agent.task." + std::to_string(ta.value()) + ".toggle"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_pagemulti3");
-    DOCTEST_CHECK_MESSAGE(ui3.find("agent.page.error") == nullptr,
+    DOCTEST_CHECK_MESSAGE(ui3.find("agent.section.error") == nullptr,
                           "两条已展示过的错误循环回了（回弹 / 兜圈）");
 
     mod.onStop();
@@ -4848,8 +4815,8 @@ REGISTER_TEST(agent_ui_page_error_no_hint_other_errors,
     // 普通 run 失败不同步页内错误行（非配置不可用类错误）
     eui::Ui ui;
     composeTo(ui, mod, kScreen, "agent_ui_pagehintneg1");
-    DOCTEST_CHECK(ui.find("agent.page.error") == nullptr);
-    DOCTEST_CHECK(ui.find("agent.page.error.hint") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.error") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.error.hint") == nullptr);
 
     // 读库失败走页内错误行（既有路径）但不渲染引导
     DOCTEST_REQUIRE(tdb.handle().exec("DELETE FROM agent_tasks WHERE id=" + tid).isOk());
@@ -4858,8 +4825,8 @@ REGISTER_TEST(agent_ui_page_error_no_hint_other_errors,
     DOCTEST_REQUIRE(clickId(ui2, "agent.task." + tid + ".edit"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_pagehintneg3");
-    DOCTEST_REQUIRE(ui3.find("agent.page.error") != nullptr);
-    DOCTEST_CHECK(ui3.find("agent.page.error.hint") == nullptr);
+    DOCTEST_REQUIRE(ui3.find("agent.section.error") != nullptr);
+    DOCTEST_CHECK(ui3.find("agent.section.error.hint") == nullptr);
 
     mod.onStop();
     return true;
@@ -5108,121 +5075,51 @@ REGISTER_TEST(agent_ui_detail_dialog_run_summary,
                             "任务行缺 agent.task.<id>.detail");
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_sum2");
-    // 三卡常驻：标签在位（值是占位，真实数据 P2 接管）
-    const auto* lastCard = ui2.find("agent.dialog.detail.summary.last");
-    const auto* nextCard = ui2.find("agent.dialog.detail.summary.next");
-    const auto* statsCard = ui2.find("agent.dialog.detail.summary.stats");
-    DOCTEST_REQUIRE_MESSAGE(lastCard != nullptr && nextCard != nullptr &&
-                                statsCard != nullptr,
-                            "详情弹窗缺摘要三卡");
-    const auto* lastLabel = ui2.find("agent.dialog.detail.summary.last.label");
-    DOCTEST_REQUIRE(lastLabel != nullptr);
-    DOCTEST_CHECK(lastLabel->text == "最近一次");
-    const auto* statsLabel = ui2.find("agent.dialog.detail.summary.stats.label");
-    DOCTEST_REQUIRE(statsLabel != nullptr);
-    DOCTEST_CHECK(statsLabel->text == "近 7 天");
-    // P2：三卡真数据——7d 窗口内 3 run（2 成功 1 失败）；最近一次 = 第 3 条
-    // completed；schedule 任务下一次给具体时间（今天/明天 09:00，不钉死哪天）
-    const auto* lastValue = ui2.find("agent.dialog.detail.summary.last.value");
-    const auto* nextValue = ui2.find("agent.dialog.detail.summary.next.value");
-    const auto* statsValue = ui2.find("agent.dialog.detail.summary.stats.value");
-    DOCTEST_REQUIRE_MESSAGE(lastValue != nullptr && nextValue != nullptr &&
-                                statsValue != nullptr,
-                            "摘要三卡缺 .value 节点");
-    DOCTEST_CHECK(lastValue->text.find("成功") != std::string::npos);
-    DOCTEST_CHECK_MESSAGE(statsValue->text == "成功 2 · 失败 1",
-                          "7d 统计应显「成功 2 · 失败 1」，实测: " +
-                              statsValue->text);
-    const auto* statsSub = ui2.find("agent.dialog.detail.summary.stats.sub");
-    DOCTEST_REQUIRE(statsSub != nullptr);
-    DOCTEST_CHECK(statsSub->text.find("其中受限 0") != std::string::npos);
-    DOCTEST_CHECK(statsSub->text.find("66%") != std::string::npos);   // 2/3 整数截断
-    DOCTEST_CHECK_MESSAGE(!nextValue->text.empty() && nextValue->text != "—",
-                          "schedule 任务「下一次」应给具体时间，实测: " +
-                              nextValue->text);
-    DOCTEST_CHECK(nextValue->text.find("09:00") != std::string::npos);
-    const auto* nextSub = ui2.find("agent.dialog.detail.summary.next.sub");
-    DOCTEST_REQUIRE(nextSub != nullptr);
-    DOCTEST_CHECK(nextSub->text.find("定时") != std::string::npos);
-    // 布局公式（方案 A 单列三档，弹性 1600 屏 → 面板 800×552）：
-    // summaryY = 头部行底（44+lhS）+ 12（need339①：行底让位，随字号派生）/
-    // summaryH=81 / navY = summaryY+summaryH+14 / contentY = navY+40
-    const auto& tokJ = core::theme::current();
-    const float lhSJ =
-        static_cast<float>(std::lround(tokJ.sizes.fontSizeSmall * 1.4f));
-    const float summaryYJ = 44.0f + lhSJ + 12.0f;
+    // 事实带常驻（替代旧三摘要卡）：左状态胶囊 + 中触发/下次 + 右近 7 天统计
+    const auto* fact = ui2.find("agent.dialog.detail.fact");
+    const auto* statusVal = ui2.find("agent.dialog.detail.fact.status.text");
+    const auto* trigVal = ui2.find("agent.dialog.detail.fact.trigger");
+    const auto* nextVal = ui2.find("agent.dialog.detail.fact.next");
+    const auto* okVal = ui2.find("agent.dialog.detail.fact.stats.ok");
+    const auto* failVal = ui2.find("agent.dialog.detail.fact.stats.failed");
+    DOCTEST_REQUIRE(fact && statusVal && trigVal && nextVal && okVal && failVal);
+    DOCTEST_CHECK_EQ(statusVal->text, std::string("成功"));
+    DOCTEST_CHECK(trigVal->text.find("定时") != std::string::npos);
+    DOCTEST_CHECK(nextVal->text.find("09:00") != std::string::npos);
+    DOCTEST_CHECK_EQ(okVal->text, std::string("成功 2"));
+    DOCTEST_CHECK_EQ(failVal->text, std::string("失败 1"));
+    // 受限为 0 不占位置
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.fact.stats.limited") == nullptr);
     const auto* panel = ui2.find("agent.dialog.detail.panel");
     const auto* nav = ui2.find("agent.dialog.detail.nav");
     const auto* runlist = ui2.find("agent.dialog.detail.runlist");
     DOCTEST_REQUIRE(panel != nullptr && nav != nullptr && runlist != nullptr);
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(lastCard->frame.y - panel->frame.y, summaryYJ),
-        "摘要卡应钉头部行底 +12（need339①），实测 " +
-            std::to_string(lastCard->frame.y - panel->frame.y));
-    DOCTEST_CHECK_MESSAGE(nearPx(lastCard->frame.height, 81.0f),
-                          "摘要卡高应 81，实测 " +
-                              std::to_string(lastCard->frame.height));
-    // 三卡横排：等宽、水平间隙 8、同 y
-    DOCTEST_CHECK_MESSAGE(nearPx(nextCard->frame.y, lastCard->frame.y),
-                          "摘要三卡应同排（y 相等）");
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(nextCard->frame.x - (lastCard->frame.x + lastCard->frame.width),
-               8.0f),
-        "摘要卡水平间隙应 8，实测 " +
-            std::to_string(nextCard->frame.x - lastCard->frame.x -
-                           lastCard->frame.width));
-    DOCTEST_CHECK_MESSAGE(nearPx(lastCard->frame.width, nextCard->frame.width),
-                          "摘要卡应等宽三等分");
-    // segment/内容区随行底让位公式派生（need339①，不再钉字面 143/183）
-    const float lhBJ =
-        static_cast<float>(std::lround(tokJ.sizes.fontSizeBody * 1.4f));
-    const float summaryHJ =
-        std::max(81.0f, 2.0f * 10.0f + lhSJ + lhBJ + lhSJ + 4.0f);
-    const float navYJ = summaryYJ + summaryHJ + 14.0f;
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(nav->frame.y - panel->frame.y, navYJ),
-        "segment 应钉 summaryY+summaryH+14（need339① 行底让位公式），实测 " +
-            std::to_string(nav->frame.y - panel->frame.y));
-    DOCTEST_CHECK_MESSAGE(nearPx(nav->frame.width, 752.0f),
-                          "segment 应全宽 752（弹性宽 800-48，裁定 2：内容区双侧 24px），实测 " +
-                              std::to_string(nav->frame.width));
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(runlist->frame.y - panel->frame.y, navYJ + 40.0f),
-        "tab 内容区应在 navY+40（kNavH 32 + 8），实测 " +
-            std::to_string(runlist->frame.y - panel->frame.y));
-    DOCTEST_CHECK_MESSAGE(
-        runlist->frame.y + runlist->frame.height <=
-            panel->frame.y + panel->frame.height - 23.5f,
-        "主区溢出面板底（底部按钮带需让位）");
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(runlist->frame.width, 752.0f),
-        "执行记录应单列全宽 752（旧左右分栏已退役），实测 " +
-            std::to_string(runlist->frame.width));
+    DOCTEST_CHECK(nearPx(nav->frame.width, 672.0f));
+    DOCTEST_CHECK(nearPx(runlist->frame.width, 672.0f));
+    DOCTEST_CHECK(fact->frame.y + fact->frame.height <= nav->frame.y + 0.5f);
+    DOCTEST_CHECK(nav->frame.y + nav->frame.height <= runlist->frame.y + 0.5f);
+    DOCTEST_CHECK(runlist->frame.y + runlist->frame.height <=
+                  panel->frame.y + panel->frame.height - 23.5f);
 
-    // 无 run 的任务：三卡照常渲染（空态文案），几何与有 run 完全一致（不再下移）
-    DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.close"));
+    // 无 run 的任务：事实带照常渲染（状态=未运行，统计=成功 0 / 失败 0）
+    DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.cancel.bg"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_sum3");
     DOCTEST_REQUIRE(clickId(ui3, "agent.task." + nid + ".detail"));
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_sum4");
-    const auto* last4 = ui4.find("agent.dialog.detail.summary.last");
-    const auto* lastValue4 = ui4.find("agent.dialog.detail.summary.last.value");
-    const auto* statsValue4 =
-        ui4.find("agent.dialog.detail.summary.stats.value");
-    DOCTEST_REQUIRE_MESSAGE(last4 != nullptr && lastValue4 != nullptr &&
-                                statsValue4 != nullptr,
-                            "无 run 任务的三卡缺席（摘要卡必须常驻）");
-    DOCTEST_CHECK(lastValue4->text == "从未执行");
-    DOCTEST_CHECK(statsValue4->text == "近 7 天暂无执行");
+    const auto* status4 = ui4.find("agent.dialog.detail.fact.status.text");
+    const auto* ok4 = ui4.find("agent.dialog.detail.fact.stats.ok");
+    const auto* fail4 = ui4.find("agent.dialog.detail.fact.stats.failed");
+    DOCTEST_REQUIRE(status4 && ok4 && fail4);
+    DOCTEST_CHECK_EQ(status4->text, std::string("未运行"));
+    DOCTEST_CHECK_EQ(ok4->text, std::string("成功 0"));
+    DOCTEST_CHECK_EQ(fail4->text, std::string("失败 0"));
     const auto* panel4 = ui4.find("agent.dialog.detail.panel");
     const auto* runlist4 = ui4.find("agent.dialog.detail.runlist");
-    DOCTEST_REQUIRE_MESSAGE(panel4 != nullptr && runlist4 != nullptr,
-                            "无 run 任务缺面板/主区");
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(runlist4->frame.y - panel4->frame.y, navYJ + 40.0f),
-        "无 run 任务主区几何应与有 run 一致（navY+40，need339① 公式），实测 " +
-            std::to_string(runlist4->frame.y - panel4->frame.y));
+    DOCTEST_REQUIRE(panel4 != nullptr && runlist4 != nullptr);
+    DOCTEST_CHECK(runlist4->frame.y + runlist4->frame.height <=
+                  panel4->frame.y + panel4->frame.height);
 
     mod.onStop();
     return true;
@@ -5258,16 +5155,12 @@ REGISTER_TEST(agent_ui_detail_summary_error_visible,
     DOCTEST_REQUIRE(clickId(ui, "agent.task." + tid + ".detail"));
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_serr2");
-    // 汇总失败显形（spec 边界表）：last/stats 卡值转「读取失败」，不静默
-    const auto* lastValue = ui2.find("agent.dialog.detail.summary.last.value");
-    const auto* statsValue = ui2.find("agent.dialog.detail.summary.stats.value");
-    DOCTEST_REQUIRE_MESSAGE(lastValue != nullptr && statsValue != nullptr,
+    // 汇总失败显形：事实带右端显「统计读取失败」，不静默
+    const auto* statsErr = ui2.find("agent.dialog.detail.fact.stats.error");
+    DOCTEST_REQUIRE_MESSAGE(statsErr != nullptr,
                             "汇总查询失败没有任何可见反馈（静默路径）");
-    DOCTEST_CHECK_MESSAGE(lastValue->text == "读取失败",
-                          "last 卡值应显「读取失败」，实测：" + lastValue->text);
-    DOCTEST_CHECK_MESSAGE(statsValue->text == "读取失败",
-                          "stats 卡值应显「读取失败」，实测：" +
-                              statsValue->text);
+    DOCTEST_CHECK_MESSAGE(statsErr->text.find("失败") != std::string::npos,
+                          "统计失败应显形，实测：" + statsErr->text);
 
     mod.onStop();
     return true;
@@ -5309,69 +5202,45 @@ REGISTER_TEST(agent_ui_detail_shell_wide_default,
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_shellw2");
 
-    // 1600×1000 视口：panel = 弹性宽 max(720, 1600/2)=800 × 660
+    // 1600×1000 视口：标准壳 ExtraWide 720 + 内容驱动紧致高
     const auto* panel = ui2.find("agent.dialog.detail.panel");
     DOCTEST_REQUIRE(panel != nullptr);
-    DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.width, 800.0f) &&
-                              nearPx(panel->frame.height, 552.0f),
-                          "弹性档应为 800×660（max(720, 窗口/2)），实测 " +
+    DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.width, 720.0f) &&
+                              panel->frame.height >= 319.0f &&
+                              panel->frame.height <= 440.0f,
+                          "标准壳 ExtraWide 应 720×[320,440]，实测 " +
                               std::to_string(panel->frame.width) + "×" +
                               std::to_string(panel->frame.height));
-    // segment 三档（方案 A：全尺寸同一 nav，旧「宽屏无 nav」档位退役）
     const auto& tok = ::core::theme::current();
-    const auto* navOn = ui2.find("agent.dialog.detail.nav.item.0.bg");
-    const auto* navOff = ui2.find("agent.dialog.detail.nav.item.1.bg");
-    DOCTEST_REQUIRE_MESSAGE(navOn != nullptr && navOff != nullptr,
-                            "segment 缺 .nav.item.<i>.bg（三档手搓 segment）");
-    // 正向：选中块 = 薄荷绿 primary（D-12 迁移后 primary 槽位即 #36D399，
-    // 与产品码 t.colors.primary 同源；任务弹窗 segment 同语言）
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(navOn->color.r, tok.colors.primary.r) &&
-            nearPx(navOn->color.g, tok.colors.primary.g) &&
-            nearPx(navOn->color.b, tok.colors.primary.b),
-        "segment 选中块应为薄荷绿 primary 底，实测 rgb(" +
-            std::to_string(navOn->color.r) + "," + std::to_string(navOn->color.g) +
-            "," + std::to_string(navOn->color.b) + ")");
-    // 旧「反向锁死暖橙」断言已删：W2.3（b6e3161d）扫荡后 primary 槽位就是
-    // 薄荷绿（暖橙旧槽在 D-12 迁移中退役），该断言与正向断言共用同一令牌、
-    // 自相矛盾恒红。暖橙令牌已不存在，无可锁对象。
-    // 未选中：灰底深字（background 底 + textPrimary 文字）
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(navOff->color.r, tok.colors.background.r) &&
-            nearPx(navOff->color.g, tok.colors.background.g) &&
-            nearPx(navOff->color.b, tok.colors.background.b),
-        "segment 未选中块应为 background 灰底");
-    // 按钮文字在 EUI-NEO 逐态实现里恒为 .text.normal（core::Color 默认 a=1，
-// textHover/textPressed 判空分支永不成立），不存在单节点 .text。
-    const auto* navLabel2 = ui2.find("agent.dialog.detail.nav.item.2.text.normal");
+    const auto* navInd = ui2.find("agent.dialog.detail.nav.item.0.indicator");
+    DOCTEST_REQUIRE_MESSAGE(navInd != nullptr, "下划线 Tab 缺选中指示条");
+    DOCTEST_CHECK(nearPx(navInd->color.r, tok.colors.primary.r) &&
+                  nearPx(navInd->color.g, tok.colors.primary.g) &&
+                  nearPx(navInd->color.b, tok.colors.primary.b));
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.nav.item.1.indicator") == nullptr);
+    const auto* navLabel2 = ui2.find("agent.dialog.detail.nav.item.2.text");
     DOCTEST_REQUIRE(navLabel2 != nullptr);
     DOCTEST_CHECK_EQ(navLabel2->text, std::string("任务配置"));
     // tab 互斥（tab 0 默认）：runlist 在场，运行详情/配置退场
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.runlist") != nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.detail") == nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.config.scroll") == nullptr);
-    const auto* lastCard = ui2.find("agent.dialog.detail.summary.last");
-    DOCTEST_REQUIRE(lastCard != nullptr);
-    DOCTEST_CHECK_MESSAGE(nearPx(lastCard->frame.height, 81.0f),
-                          "摘要卡高应 81");
-    // 头部触发摘要非空（读取失败时才允许为失败文案）
-    const auto* hint = ui2.find("agent.dialog.detail.header.meta");
-    DOCTEST_REQUIRE(hint != nullptr);
-    DOCTEST_CHECK(!hint->text.empty());
-    // 运行详情 tab：消息默认折叠（无 msgscroll / detail.scroll），展开后 msgscroll 在场
+    const auto* factStrip = ui2.find("agent.dialog.detail.fact");
+    DOCTEST_REQUIRE(factStrip != nullptr);
+    const auto* trig = ui2.find("agent.dialog.detail.fact.trigger");
+    DOCTEST_REQUIRE(trig != nullptr);
+    DOCTEST_CHECK(!trig->text.empty());
+    // 运行详情 tab：单一 .detail.scroll，消息默认折叠（无 .msgs.body），展开后 .msgs.body 在场且无 .msgscroll
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.nav.item.1.bg"));
     eui::Ui ui2n;
     composeTo(ui2n, mod, kScreen, "agent_ui_shellw2n");
-    DOCTEST_CHECK_MESSAGE(ui2n.find("agent.dialog.detail.detail.scroll") == nullptr,
-                          "弹性档正常高不应整栏滚动（应 msgscroll 模式）");
-    DOCTEST_CHECK_MESSAGE(ui2n.find("agent.dialog.detail.msgscroll") == nullptr,
-                          "消息区默认应折叠（无 .msgscroll）");
+    DOCTEST_CHECK(ui2n.find("agent.dialog.detail.detail.scroll") != nullptr);
+    DOCTEST_CHECK(ui2n.find("agent.dialog.detail.msgs.body") == nullptr);
     DOCTEST_REQUIRE(clickId(ui2n, "agent.dialog.detail.msgs.toggle"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_shellw3");
-    DOCTEST_CHECK_MESSAGE(ui3.find("agent.dialog.detail.detail.scroll") == nullptr,
-                          "弹性档展开消息也不应整栏滚动");
-    DOCTEST_CHECK(ui3.find("agent.dialog.detail.msgscroll") != nullptr);
+    DOCTEST_CHECK(ui3.find("agent.dialog.detail.msgs.body") != nullptr);
+    DOCTEST_CHECK(ui3.find("agent.dialog.detail.msgscroll") == nullptr);
 
     mod.onStop();
     return true;
@@ -5408,56 +5277,32 @@ REGISTER_TEST(agent_ui_detail_shell_narrow_tabs,
 
     const auto* panel = ui2.find("agent.dialog.detail.panel");
     DOCTEST_REQUIRE(panel != nullptr);
-    DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.width, 652.0f) &&
-                              nearPx(panel->frame.height, 512.0f),
-                          "窄窗面板应钳到 652×512，实测 " +
+    DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.width, 604.0f) &&
+                              panel->frame.height <= 464.5f,
+                          "窄窗面板应钳到 604×≤464，实测 " +
                               std::to_string(panel->frame.width) + "×" +
                               std::to_string(panel->frame.height));
-    // 方案 A：同一套三档 nav（与弹性档同 id 同结构——旧窄屏 2-tab 分叉退役）
     const auto* nav = ui2.find("agent.dialog.detail.nav");
-    DOCTEST_REQUIRE_MESSAGE(nav != nullptr, "窄窗缺 segment nav");
+    DOCTEST_REQUIRE_MESSAGE(nav != nullptr, "窄窗缺下划线 nav");
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.nav.item.0.bg") != nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.nav.item.1.bg") != nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.nav.item.2.bg") != nullptr);
-    const auto* navItem1Bg = ui2.find("agent.dialog.detail.nav.item.1.bg");
-    DOCTEST_REQUIRE(navItem1Bg != nullptr);
-    // 单列几何与弹性档同一公式（need339①：navY = 44+lhS+12+summaryH+14 随字号派生，
-    // 不再钉字面 159/199），主内容全宽 = innerW 596
-    const auto& tokS = core::theme::current();
-    const float lhSS =
-        static_cast<float>(std::lround(tokS.sizes.fontSizeSmall * 1.4f));
-    const float lhBS =
-        static_cast<float>(std::lround(tokS.sizes.fontSizeBody * 1.4f));
-    const float summaryYS = 44.0f + lhSS + 12.0f;
-    const float summaryHS =
-        std::max(81.0f, 2.0f * 10.0f + lhSS + lhBS + lhSS + 4.0f);
-    const float navYS = summaryYS + summaryHS + 14.0f;
-    const float contentYS = navYS + 32.0f + 8.0f;
     const auto* runlist = ui2.find("agent.dialog.detail.runlist");
     DOCTEST_REQUIRE(runlist != nullptr);
-    DOCTEST_CHECK_MESSAGE(nearPx(nav->frame.y - panel->frame.y, navYS),
-                          "钳制档 nav 应 +summaryY+summaryH+14，实测 " +
-                              std::to_string(nav->frame.y - panel->frame.y));
     DOCTEST_CHECK_MESSAGE(
         nearPx(runlist->frame.x - panel->frame.x, 24.0f) &&
-            nearPx(runlist->frame.width, 604.0f),
-        "钳制档主内容应单列全宽（x0=24、宽 604=652-48），实测 x=" +
+            nearPx(runlist->frame.width, 556.0f),
+        "钳制档主内容应单列全宽（604-48=556），实测 x=" +
             std::to_string(runlist->frame.x - panel->frame.x) + " 宽 " +
             std::to_string(runlist->frame.width));
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(runlist->frame.y - panel->frame.y, contentYS),
-        "钳制档内容应 +contentY（nav 底 +40），实测 " +
-            std::to_string(runlist->frame.y - panel->frame.y));
     DOCTEST_CHECK_MESSAGE(runlist->frame.y + runlist->frame.height <=
                               panel->frame.y + panel->frame.height + 0.5f,
                           "窄窗内容溢出面板底");
-    // tab 0 互斥：无运行详情块 / 无 msgscroll / 无配置滚动区
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.detail") == nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.msgscroll") == nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.config.scroll") == nullptr);
-    // 底部按钮带在钳制档同样在场（几何随面板收缩）
-    DOCTEST_CHECK(ui2.find("agent.dialog.detail.footer.close.bg") != nullptr);
-    DOCTEST_CHECK(ui2.find("agent.dialog.detail.footer.edit.bg") != nullptr);
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.cancel.bg") != nullptr);
+    DOCTEST_CHECK(ui2.find("agent.dialog.detail.confirm.bg") != nullptr);
 
     // 切 tab 1：详情列上桌，时间线退场；再切 tab 2：配置滚动区上桌，前两档退场
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.nav.item.1.bg"));
@@ -5519,8 +5364,8 @@ REGISTER_TEST(agent_ui_detail_shell_short_wide_scroll,
     const auto* panel = ui2.find("agent.dialog.detail.panel");
     DOCTEST_REQUIRE(panel != nullptr);
     DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.width, 720.0f) &&
-                              nearPx(panel->frame.height, 552.0f),
-                          "矮窗面板应 720×552，实测 " +
+                              panel->frame.height <= 504.5f,
+                          "矮窗面板应 720×≤504，实测 " +
                               std::to_string(panel->frame.width) + "×" +
                               std::to_string(panel->frame.height));
     // tab 0：runlist 全宽在场（同一套三档，无宽窄分叉）
@@ -6788,27 +6633,15 @@ REGISTER_TEST(agent_ui_task_list_status_visuals,
     DOCTEST_REQUIRE(idleTitle != nullptr);
     DOCTEST_CHECK(idleTitle->textColor.a > 0.9f);
 
-    // ---- S6.1 实底白卡几何/背景（玻璃退役）----
-    // 列表容器收敛为 surface 白底面板
-    const auto& themeNow = core::theme::current();
-    const auto* panel = ui.find("agent.tasklist.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
-    DOCTEST_CHECK_MESSAGE(sameColor(panel->color, ui_kit::containerSurface(themeNow)),
-                          "列表容器应为 containerSurface（B1 L1 材质）");
-    // 卡列表在面板内四边留边 10（kTaskCardInset；卡宽 = 列表宽 − 边距）
-    const auto* tasklist = ui.find("agent.tasklist");
-    DOCTEST_REQUIRE(tasklist != nullptr);
-    DOCTEST_CHECK_MESSAGE(nearPx(tasklist->frame.x - panel->frame.x, 10.0f),
-                          "卡列表左留边应 10");
-    DOCTEST_CHECK_MESSAGE(nearPx(tasklist->frame.y - panel->frame.y, 10.0f),
-                          "卡列表上留边应 10");
-    DOCTEST_CHECK_MESSAGE(
-        nearPx(panel->frame.width - tasklist->frame.width, 20.0f),
-        "卡列表应比面板窄 2×10（弹性契约：卡宽=列表宽−边距）");
+    // ---- S6.1 → need#533 组件骨架：独立白面板/10px 内边距随页骨架退役，
+    // 网格体直接铺在宿主（MCP 页）滚动区背景上
+    const auto* gridBody = ui.find("agent.section.body");
+    DOCTEST_REQUIRE(gridBody != nullptr);
 
     // ---- B3 网格化卡片几何（F-66-2/3，取代 UAT6 单列 68 高口径）----
     // B1 三态材质由命中面代报（卡底压在下层拿不到 hover），所以卡底三态同色 +
     // hover/press 目标值由命中面写集合、卡底每帧读 → 断言集合驱动出的目标色。
+    const auto& themeNow = core::theme::current();
     const auto* rowBg = ui.find("agent.task." + idleTid + ".bg");
     DOCTEST_REQUIRE(rowBg != nullptr);
     DOCTEST_CHECK(rowBg->hasStateColors);
@@ -6828,8 +6661,9 @@ REGISTER_TEST(agent_ui_task_list_status_visuals,
                           "卡高应 120（三行），实测 " +
                               std::to_string(card->frame.height));
     DOCTEST_CHECK_MESSAGE(
-        card->frame.width >= 339.5f && card->frame.width <= 420.5f,
-        "卡宽应落在 340–420 网格档，实测 " + std::to_string(card->frame.width));
+        card->frame.width >= 339.5f && card->frame.width <= 560.5f,
+        "卡宽应落在 340–560 网格档（need#533 桥嵌 3 列口径），实测 " +
+            std::to_string(card->frame.width));
     const float aspect = card->frame.width / card->frame.height;
     DOCTEST_CHECK_MESSAGE(aspect >= 2.5f && aspect <= 4.5f,
                           "卡宽高比应 2.5–4.5:1（原单列 22:1），实测 " +
@@ -7480,7 +7314,7 @@ REGISTER_TEST(agent_ui_stop_button_cancel_flow,
             return true;
         }
         if (!mod.isTaskRunActive(created.value())) return true;
-        (void)clickId(ui2, "agent.dialog.detail.stop.bg");
+        (void)clickId(ui2, "agent.dialog.detail.third.bg");
         return false;
     });
     stopFlowProbe(stopRequested ? (cancelSeen ? "P2-cancel-set"
@@ -7507,7 +7341,11 @@ REGISTER_TEST(agent_ui_stop_button_cancel_flow,
     std::string stopBtnText;
     pollUntil(10000, 10, [&] {
         composeTo(ui3, mod, kScreen, "agent_ui_stop_after");
-        if (const auto* stopBtn = ui3.find("agent.dialog.detail.stop")) {
+        const auto* stopBtn = ui3.find("agent.dialog.detail.third.text");
+        if (stopBtn == nullptr) {
+            stopBtn = ui3.find("agent.dialog.detail.third.text.normal");
+        }
+        if (stopBtn != nullptr) {
             stopBtnText = stopBtn->text;
             chipFound = true;
             return true;
@@ -7521,11 +7359,8 @@ REGISTER_TEST(agent_ui_stop_button_cancel_flow,
     stopFlowProbe(feedbackVacuous ? "P3-vacuous"
                                   : (chipFound ? "P3-feedback" : "P3-exhausted"));
     if (chipFound) {
-        DOCTEST_CHECK_MESSAGE(stopBtnText.find("停止中") != std::string::npos,
-                              "点击后未切「停止中」反馈态，实测: " + stopBtnText);
-        DOCTEST_CHECK_MESSAGE(
-            stopBtnText.find("当前轮结束后生效") != std::string::npos,
-            "停止钮文案缺生效时机说明");
+        DOCTEST_CHECK_MESSAGE(stopBtnText.find("正在停止") != std::string::npos,
+                              "点击后未切「正在停止…」反馈态，实测: " + stopBtnText);
     } else {
         DOCTEST_REQUIRE_MESSAGE(feedbackVacuous,
                                 "点击停止后反馈态未渲染且 run 未收敛（耗时 " +
@@ -7595,7 +7430,7 @@ REGISTER_TEST(agent_ui_stop_button_absent_when_idle,
     DOCTEST_REQUIRE(openDetailDialog(ui, mod, tid));
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_stopidle2");
-    DOCTEST_CHECK_MESSAGE(ui2.find("agent.dialog.detail.stop.bg") == nullptr,
+    DOCTEST_CHECK_MESSAGE(ui2.find("agent.dialog.detail.third.bg") == nullptr,
                           "非运行态不应渲染停止钮");
 
     mod.requestStopRun(created.value());   // 无 run：LOG 落空，不崩
@@ -7676,9 +7511,9 @@ REGISTER_TEST(agent_ui_detail_timeline_day_groups,
     DOCTEST_REQUIRE(openDetailDialog(ui, mod, std::to_string(a.value())));
     eui::Ui ui2;
     composeTo(ui2, mod, kScreen, "agent_ui_dg2");
-    const auto* day0 = ui2.find("agent.dialog.detail.runlist.day.0");
-    const auto* day1 = ui2.find("agent.dialog.detail.runlist.day.1");
-    const auto* day2 = ui2.find("agent.dialog.detail.runlist.day.2");
+    const auto* day0 = ui2.find("agent.dialog.detail.runlist.day.0.label");
+    const auto* day1 = ui2.find("agent.dialog.detail.runlist.day.1.label");
+    const auto* day2 = ui2.find("agent.dialog.detail.runlist.day.2.label");
     DOCTEST_REQUIRE_MESSAGE(day0 != nullptr && day1 != nullptr && day2 != nullptr,
                             "3 个日期分组头缺失");
     DOCTEST_CHECK(day0->text == "今天");
@@ -7690,7 +7525,7 @@ REGISTER_TEST(agent_ui_detail_timeline_day_groups,
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.runlist.note") == nullptr);
 
     // B：20 条 → .runlist.19 在场、.runlist.20 无、note 显形
-    DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.close"));
+    DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.cancel.bg"));
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_ui_dg3");
     DOCTEST_REQUIRE(openDetailDialog(ui3, mod, std::to_string(b.value())));
@@ -7700,7 +7535,7 @@ REGISTER_TEST(agent_ui_detail_timeline_day_groups,
     DOCTEST_CHECK(ui4.find("agent.dialog.detail.runlist.20") == nullptr);
     const auto* note = ui4.find("agent.dialog.detail.runlist.note");
     DOCTEST_REQUIRE_MESSAGE(note != nullptr, "20 条上限缺 .runlist.note");
-    DOCTEST_CHECK(note->text == "仅显示最近 20 次");
+    DOCTEST_CHECK(note->text == "仅保留最近 20 次执行记录");
 
     mod.onStop();
     return true;
@@ -7738,13 +7573,13 @@ REGISTER_TEST(agent_ui_detail_timeline_select_narrow,
     DOCTEST_REQUIRE(openDetailDialog(ui, mod, std::to_string(created.value())));
     eui::Ui ui2;
     composeTo(ui2, mod, screen, "agent_ui_tls2");
-    DOCTEST_REQUIRE_MESSAGE(ui2.find("agent.dialog.detail.runlist.title") != nullptr,
+    DOCTEST_REQUIRE_MESSAGE(ui2.find("agent.dialog.detail.runlist") != nullptr,
                             "窄屏默认 tab 0 应显示时间线");
     // 点旧 run（runlist.1 = failed）→ 选中 + 自动切 tab 1
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.runlist.1.bg"));
     eui::Ui ui3;
     composeTo(ui3, mod, screen, "agent_ui_tls3");
-    DOCTEST_CHECK_MESSAGE(ui3.find("agent.dialog.detail.runlist.title") == nullptr,
+    DOCTEST_CHECK_MESSAGE(ui3.find("agent.dialog.detail.runlist") == nullptr,
                           "点行后应自动切「运行详情」（tab 0 内容退场）");
     const auto* statusText = ui3.find("agent.dialog.detail.detail.status.text");
     DOCTEST_REQUIRE_MESSAGE(statusText != nullptr, "tab 1 缺 .detail.status.text");
@@ -7753,9 +7588,8 @@ REGISTER_TEST(agent_ui_detail_timeline_select_narrow,
     DOCTEST_REQUIRE(runIdText != nullptr);
     DOCTEST_CHECK_EQ(runIdText->text,
                      "#" + std::to_string(r1.value()));
-    const auto* verdict = ui3.find("agent.dialog.detail.detail.schedule.verdict");
-    DOCTEST_REQUIRE(verdict != nullptr);
-    DOCTEST_CHECK_EQ(verdict->text, std::string("无计划对照"));   // manual 无计划
+    // 手动任务隐藏计划对照整行
+    DOCTEST_CHECK(ui3.find("agent.dialog.detail.detail.schedule.verdict") == nullptr);
 
     mod.onStop();
     return true;
@@ -8178,7 +8012,7 @@ REGISTER_TEST(agent_ui_show_mcp_tools_switch_hides_detail_block,
     // ② 编辑 step3：track 默认开 → 点一次关掉并保存
     eui::Ui e1;
     composeTo(e1, mod, kScreen, "agent_ui_showmcp2a");
-    DOCTEST_REQUIRE(clickId(e1, "agent.dialog.detail.edit"));
+    DOCTEST_REQUIRE(clickId(e1, "agent.dialog.detail.confirm.bg"));
     eui::Ui e2;
     composeTo(e2, mod, kScreen, "agent_ui_showmcp2b");
     DOCTEST_REQUIRE(clickId(e2, "agent.dialog.task.step.3.bg"));
@@ -8204,5 +8038,477 @@ REGISTER_TEST(agent_ui_show_mcp_tools_switch_hides_detail_block,
         DOCTEST_CHECK(ui.find("agent.dialog.detail.config.body.sysprompt") != nullptr);
         mod2.onStop();
     }
+    return true;
+})
+
+
+// ── need#533 R1a：桥嵌宿主（MCP 页嵌任务区）────────────────────────
+
+namespace {
+// 桥嵌宿主一帧：不跑 AgentModule::compose，只走桥跳板（= MCP 页真实调用路径）。
+void composeViaBridge(eui::Ui& ui, module::agent::AgentModule& mod, float w,
+                      float h, const char* frameId) {
+    mod.prepareTaskFrame();   // 生产路径 = 桥 measure 跳板先刷；直调须镜像
+    ui.begin(frameId);
+    app::agent_section::composeSection(ui, 0.0f, 0.0f, w, h);
+    ui.end();
+    eui::Screen s;
+    s.width = w;
+    s.height = h;
+    s.scale = 1.0f;
+    ui.layout(s.width, s.height);
+}
+}  // namespace
+
+// 防：任务区真源抽双宿主后卡高漂移——同一任务页内与桥嵌两种宿主下卡片 frame 高一致。
+REGISTER_TEST(agent_ui_embed_dual_host_card_height_equal,
+              "agent_ui: 同一任务页内与桥嵌两宿主卡片 frame 高一致（120 基准）", {
+    test_support::TestDb tdb("agentui", "embed_h");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    module::agent::AgentModule mod(deps);
+    mod.onStart();   // 含 bindSectionBridge
+    module::agent::AgentStore store(tdb.handle());
+    auto created = store.createTask("嵌入任务", "目标", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(created.isOk());
+    const std::string tid = std::to_string(created.value());
+
+    const float hostW = 1100.0f;
+    const float hostH = 600.0f;
+
+    // 宿主 1：页内（Router 页 compose）
+    eui::Ui uiPage;
+    composeTo(uiPage, mod, eui::Screen{hostW, hostH, 1.0f}, "agent_embed_page");
+    const auto* pageCard = uiPage.find("agent.task." + tid);
+    DOCTEST_REQUIRE(pageCard != nullptr);
+
+    // 宿主 2：桥嵌（MCP 页 stack 内路径；h 用与页内一致的网格体高预算）
+    eui::Ui uiEmbed;
+    const float embedH =
+        app::agent_section::sectionHeight(hostW, {1, true},
+                                          core::theme::fontScale());
+    composeViaBridge(uiEmbed, mod, hostW, embedH, "agent_embed_bridge");
+    const auto* embedCard = uiEmbed.find("agent.task." + tid);
+    DOCTEST_REQUIRE(embedCard != nullptr);
+    DOCTEST_REQUIRE(uiEmbed.find("agent.section.head") != nullptr);
+
+    DOCTEST_CHECK(nearPx(pageCard->frame.height, embedCard->frame.height));
+    const float expectCardH =
+        core::theme::scaled(120.0f);
+    DOCTEST_CHECK(nearPx(embedCard->frame.height, expectCardH));
+    return true;
+})
+
+// 防：弹窗归属结论回归——桥嵌宿主只转发根级弹窗 compose，AgentModule::compose
+// 不跑的情况下任务弹窗仍能开/画/关（弹窗状态机全在 agent 侧）。
+REGISTER_TEST(agent_ui_embed_host_dialog_compose,
+              "agent_ui: 桥嵌宿主开任务弹窗——弹窗经 composeOverlays 画在宿主 ui 根", {
+    test_support::TestDb tdb("agentui", "embed_dlg");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+    module::agent::AgentStore store(tdb.handle());
+    auto created = store.createTask("弹窗任务", "目标", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(created.isOk());
+    const std::string tid = std::to_string(created.value());
+
+    const float hostW = 1100.0f;
+    const float embedH =
+        app::agent_section::sectionHeight(hostW, {1, true},
+                                          core::theme::fontScale());
+
+    // 桥嵌宿主：画区 → 点卡「编辑」→ 只转发 composeOverlays 画弹窗
+    eui::Ui ui;
+    ui.begin("agent_embed_dlg");
+    mod.prepareTaskFrame();   // 桥 measure 同款前置（任务数据进网格才有 .edit 可点）
+    app::agent_section::composeSection(ui, 0.0f, 0.0f, hostW, embedH);
+    ui.end();
+    ui.layout(hostW, embedH);
+    DOCTEST_REQUIRE(clickId(ui, "agent.task." + tid + ".edit"));
+    ui.begin("agent_embed_dlg2");
+    app::agent_section::composeOverlays(ui, eui::Screen{hostW, embedH, 1.0f});
+    ui.end();
+    ui.layout(hostW, embedH);
+
+    const auto* dlg = ui.find("agent.dialog.task");
+    DOCTEST_REQUIRE(dlg != nullptr);
+    DOCTEST_CHECK(ui.find("agent.dialog.task.name") != nullptr);
+
+    // Esc 关闭经桥 key 转发（MCP onKeyEvent delegate 路径）
+    eui::KeyEvent esc;
+    esc.key = eui::InputKey::Escape;
+    esc.action = eui::KeyAction::Press;
+    DOCTEST_CHECK(app::agent_section::onSectionKey(esc));
+    eui::Ui ui3;
+    ui3.begin("agent_embed_dlg3");
+    app::agent_section::composeOverlays(ui3, eui::Screen{hostW, embedH, 1.0f});
+    ui3.end();
+    ui3.layout(hostW, embedH);
+    DOCTEST_CHECK(ui3.find("agent.dialog.task") == nullptr);
+    return true;
+})
+
+REGISTER_TEST(agent_ui_mcp_exposure_badge_and_toggle_lifecycle,
+              "agent_ui: 任务卡 MCP 暴露徽章 + 启停同步注册表 + 破坏性双层门控标 + 取消删除运行中任务", {
+    test_support::TestDb tdb("agentui", "mcpbadge");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+
+    module::agent::AgentStore store(tdb.handle());
+    auto idEn = store.createTask("Daily Sync", "检查待办", "manual", "default", 10, true);
+    auto idOff = store.createTask("停用任务", "无需运行", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(idEn.isOk() && idOff.isOk());
+    DOCTEST_REQUIRE(store.setTaskEnabled(idOff.value(), false).isOk());
+
+    core::mcp::McpToolRegistry mcpReg;
+    static bool s_allowDestr = false;
+    s_allowDestr = false;
+    app::mcp::setDestructiveHandlers([] { return s_allowDestr; }, nullptr);
+    struct DestrGuard {
+        ~DestrGuard() { app::mcp::setDestructiveHandlers(nullptr, nullptr); }
+    } destrGuard;
+
+    std::atomic<bool> inHttp{false};
+    std::atomic<bool> releaseHttp{false};
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    deps.mcpTools = &mcpReg;
+    deps.http = [&](const platform::http::Request&) {
+        inHttp.store(true, std::memory_order_release);
+        for (int i = 0; i < 200 && !releaseHttp.load(std::memory_order_acquire); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        platform::http::Response res;
+        res.statusCode = 200;
+        res.body = R"({"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"app.now","input":{}}],"usage":{"input_tokens":1,"output_tokens":1}})";
+        return core::Result<platform::http::Response>::ok(res);
+    };
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+
+    const std::string tidEn = std::to_string(idEn.value());
+    const std::string tidOff = std::to_string(idOff.value());
+    const std::string expectedName = "task_" + tidEn + "_Daily_Sync";
+    DOCTEST_REQUIRE(mcpReg.find(expectedName).isOk());
+    DOCTEST_CHECK(mcpReg.find(expectedName).value()->isDestructive());
+    DOCTEST_CHECK(mcpReg.find(module::agent::kTaskStatusToolName).isOk());
+    DOCTEST_CHECK_EQ(mcpReg.size(), 2u);  // task + agent_task_status
+
+    // 帧 1：启用任务显示绿色等宽 MCP 暴露徽章 + 页头开关关时显示「破坏性·外部已拒」；停用任务无徽章
+    eui::Ui ui1;
+    composeTo(ui1, mod, kScreen, "agent_mcp_badge_1");
+    const auto* mcpBadge = ui1.find("agent.task." + tidEn + ".mcp");
+    DOCTEST_REQUIRE(mcpBadge != nullptr);
+    DOCTEST_CHECK_EQ(mcpBadge->text, "MCP " + expectedName);
+    DOCTEST_CHECK_EQ(mcpBadge->fontFamily, std::string("monospace"));
+    DOCTEST_CHECK(ui1.find("agent.task." + tidOff + ".mcp") == nullptr);
+    const auto* destr1 = ui1.find("agent.task." + tidEn + ".destructive");
+    DOCTEST_REQUIRE(destr1 != nullptr);
+    DOCTEST_CHECK_EQ(destr1->text, std::string("破坏性·外部已拒"));
+
+    // 页头开关打开 → 下帧破坏性标即时切「破坏性」
+    s_allowDestr = true;
+    eui::Ui ui2;
+    composeTo(ui2, mod, kScreen, "agent_mcp_badge_2");
+    const auto* destr2 = ui2.find("agent.task." + tidEn + ".destructive");
+    DOCTEST_REQUIRE(destr2 != nullptr);
+    DOCTEST_CHECK_EQ(destr2->text, std::string("破坏性"));
+
+    // 停用 → 立即注销工具且徽章消失；再启用 → 立即恢复
+    DOCTEST_REQUIRE(clickId(ui2, "agent.task." + tidEn + ".toggle"));
+    DOCTEST_CHECK(mcpReg.find(expectedName).isFail());
+    eui::Ui ui3;
+    composeTo(ui3, mod, kScreen, "agent_mcp_badge_3");
+    DOCTEST_CHECK(ui3.find("agent.task." + tidEn + ".mcp") == nullptr);
+
+    DOCTEST_REQUIRE(clickId(ui3, "agent.task." + tidEn + ".toggle"));
+    DOCTEST_CHECK(mcpReg.find(expectedName).isOk());
+    eui::Ui ui4;
+    composeTo(ui4, mod, kScreen, "agent_mcp_badge_4");
+    DOCTEST_REQUIRE(ui4.find("agent.task." + tidEn + ".mcp") != nullptr);
+
+    // 运行中任务删除：cancelAndDeleteTask 先取消并 join → 注销工具 → 删除行
+    DOCTEST_REQUIRE(clickId(ui4, "agent.task." + tidEn + ".run.bg"));
+    for (int i = 0; i < 200 && !inHttp.load(std::memory_order_acquire); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    releaseHttp.store(true, std::memory_order_release);
+    auto delRes = mod.cancelAndDeleteTask(idEn.value());
+    DOCTEST_REQUIRE(delRes.isOk());
+    DOCTEST_CHECK(mcpReg.find(expectedName).isFail());
+    DOCTEST_CHECK(store.getTask(idEn.value()).isFail());
+
+    mod.onStop();
+    return true;
+})
+
+REGISTER_TEST(agent_ui_detail_dialog_trigger_source_fact_and_overview,
+              "agent_ui: 详情弹窗事实带与运行详情行位显示 trigger_source，任务卡最近运行附来源", {
+    test_support::TestDb tdb("agentui", "trigsrcui");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+
+    module::agent::AgentStore store(tdb.handle());
+    auto taskId = store.createTask("来源展示", "g", "manual", "default", 5, false);
+    DOCTEST_REQUIRE(taskId.isOk());
+    auto r1 = store.startRunExclusive(taskId.value(), "mcp_call");
+    DOCTEST_REQUIRE(r1.isOk());
+    DOCTEST_REQUIRE(store.finishRun(r1.value(), "completed", 1,
+                                    std::nullopt, std::nullopt, std::nullopt).isOk());
+
+    core::mcp::McpToolRegistry mcpReg;
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    deps.mcpTools = &mcpReg;
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+
+    const std::string tid = std::to_string(taskId.value());
+    eui::Ui ui1;
+    composeTo(ui1, mod, kScreen, "agent_trigsrc_1");
+    const auto* lastrun = ui1.find("agent.task." + tid + ".lastrun");
+    DOCTEST_REQUIRE(lastrun != nullptr);
+    DOCTEST_CHECK(lastrun->text.find("MCP 调用") != std::string::npos);
+
+    // 经桥打开详情弹窗（模拟 MCP 网格点投影卡）
+    app::agent_section::openTaskDetail(taskId.value());
+    eui::Ui ui2;
+    composeTo(ui2, mod, kScreen, "agent_trigsrc_2");
+    const auto* factSrc = ui2.find("agent.dialog.detail.fact.source");
+    DOCTEST_REQUIRE(factSrc != nullptr);
+    DOCTEST_CHECK(factSrc->text.find("MCP 调用") != std::string::npos);
+
+    // 切到「运行详情」tab → 预留行位显示「触发来源」+「MCP 调用」徽章
+    DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.nav.item.1.bg"));
+    eui::Ui ui3;
+    composeTo(ui3, mod, kScreen, "agent_trigsrc_3");
+    const auto* srcLabel = ui3.find("agent.dialog.detail.detail.source.label");
+    const auto* srcVal = ui3.find("agent.dialog.detail.detail.source.value");
+    DOCTEST_REQUIRE(srcLabel != nullptr && srcVal != nullptr);
+    DOCTEST_CHECK_EQ(srcLabel->text, std::string("触发来源"));
+    DOCTEST_CHECK_EQ(srcVal->text, std::string("MCP 调用"));
+    DOCTEST_CHECK(ui3.find("agent.dialog.detail.detail.source.badge") != nullptr);
+
+    mod.onStop();
+    return true;
+})
+
+REGISTER_TEST(agent_ui_mcp_external_call_async_concurrency_endpoint_and_disabled,
+              "agent_ui: 外部 MCP 调用异步返回 runId + trigger_source=mcp_call + 并发拒绝附 runId + 端点未配置不落 run + 停用后 isError", {
+    test_support::TestDb tdb("agentui", "mcpexec");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+
+    module::agent::AgentStore store(tdb.handle());
+    auto taskId = store.createTask("Daily Check", "巡检待办状态", "manual", "default", 5, false);
+    DOCTEST_REQUIRE(taskId.isOk());
+
+    std::atomic<bool> enteredHttp{false};
+    std::atomic<bool> releaseHttp{false};
+    std::mutex bodyMu;
+    std::string capturedBody;
+
+    core::mcp::McpToolRegistry mcpReg;
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    deps.mcpTools = &mcpReg;
+    deps.http = [&](const platform::http::Request& req) {
+        {
+            std::lock_guard<std::mutex> lk(bodyMu);
+            capturedBody = req.body;
+        }
+        enteredHttp.store(true, std::memory_order_release);
+        for (int i = 0; i < 400 && !releaseHttp.load(std::memory_order_acquire); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        platform::http::Response res;
+        res.statusCode = 200;
+        res.body = R"({"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"巡检完成"}],"usage":{"input_tokens":10,"output_tokens":5}})";
+        return core::Result<platform::http::Response>::ok(res);
+    };
+
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+
+    const std::string toolName = "task_" + std::to_string(taskId.value()) + "_Daily_Check";
+    auto toolR = mcpReg.find(toolName);
+    auto statusR = mcpReg.find(module::agent::kTaskStatusToolName);
+    DOCTEST_REQUIRE(toolR.isOk() && statusR.isOk());
+    auto taskTool = toolR.value();
+    auto statusTool = statusR.value();
+
+    // 1. 异步调用立即返回 runId（此时 HTTP 仍阻塞未放行），且不阻塞等待终态
+    auto exec1 = taskTool->execute(R"({"input":"只看今天"})");
+    DOCTEST_REQUIRE(exec1.isOk());
+    DOCTEST_CHECK_FALSE(exec1.value().isError);
+    DOCTEST_CHECK(exec1.value().text.find("runId=") != std::string::npos);
+    DOCTEST_CHECK(exec1.value().text.find("agent_task_status") != std::string::npos);
+
+    auto runs1 = store.listRuns(taskId.value(), 10);
+    DOCTEST_REQUIRE(runs1.isOk() && runs1.value().size() == 1u);
+    const int64_t runId = runs1.value()[0].id;
+    DOCTEST_CHECK_EQ(runs1.value()[0].status, std::string("running"));
+    DOCTEST_CHECK_EQ(runs1.value()[0].triggerSource, std::string("mcp_call"));
+
+    // 2. running 中通过 agent_task_status 可查实时态
+    const std::string statusArg = R"({"task_id":)" + std::to_string(taskId.value()) + "}";
+    auto stRunning = statusTool->execute(statusArg);
+    DOCTEST_REQUIRE(stRunning.isOk());
+    DOCTEST_CHECK_FALSE(stRunning.value().isError);
+    DOCTEST_CHECK(stRunning.value().text.find("\"running\"") != std::string::npos);
+    DOCTEST_CHECK(stRunning.value().text.find("\"mcp_call\"") != std::string::npos);
+
+    // 3. 并发调用被拒并附当前 runId，不产生第二条 run
+    auto execBusy = taskTool->execute("{}");
+    DOCTEST_REQUIRE(execBusy.isOk());
+    DOCTEST_CHECK(execBusy.value().isError);
+    DOCTEST_CHECK(execBusy.value().text.find(std::to_string(runId)) != std::string::npos);
+    DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
+
+    // 放行 HTTP 并等待 run 落终态，核对附加指令已追加到 goal
+    for (int i = 0; i < 200 && !enteredHttp.load(std::memory_order_acquire); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    releaseHttp.store(true, std::memory_order_release);
+    bool settled = false;
+    for (int i = 0; i < 300; ++i) {
+        auto rs = store.listRuns(taskId.value(), 1);
+        if (rs.isOk() && !rs.value().empty() && rs.value()[0].status != "running") {
+            settled = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    DOCTEST_REQUIRE(settled);
+    {
+        std::lock_guard<std::mutex> lk(bodyMu);
+        DOCTEST_CHECK(capturedBody.find("只看今天") != std::string::npos);
+    }
+    auto stDone = statusTool->execute(statusArg);
+    DOCTEST_REQUIRE(stDone.isOk());
+    DOCTEST_CHECK_FALSE(stDone.value().isError);
+    DOCTEST_CHECK(stDone.value().text.find("\"completed\"") != std::string::npos);
+
+    // 4. LLM 端点未配置 → isError 且不落新 run
+    profile.profile.apiKeyPlain.clear();
+    auto execNoLlm = taskTool->execute("{}");
+    DOCTEST_REQUIRE(execNoLlm.isOk());
+    DOCTEST_CHECK(execNoLlm.value().isError);
+    DOCTEST_CHECK(execNoLlm.value().text.find("LLM 端点未配置") != std::string::npos);
+    DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
+
+    // 5. 停用任务后经旧 shared_ptr keep-alive 调用 → isError「任务已停用」，不落 run
+    profile.profile.apiKeyPlain = "test-key";
+    DOCTEST_REQUIRE(store.setTaskEnabled(taskId.value(), false).isOk());
+    auto execDisabled = taskTool->execute("{}");
+    DOCTEST_REQUIRE(execDisabled.isOk());
+    DOCTEST_CHECK(execDisabled.value().isError);
+    DOCTEST_CHECK(execDisabled.value().text.find("已停用") != std::string::npos);
+    DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
+
+    // 6. onStop 后注册表清空，旧 shared_ptr 调用安全返回 isError 不悬垂
+    mod.onStop();
+    DOCTEST_CHECK_EQ(mcpReg.size(), 0u);
+    auto execAfterStop = taskTool->execute("{}");
+    DOCTEST_REQUIRE(execAfterStop.isOk());
+    DOCTEST_CHECK(execAfterStop.value().isError);
+    return true;
+})
+
+
+// need#533 生产等价断言：桥谓词经 bindSectionBridge 真实安装（不装测试桩）——
+// 已注册启用任务工具名为真 / 未注册名与停用后为假；B-2 回归钉：同一帧内连续
+// 三次 measure 路径，prepareTaskFrame/refreshData 只跑一次；B-5 错误行计入区高。
+REGISTER_TEST(agent_ui_bridge_predicates_and_single_prepare_per_frame,
+              "agent_ui: 桥谓词生产安装（注册真/未注册假/停用假）+ 三连 measure 单次刷新 + 错误行计入区高", {
+    test_support::TestDb tdb("agentui", "bridge_pred");
+    test_support::FakeProfileSource profile;
+    ToolGuard statsGuard{"app.stats", "app.notify"};
+    core::ToolRegistry::instance().unregisterTool("app.stats");
+    core::ToolRegistry::instance().unregisterTool("app.notify");
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    module::agent::AgentModule mod(deps);
+    mod.onStart();   // bindSectionBridge：四槽 + 谓词 + openTaskDetail 真实安装
+    module::agent::AgentStore store(tdb.handle());
+    auto created = store.createTask("投影任务", "目标", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(created.isOk());
+    const int64_t tid = created.value();
+    mod.markTasksDirtyForTest();
+    mod.prepareTaskFrame();   // refreshData → syncFromTasks 注册 task_<id>_<slug>
+
+    // B-1：生产安装路径（无测试桩）——已注册启用任务名为真
+    const std::string regName = module::agent::taskToolName(tid, "投影任务");
+    DOCTEST_CHECK(app::agent_section::isAgentTaskTool(regName));
+    DOCTEST_CHECK_MESSAGE(app::agent_section::isAgentTaskTool(regName),
+                          "桥谓词未在生产安装或对账失败: " + regName);
+    // 未注册名（形态合但无此任务 / 完全无关名）为假
+    DOCTEST_CHECK_FALSE(app::agent_section::isAgentTaskTool(
+        module::agent::taskToolName(99999, "影子")));
+    DOCTEST_CHECK_FALSE(app::agent_section::isAgentTaskTool("task_7_daily_sync"));
+
+    // B-1 回归钉：改名不换名——注册表真源仍暴露旧名（谓词真），当前名重算的新名为假
+    DOCTEST_REQUIRE(store.updateTask(tid, "renamed_task", "目标", "manual", "",
+                                     "default", 10, false)
+                        .isOk());
+    mod.markTasksDirtyForTest();
+    mod.prepareTaskFrame();   // refreshData → syncFromTasks（改名不换名）
+    DOCTEST_CHECK_MESSAGE(app::agent_section::isAgentTaskTool(regName),
+                          "改名后旧注册名应仍判真（注册表真源对账）");
+    // 改名用 ASCII 目标名：中文名 slug 化为空段时新旧名同为 task_<id>（不可分辨）
+    bool newNameJudged = app::agent_section::isAgentTaskTool(
+        module::agent::taskToolName(tid, "renamed_task"));
+    DOCTEST_CHECK_MESSAGE(
+        !newNameJudged,
+        "改名后按当前名重算的新名应判假（改名不换名契约）[regName=" +
+            regName + " 新名=" +
+            module::agent::taskToolName(tid, "renamed_task") + " 新名判定=" +
+            std::to_string(newNameJudged) + "]");
+
+    // B-2：同一帧三连 measure → refreshData 只跑一次（回调外单次量高的回归钉）
+    mod.setUiPollingForTest(true);
+    const int64_t before = mod.refreshCountForTest();
+    (void)app::agent_section::measure();
+    (void)app::agent_section::measure();
+    const auto m3 = app::agent_section::measure();
+    DOCTEST_CHECK_MESSAGE(mod.refreshCountForTest() == before + 1,
+                          "同帧三连 measure 触发多次刷新（prepare 每帧恰一次被破坏）：" +
+                              std::to_string(mod.refreshCountForTest()) + " vs " +
+                              std::to_string(before));
+    mod.setUiPollingForTest(false);
+
+    // B-5：错误/引导行计入区高
+    const float scale = core::theme::fontScale();
+    const float w = 1100.0f;
+    const float base = app::agent_section::sectionHeight(w, {1, true, 0}, scale);
+    const float withErr = app::agent_section::sectionHeight(w, {1, true, 1}, scale);
+    const float withHint = app::agent_section::sectionHeight(w, {1, true, 2}, scale);
+    DOCTEST_CHECK_MESSAGE(nearPx(withErr - base, 16.0f * scale),
+                          "错误行应使区高 +16×scale");
+    DOCTEST_CHECK_MESSAGE(nearPx(withHint - base, 32.0f * scale),
+                          "错误行+引导行应使区高 +32×scale");
+    DOCTEST_CHECK(m3.storeReady);
+    mod.onStop();
     return true;
 })

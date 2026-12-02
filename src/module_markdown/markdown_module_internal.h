@@ -272,6 +272,7 @@ inline ViewMode nextMode(ViewMode m) {
 // [[maybe_unused]] 不可删：本 TU 无引用，clang -Wunused-const-variable 会报。
 [[maybe_unused]] constexpr float kDefaultEditorFontSize = 15.0f;
 constexpr float kTextColumnInsetX = 8.0f;
+[[maybe_unused]] constexpr float kStatusBarH = 22.0f;
 // kPreviewColumnWidth(760) 已废（池 bug#4：预览列宽改随窗宽自适应，2026-11-11 拍板）
 
 // bug514：预览单次物化预算（治 ≥7MB 笔记预览后 RSS 244MB 平台期）。
@@ -563,7 +564,7 @@ private:
                         const core::theme::Tokens& t) ;
 
     // 方案 A 笔记标签条：已打开的笔记以 tab 行展示在头部与编辑器之间。
-    // 每 tab = 笔记名 + 关闭钮；激活 tab = need501 B 连体卡（surfaceElevated 底+顶部胶囊指示条+accentText 字，2026-11-24 翻案，S2.2 块面式废除）。
+    // 每 tab = 笔记名 + 关闭钮；激活 tab = 常规 tab（底部 2px 指示条 + accentText 600 字重，底板与未选一致）。
     // 关闭最后一个 tab 回到空态；数据源 = openNotes_ 向量（会话内存态）。
     // 池130：不再横跨整页/全局扣高——由调用方按页坐标放在编辑列顶部
     //（x=树面板动画宽+gap，宽=编辑列宽），树列恢复满高。
@@ -574,7 +575,7 @@ private:
                         const core::theme::Tokens& t,
                         const components::theme::ThemeColorTokens& componentTheme) ;
 
-    // 池130：tab 带压顶量（kNoteTabBandH，无标签 = 0）。只用于与 tab 带同 x/宽的那列。
+    // tab 带压顶量（kNoteTabBandH，无标签 = 0）；所有正文列（含 Split 预览列）同源下移。
     float tabBandInset() const { return openNotes_.empty() ? 0.0f : kNoteTabBandH; }
 
     // 关闭一个标签页：从 openNotes_ 移除，若关闭的是当前活跃笔记则切换到最后剩余项
@@ -644,7 +645,7 @@ private:
                 ui_kit::emptyState(ui, columnId + ".hint", opts, 16.0f,
                                    topInset + 16.0f, midW - 32.0f,
                                    std::max(0.0f, shellH - 62.0f), t);
-                drawStatusBar(ui, 0.0f, bodyH - 22.0f, midW, t, componentTheme);
+                drawStatusBar(ui, 0.0f, bodyH - kStatusBarH, midW, t, componentTheme);
                 return;
             }
 
@@ -652,17 +653,16 @@ private:
             float colW = midW - kTextColumnInsetX * 2.0f;
             // TODO(面包屑)：展示 currentPath_ 路径（§3.2.4 补充项，签认可划）。
             // 数据链待核——审计未覆盖路径读取链，暂不硬做。
-            drawTagBar(ui, colX, topInset + 8.0f, colW, t, componentTheme);
-            // bug#164（打回#1 修正）：chip 栏含内置「添加标签」输入（md.tags.add
-            // 120×24，§3.3.4，无标签也恒绘制）——带高不可随标签数收缩，仅顶距可
-            // 收敛：16→8 对齐 kTextColumnInsetX 横向留白（W2 MD-02 编辑区留白最小
-            // 化同源）。输入顶链 = 8 顶距 + 24 chip 行 + 8 间距 = 40。
+            drawTagBar(ui, colX, topInset + kTextColumnInsetX, colW, t, componentTheme);
+            // chip 栏含内置「添加标签」输入（md.tags.add 120×24，无标签也恒绘制），
+            // 顶距对齐 kTextColumnInsetX：8 顶距 + 24 chip 行 + 8 间距 = 40。
             const float colY = topInset + 40.0f;
-            const float colH = std::max(0.0f, bodyH - colY - 22.0f - 8.0f);
+            const float colH =
+                std::max(0.0f, bodyH - colY - kStatusBarH - kTextColumnInsetX);
 
             body(TextColumnGeometry{colX, colY, colW, colH});
 
-            drawStatusBar(ui, 0.0f, bodyH - 22.0f, midW, t, componentTheme);
+            drawStatusBar(ui, 0.0f, bodyH - kStatusBarH, midW, t, componentTheme);
         }).build();
     }
 

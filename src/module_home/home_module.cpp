@@ -424,7 +424,7 @@ public:
     std::string iconGlyph() const override { return eui::utf8(0xF015); }  // fa-house
 
     void onStart() override {
-        // A-7：智能体工具改了待办 → 首页统计（待办/逾期）需重查；只置原子脏标记。
+        // MCP 工具改了待办 → 首页统计（待办/逾期）需重查；只置原子脏标记。
         todoChangedSub_ = ::core::event::bus().subscribe(
             ::core::event::kTodoChangedByTool, [this](const std::string&) {
                 todoChangedDirty_.store(true, std::memory_order_release);
@@ -497,7 +497,7 @@ public:
     }
 
     void compose(eui::Ui& ui, const eui::Screen& screen) override {
-        // A-7：智能体工具改待办 → 本帧重查统计（与 onPageEnter 同一条路径）。
+        // MCP 工具改待办 → 本帧重查统计（与 onPageEnter 同一条路径）。
         if (todoChangedDirty_.exchange(false, std::memory_order_acq_rel)) {
             refreshStats();
         }
@@ -958,7 +958,7 @@ private:
     bool workspaceEmpty_ = false;
     bool onboardDismissed_ = false;
     std::string statsError_;
-    // A-7：智能体工具写待办 → 置脏，compose 首步重查（handler 可能来自工具线程，只碰原子）。
+    // MCP 工具写待办 → 置脏，compose 首步重查（handler 可能来自工具线程，只碰原子）。
     std::atomic<bool> todoChangedDirty_{false};
     ::core::event::EventBus::Subscription todoChangedSub_;
     LastCallRate lastRate_;

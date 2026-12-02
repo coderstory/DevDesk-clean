@@ -210,6 +210,15 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
         finishSettingsPanel(false);  // bug278④：Esc=取消（丢弃草稿）
         return true;
     }
+    // P1-2 (#534)：右键菜单开着时 Esc 优先关闭，禁止透传 \x1b 给终端
+    if (event.isDown() && event.key == eui::InputKey::Escape && page_.ctxMenuOpen()) {
+        page_.closeCtxMenu();
+        return true;
+    }
+    if (event.isDown() && event.key == eui::InputKey::Escape && page_.ctxTabMenuOpen()) {
+        page_.closeCtxTabMenu();
+        return true;
+    }
     // need#452：目录弹层 Esc 关闭（面板优先于本层，见上；不改既有键序）
     if (event.isDown() && event.key == eui::InputKey::Escape && page_.dirMenuOpen()) {
         page_.closeDirMenu();

@@ -172,7 +172,7 @@ std::string buildTaskDraftSystemPrompt(std::time_t now,
                                        const std::vector<std::string>& toolNames) {
     std::string p;
     p +=
-        "你是 DevDesk 智能体页的「任务配置助手」。用户会用一句话描述他想要的任务，"
+        "你是 DevDesk MCP 页的「任务配置助手」。用户会用一句话描述他想要的任务，"
         "你只负责把它转成一份结构化任务草稿。你不执行任务、不调用工具、不回答任务"
         "本身的问题，只输出草稿 JSON。\n\n";
     // 模型没有时钟：相对时间（明天 / 下周一 / 八点）只能靠宿主给的这一行换算，

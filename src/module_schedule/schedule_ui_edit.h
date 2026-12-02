@@ -76,8 +76,8 @@ struct EditFormState {
     int64_t eventCooldownSec = 0;
 
     // 通用：动作（§4.3）/ 渠道多选 / 错过策略（§4.6）
-    std::string actionKind = "remind";   // remind/remind_open/run_task/webhook_only
-    std::string actionJson;              // remind_open: {"deeplink":...}；run_task: {"key":...}（键名与 action_runner.cpp extract("key") 对齐，禁用别名）
+    std::string actionKind = "remind";   // remind/remind_open/run_task/webhook_only/alarm
+    std::string actionJson;              // remind/remind_open/alarm: {"title","body"}（alarm 仅 body，title 取规则名）；remind_open 另有 {"deeplink":...}；run_task: {"key":...}（键名与 action_runner.cpp extract("key") 对齐，禁用别名）
     std::vector<int64_t> channelIds;
     std::string missedPolicy = "once";   // once/skip/all
 
