@@ -51,6 +51,11 @@ struct ColorTokens {
     // 仅 3.18:1，低于 WCAG AA 4.5:1。浅色档 = 深红；深色档 = error 同值。
     // 错误文字用本 token；红底/边框/圆点/图标继续用 error
     eui::Color errorText;
+    // 危险动作钮三态（need583 设计 §4.6）：底色 = error 本槽，本两槽为 hover/按下
+    // 加深档——浅 #DC2626/#B91C1C、深 #EF4444/#DC2626。红底白字按钮专用，
+    // 错误文字继续用 errorText
+    eui::Color errorActionHover;
+    eui::Color errorActionPressed;
     // success / warning 作文字色的专用 token（同 errorText 模式，need260/261 批）：
     // 浅色 #10B981/#F59E0B 作 12px 小字压白底仅 ~2.3:1，低于 WCAG AA 4.5:1。
     // 浅色档 = 加深（#157E4E 5.1:1 / #B45309 4.52:1）；深色档 = success/warning 同值。

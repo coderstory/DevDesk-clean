@@ -39,6 +39,7 @@
 #include "core/component_theme.h"
 #include "platform/github_api.h"     // platform::github::ApiLogEntry（弹窗日志源；GithubApi 由同步引擎持有）
 #include <core/platform/platform.h>
+#include <core/time.h>  // core::time::nowUnix（need#583 绑定面板锁定/令牌到期判定）
 #include "home_anim_bridge.h"  // need506：档位写运行时镜像   // core::platform::requestUiUpdate（唤醒主循环）
 #include <core/window/window_backend.h>   // core::window::setClipboardText（复制详情）
 #include "platform/autostart.h"      // platform::autostart（开机自启动注册态回读/写入，UAT6）
@@ -55,6 +56,7 @@
 #include <ui_kit/columns.h>
 #include <ui_kit/dialog_form.h>  // 155 批：同步说明弹窗正文（drawDialogText）
 #include <ui_kit/dialog_shell.h>  // need156：标准弹窗壳（同步说明弹窗）
+#include <ui_kit/light_toast.h>  // need#583：绑定面板轻提示（showLightToast）
 #include <ui_kit/metrics.h>  // kHeaderH（页头行高；kSettingsHeaderH 已并入共享源）
 #include <ui_kit/toast.h>
 #include <ui_kit/wtab.h>
@@ -91,6 +93,7 @@
 // 合并到同一 `app` 命名空间（与 EUI-NEO 的 app:: 前置声明并存，函数名不冲突）。
 namespace app {
 void setFluidBackgroundEnabled(bool enabled);
+void setFluidBackgroundIntensity(int percent);
 }
 
 namespace module::settings {
@@ -602,6 +605,22 @@ public:
                      : "动态背景已关闭（恢复静态背景）");
         LOG_INFO("Settings: fluidBackgroundEnabled → " +
                  std::string(on ? "true" : "false"));
+    }
+
+    // 动态背景浓度滑杆（need#578，%）：拖动逐帧回调 1% 量化落 cfg（同档值早退防
+    // 重落库）+ app 侧运行时镜像同步（drawFluidBackground 每帧读）+ requestUiUpdate
+    // 唤醒下一帧重画晕层——即时生效，无重启概念。
+    void applyFluidBackgroundIntensityPercent(int percent) {
+        percent = std::clamp(percent, kMinFluidBackgroundIntensityPercent,
+                             kMaxFluidBackgroundIntensityPercent);
+        if (percent == cfg_.fluidBackgroundIntensityPercent) return;
+        cfg_.fluidBackgroundIntensityPercent = percent;
+        ::app::setFluidBackgroundIntensity(percent);
+        core::platform::requestUiUpdate();  // 唤醒下一帧 compose（晕层浓度重画）
+        persist();
+        setStatus("动态背景浓度：" + std::to_string(percent) + "%（实时生效）");
+        LOG_INFO("Settings: fluidBackgroundIntensityPercent → " +
+                 std::to_string(percent) + "%");
     }
 
     // need506 定稿：留白动画开关——写运行时镜像（home_anim 缝）+ 落库 + 唤醒 compose。
@@ -1719,14 +1738,55 @@ public:
         mcpRunning_ = mcpLive.running;
         mcpLivePort_ = mcpLive.port;
         mcpLastError_ = mcpLive.lastError;
-        // 网页访问快照（need#490 W6）：服务未装配 → 空快照（卡内故障占位）；
-        // start/stop 失败原因覆盖快照 error 槽（开关回弹 + 红字）。
+        // 网页访问快照（need#490 W6 + need#583 绑定面板）：服务未装配 → 空快照
+        //（卡内故障占位）；start/stop 与绑定服务层失败原因覆盖快照 error 槽。
+        // need#583 面板状态机（每帧采样后覆写三槽，服务实现不填——见
+        // core/web_terminal_service.h 契约）。
         auto* webSvc = webService();
         webSnapshot_ =
             webSvc ? webSvc->snapshot() : ::core::WebAccessSnapshot{};
+        if (webSvc != nullptr) {
+            if (!webBindSeeded_) {
+                webBind_.dismissed = cfg_.webBindDismissed;
+                webBindSeeded_ = true;
+            }
+            const std::int64_t nowSec = ::core::time::nowUnix();
+            if (webBind_.lockUntil > 0 && nowSec >= webBind_.lockUntil) {
+                // S3→S1（设计 §3）：倒计时归零自动解锁——input 清空、次数重置；
+                // 令牌已在 bind_invalid 时作废，解锁即重新生成密钥
+                webBind_.lockUntil = 0;
+                webBind_.remainingAttempts = kWebBindMaxAttempts;
+                webBind_.code.clear();
+                refreshWebToken();
+            }
+            // S1 令牌到期沿自动重生成（设计 §6「服务开即生成密钥，无空档」）：
+            // 上一帧 >0 本帧 ≤0 触发一次；刷新失败不重试（沿不再出现，防每帧刷屏）
+            if (webBindLastTokenSec_ > 0 &&
+                webSnapshot_.tokenRemainingSec <= 0 &&
+                webSnapshot_.bindTime == 0 && webSnapshot_.running &&
+                webBind_.lockUntil == 0 && !webBind_.dismissed) {
+                refreshWebToken();
+                webBind_.remainingAttempts = kWebBindMaxAttempts;
+                webBind_.code.clear();
+            }
+            // 首访分支（审查 P1）：设置页首开时令牌可能已过期（服务开≥5 分钟后
+            // 首进页、lastTokenSec_ 初值 -1 永不满足上方沿条件）——S1 会拿无 QR
+            // 快照永久占位「生成中」。首帧补判定：未见令牌+令牌已到期+待绑定态
+            // → 立即重生成，守住「服务开即有码可扫」承诺。
+            if (webBindLastTokenSec_ < 0 &&
+                webSnapshot_.tokenRemainingSec <= 0 &&
+                webSnapshot_.bindTime == 0 && webSnapshot_.running &&
+                webBind_.lockUntil == 0 && !webBind_.dismissed) {
+                refreshWebToken();
+            }
+            webBindLastTokenSec_ = webSnapshot_.tokenRemainingSec;
+            webSnapshot_.bindPanel =
+                classifyWebBindPanel(webSnapshot_, webBind_, nowSec);
+            webSnapshot_.bindRemainingAttempts = webBind_.remainingAttempts;
+            webSnapshot_.bindLockUntil = webBind_.lockUntil;
+        }
         if (!webError_.empty()) webSnapshot_.error = webError_;
-        webAccessHeight_ = webAccessCardHeight(webSnapshot_, webBindingConfirm_,
-                                               contentW);
+        webAccessHeight_ = webAccessCardHeight(webSnapshot_, contentW);
         const auto compTheme = core::theme::componentTokensWeChat(t);
 
         ui.column("settings.root")
@@ -1872,6 +1932,25 @@ public:
 
         drawToast(ui, screen, t);
         drawGithubSyncErrorDialog(ui, screen, t);
+        // need#583 D1 解绑弹窗（模块级 overlay；Esc/遮罩/取消三路径同效）
+        drawWebUnbindConfirmDialog(
+            ui, screen, t, webBindingConfirm_, [this] { confirmRevokeBinding(); },
+            [this] { webBindingConfirm_ = false; });
+        // need#583 轻提示（绑定成功/已解绑）：页视口中心偏上，1.5s 自动消失
+        //（claude_ui_detail 复制提示同款 state 机：成员存文案+时戳，超时自清）
+        if (!webBindToast_.empty()) {
+            const float elapsed =
+                std::chrono::duration<float>(std::chrono::steady_clock::now() -
+                                             webBindToastTime_)
+                    .count();
+            if (elapsed >= ui_kit::kLightToastDurationSec) {
+                webBindToast_.clear();
+            } else {
+                ui_kit::showLightToast(ui, "settings.webbind.toast",
+                                       webBindToast_, screen.width * 0.5f,
+                                       screen.height * 0.38f, t);
+            }
+        }
 
         LOG_DEBUG("Settings 模块 compose 完成");
     }
@@ -1958,13 +2037,95 @@ private:
             LOG_WARN("Settings: 网页绑定令牌刷新失败: " + r.errorMessage());
     }
 
+    // ── need#583 绑定面板 actions ──
+
+    void showWebBindToast(const std::string& msg) {
+        webBindToast_ = msg;
+        webBindToastTime_ = std::chrono::steady_clock::now();
+    }
+
+    void setWebBindCode(const std::string& v) {
+        webBind_.code = sanitizeWebBindCode(v);
+    }
+
+    void discardWebBindCode() {
+        webBind_.code.clear();  // Esc 清空（设计 §5）
+    }
+
+    void skipWebBinding() {
+        webBind_.dismissed = true;   // S1→S4 落点；幂等无副作用（设计 §5）
+        webBind_.code.clear();
+        if (!cfg_.webBindDismissed) {
+            cfg_.webBindDismissed = true;
+            persist();
+        }
+    }
+
+    void startWebBinding() {
+        webBind_.dismissed = false;  // S4→S1；密钥已就绪或即时生成（设计 §5）
+        webBind_.code.clear();
+        if (cfg_.webBindDismissed) {
+            cfg_.webBindDismissed = false;
+            persist();
+        }
+        auto* svc = webService();
+        if (svc == nullptr) return;
+        const auto snap = svc->snapshot();
+        if (snap.bindTime == 0 && snap.tokenRemainingSec <= 0) {
+            refreshWebToken();  // 令牌过期/作废 → 现场生成新密钥
+            webBind_.remainingAttempts = kWebBindMaxAttempts;
+        }
+    }
+
+    void confirmWebBinding() {
+        auto* svc = webService();
+        if (svc == nullptr) return;
+        if (webBind_.code.size() != 6 || webBind_.lockUntil != 0) return;
+        const auto r = svc->confirmBinding(webBind_.code);
+        if (r.isOk()) {
+            // S5：绑定真值下一帧由快照反映；面板全清（含 dismiss——已绑定无收起态）
+            webBind_ = WebBindPanelState{};
+            showWebBindToast("绑定成功");
+            if (cfg_.webBindDismissed) {
+                cfg_.webBindDismissed = false;
+                persist();
+            }
+            return;
+        }
+        const std::string err = r.errorMessage();
+        if (err == "bad_code" || err == "bind_invalid") {
+            // input 无程序化全选 API → 清空草稿等价「全选待重输」（少一键）
+            webBind_.code.clear();
+            applyWebBindConfirmError(webBind_, err, ::core::time::nowUnix());
+            return;
+        }
+        // bad_token/no_token/persist_failed：面板不设独立错误分支（设计 §6），
+        // 走头区服务错误行；令牌已作废/已回滚 → 重新生成密钥让用户重扫
+        webError_ = err == "persist_failed"
+                        ? "绑定保存失败，已重新生成密钥，请重新扫码确认"
+                        : "绑定二维码已失效，已重新生成，请重新扫码";
+        webBind_.code.clear();
+        refreshWebToken();
+        webBind_.remainingAttempts = kWebBindMaxAttempts;
+    }
+
     void confirmRevokeBinding() {
         webBindingConfirm_ = false;
         auto* svc = webService();
         if (svc == nullptr) return;
         auto r = svc->revokeBinding();
-        if (r.isFail())
+        if (r.isFail()) {
             LOG_WARN("Settings: 撤销网页验证器绑定失败: " + r.errorMessage());
+            return;
+        }
+        // D1 确认 → toast「已解绑」→ S4 落点（设计 §3：解绑不回展开态）
+        webBind_ = WebBindPanelState{};
+        webBind_.dismissed = true;
+        showWebBindToast("已解绑");
+        if (!cfg_.webBindDismissed) {
+            cfg_.webBindDismissed = true;
+            persist();
+        }
     }
 
     // 7 个下拉共用一个「谁打开着」索引（取值语义见 settings_ui_logic.h）。
@@ -2006,6 +2167,9 @@ private:
         a.applyEditorFontPreset = [this](int idx) { applyEditorFontPreset(idx); };
         a.applyAutostartEnabled = [this](bool on) { applyAutostartEnabled(on); };
         a.applyFluidBackgroundEnabled = [this](bool on) { applyFluidBackgroundEnabled(on); };
+        a.applyFluidBackgroundIntensityPercent = [this](int pct) {
+            applyFluidBackgroundIntensityPercent(pct);
+        };
         a.applyHomeAnimEnabled = [this](bool on) { applyHomeAnimEnabled(on); };
         a.applyPreventSleepEnabled = [this](bool on) { applyPreventSleepEnabled(on); };
         a.applyNotepadAssocEnabled = [this](bool on) { applyNotepadAssocEnabled(on); };
@@ -2053,10 +2217,17 @@ private:
             webPortFeedback_.clear();
             webPortFeedbackError_ = false;
         };
-        a.refreshWebToken = [this] { refreshWebToken(); };
         a.requestRevokeBinding = [this] { webBindingConfirm_ = true; };
         a.confirmRevokeBinding = [this] { confirmRevokeBinding(); };
         a.cancelRevokeBinding = [this] { webBindingConfirm_ = false; };
+        // need#583 绑定面板
+        a.setWebBindCode = [this](const std::string& v) {
+            setWebBindCode(v);
+        };
+        a.discardWebBindCode = [this] { discardWebBindCode(); };
+        a.confirmWebBinding = [this] { confirmWebBinding(); };
+        a.skipWebBinding = [this] { skipWebBinding(); };
+        a.startWebBinding = [this] { startWebBinding(); };
 
         // need556 快捷键卡回调（录制六态 + 双域冲突 + 恢复默认 + F8 联动）
         a.hotkeyToggleRecord = [this](int rowIndex) {
@@ -2240,13 +2411,14 @@ private:
         in.notepadAssocState = notepadAssocState_;
         in.notepadExtStates = notepadExtStates_;
         in.notepadGuideText = notepadGuideText_;
-        // 网页访问卡（need#490 W6）：服务指针 + 本帧快照 + 输入/确认态
+        // 网页访问卡（need#490 W6 + need#583）：服务指针 + 本帧快照（含面板状态
+        // 机三槽）+ 端口/六位码草稿。D1 弹窗与轻提示为模块级 overlay。
         in.webService = webService();
         in.webAccess = webSnapshot_;
         in.webPortDraft = webPortDraft_;
         in.webPortFeedback = webPortFeedback_;
         in.webPortFeedbackError = webPortFeedbackError_;
-        in.webBindingConfirm = webBindingConfirm_;
+        in.webBindCode = webBind_.code;
         in.webStarting = false;
         // need556 快捷键卡：动作行快照（含录制现场/提示）+ 卡高派生
         ensureHotkeyRows();
@@ -2587,8 +2759,10 @@ private:
     bool mcpRunning_ = false;                 // 桥快照
     int mcpLivePort_ = 0;                     // 桥快照：实际监听端口
     std::string mcpLastError_;                // 桥快照：Failed 时非空
-    // 网页访问卡（need#490 W6）：本帧服务快照 + 派生卡高 + 端口草稿/反馈 +
-    // 删除绑定确认态 + start/stop 失败原因（覆盖快照 error 槽）。
+    // 网页访问卡（need#490 W6 + need#583 绑定面板）：本帧服务快照 + 派生卡高 +
+    // 端口草稿/反馈 + D1 解绑弹窗开关 + start/stop 失败原因（覆盖快照 error 槽）。
+    // need#583 面板状态机：webBind_（会话态）+ dismissed 持久化在
+    // cfg_.webBindDismissed（首次采样种子）+ 轻提示文案/时戳。
     ::core::WebAccessSnapshot webSnapshot_;
     float webAccessHeight_ = 0.0f;
     // need556 快捷键卡：动作行快照（compose 每帧装配；录制/提示状态在此）+ 卡高
@@ -2598,7 +2772,12 @@ private:
     std::string webPortDraft_;
     std::string webPortFeedback_;
     bool webPortFeedbackError_ = false;
-    bool webBindingConfirm_ = false;
+    bool webBindingConfirm_ = false;   // need#583 起语义 = D1 解绑弹窗开
+    WebBindPanelState webBind_;
+    bool webBindSeeded_ = false;       // dismissed 已从 cfg 种子（进程内一次）
+    int webBindLastTokenSec_ = -1;    // 上一帧令牌剩余秒（到期沿触发重生成）
+    std::string webBindToast_;
+    std::chrono::steady_clock::time_point webBindToastTime_{};
     std::string webError_;
     float cardsScrollOffset_ = 0.0f;      // 卡片区 scrollView 滚动位置
     int settingsTab_ = 0;                 // 当前 tab（通用/模块/日志/同步）
