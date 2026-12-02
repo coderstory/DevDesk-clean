@@ -1,6 +1,7 @@
 // src/module_mcp/mcp_page_module.cpp
-// MCP 菜单页实现：页头卡（标题/说明/状态行，宿主安装区默认折叠）+ 破坏性工具行 +
-// 区头 → 工具（ui.flow，列宽自适应 340–420）在列表容器内自滚（外壳不滚、内容区唯一
+// MCP 菜单页实现：页头卡（标题/说明/状态行；整卡可点折叠——宿主安装区 +
+// 破坏性工具开关默认收在折叠区内）+ TAB 行（「MCP 任务」「注册的工具」两区
+// 归并切换，need#572）→ 当前 tab pane 在列表容器内自滚（外壳不滚、内容区唯一
 // 自滚）→ 详情弹窗（components::dialog，关闭 = 按钮 + Esc + backdrop 三通道）→
 // 「试一下」（参数表单校验 + execute 后台线程 + compose 轮询收割，禁 UI 线程直调）。
 // 视觉基准 = 桌面 mcp-menu-demo.html（token 对齐，图标 FA7 码点；页内开关与
@@ -39,6 +40,7 @@
 #include <ui_kit/empty_state.h>
 #include <ui_kit/grid.h>
 #include <ui_kit/materials.h>
+#include <ui_kit/wtab.h>  // need#572：两区 TAB 化（wtabRow 页面级范式）
 #include <ui_kit/wswitch.h>
 
 #include <algorithm>
@@ -137,15 +139,21 @@ namespace {
 // 原为定宽 340，1600 窗内只排 3 张（1020px），右侧空 210px。现在列宽随内容宽
 // 自适应：列数按「能放下多少列最小宽」取，卡宽 = (内容宽 - 列间距×(列数-1)) / 列数。
 // 区间锁 340–420：太窄描述挤、太宽一行字飘。
-// 页头卡折叠钮与宿主安装区行盒尺寸
-constexpr float kHeadCollapseBtnSize = 28.0f;
-constexpr unsigned int kHeadCollapseChevron = 0xF078u;  // fa-chevron-down
-constexpr float kHeadCollapseExpandedRad = 3.14159265f;
+// 页头卡折叠箭头与宿主安装区行盒尺寸
+// need#572：折叠箭头换 FA 图标字体（fa-chevron-right，项目图标惯例）+ 14px 档
+//（13–15 区间取中）+ 真实行高居中（bug#565 同族：textH = fs×1.15、y=(H-textH)
+// ×0.5——lineHeight(容器高) 撑满是假居中，勿回退）。展开态旋 90°（右指→下指）。
+constexpr float kHeadChevronFs = 14.0f;
+constexpr float kHeadChevronBoxW = 24.0f;
+constexpr unsigned int kHeadChevronGlyph = 0xF054u;  // fa-chevron-right
+constexpr float kHeadChevronExpandedRad = 1.5707963f;
 constexpr float kHostRowH = 36.0f;
 constexpr float kHostRowGap = 8.0f;
 constexpr float kHostLabelH = 18.0f;
 constexpr float kHostBtnW = 160.0f;
 constexpr float kHostBtnH = 32.0f;
+// 破坏性开关行高（drawToolSwitchRow 同源；折叠区末行占位用）
+constexpr float kDestrRowH = 64.0f;
 
 constexpr float kCardMinW = 340.0f;
 constexpr float kCardMaxW = 420.0f;
@@ -249,7 +257,7 @@ std::string McpPageModule::shortName() const { return "MCP"; }
 std::string McpPageModule::iconGlyph() const { return "\xEF\x87\xA6"; }
 
 McpPageModule::HeadLayout McpPageModule::computeHeadLayout(
-    const core::theme::Tokens& t) const {
+    const core::theme::Tokens& t, bool withTabs) const {
     HeadLayout l;
     l.pad = t.sizes.spacingXLarge;  // 24
     l.titleH = core::theme::scaled(22.0f);
@@ -265,13 +273,17 @@ McpPageModule::HeadLayout McpPageModule::computeHeadLayout(
     const float hostRowGap = core::theme::scaled(kHostRowGap);
     l.hostRow1Y = l.labelY + l.labelH + hostRowGap;      // 144
     l.hostRow2Y = l.hostRow1Y + l.hostRowH + hostRowGap;  // 188
-    const float collapsedCardH = l.statusY + l.statusH + l.pad;        // 118
-    const float expandedCardH = l.hostRow2Y + l.hostRowH + l.pad;      // 248
+    // need#572：破坏性开关行随折叠区（ZCode 行下 + 行距 8 + 行高 64 + 底距 24）
+    l.destrRowY = l.hostRow2Y + l.hostRowH + hostRowGap;  // 232
+    const float destrRowH = core::theme::scaled(kDestrRowH);
+    const float collapsedCardH = l.statusY + l.statusH + l.pad;                    // 118
+    const float expandedCardH = l.destrRowY + destrRowH + l.pad;                   // 320
     l.cardH = headExpanded_ ? expandedCardH : collapsedCardH;
-    // need#533 R1a：破坏性工具行 / 区头 / 工具网格全部下沉唯一 scrollView，固定区
-    // 只剩页头卡 + 一个 column gap（页头→滚动区）。旧公式 64+26+3×gap 三块全固定。
-    l.headerH = l.cardH + core::theme::scaled(64.0f + 26.0f) +
-                t.sizes.spacingLarge * 2.0f;
+    // 固定区 = 页头卡 + 一个 column gap（页头→tab 行）+（tab 行 + gap）。
+    // need#572：删底部固定空白——旧公式额外预留 scaled(64+26)+2×gap 给已下沉
+    // 滚动区的开关行/区头（need#533 R1a 搬移后未回收），页底常驻 ~106px 空带。
+    l.headerH = l.cardH + t.sizes.spacingLarge +
+                (withTabs ? ui_kit::kWtabHeight + t.sizes.spacingLarge : 0.0f);
     return l;
 }
 
@@ -286,27 +298,37 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     const auto tools = registry_->list();           // 每帧快照（单锁，量小）
 
     // 服务状态行数据源：app::mcp 桥只读快照（本页不放模块启停开关——在设置页；
-    // 页内另有工具权限（破坏性工具）开关）。
+    // 页内工具权限（破坏性工具）开关在页头卡折叠区内。
     const app::mcp::LiveStatus svc = app::mcp::status();
 
-    // 固定区（页头卡 + 破坏性工具行 + 区头）不随列表滚动，宿主安装区默认收起在
-    // 页头卡内；工具网格（或空态）是唯一滚动区，列表区高随折叠态派生。
+    // 每帧恰一次的量取（含 agent 侧 prepareTaskFrame 副作用）：必须在 scrollView
+    // 回调外——本 scrollView 无 contentKey，EUI 每帧进回调 2-3 次（量高+实绘），
+    // 回调内量取会把 prepare/refreshData 放大成每帧 2-3 次免节流主线程 SQL
+    //（bug418 双刷回归源）。need#572：tab 可用性与任务 tab 计数同源此快照，
+    // 且无论当前激活哪个 tab 都量——agent 侧数据刷新不因切 tab 停摆。
+    const auto sectionMeasure = app::agent_section::measure();
+    const bool taskSectionAvailable = sectionMeasure.taskCount >= 0;
+
+    // 固定区（页头卡 + tab 行）不随列表滚动，宿主安装区/破坏性工具开关默认收起
+    // 在页头卡内；滚动区 = 当前 tab pane（need#572 两区 TAB 化），是唯一滚动区。
     const float contentW = std::max(0.0f, screen.width - pad * 2.0f);
-    const HeadLayout head = computeHeadLayout(t);
+    const HeadLayout head = computeHeadLayout(t, taskSectionAvailable);
     const float headInnerW = std::max(0.0f, contentW - head.pad * 2.0f);
+    // need#572：底部固定空白删除——headerH 公式已回收旧预留（见
+    // computeHeadLayout），根列底部 padding 一并移除，滚动区直抵窗口底缘。
     const float listH = std::max(core::theme::scaled(120.0f),
-                                 screen.height - head.headerH -
-                                     t.sizes.spacingXLarge);
+                                 screen.height - head.headerH);
 
     // ⚠ 上游坑（home_module 同款）：column 流式子元素只看流式游标，flow 子元素
     // 必须显式 size()。
     ui.column("mcp.root")
         .width(screen.width)
         .height(core::SizeValue::wrapContent())
-        .padding(pad, 0.0f, pad, t.sizes.spacingXLarge)
+        .padding(pad, 0.0f, pad, 0.0f)
         .gap(t.sizes.spacingLarge)
         .content([&] {
-                    // 页头卡：标题/说明/状态行常驻，分隔线以下宿主安装区默认折叠。
+                    // 页头卡：标题/说明/状态行常驻，分隔线以下宿主安装区+破坏性
+                    // 工具开关默认折叠（need#572：整卡可点开合）。
                     ui.stack("mcp.head")
                         .size(contentW, head.cardH)
                         .content([&] {
@@ -318,16 +340,29 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                                                  0.04f, 0.02f))
                                 .border(1.0f, t.colors.borderDefault)
                                 .build();
-                            const float collapseBtnSize =
-                                core::theme::scaled(kHeadCollapseBtnSize);
-                            const float collapseBtnX =
-                                head.pad + headInnerW - collapseBtnSize;
-                            const float collapseBtnY =
-                                head.titleY +
-                                (head.titleH - collapseBtnSize) * 0.5f;
+                            const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
+                            // need#572：整卡可点折叠（原 28×28 钮区域升级为全卡
+                            // 透明 hit）。z 序：宿主钮/破坏性开关画在其后（更顶层）
+                            // 先命中；纯文本无 handler 不拦。
+                            ui.rect("mcp.head.collapse")
+                                .size(contentW, head.cardH)
+                                .states(kTransparent, kTransparent, kTransparent)
+                                .onClick([this] { headExpanded_ = !headExpanded_; })
+                                .build();
+                            // need#572：折叠箭头换 FA 图标字体 + 14px 档 + 真实行高
+                            // 居中（bug#565 同族：textH = fs×1.15、y=(H-textH)×0.5，
+                            // 勿用「lineHeight(容器高) 撑满」假居中）；展开旋 90°
+                            //（右指 → 下指）。
+                            const float chevronTextH =
+                                core::theme::scaled(kHeadChevronFs) * 1.15f;
+                            const float chevronBoxW =
+                                core::theme::scaled(kHeadChevronBoxW);
+                            const float chevronX =
+                                head.pad + headInnerW - chevronBoxW;
+                            const float chevronY =
+                                head.titleY + (head.titleH - chevronTextH) * 0.5f;
                             const float headTitleW = std::max(
-                                0.0f,
-                                headInnerW - collapseBtnSize - t.sizes.spacing);
+                                0.0f, headInnerW - chevronBoxW - t.sizes.spacing);
                             ui.text("mcp.title")
                                 .position(head.pad, head.titleY)
                                 .size(headTitleW, head.titleH)
@@ -337,25 +372,17 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 .fontWeight(600)
                                 .color(t.colors.textPrimary)
                                 .build();
-                            const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
-                            ui.rect("mcp.head.collapse")
-                                .position(collapseBtnX, collapseBtnY)
-                                .size(collapseBtnSize, collapseBtnSize)
-                                .radius(t.sizes.radiusSmall)
-                                .states(kTransparent, t.colors.hover,
-                                        t.colors.active)
-                                .onClick([this] { headExpanded_ = !headExpanded_; })
-                                .build();
                             ui.text("mcp.head.collapse.icon")
-                                .position(collapseBtnX, collapseBtnY)
-                                .size(collapseBtnSize, collapseBtnSize)
-                                .icon(kHeadCollapseChevron)
-                                .fontSize(core::theme::scaled(12.0f))
+                                .position(chevronX, chevronY)
+                                .size(chevronBoxW, chevronTextH)
+                                .icon(kHeadChevronGlyph)
+                                .fontSize(core::theme::scaled(kHeadChevronFs))
+                                .lineHeight(chevronTextH)
                                 .horizontalAlign(eui::HorizontalAlign::Center)
                                 .verticalAlign(eui::VerticalAlign::Center)
                                 .color(t.colors.textTertiary)
                                 .transformOrigin(0.5f, 0.5f)
-                                .rotate(headExpanded_ ? kHeadCollapseExpandedRad
+                                .rotate(headExpanded_ ? kHeadChevronExpandedRad
                                                       : 0.0f)
                                 .transition(0.15f, core::Ease::OutCubic)
                                 .animate(core::AnimProperty::Transform)
@@ -447,18 +474,44 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 drawHostInstallRow(ui, HostKind::Zcode, head.pad,
                                                    head.hostRow2Y, headInnerW, t,
                                                    comp);
+                                // need#572：破坏性工具开关移入折叠卡（原滚动区
+                                // 顶行；zcode 行下 + 行距 8 + 行高 64 + 底距 24）
+                                drawDestructiveModuleRow(
+                                    ui, head.pad, head.destrRowY, headInnerW, t,
+                                    comp);
                             }
                         })
                         .build();
 
-                    // 列表滚动区（池144 唯一滚动区；need#533 R1a 起任务区 →
-                    // 破坏性开关行 → 工具区头 → 工具网格全部在此内滚，页头卡之外
-                    // 无固定区）：网格 / 空态在容器内自滚，页头不随内容滚出视野。
-                    // 每帧恰一次的量取（含 agent 侧 prepareTaskFrame 副作用）：
-                    // 必须在回调外——本 scrollView 无 contentKey，EUI 每帧进回调
-                    // 2-3 次（量高+实绘），回调内量取会把 prepare/refreshData 放大
-                    // 成每帧 2-3 次免节流主线程 SQL（bug418 双刷回归源）
-                    const auto sectionMeasure = app::agent_section::measure();
+                    // need#572：两区 TAB 行（任务区可用时）——「MCP 任务」「注册的
+                    // 工具」两区头归并为 tab，计数钉行右缘（wtabRow 范式）。外层
+                    // stack 必须有：wtabRow 内元素带绝对 position，column 流式游标
+                    // 会覆写子元素 y（md.mode 同款包装）。
+                    if (taskSectionAvailable) {
+                        const int taskCount = std::max(0, sectionMeasure.taskCount);
+                        const int activeCount =
+                            activeTab_ == 0
+                                ? taskCount
+                                : static_cast<int>(tools.size());
+                        const std::string countText =
+                            "共 " + std::to_string(activeCount) + " 个";
+                        ui.stack("mcp.tabs.row")
+                            .size(contentW, ui_kit::kWtabHeight)
+                            .content([&] {
+                                ui_kit::wtabRow(
+                                    ui, "mcp.tabs",
+                                    {std::string("MCP 任务"),
+                                     std::string("注册的工具")},
+                                    activeTab_, countText, 0.0f, 0.0f, contentW,
+                                    ui_kit::kWtabHeight, t,
+                                    [this](int i) { activeTab_ = i; });
+                            })
+                            .build();
+                    }
+
+                    // 列表滚动区（池144 唯一滚动区）：内容 = 当前 tab pane——任务
+                    // pane（桥嵌）或工具 pane（网格/空态）；任务区不可用时无 tab，
+                    // 工具区保持独立区头形态（降级路径与旧布局一致）。
                     components::scrollView(ui, "mcp.list.scroll")
                         .size(contentW, listH)
                         .theme(comp)
@@ -466,12 +519,12 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                             (void)listVh;
                             listUi.column("mcp.scroll.content")
                                 .width(listW)
-                                .gap(t.sizes.spacingLarge)
                                 .content([&] {
-                    // ── MCP 任务区（桥嵌）：未注册 handler 时整块不建，
-                    // 不留空洞。stack 显式高 = sectionHeight（区头/错误行/空态/
-                    // 网格单源），clip 防内容越界；agent 侧在 (0,0) 局部坐标画。
-                    if (sectionMeasure.taskCount >= 0) {
+                    // ── 任务 pane（tab 0）：未注册 handler 时整块不建，不留
+                    // 空洞。stack 显式高 = sectionHeight（工具条/错误行/空态/网格
+                    // 单源），clip 防内容越界；agent 侧在 (0,0) 局部坐标画（区头
+                    // 为右锚工具条，标题与计数已归并到页级 tab 行）。
+                    if (activeTab_ == 0 && taskSectionAvailable) {
                         const float sectionH = app::agent_section::sectionHeight(
                             listW, sectionMeasure, core::theme::fontScale());
                         listUi.stack("mcp.embed.task")
@@ -482,15 +535,15 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                     listUi, 0.0f, 0.0f, listW, sectionH);
                             })
                             .build();
+                        return;
                     }
 
-                    // 「破坏性工具」开关：写入/删除类工具的服务侧放行闸
-                    drawDestructiveModuleRow(listUi, listW, t, comp);
-
-                    // 区头：标题 + 计数 chip
-                    // 2026-11-01 F-13：原标题占满 contentW-40，chip 被推到页面最右，
-                    // 与左侧标题相距 700px，关联性为零。改为「量出标题实际宽度 →
-                    // chip 紧随其后」，行内间距固定 8px。
+                    // ── 工具 pane。区头（标题 + 计数 chip）：任务区不可用（无
+                    // tab）时的降级形态——tab 形态下标题与计数由 tab 行承载，
+                    // 区头不画。
+                    // 2026-11-01 F-13：量出标题实际宽度 → chip 紧随其后（原
+                    // contentW-40 占满把 chip 推到页面最右，关联性为零）。
+                    if (!taskSectionAvailable) {
                     const std::string sectionTitle = "注册的工具";
                     const float titleW = ui_kit::cachedTextWidth(
                         sectionTitle, t.sizes.fontSizeLarge, 600);
@@ -527,6 +580,7 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 .build();
                         })
                         .build();
+                    }  // 降级区头（!taskSectionAvailable）终
 
                             if (tools.empty()) {
                                 // 空态：走全站统一组件（图标 + 主句 + 引导句 + 居中）
@@ -818,7 +872,8 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
 // 自然堆叠留形）。开关态每帧由调用方从桥读——set fail 时注册态未变，下一帧自动
 // 回弹，无需额外状态回写；反馈红字占用说明行槽位，行盒几何不变。
 void McpPageModule::drawToolSwitchRow(
-    eui::Ui& ui, float contentW, const core::theme::Tokens& t,
+    eui::Ui& ui, float x, float y, float contentW,
+    const core::theme::Tokens& t,
     const components::theme::ThemeColorTokens& comp, const char* idPrefix,
     const char* title, const char* desc, uint32_t iconCodepoint,
     const eui::Color& iconColor, bool checked, std::string& errorSlot,
@@ -826,7 +881,7 @@ void McpPageModule::drawToolSwitchRow(
     const std::string id = idPrefix;
     // B6/F-69-2：行高与文字行盒随字号派生——放大档字变大而 64 行高不变时，
     // 标题（scaled 18）与描述行叠字、描述底越出卡外。
-    const float kRowH = core::theme::scaled(64.0f);
+    const float kRowH = core::theme::scaled(kDestrRowH);
     constexpr float kPad = 12.0f;
     constexpr float kIconSize = 40.0f;
     constexpr float kSwitchW = 44.0f;
@@ -836,6 +891,7 @@ void McpPageModule::drawToolSwitchRow(
         0.0f, contentW - kPad - kIconSize - 12.0f - kSwitchW - kPad);
 
     ui.stack(id)
+        .position(x, y)
         .size(contentW, kRowH)
         .content([&] {
             ui.rect(id + ".bg")
@@ -903,11 +959,13 @@ void McpPageModule::drawToolSwitchRow(
 
 // 「破坏性工具」开关：默认关（fail-closed），开启后协议闸放行会写入/删除
 // 本机数据或配置的工具（闸在服务侧，本页只做开关与人可见的失败反馈）。
+// need#572：迁入页头卡折叠区（x/y 显式定位，见 compose 调用处）。
 void McpPageModule::drawDestructiveModuleRow(
-    eui::Ui& ui, float contentW, const core::theme::Tokens& t,
+    eui::Ui& ui, float x, float y, float contentW,
+    const core::theme::Tokens& t,
     const components::theme::ThemeColorTokens& comp) {
     drawToolSwitchRow(
-        ui, contentW, t, comp, "mcp.module.destructive", "破坏性工具",
+        ui, x, y, contentW, t, comp, "mcp.module.destructive", "破坏性工具",
         "允许 MCP 客户端调用会写入或删除本机数据/配置的工具（默认关闭）",
         0xF071,  // fa-triangle-exclamation
         t.colors.warning, app::mcp::allowDestructive(), destructiveSaveError_,
@@ -948,15 +1006,17 @@ void McpPageModule::drawHostInstallRow(
         isClaude ? "安装到 Claude Code" : "安装到 ZCode";
     const std::string missingText =
         isClaude ? "未检测到 Claude Code（~/.claude.json 不存在）"
-                 : "未检测到 ZCode（~/.zcode/cli/config.json 不存在）";
-    // 共同字段显式拆取（两宿主 state 类型不同，三目不可取引用）
-    const bool filePresent =
-        isClaude ? ccState_.filePresent : zcState_.filePresent;
+                 : "未检测到 ZCode（~/.zcode/cli 目录不存在）";
+    // 共同字段显式拆取（两宿主 state 类型不同，三目不可取引用）。
+    // need#572：ZCode 宿主判定改 cli 目录存在性（json 可缺失，安装时补建骨架）；
+    // Claude 仍按 ~/.claude.json 存在性。
+    const bool hostPresent =
+        isClaude ? ccState_.filePresent : zcState_.hostPresent;
     const bool installed = isClaude ? ccState_.installed : zcState_.installed;
     const bool serviceRunning =
         isClaude ? ccState_.serviceRunning : zcState_.serviceRunning;
     const bool conflict = !isClaude && zcState_.conflict;
-    const bool actionable = filePresent && serviceRunning && !conflict;
+    const bool actionable = hostPresent && serviceRunning && !conflict;
     const std::string& error = isClaude ? ccError_ : zcError_;
     const std::string& notice = isClaude ? ccNotice_ : zcNotice_;
 
@@ -1000,10 +1060,11 @@ void McpPageModule::drawHostInstallRow(
         .verticalAlign(eui::VerticalAlign::Center)
         .build();
 
-    // hint 优先级链（设计 §3.4）：文件缺失 → 服务未启 → 冲突 → 写/备份失败 → 成功待重启
+    // hint 优先级链（设计 §3.4）：宿主缺失（Claude 无 json / ZCode 无 cli 目录）
+    // → 服务未启 → 冲突 → 写/备份失败 → 成功待重启
     std::string hint;
     bool hintIsError = false;
-    if (!filePresent) {
+    if (!hostPresent) {
         hint = missingText;
     } else if (!serviceRunning) {
         hint = "请先启动 MCP 服务";
@@ -1093,12 +1154,13 @@ void McpPageModule::toggleClaudeInstall() {
     core::platform::requestUiUpdate();
 }
 
-// ── 「安装到 ZCode」（need279）：与 Claude 行同构镜像，判定目标为
-// ~/.zcode/cli/config.json 顶层 mcp.servers.devdesk ──
+// ── 「安装到 ZCode」（need279；need#572 宿主判定改 cli 目录）──
 
 void McpPageModule::refreshZcodeInstallState() {
     const zc::ConfigState st = zc::readConfigState(core::paths::zcodeConfigFile());
-    zcState_.filePresent = st.filePresent;
+    // need#572：宿主判定 = cli 目录（目录在 = ZCode 已安装；json 缺失时安装
+    // 按钮可点，zc::installServerFile 新建默认骨架）
+    zcState_.hostPresent = st.cliDirPresent;
     const auto live = app::mcp::status();
     zcState_.serviceRunning = live.running && live.port > 0;
     zcState_.installed = false;

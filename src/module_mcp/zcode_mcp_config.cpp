@@ -1,10 +1,12 @@
 // src/module_mcp/zcode_mcp_config.cpp
 // ZCode 全局 MCP 配置读写实现（need279）。与 claude_mcp_config.cpp 同构镜像；
-// 本质差异只有两处：两级键 mcp.servers、安装三分判定（同址幂等/异址冲突）。
+// 本质差异三处：两级键 mcp.servers、安装三分判定（同址幂等/异址冲突）、
+// need#572 宿主判定改 cli 目录 + json 缺失时新建默认骨架。
 #include "zcode_mcp_config.h"
 
 #include "mcp_config_common.h"
 
+#include "core/atomic_write.h"
 #include "core/fs_text.h"
 #include "platform/json.h"
 
@@ -81,6 +83,10 @@ bool serverPresent(const pj::JsonObject& root, std::string* urlOut) {
 ConfigState readConfigState(const std::filesystem::path& file) {
     ConfigState st;
     std::error_code ec;
+    // need#572：宿主安装判定 = cli 目录存在（目录在 = ZCode 已安装）；
+    // json 本身可缺失（安装时补建），与宿主判定解耦
+    st.cliDirPresent = std::filesystem::is_directory(file.parent_path(), ec);
+    ec.clear();
     st.filePresent = std::filesystem::exists(file, ec) && !ec;
     if (!st.filePresent) return st;
     bool readFailed = false;
@@ -197,6 +203,23 @@ std::filesystem::path backupFile(const std::filesystem::path& file) {
 
 core::Result<void> installServerFile(const std::filesystem::path& file,
                                      const std::string& url) {
+    // need#572：宿主判定 = cli 目录。目录不在 = ZCode 未安装，fail 拒写
+    //（防在无 ZCode 的机器上凭空造 ~/.zcode 树）
+    std::error_code ec;
+    if (!std::filesystem::is_directory(file.parent_path(), ec)) {
+        return core::Result<void>::fail(
+            core::ErrorCode::FileNotFound,
+            "未检测到 ZCode（" + file.parent_path().string() + " 目录不存在）");
+    }
+    // need#572：json 缺失 → 新建默认骨架（{} 根 + mcp.servers.devdesk 条目）；
+    // 新建无原文件可备，不走备份链
+    if (!std::filesystem::exists(file, ec) || ec) {
+        const auto skeleton = applyServerEntry("{}", url, nullptr);
+        if (skeleton.isFail()) {
+            return core::propagate<void>(skeleton);
+        }
+        return core::atomicWriteFile(file, skeleton.value(), "ZCode MCP 配置");
+    }
     return config_common::rewriteExisting(
         file,
         [&url](const std::string& text, bool* changed) {

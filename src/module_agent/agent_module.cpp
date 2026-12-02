@@ -589,59 +589,33 @@ void AgentModule::composeSectionInto(::eui::Ui& ui, float x, float y, float w,
     const float headH = core::theme::scaled(
         ::app::agent_section::kSectionHeadH);
 
-    // 区头：标题 + 任务计数 chip；右锚「可用工具」钮 +（有任务时）「+ 新建任务」钮。
-    // 与页内页头同构（agent.page.header），保证两宿主操作集一致。
+    // 区头 = 右锚工具条（need#572）：「MCP 任务」标题与任务计数已归并到宿主
+    // 页级 tab 行（mcp.tabs，wtabRow 计数钉行右缘），本行只剩操作组（「可用工具」
+    // + 有任务时「+ 新建任务」）。行盒仍 kSectionHeadH（桥高公式单源不动）。
     ui.stack("agent.section")
         .position(x, y)
         .size(w, h)
         .clip()
         .content([&] {
+            // ⚠ spacer 宽度公式必须对**全部行子元素**与全部行 gap 求和——旧公式
+            // 挂着 title+chip 子元素却只减两钮宽、gap 只计 2 个，行总宽溢出 ~46px，
+            // 右端「+ 新建任务」钮被 section stack 的 clip 裁一截（need#572
+            // 「新建按钮显示不全」根因）。
             ui.row("agent.section.head")
                 .position(0.0f, 0.0f)
                 .size(w, headH)
                 .alignItems(eui::Align::CENTER)
                 .gap(kPageHeaderBtnGap)
                 .content([&] {
-                    const std::string sectionTitle = "MCP 任务";   // need#533 R1b：并入 MCP 页后的区头文案
-                    const float titleW = ui_kit::cachedTextWidth(
-                        sectionTitle, t.sizes.fontSizeLarge, 600);
-                    ui.text("agent.section.title")
-                        .size(titleW, headH)
-                        .text(sectionTitle)
-                        .fontSize(t.sizes.fontSizeLarge)
-                        .fontWeight(600)
-                        .color(t.colors.textPrimary)
-                        .build();
-                    if (!tasks_.empty()) {
-                        const std::string countText =
-                            std::to_string(tasks_.size());
-                        const float countW = ui_kit::cachedTextWidth(
-                                                 countText,
-                                                 core::theme::scaled(11.0f),
-                                                 400) +
-                                             14.0f;
-                        ui.rect("agent.section.count.bg")
-                            .size(countW, core::theme::scaled(18.0f))
-                            .radius(t.sizes.radiusPill)
-                            .color(t.colors.primarySoftBg)
-                            .build();
-                        ui.text("agent.section.count")
-                            .size(countW, core::theme::scaled(18.0f))
-                            .text(countText)
-                            .fontSize(core::theme::scaled(11.0f))
-                            .color(t.colors.primaryText)
-                            .horizontalAlign(eui::HorizontalAlign::Center)
-                            .verticalAlign(eui::VerticalAlign::Center)
-                            .build();
-                    }
                     const float toolsBtnW = toolsEntryButtonWidth(
                         static_cast<int>(toolsCache_.size()));
-                    // 右锚：钮组贴区头右缘，title+chip 吃剩余宽（同页内页头锚法）
+                    // 右锚：钮组贴区头右缘，spacer 吃剩余宽
                     const float newTaskW =
                         tasks_.empty() ? 0.0f : kNewTaskBtnW;
+                    const float gapW =
+                        (tasks_.empty() ? 1.0f : 2.0f) * kPageHeaderBtnGap;
                     const float spacerW =
-                        std::max(0.0f, w - titleW - toolsBtnW - newTaskW -
-                                           2.0f * kPageHeaderBtnGap);
+                        std::max(0.0f, w - toolsBtnW - newTaskW - gapW);
                     ui.rect("agent.section.head.spacer")
                         .size(spacerW, 1.0f)
                         .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})

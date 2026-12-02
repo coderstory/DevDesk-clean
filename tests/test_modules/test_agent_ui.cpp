@@ -3,7 +3,8 @@
 // （配置摘要、run 列表、消息块级展开）/ 侧边栏接线 / 常驻入队 / 弹窗几何预算。
 //
 // 跨文件前提（节点 id 契约，agent_module.cpp 侧为准）：
-//   页面   agent.page / agent.page.header / agent.section.title / agent.section.newTask /
+//   页面   agent.page / agent.page.header / agent.section.newTask（need#572：区头降为右锚
+//          工具条，title/count 归并宿主页级 tab 行）/
 //          agent.section.tools（可用工具入口钮，池170）+ agent.dialog.tools.*（工具弹窗）/
 //          工具弹窗 v2（池170 重做，dialogs TU 为准）：.title / .badge.text /
 //          .close.bg / .divider / .search[.hit]（.count/.clear.bg 过滤生效时）/
@@ -388,9 +389,9 @@ REGISTER_TEST(agent_ui_compose_skeleton,
     DOCTEST_CHECK_MESSAGE(nearPx(page->frame.width, 1600.0f),
                           "agent.section.frame.width 实测 " +
                               std::to_string(page->frame.width));
-    const auto* title = ui.find("agent.section.title");
-    DOCTEST_REQUIRE(title != nullptr);
-    DOCTEST_CHECK_EQ(title->text, std::string("MCP 任务"));
+    // need#572：区头降为右锚工具条——标题与计数归并宿主（MCP 页）tab 行
+    DOCTEST_CHECK(ui.find("agent.section.title") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.count") == nullptr);
 
     // 「+ 新建任务」：空库时隐藏（只留空态引导 CTA「创建第一个任务」）
     DOCTEST_CHECK(ui.find("agent.section.newTask") == nullptr);

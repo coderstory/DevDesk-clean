@@ -387,7 +387,8 @@ REGISTER_TEST(agent_module_ui_id_contract,
     ui.end();
 
     DOCTEST_CHECK(ui.find("agent.section") != nullptr);
-    DOCTEST_CHECK(ui.find("agent.section.title") != nullptr);
+    // need#572：区头降为右锚工具条（标题归并宿主页级 tab 行）
+    DOCTEST_CHECK(ui.find("agent.section.title") == nullptr);
     // 新建入口是标题行「+ 新建任务」按钮（开弹窗），页内不再有 form.* 节点
     DOCTEST_CHECK(ui.find("agent.form.goal") == nullptr);
     DOCTEST_CHECK(ui.find("agent.form.create") == nullptr);

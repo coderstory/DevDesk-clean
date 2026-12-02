@@ -44,6 +44,9 @@ add_executable(devdesk_tests
     test_core/test_time.cpp
     test_core/test_window_layout.cpp
     test_core/test_window_geometry.cpp
+    # bug#570：IME 锚点视口钳制（EUI-NEO clampImeRectToViewport）——候选窗
+    # 画到窗体外的防回归几何锚（真 IME 无头不可测，钉纯几何契约）
+    test_core/test_ime_anchor_clamp.cpp
     # bug#228：主窗可见态裁定的纯逻辑（visibleFromNativeFlags，含 cloak 归一入参）
     test_platform/test_window_visibility.cpp
     test_core/test_tool_registry.cpp
@@ -96,6 +99,8 @@ add_executable(devdesk_tests
     test_platform/test_notification.cpp
     # 开机自启动平台层（UAT6）：注入缝假 writer 断言注册内容/注销/回读，headless 不写系统
     test_platform/test_autostart.cpp
+    # 防系统休眠平台层（need575）：请求态断言（win 真下发为线程级随进程消亡，mac no-op 同构）
+    test_platform/test_prevent_sleep.cpp
     # .md 文件关联平台层（F-06）：注入缝配置（DevDeskTest.md/.mdtest）实登记链路，禁触真实 .md
     test_platform/test_file_association.cpp
     # .md 文件关联 mac 版本映射（F-09）：纯逻辑（11=LS/12+=NSWorkspace），win 可编译运行

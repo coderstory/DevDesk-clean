@@ -3,7 +3,8 @@
 // mcp.servers 的键级安装/卸载（镜像 test_mcp_claude_config 模板）。
 // 防的事故：整文件重写丢掉 ZCode 自身状态（plugins/hooks/skills/未知键）、
 // 重复点安装写出重复条目、同名异址条目被覆盖、卸载误删别的 server、
-// 缺文件被自动创建。
+// cli 目录缺失时凭空造 ~/.zcode 树（need#572：目录在=已安装；json 缺失
+// 由安装时新建默认骨架）。
 #include "doctest.h"
 
 #include "zcode_mcp_config.h"
@@ -279,18 +280,76 @@ REGISTER_TEST(zc_invalid_shapes_fail,
 })
 
 // A5：文件缺失 → fail 且绝不创建（禁自动建 ~/.zcode/cli/config.json）
-REGISTER_TEST(zc_missing_file_not_created,
-              "zc: 配置文件缺失时安装/卸载 fail 且文件与备份仍不存在", {
+// need#572 三态：目录在 + json 缺失 → 安装**新建**默认骨架（{} 根 +
+// mcp.servers.devdesk 条目）；无备份文件（无原文件可备）。
+REGISTER_TEST(zc_missing_file_creates_skeleton,
+              "zc: cli 目录在 + json 缺失 → 安装新建默认骨架条目，不留备份", {
+    const auto file = makeTempConfig();
+    // makeTempConfig 只建 zc_cfg；本用例前提是 cli 目录在（= ZCode 已装），
+    // 须显式补建——漏建则 cliDirPresent=false 走进「未装宿主」分支
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::filesystem::remove(file, ec);    // 幂等清理（可能残留上轮）
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(file));
+
+    // 前置状态：cliDirPresent=true / filePresent=false / installed=false
+    const auto before = zc::readConfigState(file);
+    DOCTEST_CHECK(before.cliDirPresent);
+    DOCTEST_CHECK_FALSE(before.filePresent);
+    DOCTEST_CHECK_FALSE(before.installed);
+    DOCTEST_CHECK(before.error.empty());
+
+    const auto r = zc::installServerFile(file, "http://127.0.0.1:8888/mcp");
+    DOCTEST_REQUIRE(r.isOk());
+    DOCTEST_CHECK(std::filesystem::exists(file));
+    // 新建无原文件可备：不得产出 .bak-devdesk
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(zc::backupFile(file)));
+
+    // 骨架内容：只含 mcp.servers.devdesk 一条（type/http url/enabled）
+    const std::string text = core::readTextFile(file);
+    const auto root = parseObj(text);
+    const auto servers = root.get("mcp").asObject().get("servers").asObject();
+    DOCTEST_CHECK(servers.keys().size() == 1);
+    DOCTEST_REQUIRE(servers.has(zc::kServerName));
+    const auto entry = servers.get(zc::kServerName).asObject();
+    DOCTEST_CHECK_EQ(entry.get("type").asString(), std::string("http"));
+    DOCTEST_CHECK_EQ(entry.get("url").asString(),
+                     std::string("http://127.0.0.1:8888/mcp"));
+    DOCTEST_CHECK(entry.get("enabled").asBool());
+
+    // 安装后状态翻已装（含 url）
+    const auto after = zc::readConfigState(file);
+    DOCTEST_CHECK(after.filePresent);
+    DOCTEST_CHECK(after.installed);
+    DOCTEST_CHECK_EQ(after.installedUrl, std::string("http://127.0.0.1:8888/mcp"));
+
+    std::filesystem::remove_all(file.parent_path().parent_path(), ec);
+    return true;
+})
+
+// need#572：cli 目录缺失（= ZCode 未安装）→ 安装 fail 拒写，不凭空造 ~/.zcode 树；
+// 卸载同 fail（无文件可摘）。宿主判定走 cliDirPresent=false。
+REGISTER_TEST(zc_missing_dir_fails_clean,
+              "zc: cli 目录缺失 → 安装/卸载 fail 且不创建任何文件", {
     const auto file = makeTempConfig();
     std::error_code ec;
-    std::filesystem::remove_all(file.parent_path(), ec);
-    DOCTEST_CHECK_FALSE(std::filesystem::exists(file));
-    const auto r = zc::installServerFile(file, "http://127.0.0.1:8888/mcp");
-    DOCTEST_CHECK(r.isFail());
-    DOCTEST_CHECK_FALSE(std::filesystem::exists(file));
-    const auto r2 = zc::removeServerFile(file);
-    DOCTEST_CHECK(r2.isFail());
+    std::filesystem::remove_all(file.parent_path(), ec);   // 连 cli 目录一并删
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(file.parent_path()));
+
+    const auto st = zc::readConfigState(file);
+    DOCTEST_CHECK_FALSE(st.cliDirPresent);   // 目录判定 = 未安装 ZCode
+    DOCTEST_CHECK_FALSE(st.filePresent);
+    DOCTEST_CHECK_FALSE(st.installed);
+
+    const auto install = zc::installServerFile(file, "http://127.0.0.1:8888/mcp");
+    DOCTEST_CHECK(install.isFail());
+    DOCTEST_CHECK(install.errorMessage().find("目录不存在") != std::string::npos);
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(file));          // 不建 json
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(file.parent_path()));  // 不建目录
     DOCTEST_CHECK_FALSE(std::filesystem::exists(zc::backupFile(file)));
+
+    const auto remove = zc::removeServerFile(file);
+    DOCTEST_CHECK(remove.isFail());
     return true;
 })
 

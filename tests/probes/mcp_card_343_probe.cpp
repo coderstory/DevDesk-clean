@@ -130,8 +130,18 @@ int main(int argc, char* argv[]) {
         passed = false;
     }
 
-    // 页头「破坏性工具」开关行：存在、行高 64、开关右轨贴行卡右缘
+    // 页头「破坏性工具」开关行（need#572：收在页头卡折叠区内——先整卡点开）
     {
+        const auto* collapse = ui == nullptr
+                                   ? nullptr
+                                   : ui->find("mcp.head.collapse");
+        if (collapse == nullptr || collapse->onClick == nullptr) {
+            std::cerr << "mcp_card_343_probe: 折叠 hit 缺失\n";
+            passed = false;
+        } else {
+            collapse->onClick();   // 整卡可点：展开宿主安装区 + 破坏性开关行
+            settle();
+        }
         const auto* dRow =
             ui == nullptr ? nullptr : ui->find("mcp.module.destructive");
         const auto* dTrack = ui == nullptr

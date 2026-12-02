@@ -1,8 +1,10 @@
 // src/module_mcp/mcp_page_module.h
-// MCP 菜单页：工具卡片网格 + 详情弹窗 + 「试一下」。视觉基准 = 桌面
-// mcp-menu-demo.html（token 对齐；图标用 FA7 码点；关闭态走模块门控整页注销，
-// 页内不置灰；模块启停开关在设置页——settings_ui_cards.cpp 的门控承诺；
-// 页内另有工具权限（破坏性工具）开关，二者不是同一个开关）。
+// MCP 菜单页：页头卡（整卡可点折叠——宿主安装区 + 破坏性工具开关收在折叠区）
+// + TAB 行（「MCP 任务」「注册的工具」两区归并，need#572）+ 工具卡片网格 +
+// 详情弹窗 + 「试一下」。视觉基准 = 桌面 mcp-menu-demo.html（token 对齐；图标
+// 用 FA7 码点；关闭态走模块门控整页注销，页内不置灰；模块启停开关在设置页
+// ——settings_ui_cards.cpp 的门控承诺；页内另有工具权限（破坏性工具）开关，
+// 二者不是同一个开关）。
 //
 // 数据源：McpToolRegistry::list() 快照（构造可注入，默认进程全局注册表）；
 // 服务状态行只读消费 app::mcp 桥 status()（模块层禁 include mcp_service_bridge
@@ -101,7 +103,8 @@ private:
     // 「模块行」通用体（全宽 64 高轻量行卡）。
     // onToggle 必须**按值**持有：调用处构造的是临时 std::function，若按 const&
     // 传参再被 lambda 引用捕获，compose 返回后即悬垂。
-    void drawToolSwitchRow(eui::Ui& ui, float contentW,
+    // need#572：x/y 显式定位（行迁入页头卡折叠区后不再依赖滚动列游标）。
+    void drawToolSwitchRow(eui::Ui& ui, float x, float y, float contentW,
                            const core::theme::Tokens& t,
                            const components::theme::ThemeColorTokens& comp,
                            const char* idPrefix, const char* title,
@@ -110,11 +113,14 @@ private:
                            std::string& errorSlot,
                            std::function<::core::Result<void>(bool)> onToggle);
     void drawDestructiveModuleRow(
-        eui::Ui& ui, float contentW, const core::theme::Tokens& t,
+        eui::Ui& ui, float x, float y, float contentW,
+        const core::theme::Tokens& t,
         const components::theme::ThemeColorTokens& comp);
 
     // ── 页头卡折叠（默认收起宿主安装区；自包含，便于后续页内重排搬移）──
     // 折叠态仅存本会话内存、不落库，每次进页（onPageEnter）复位为收起。
+    // need#572：整卡可点折叠（全卡透明 hit，非旧 28×28 钮区域）；破坏性工具
+    // 开关行随宿主安装区一起收在折叠区内（展开可见）。
     struct HeadLayout {
         float pad = 0.0f;
         float titleH = 0.0f;
@@ -129,11 +135,18 @@ private:
         float hostRowH = 0.0f;
         float hostRow1Y = 0.0f;
         float hostRow2Y = 0.0f;
+        float destrRowY = 0.0f;  // need#572：破坏性开关行顶（折叠区内末行）
         float cardH = 0.0f;
-        float headerH = 0.0f;
+        float headerH = 0.0f;  // 固定区高 = 卡高 + gap (+ tab 行 + gap)
     };
-    HeadLayout computeHeadLayout(const core::theme::Tokens& t) const;
+    // withTabs：任务区桥可用（taskCount >= 0）时页头下有 tab 行
+    HeadLayout computeHeadLayout(const core::theme::Tokens& t,
+                                 bool withTabs) const;
     bool headExpanded_ = false;
+
+    // need#572：两区 TAB 化——0 = MCP 任务（桥嵌任务区），1 = 注册的工具。
+    // 持会话内存不落库；任务区桥不可用时无 tab 行、工具区回落独立区头形态。
+    int activeTab_ = 0;
 
     // ── 宿主安装区（位于页头卡可折叠区域内）──
     // 文件内容只在首次进页 / 安装卸载后 / 服务态或端口变化时重读
@@ -164,16 +177,18 @@ private:
     std::string ccError_;   // 安装/卸载失败原因（成功帧清空）
     std::string ccNotice_;  // 审计 P1-4：安装成功的「需重启 Claude Code 生效」提示（页头行内，卸载/重装即换）
 
-    // ── 「安装到 ZCode」（need279）──
+    // ── 「安装到 ZCode」（need279；need#572 宿主判定改 cli 目录）──
     // 与 Claude 行同构 + 第四态冲突：installed 判据 = mcp.servers.devdesk 存在且
     // url == 当前 live 端点；conflict = 存在但 url ≠ 端点（或缺 url）——置灰且
-    // 无卸载入口（N6：防误删用户条目）。状态由页头行按需现读。
+    // 无卸载入口（N6：防误删用户条目）。宿主判定 = ~/.zcode/cli 目录存在
+    //（目录在 = ZCode 已安装）；config.json 缺失时安装按钮可点，点击由
+    // zc::installServerFile 新建默认骨架。状态由页头行按需现读。
     struct ZcButtonState {
-        bool filePresent = false;
+        bool hostPresent = false;   // need#572：cli 目录存在 = ZCode 已安装
         bool installed = false;
         bool conflict = false;
         bool serviceRunning = false;  // running 且 port > 0
-        bool actionable() const { return filePresent && serviceRunning && !conflict; }
+        bool actionable() const { return hostPresent && serviceRunning && !conflict; }
     };
     void refreshZcodeInstallState();
     void toggleZcodeInstall();

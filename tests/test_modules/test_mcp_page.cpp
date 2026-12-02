@@ -873,18 +873,58 @@ bool trackIsPrimary(const core::dsl::Element* track) {
 
 // 防：破坏性工具行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹。
 // 防：破坏性工具行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹 / 图标误用记忆行码点。
+// 页头宿主安装区行盒、折叠/展开卡高与右锚钮尺寸常量。
+// need#572：展开卡高含折叠区末行破坏性开关行（+8 行距 +64 行高）；headerH 公式
+// 回收旧 64+26 预留（底部固定空白删除）；本组用例不装任务区桥（无 tab 行）。
+namespace hostDesign {
+constexpr float kRowH = 36.0f;
+constexpr float kRowGap = 8.0f;
+constexpr float kBtnW = 160.0f;
+constexpr float kBtnH = 32.0f;
+constexpr float kDestrRowH = 64.0f;
+constexpr float kCollapsedCardH = 118.0f;    // 状态行底 94 + 底距 24
+constexpr float kCardH = 320.0f;             // 248 + 8 + 64（破坏性开关行入折叠区）
+constexpr float kCollapsedHeaderH = 134.0f;  // 118 + gap 16（无 tab）
+constexpr float kExpandedHeaderH = 336.0f;   // 320 + gap 16
+constexpr float kHeadPad = 24.0f;
+}  // namespace hostDesign
+
+bool clickHeadCollapse(McpPageModule& mod, eui::Ui& ui,
+                       const eui::Screen& screen, const char* tag) {
+    const auto* btn = ui.find("mcp.head.collapse");
+    if (btn == nullptr || btn->onClick == nullptr) return false;
+    btn->onClick();
+    composeFrame(mod, ui, screen, tag);
+    return true;
+}
+
+// need#572：破坏性开关行迁入页头卡折叠区——先展开再断言；折叠态不建行。
+// （行宽 = 卡内宽 contentW−2×24；x = 列左 32 + 卡内边距 24。）
+bool expandHead(McpPageModule& mod, eui::Ui& ui, const eui::Screen& screen,
+                const char* tag) {
+    composeFrame(mod, ui, screen, tag);
+    if (ui.find("mcp.module.destructive") == nullptr) {
+        return clickHeadCollapse(mod, ui, screen, (std::string(tag) + "_open").c_str());
+    }
+    return true;
+}
+
 REGISTER_TEST(mcp_page_destructive_row,
-              "mcp_page: 破坏性工具行 64 高/标题说明/开关；桥失败红字回弹；桥成功点亮", {
+              "mcp_page: 破坏性工具行 64 高/标题说明/开关（页头卡折叠区内）；桥失败红字回弹；桥成功点亮", {
     core::mcp::McpToolRegistry reg;
     McpPageModule mod(reg);
     const eui::Screen screen = makeScreen();
     {
         eui::Ui ui;  // 默认桩（未装配）：开关 = 关
-        composeFrame(mod, ui, screen, "mcp_drow_1");
+        DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_1"));
         const auto* row = ui.find("mcp.module.destructive");
         DOCTEST_REQUIRE(row != nullptr);
-        DOCTEST_CHECK_EQ(row->width.value, 1136.0f);
+        DOCTEST_CHECK_EQ(row->width.value, 1136.0f - 2.0f * hostDesign::kHeadPad);
         DOCTEST_CHECK_EQ(row->height.value, 64.0f);
+        // 行在页头卡内（x = 页边 32 + 卡内边距 24，y 在卡体 118..320 区间）
+        DOCTEST_CHECK_EQ(row->frame.x, 32.0f + hostDesign::kHeadPad);
+        DOCTEST_CHECK(row->frame.y > hostDesign::kCollapsedCardH);
+        DOCTEST_CHECK(row->frame.y + row->height.value <= hostDesign::kCardH);
         const auto* title = ui.find("mcp.module.destructive.title");
         DOCTEST_REQUIRE(title != nullptr);
         DOCTEST_CHECK_EQ(title->text, std::string("破坏性工具"));
@@ -901,10 +941,17 @@ REGISTER_TEST(mcp_page_destructive_row,
         const auto* icon = ui.find("mcp.module.destructive.icon");
         DOCTEST_REQUIRE(icon != nullptr);
         DOCTEST_CHECK_EQ(icon->text, eui::utf8(0xF071));
+        // 折叠态整行不建（收在折叠区内）
+        {
+            eui::Ui uiCollapsed;
+            McpPageModule modCollapsed(reg);
+            composeFrame(modCollapsed, uiCollapsed, screen, "mcp_drow_1c");
+            DOCTEST_CHECK(uiCollapsed.find("mcp.module.destructive") == nullptr);
+        }
     }
     {
         eui::Ui ui;  // 桥未装配时点击：setAllowDestructive fail → 红字 + 轨道回弹
-        composeFrame(mod, ui, screen, "mcp_drow_2");
+        DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_2"));
         const auto* toggle2 = ui.find("mcp.module.destructive.toggle.hit");
         DOCTEST_REQUIRE(toggle2 != nullptr);
         DOCTEST_REQUIRE(toggle2->onClick != nullptr);
@@ -923,7 +970,7 @@ REGISTER_TEST(mcp_page_destructive_row,
         DestructiveBridgeGuard guard;
         g_allowDestructive = false;
         eui::Ui ui;  // 桥已装配：点击 → 成功 → 下一帧点亮、红字让位回说明
-        composeFrame(mod, ui, screen, "mcp_drow_4");
+        DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_4"));
         const auto* toggle2 = ui.find("mcp.module.destructive.toggle.hit");
         DOCTEST_REQUIRE(toggle2 != nullptr);
         DOCTEST_REQUIRE(toggle2->onClick != nullptr);
@@ -989,6 +1036,48 @@ struct CcConfigGuard {
     std::filesystem::path dir_;
 };
 
+// need#572：ZCode 宿主三态夹具——隔离真实 ~/.zcode/cli：覆盖平台 home env
+//（Windows=USERPROFILE / 其余=HOME，与 paths_win/paths_macos 同源）到临时目录，
+// 按需建/不建 cli 目录、按需建/不建 config.json。析构恢复原值并清理。
+// ⚠ 仅覆盖 zcodeConfigFile 读取链（claude 走 DEVDESK_CLAUDE_CONFIG_DIR 独立隔离）。
+const char* zcHomeEnvName() {
+#if defined(_WIN32)
+    return "USERPROFILE";
+#else
+    return "HOME";
+#endif
+}
+struct ZcHostGuard {
+    // cliDir：建 ~/.zcode/cli 目录（宿主判定 = 已安装）；json：再建 config.json
+    explicit ZcHostGuard(bool cliDir, bool json) {
+        const char* saved = std::getenv(zcHomeEnvName());
+        savedHome_ = saved ? saved : std::string();
+        home_ = test_temp::tempPath("zc_host_cfg");
+        std::error_code ec;
+        if (cliDir) {
+            std::filesystem::create_directories(home_ / ".zcode" / "cli", ec);
+        }
+        if (cliDir && json) {
+            std::ofstream f(home_ / ".zcode" / "cli" / "config.json",
+                            std::ios::binary | std::ios::trunc);
+            f << "{}";
+        }
+        test_support::setEnvVar(zcHomeEnvName(), home_.string());
+    }
+    ~ZcHostGuard() {
+        test_support::setEnvVar(zcHomeEnvName(), savedHome_);
+        std::error_code ec;
+        std::filesystem::remove_all(home_, ec);
+    }
+    ZcHostGuard(const ZcHostGuard&) = delete;
+    ZcHostGuard& operator=(const ZcHostGuard&) = delete;
+    std::filesystem::path configFile() const {
+        return home_ / ".zcode" / "cli" / "config.json";
+    }
+    std::filesystem::path home_;
+    std::string savedHome_;
+};
+
 // need244 测试辅助：JSON 解析成对象（失败返回空对象，由断言处判红）与键拼接打印
 platform::json::JsonObject pjParse(const std::string& text) {
     const auto parsed = platform::json::parse(text);
@@ -1022,32 +1111,12 @@ void openDetailOf(McpPageModule& mod, eui::Ui& ui, const eui::Screen& screen,
 
 } // namespace
 
-// 页头宿主安装区行盒、折叠/展开卡高与右锚钮尺寸常量。
-namespace hostDesign {
-constexpr float kRowH = 36.0f;
-constexpr float kRowGap = 8.0f;
-constexpr float kBtnW = 160.0f;
-constexpr float kBtnH = 32.0f;
-constexpr float kCollapsedCardH = 118.0f;    // 状态行底 94 + 底距 24
-constexpr float kCardH = 248.0f;             // 展开态卡高（含底距 24）
-constexpr float kCollapsedHeaderH = 240.0f;  // 118 + 64 + 26 + 2×16（need#533 R1a：开关行/区头下沉滚动区）
-constexpr float kExpandedHeaderH = 370.0f;   // 248 + 64 + 26 + 2×16
-constexpr float kHeadPad = 24.0f;
-}  // namespace hostDesign
-
-bool clickHeadCollapse(McpPageModule& mod, eui::Ui& ui,
-                       const eui::Screen& screen, const char* tag) {
-    const auto* btn = ui.find("mcp.head.collapse");
-    if (btn == nullptr || btn->onClick == nullptr) return false;
-    btn->onClick();
-    composeFrame(mod, ui, screen, tag);
-    return true;
-}
-
-// 页头卡默认折叠（收起宿主安装区）；点折叠钮展开、再点收起；
+// 页头卡默认折叠（收起宿主安装区+破坏性开关）；点折叠区展开、再点收起；
 // 固定区高与列表滚动区高随折叠态同步派生；onPageEnter 复位为默认收起。
+// need#572：整卡可点（hit = 全卡透明 rect）；箭头 fa-chevron-right 14px
+// 真居中（行高 = fs×1.15），展开旋 90°；破坏性开关行收在折叠区内。
 REGISTER_TEST(mcp_page_head_collapse_toggle,
-              "mcp_page: 页头卡默认折叠（卡高 < 展开态），点折叠钮展开、再点收起，列表区高随之派生", {
+              "mcp_page: 页头卡默认折叠（卡高 < 展开态），整卡点开/收起，列表区高随之派生", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -1061,7 +1130,8 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_head_col_1");
 
-    // 1. 默认折叠态：卡高 118 < 展开态 248；标题/副标题/状态行/破坏性行在场；宿主区未挂
+    // 1. 默认折叠态：卡高 118 < 展开态 320；标题/副标题/状态行在场；宿主区与
+    //    破坏性开关行均未挂（同收在折叠区内）
     const auto* headCollapsed = ui.find("mcp.head");
     DOCTEST_REQUIRE(headCollapsed != nullptr);
     DOCTEST_CHECK_EQ(headCollapsed->frame.height, hostDesign::kCollapsedCardH);
@@ -1069,13 +1139,20 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     DOCTEST_CHECK_NE(ui.find("mcp.title"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.subtitle"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.status.text"), nullptr);
-    DOCTEST_CHECK_NE(ui.find("mcp.module.destructive"), nullptr);
+    DOCTEST_CHECK(ui.find("mcp.module.destructive") == nullptr);
     const auto* collapseBtn = ui.find("mcp.head.collapse");
     DOCTEST_REQUIRE(collapseBtn != nullptr);
     DOCTEST_REQUIRE(collapseBtn->onClick != nullptr);
+    // 整卡可点：hit 面覆盖整卡（need#572）
+    DOCTEST_CHECK_EQ(collapseBtn->frame.width, headCollapsed->frame.width);
+    DOCTEST_CHECK_EQ(collapseBtn->frame.height, headCollapsed->frame.height);
     const auto* collapseIcon = ui.find("mcp.head.collapse.icon");
     DOCTEST_REQUIRE(collapseIcon != nullptr);
-    DOCTEST_CHECK_EQ(collapseIcon->text, eui::utf8(0xF078u));
+    DOCTEST_CHECK_EQ(collapseIcon->text, eui::utf8(0xF054u));  // fa-chevron-right
+    DOCTEST_CHECK_EQ(collapseIcon->fontSize, core::theme::scaled(14.0f));
+    // 真居中（bug#565 同族）：行盒 = 字高×1.15，钉在标题行盒内居中
+    const float expectIconH = core::theme::scaled(14.0f) * 1.15f;
+    DOCTEST_CHECK(std::fabs(collapseIcon->height.value - expectIconH) < 0.01f);
     DOCTEST_CHECK_EQ(collapseIcon->transform.rotate, 0.0f);
     DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.head.host.label") == nullptr);
@@ -1084,10 +1161,11 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     const auto* listCollapsed = ui.find("mcp.list.scroll");
     DOCTEST_REQUIRE(listCollapsed != nullptr);
     const float expectedCollapsedListH =
-        screen.height - hostDesign::kCollapsedHeaderH - hostDesign::kHeadPad;
+        screen.height - hostDesign::kCollapsedHeaderH;
     DOCTEST_CHECK_EQ(listCollapsed->frame.height, expectedCollapsedListH);
 
-    // 2. 点折叠钮后展开：卡高 248，宿主安装区挂出，chevron 旋转 180°，列表区高相应收缩
+    // 2. 点折叠区后展开：卡高 320，宿主安装区 + 破坏性开关行挂出，箭头旋 90°，
+    //    列表区高相应收缩
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_2"));
     const auto* headExpanded = ui.find("mcp.head");
     DOCTEST_REQUIRE(headExpanded != nullptr);
@@ -1096,23 +1174,33 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.claude.btn.bg"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.btn.bg"), nullptr);
+    // 破坏性开关行 = 折叠区末行（zcode 行下 + 行距 8）
+    const auto* destrRow = ui.find("mcp.module.destructive");
+    DOCTEST_REQUIRE(destrRow != nullptr);
+    const auto* zcodeBtn = ui.find("mcp.head.host.zcode.btn.bg");
+    DOCTEST_REQUIRE(zcodeBtn != nullptr);
+    const float zcodeRowBottom = zcodeBtn->frame.y - 2.0f +
+                                 hostDesign::kRowH + hostDesign::kRowGap;
+    DOCTEST_CHECK(std::fabs(destrRow->frame.y - zcodeRowBottom) < 1.0f);
+    DOCTEST_CHECK_EQ(destrRow->frame.height, core::theme::scaled(hostDesign::kDestrRowH));
     const auto* collapseIconOpen = ui.find("mcp.head.collapse.icon");
     DOCTEST_REQUIRE(collapseIconOpen != nullptr);
-    DOCTEST_CHECK(collapseIconOpen->transform.rotate > 3.0f);
+    DOCTEST_CHECK(std::fabs(collapseIconOpen->transform.rotate - 1.5707963f) < 0.01f);
     const auto* listExpanded = ui.find("mcp.list.scroll");
     DOCTEST_REQUIRE(listExpanded != nullptr);
     const float expectedExpandedListH =
-        screen.height - hostDesign::kExpandedHeaderH - hostDesign::kHeadPad;
+        screen.height - hostDesign::kExpandedHeaderH;
     DOCTEST_CHECK_EQ(listExpanded->frame.height, expectedExpandedListH);
     DOCTEST_CHECK(expectedCollapsedListH > expectedExpandedListH);
 
-    // 3. 再点收起：回到 118，宿主安装区卸载，chevron 归零，列表区恢复完整高度
+    // 3. 再点收起：回到 118，宿主安装区/破坏性开关行卸载，箭头归零，列表区恢复
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_3"));
     const auto* headClosedAgain = ui.find("mcp.head");
     DOCTEST_REQUIRE(headClosedAgain != nullptr);
     DOCTEST_CHECK_EQ(headClosedAgain->frame.height, hostDesign::kCollapsedCardH);
     DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.module.destructive") == nullptr);
     const auto* collapseIconClosed = ui.find("mcp.head.collapse.icon");
     DOCTEST_REQUIRE(collapseIconClosed != nullptr);
     DOCTEST_CHECK_EQ(collapseIconClosed->transform.rotate, 0.0f);
@@ -1131,9 +1219,9 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     return true;
 })
 
-// 展开态页头两宿主行镜像（Claude 上 / ZCode 下，行距 8），右锚钮 160×32 右缘对齐卡内边距，卡高 248
+// 展开态页头两宿主行镜像（Claude 上 / ZCode 下，行距 8），右锚钮 160×32 右缘对齐卡内边距
 REGISTER_TEST(mcp_page_host_rows_geometry,
-              "mcp_page: 展开态页头两宿主行镜像——钮 160×32 右锚对齐，行序 Claude 上/ZCode 下，卡高 248", {
+              "mcp_page: 展开态页头两宿主行镜像——钮 160×32 右锚对齐，行序 Claude 上/ZCode 下", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -1174,7 +1262,7 @@ REGISTER_TEST(mcp_page_host_rows_geometry,
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.state"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
-    // 页头卡高 248（宿主区进固定区，卡随内容长高）
+    // 页头卡展开态（宿主区 + 破坏性开关行进折叠区，卡随内容长高）
     const auto* head = ui.find("mcp.head");
     DOCTEST_REQUIRE(head != nullptr);
     DOCTEST_CHECK_EQ(head->frame.height, hostDesign::kCardH);
@@ -1276,6 +1364,79 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         DOCTEST_CHECK(hint->text.find("未检测到 Claude Code") != std::string::npos);
         // 禁自动创建
         DOCTEST_CHECK_FALSE(std::filesystem::exists(cfg.configFile()));
+    }
+    return true;
+})
+
+// need#572：ZCode 宿主三态——cli 目录缺失=未安装（置灰+目录提示）；目录在 +
+// json 缺失=可装（点击真装：新建默认骨架→翻已装态）。隔离真实 ~/.zcode/cli。
+REGISTER_TEST(mcp_page_zcode_host_dir_detection,
+              "mcp_page: ZCode 宿主判定=cli 目录；json 缺失时点击安装新建骨架翻已装", {
+    core::mcp::McpToolRegistry reg;
+    std::shared_ptr<FakeTool> alpha, beta;
+    seedTwoTools(reg, alpha, beta);
+    const eui::Screen screen = makeScreen();
+
+    {  // 态 1：cli 目录缺失 → 置灰 + 「目录不存在」提示，点击不建任何文件
+        McpPageModule mod(reg);
+        BridgeGuard bridge;
+        g_bridge = BridgeState{};
+        g_bridge.running = true;
+        g_bridge.port = 8888;
+        CcConfigGuard ccCfg(true);
+        ZcHostGuard zc(false, false);
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_zc_dir_1");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_zc_dir_1_open"));
+        DOCTEST_CHECK(ui.find("mcp.head.host.zcode.btn.bg")->disabled);
+        const auto* hint = ui.find("mcp.head.host.zcode.hint");
+        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_CHECK(hint->text.find("未检测到 ZCode") != std::string::npos);
+        DOCTEST_CHECK(hint->text.find("目录不存在") != std::string::npos);
+        DOCTEST_CHECK_FALSE(std::filesystem::exists(zc.configFile()));
+    }
+    {  // 态 2：cli 目录在 + json 缺失 → 按钮可点（安装到 ZCode）、无提示；
+        // 真点击 → json 新建默认骨架（devdesk 条目）→ 状态翻「已安装」
+        McpPageModule mod(reg);
+        BridgeGuard bridge;
+        g_bridge = BridgeState{};
+        g_bridge.running = true;
+        g_bridge.port = 8888;
+        CcConfigGuard ccCfg(true);
+        ZcHostGuard zc(true, false);
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_zc_dir_2");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_zc_dir_2_open"));
+        const auto* btnBg = ui.find("mcp.head.host.zcode.btn.bg");
+        DOCTEST_REQUIRE(btnBg != nullptr);
+        DOCTEST_CHECK_FALSE(btnBg->disabled);
+        DOCTEST_CHECK_EQ(buttonLabel(ui, "mcp.head.host.zcode.btn")->text,
+                         std::string("安装到 ZCode"));
+        // json 缺失不再是「未检测到」（宿主判定已改目录口径）
+        const auto* hint2 = ui.find("mcp.head.host.zcode.hint");
+        if (hint2 != nullptr) {
+            DOCTEST_CHECK(hint2->text.find("未检测到") == std::string::npos);
+        }
+
+        btnBg->onClick();   // 真安装：写盘走 zc::installServerFile 新建骨架
+        composeFrame(mod, ui, screen, "mcp_zc_dir_2b");
+        DOCTEST_CHECK(std::filesystem::exists(zc.configFile()));
+        const auto writtenRoot = pjParse(core::readTextFile(zc.configFile()));
+        const auto writtenServers =
+            writtenRoot.get("mcp").asObject().get("servers").asObject();
+        DOCTEST_REQUIRE(writtenServers.has("devdesk"));
+        const auto writtenEntry = writtenServers.get("devdesk").asObject();
+        DOCTEST_CHECK_EQ(writtenEntry.get("url").asString(),
+                         std::string("http://127.0.0.1:8888/mcp"));
+        DOCTEST_CHECK(writtenEntry.get("enabled").asBool());
+        DOCTEST_CHECK_EQ(writtenEntry.get("type").asString(),
+                         std::string("http"));
+        // 状态翻已装（安装按钮变卸载文案）
+        DOCTEST_CHECK_EQ(buttonLabel(ui, "mcp.head.host.zcode.btn")->text,
+                         std::string("从 ZCode 卸载"));
+        const auto* stateWord = ui.find("mcp.head.host.zcode.state");
+        DOCTEST_REQUIRE(stateWord != nullptr);
+        DOCTEST_CHECK_EQ(stateWord->text, std::string("已安装"));
     }
     return true;
 })
@@ -1488,10 +1649,11 @@ struct AgentSectionGuard {
 };
 }  // namespace
 
-// 防：任务区未注册时不画（不留空洞）；注册后画在破坏性开关行之上（PRD §七
-// 自上而下契约：任务区 → 破坏性行 → 工具区头）。
+// 防：任务区未注册时不画（不留空洞）；注册后走 TAB 形态（任务 pane + tab 行）。
+// need#572：两区归并 tab——注册后 tab 行在场、任务 pane 为 tab 0 默认内容、
+// 工具区降级区头（mcp.section）不画；未注册时无 tab、工具区保持降级区头。
 REGISTER_TEST(mcp_page_embed_task_section_register_toggle,
-              "mcp_page: 桥注册后任务区出现在破坏性行之上；未注册整块不建", {
+              "mcp_page: 桥注册后 TAB 行在场且任务 pane 为默认 tab；未注册降级区头整块不建", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -1504,15 +1666,16 @@ REGISTER_TEST(mcp_page_embed_task_section_register_toggle,
     CcConfigGuard cfg(true);
 
     {
-        // 1. 未注册：无任务区节点，破坏性行仍照常（页不空洞）
+        // 1. 未注册：无任务区节点、无 tab 行；工具区降级区头在场（页不空洞）
         eui::Ui ui;
         composeFrame(mod, ui, screen, "mcp_embed_off");
         DOCTEST_CHECK(ui.find("mcp.embed.task") == nullptr);
-        const auto* row = ui.find("mcp.module.destructive");
-        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_CHECK(ui.find("mcp.tabs.row") == nullptr);
+        DOCTEST_CHECK_NE(ui.find("mcp.section.title"), nullptr);
+        DOCTEST_CHECK_NE(ui.find("mcp.grid"), nullptr);
     }
     {
-        // 2. 注册（2 任务）：任务区在场，且底缘 ≤ 破坏性行顶缘（在其上方）
+        // 2. 注册（2 任务）：tab 行在场、任务 pane = 默认 tab 0、降级区头不画
         AgentSectionGuard section;
         g_probeTaskCount = 2;
         g_probeStoreReady = true;
@@ -1522,18 +1685,84 @@ REGISTER_TEST(mcp_page_embed_task_section_register_toggle,
         DOCTEST_REQUIRE(embed != nullptr);
         const auto* probe = ui.find("mcp.embed.probe");
         DOCTEST_REQUIRE(probe != nullptr);
-        const auto* row = ui.find("mcp.module.destructive");
-        DOCTEST_REQUIRE(row != nullptr);
         DOCTEST_CHECK(std::fabs(probe->frame.height - embed->frame.height) <
                   mcpDesign::kEps);
-        DOCTEST_CHECK(embed->frame.y + embed->frame.height <=
-                      row->frame.y + 0.5f);
+        const auto* tabsRow = ui.find("mcp.tabs.row");
+        DOCTEST_REQUIRE(tabsRow != nullptr);
+        DOCTEST_CHECK_NE(ui.find("mcp.tabs.tab.0.hit"), nullptr);
+        DOCTEST_CHECK_NE(ui.find("mcp.tabs.tab.1.hit"), nullptr);
+        const auto* tabCount = ui.find("mcp.tabs.tabcount");
+        DOCTEST_REQUIRE(tabCount != nullptr);
+        DOCTEST_CHECK_EQ(tabCount->text, std::string("共 2 个"));
+        // tab 形态下工具区降级区头不画（标题与计数归并 tab 行）
+        DOCTEST_CHECK(ui.find("mcp.section.title") == nullptr);
+        // tab 行在页头卡与滚动区之间（固定区，不随内容滚）
+        const auto* head = ui.find("mcp.head");
+        DOCTEST_REQUIRE(head != nullptr);
+        const auto* scroll = ui.find("mcp.list.scroll");
+        DOCTEST_REQUIRE(scroll != nullptr);
+        DOCTEST_CHECK(tabsRow->frame.y >= head->frame.y + head->frame.height - 0.5f);
+        DOCTEST_CHECK(tabsRow->frame.y + tabsRow->frame.height <=
+                      scroll->frame.y + 0.5f);
         // 区高公式单源：2 任务 × 1200 宽内容 → 列数按 gridColumns(340,560,8,3)
         // 推导（1200 视口 − 2×32 页边 = 1136 内容宽 → 3 列 1 行）
         const float expectH = app::agent_section::sectionHeight(
             embed->frame.width, {2, true}, core::theme::fontScale());
         DOCTEST_CHECK(std::fabs(embed->frame.height - expectH) < mcpDesign::kEps);
     }
+    return true;
+})
+
+// need#572：TAB 切换行为——tab 1 工具 pane（任务区卸载、工具网格在场、计数随
+// 活动页换），切回 tab 0 任务 pane 恢复；tab 行计数随选中 tab 的内容源。
+REGISTER_TEST(mcp_page_tab_switch,
+              "mcp_page: tab1→工具 pane（任务区卸载/网格在场/计数换源），tab0→任务 pane 恢复", {
+    core::mcp::McpToolRegistry reg;
+    std::shared_ptr<FakeTool> alpha, beta;
+    seedTwoTools(reg, alpha, beta);
+    McpPageModule mod(reg);
+    const eui::Screen screen = makeScreen();
+    BridgeGuard bridge;
+    g_bridge = BridgeState{};
+    g_bridge.running = true;
+    g_bridge.port = 8888;
+    CcConfigGuard cfg(true);
+    AgentSectionGuard section;
+    g_probeTaskCount = 1;   // 与工具数（2）区分，钉死计数随 tab 换源
+    g_probeStoreReady = true;
+    eui::Ui ui;
+    composeFrame(mod, ui, screen, "mcp_tab_1");
+    // 默认 tab 0：任务 pane + 任务计数
+    DOCTEST_REQUIRE(ui.find("mcp.embed.task") != nullptr);
+    DOCTEST_CHECK(ui.find("mcp.grid") == nullptr);
+    DOCTEST_CHECK_EQ(ui.find("mcp.tabs.tabcount")->text, std::string("共 1 个"));
+    // tab 0 激活指示条在场、tab 1 无
+    DOCTEST_CHECK(ui.find("mcp.tabs.tab.0.ind") != nullptr);
+    DOCTEST_CHECK(ui.find("mcp.tabs.tab.1.ind") == nullptr);
+
+    // 切 tab 1：工具 pane——任务区整块卸载，网格/空态属工具 pane，计数 = 工具数
+    const auto* tab1Hit = ui.find("mcp.tabs.tab.1.hit");
+    DOCTEST_REQUIRE(tab1Hit != nullptr);
+    DOCTEST_REQUIRE(tab1Hit->onClick != nullptr);
+    tab1Hit->onClick();
+    composeFrame(mod, ui, screen, "mcp_tab_2");
+    DOCTEST_CHECK(ui.find("mcp.embed.task") == nullptr);
+    DOCTEST_REQUIRE(ui.find("mcp.grid") != nullptr);
+    DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_alpha_tool"), nullptr);
+    DOCTEST_CHECK(ui.find("mcp.tabs.tab.0.ind") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.tabs.tab.1.ind") != nullptr);
+    DOCTEST_CHECK_EQ(ui.find("mcp.tabs.tabcount")->text, std::string("共 2 个"));
+    // 工具 pane 无降级区头（tab 承载标题与计数）
+    DOCTEST_CHECK(ui.find("mcp.section.title") == nullptr);
+
+    // 切回 tab 0：任务 pane 恢复
+    const auto* tab0Hit = ui.find("mcp.tabs.tab.0.hit");
+    DOCTEST_REQUIRE(tab0Hit != nullptr);
+    tab0Hit->onClick();
+    composeFrame(mod, ui, screen, "mcp_tab_3");
+    DOCTEST_REQUIRE(ui.find("mcp.embed.task") != nullptr);
+    DOCTEST_CHECK(ui.find("mcp.grid") == nullptr);
+    DOCTEST_CHECK_EQ(ui.find("mcp.tabs.tabcount")->text, std::string("共 1 个"));
     return true;
 })
 
