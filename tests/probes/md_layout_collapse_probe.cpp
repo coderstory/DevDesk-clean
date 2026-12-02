@@ -10,6 +10,7 @@
 #include "probes/probe_harness.h"
 #include <eui/detail/dsl_app_impl.h>
 #include "test_support.h"
+#include "doctest.h"  // test_temp::tempPath（树内临时目录，裸 /tmp 按盘符解析不可移植）
 #include <ui_kit/density.h>
 
 #include <cstdlib>
@@ -46,11 +47,13 @@ int main(int argc, char* argv[]) {
     auto args = probe::parseProbeArgs(argc, argv);
     if (!probe::initializeWindowBackend()) return 1;
 
-    // 临时笔记目录（onStart 前 setenv，paths::markdownDir 覆盖优先级最高）
-    char tmpl[] = "/tmp/md_layout_probe_notes_XXXXXX";
-    const char* made = mkdtemp(tmpl);
-    if (made == nullptr) return 2;
-    const fs::path notesDir = made;
+    // 临时笔记目录（onStart 前 setenv，paths::markdownDir 覆盖优先级最高）。
+    // 树内 tempPath（doctest.h）：裸 "/tmp/..." 原生 exe 按当前盘符解析不可移植
+    //（D:\tmp 缺失时 mkdtemp 静默失败 → return 2 无输出假死）
+    const fs::path notesDir = test_temp::tempPath("md_layout_probe_notes");
+    std::error_code mkEc;
+    fs::create_directories(notesDir, mkEc);
+    if (mkEc) return 2;
     test_support::setEnvVar("DEVDESK_NOTES_DIR", notesDir.string());
     writeFile(notesDir / "Alpha.md", "# Alpha\n\n第一段。\n\n## 小节\n\n正文。\n");
     writeFile(notesDir / "Sub" / "Beta.md", "# Beta\n\n子目录笔记。\n");

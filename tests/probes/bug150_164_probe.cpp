@@ -10,6 +10,7 @@
 #include "probes/probe_harness.h"
 #include <eui/detail/dsl_app_impl.h>
 #include "test_support.h"
+#include "doctest.h"  // test_temp::tempPath（树内临时目录，裸 /tmp 按盘符解析不可移植）
 #include <ui_kit/density.h>
 
 #include <cmath>
@@ -56,10 +57,12 @@ int main(int argc, char* argv[]) {
     auto args = probe::parseProbeArgs(argc, argv);
     if (!probe::initializeWindowBackend()) return 1;
 
-    char tmpl[] = "/tmp/bug150_164_probe_notes_XXXXXX";
-    const char* made = mkdtemp(tmpl);
-    if (made == nullptr) return 2;
-    const fs::path notesDir = made;
+    // 树内临时目录（doctest.h 的 test_temp::tempPath）：裸 "/tmp/..." 在原生 exe
+    // 里按当前盘符解析（D:\tmp 不存在时 mkdtemp 静默失败 → return 2 无输出假死）
+    const fs::path notesDir = test_temp::tempPath("bug150_164_probe_notes");
+    std::error_code mkEc;
+    fs::create_directories(notesDir, mkEc);
+    if (mkEc) return 2;
     test_support::setEnvVar("DEVDESK_NOTES_DIR", notesDir.string());
     writeFile(notesDir / "Alpha.md", "# Alpha\n\n第一段。\n\n## 小节\n\n正文。\n");
     writeFile(notesDir / "Sub" / "Beta.md", manyHeadings());  // 30 标题=多内容态

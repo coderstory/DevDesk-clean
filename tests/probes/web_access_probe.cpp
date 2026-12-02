@@ -229,12 +229,19 @@ int main(int argc, char* argv[]) {
     if (qrBg == nullptr) {
         std::cerr << "web_access_probe: FAIL——未绑定态缺二维码底\n";
         passed = false;
-    } else if (std::fabs(qrBg->frame.width - 160.0f) > 1.0f ||
-               std::fabs(qrBg->frame.height - 160.0f) > 1.0f) {
-        std::cerr << "web_access_probe: FAIL——二维码尺寸 "
-                  << qrBg->frame.width << "x" << qrBg->frame.height
-                  << " ≠ 160x160\n";
-        passed = false;
+    } else {
+        // 网格对齐口径：渲染盒 = modPx×total ≤ 160 槽、差 < 1 模块行（total=qrSize+8
+        // 静区）、正方——有效 QR 版本 total 除不尽 160，「恰好 160」恒红。同 doctest
+        // 侧 web_access_card_geometry 口径。
+        const float qrTotal = static_cast<float>(qrSize + 8);
+        if (qrBg->frame.width > 160.0f ||
+            qrBg->frame.width <= 160.0f - qrTotal ||
+            std::fabs(qrBg->frame.width - qrBg->frame.height) > 0.01f) {
+            std::cerr << "web_access_probe: FAIL——二维码盒 "
+                      << qrBg->frame.width << "x" << qrBg->frame.height
+                      << " 越 160 槽不变量\n";
+            passed = false;
+        }
     }
     const int qrRects = countPrefixInUi(*ui, "web.unbound.qr.m.");
     if (qrRects <= 0 || ui->find("web.unbound.qr.m.0.0") == nullptr) {
@@ -254,32 +261,35 @@ int main(int argc, char* argv[]) {
     ui->find("web.unbound.code.input") != nullptr ||
         (std::cerr << "web_access_probe: FAIL——缺六位码输入框\n",
          passed = false);
-    requireText(*ui, "web.unbound.bind.confirm", "确认绑定", &passed);
+    // 按钮文案在 EUI components::button 的 .text.normal 逐态子节点（本体 text 恒空）
+    requireText(*ui, "web.unbound.bind.confirm.text.normal", "确认绑定",
+                &passed);
 
     // 已绑定态：状态点+状态字+解绑钮+无二维码；旧内联确认行退役（need583 D1 弹窗）
     requireText(*ui, "web.bound.bind.state", "验证器已绑定", &passed);
-    ui->find("web.bound.bind.dot") == nullptr ||
+    // 以下三查 need583 编辑时极性写反过一次（缺席态短接跳过断言/在场态误报），
+    // 与 doctest 侧同口径回正：状态点必须在场；last 行与旧 confirm 行必须全缺席。
+    ui->find("web.bound.bind.dot") != nullptr ||
         (std::cerr << "web_access_probe: FAIL——缺状态点\n", passed = false);
-    ui->find("web.bound.bind.last") != nullptr ||
+    ui->find("web.bound.bind.last") == nullptr ||
         (std::cerr << "web_access_probe: FAIL——左列最近登录行未删（need583 去重）\n",
          passed = false);
     const auto* unbindBtn = ui->find("web.bound.unbind");
     if (unbindBtn == nullptr) {
         std::cerr << "web_access_probe: FAIL——已绑定态缺解绑按钮\n";
         passed = false;
-    } else if (unbindBtn->text.find("解绑") == std::string::npos) {
-        std::cerr << "web_access_probe: FAIL——解绑钮文案=\"" << unbindBtn->text
-                  << "\" 不含 \"解绑\"\n";
-        passed = false;
     }
+    // 按钮文案同上：.text.normal 逐态子节点
+    requireText(*ui, "web.bound.unbind.text.normal", "解绑", &passed);
     if (ui->find("web.bound.qr.bg") != nullptr) {
         std::cerr << "web_access_probe: FAIL——已绑定态仍渲染二维码\n";
         passed = false;
     }
-    // need583：旧内联确认行由 D1 弹窗替代——本卡 confirm.* 节点必须为零
-    ui->find("web.bound.confirm.text") != nullptr ||
-        ui->find("web.bound.confirm.yes") != nullptr ||
-        ui->find("web.bound.confirm.no") != nullptr ||
+    // need583：旧内联确认行由 D1 弹窗替代——本卡 confirm.* 节点必须全为零
+    //（原链极性反了：全缺席才落 FAIL——好态反红）
+    (ui->find("web.bound.confirm.text") == nullptr &&
+     ui->find("web.bound.confirm.yes") == nullptr &&
+     ui->find("web.bound.confirm.no") == nullptr) ||
         (std::cerr << "web_access_probe: FAIL——旧内联确认行未删净（D1 弹窗替代）\n",
          passed = false);
     // F4 并排带：两分组标题同树；自诊改 label-value 两列
