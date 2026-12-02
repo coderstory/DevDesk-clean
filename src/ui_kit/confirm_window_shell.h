@@ -3,7 +3,7 @@
 // 收拢 #156 三段式布局、按钮测宽与居中置顶 DslWindowConfig 模板，避免多桥复制。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/dsl_app.h>
 
 #include <functional>

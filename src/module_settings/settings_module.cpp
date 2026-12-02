@@ -63,7 +63,9 @@
 // 全局快捷键（need556）：EUI-NEO 侧全局热键注册 API（模块层可依赖 EUI-NEO）。
 #include <core/hotkey/global_hotkey.h>
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <components/scrollview.h>
 #include <components/tabs.h>

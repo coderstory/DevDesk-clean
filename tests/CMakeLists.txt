@@ -419,6 +419,12 @@ if(_devdesk_cases_missing OR _devdesk_cases_stale)
 endif()
 
 devdesk_apply_warnings(devdesk_tests)
+# 预编译头（PCH）：吃掉 253 个测试 TU 重复解析的 STL/EUI/doctest 头
+# （单 TU 实测省 ~3.5s）。只挂 devdesk_tests —— probe exe 是单 TU target，
+# 为它生成 gch（10.5s/152MB）不回本；模块 target 各自宏集不同无法 REUSE_FROM
+# 共享、逐个建 gch 的磁盘/时间代价不划算。头集合稳定性约束见
+# tests/test_common_pch.h 头部注释（高频头进 PCH = 负优化，勿顺手扩充）。
+target_precompile_headers(devdesk_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/test_common_pch.h)
 
 # 同上（bug#493）：这三个用例 TU 直接 include httplib.h，Windows + OpenSSL 4.1
 # 弃用 API 告警叠 -Werror 即红；仅 WIN32 降级为非致命，抑制面只这三个 TU。

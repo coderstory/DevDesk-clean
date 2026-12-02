@@ -34,7 +34,7 @@
 #include "platform/notification.h" // M1 接线用例（initialize spy）
 #include "platform/wallpaper_capability.h"  // wallpaper 行空工厂的唯一合法条件
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/app.h>  // consumeWindowRequests：查看器分支向进程级窗口请求队列入队，用例尾清仓
 
 #include <algorithm>

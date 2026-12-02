@@ -44,7 +44,9 @@
 #include "md_tree.h"
 #include "md_view_state.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <components/button.h>
 #include <components/contextmenu.h>

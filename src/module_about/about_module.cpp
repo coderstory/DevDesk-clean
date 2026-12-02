@@ -7,7 +7,9 @@
 #include "core/module_interface.h"
 #include "core/theme.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <components/scrollview.h>
 #include <ui_kit/card.h>

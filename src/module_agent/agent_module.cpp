@@ -31,7 +31,9 @@
 #include <components/switch.h>
 #include <core/window/window_backend.h>
 #include <core/platform/platform.h>
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include <ui_kit/dialog_form.h>
 #include <ui_kit/empty_state.h>
 #include <ui_kit/grid.h>

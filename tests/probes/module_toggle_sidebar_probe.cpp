@@ -20,6 +20,7 @@
 //     （只置原子标志 + postEmptyEvent，probe 有窗），同时强制 dsl_app_impl.h 的
 //     内联定义落地本 TU，app_assembly.cpp 对这两个符号的引用才能在链接期解析。
 #include "probes/probe_harness.h"
+#include <eui/dsl_text.h>
 #include <eui/detail/dsl_app_impl.h>  // app::requestShow/requestUpdate 内联实现
 #include "app_assembly.h"             // app::assembly::dispatchModuleToggle
 #include "app_registry.h"             // create_settings_module

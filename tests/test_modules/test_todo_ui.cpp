@@ -25,7 +25,7 @@
 #include "ui_kit/density.h"   // pageInsetV：页级内边距按平台密度档（Windows 紧凑 24 / mac 32）
 #include "ui_kit/metrics.h"  // kHeaderH：看板几何断言基准高
 
-#include <eui/dsl.h>
+#include <eui/dsl_shapes.h>
 #include <eui/types.h>
 #include <components/input.h>  // InputState：程序赋值路径须显式置光标
 #include "core/input/input_types.h"

@@ -23,7 +23,8 @@
 
 #include <components/button.h>
 #include <core/window/window_backend.h>
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_text.h>
 #include <eui/dsl_app.h>
 
 #include <chrono>

@@ -10,7 +10,7 @@
 #pragma once
 
 #include <core/dsl_runtime.h> // core::dsl::Runtime（compose 帧末消费 requestFocus）
-#include <eui/dsl.h>          // eui::Ui / eui::Screen
+#include <eui/dsl_base.h>          // eui::Ui / eui::Screen
 
 #include <string>
 #include <type_traits>

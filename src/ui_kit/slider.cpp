@@ -4,6 +4,8 @@
 //（按下跳值、拖动连续取值、松手结束），fill 宽度与 handle x 由运行时驱动，
 // compose 期写入的宽 / x 只是运行时接管前的初值。
 #include "ui_kit/slider.h"
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 
 #include <algorithm>
 

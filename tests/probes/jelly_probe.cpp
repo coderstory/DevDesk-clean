@@ -22,6 +22,7 @@
 //   jelly-hover.png / jelly-restored.png。数据根指到临时目录（core::paths 随它走，
 //   不碰用户真实根）。
 #include "probes/probe_harness.h"
+#include <eui/dsl_shapes.h>
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（同 b1_material_probe）
 #include "test_support.h"
 

@@ -4,6 +4,9 @@
 // 本文件只承载成员函数体，纯代码搬移，逻辑与签名零变化。
 
 #include <ui_kit/density.h>  // need534：平台布局密度档
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include "markdown_module_internal.h"
 
 #include <algorithm>  // std::clamp / std::min（need550 选区反查与矩形裁剪）

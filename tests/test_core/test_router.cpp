@@ -6,7 +6,7 @@
 #include "core/router.h"
 #include "core/ui_geometry.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 
 #include <limits>
 #include <string>

@@ -17,7 +17,7 @@
 #include "module_schedule/schedule_ui_edit.h"
 #include "module_schedule/schedule_ui_history.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 #include <cstdint>

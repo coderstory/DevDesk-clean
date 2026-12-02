@@ -12,7 +12,9 @@
 #include <core/render/text.h>  // core::TextPrimitive::measureTextWidth
 
 #include <eui/app.h>
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <components/button.h>
 #include <components/dropdown.h>

@@ -17,7 +17,7 @@
 using module::markdown::kEditorInputId;
 
 #include <components/input.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <chrono>

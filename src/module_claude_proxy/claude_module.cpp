@@ -25,7 +25,7 @@
 #include <ui_kit/metrics.h>
 #include <ui_kit/toast.h>
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
 
 #include <algorithm>
 #include <atomic>

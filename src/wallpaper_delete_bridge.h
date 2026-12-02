@@ -8,7 +8,7 @@
 // （showAppNotice 非线程安全，禁 worker 直投 toast）。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <string>
 #include <type_traits>

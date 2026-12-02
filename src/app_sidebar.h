@@ -4,7 +4,7 @@
 #include "core/module_interface.h"  // PageId（分组树展开态）
 
 #include <eui/app.h>  // CaptionHitQuery（自绘标题栏命中回调）
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <filesystem>
 #include <optional>

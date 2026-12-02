@@ -15,7 +15,9 @@
 #include <components/theme.h>
 #include <core/render/text.h>
 #include <core/window/window_backend.h>
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include <ui_kit/dialog_shell.h>
 #include <ui_kit/metrics.h>
 #include <ui_kit/text_metrics.h>

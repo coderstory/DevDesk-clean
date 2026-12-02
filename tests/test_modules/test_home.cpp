@@ -25,7 +25,7 @@
 #include "ui_kit/glass.h"
 #include "ui_kit/jelly.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cmath>

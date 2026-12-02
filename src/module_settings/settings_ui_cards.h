@@ -18,7 +18,7 @@
 #include <core/claude_proxy_service.h>
 #include <core/theme.h>
 #include <core/web_terminal_service.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <functional>
 #include <string>

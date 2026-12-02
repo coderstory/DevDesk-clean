@@ -13,7 +13,7 @@
 #include "core/schedule_rule.h"
 #include "schedule_store.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <core/theme.h>
 

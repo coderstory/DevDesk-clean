@@ -20,7 +20,7 @@
 #include "ui_kit/toast.h"
 #include "ui_kit/empty_state.h"
 #include "ui_kit/button.h"
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 #include <eui/types.h>
 
 #include <chrono>

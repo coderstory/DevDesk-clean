@@ -21,7 +21,7 @@
 #include "module_schedule/schedule_ui_list.h"
 #include "module_schedule/schedule_provider.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <string>
 #include <vector>

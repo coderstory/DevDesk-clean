@@ -6,6 +6,8 @@
 //   A3 45° 圆角弧点：落黑描边上
 //   --screenshot <png> 落图（GL 帧回读，锁屏期可用）
 #include "probes/probe_harness.h"
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（同 b1_material_probe）
 #include <ui_kit/window_ring.h>
 

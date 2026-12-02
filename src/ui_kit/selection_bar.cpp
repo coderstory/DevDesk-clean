@@ -2,6 +2,9 @@
 // 色值全部走 core::theme::Tokens 主槽位，禁裸 hex。
 // 既有页面选中态调用不动；本 helper 供 W3/W4 逐页切换调用。
 #include <ui_kit/selection_bar.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 namespace ui_kit {
 

@@ -17,7 +17,7 @@
 #include "module_todo/todo_dialogs.h"
 #include "ui_kit/dialog_shell.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <ctime>
 #include <cstdint>

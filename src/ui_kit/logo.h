@@ -13,7 +13,7 @@
 // polygon（两端各 8 段圆弧补圆帽），渲染路径已被 lineChart 长期验证，无需上游新原语。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 #include <string>

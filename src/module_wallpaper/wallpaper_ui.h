@@ -14,7 +14,7 @@
 #include <functional>
 #include <string>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include "module_wallpaper/core/model.h"
 

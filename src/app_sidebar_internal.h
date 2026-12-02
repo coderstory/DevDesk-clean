@@ -1,7 +1,7 @@
 // app 壳内部缝：自 app_sidebar.cpp 拆出的 TU 之间共享，不进公共头（app_sidebar.h）。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 namespace app {

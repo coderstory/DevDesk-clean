@@ -15,7 +15,7 @@
 #include "platform/notification.h"
 #include "settings_config.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 #include <eui/dsl_app.h>
 #include <eui/platform.h>  // core::platform::requestUiUpdate（bug307② 送达入队唤醒主循环）
 

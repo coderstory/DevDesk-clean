@@ -6,6 +6,7 @@
 // 同款测试缝先例）——每帧注入固定 elapsed 再 compose，不赌真实 1.2s 窗口的采样时机。
 // 交叉淡化帧下垫主界面替身（深底 + 亮条），验证 splash 递减盖顶、主界面透出。
 #include "probes/probe_harness.h"
+#include <eui/dsl_shapes.h>
 #include <eui/detail/dsl_app_impl.h>
 
 #include <ui_kit/splash.h>

@@ -17,7 +17,7 @@
 #include "ui_kit/card.h"
 #include "ui_kit/glass.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 #include <cmath>

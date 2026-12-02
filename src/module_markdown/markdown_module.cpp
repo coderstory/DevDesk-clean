@@ -4,6 +4,9 @@
 // 成员函数按 文件树/编辑器/预览/菜单轮询 四块分驻 md_module_*.cpp（拆分第一步）。
 
 #include <ui_kit/density.h>  // need534：平台布局密度档
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include "markdown_module_internal.h"
 
 #include "core/platform_info.h"

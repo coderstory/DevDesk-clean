@@ -20,7 +20,7 @@
 #include "settings_config.h"
 #include "test_support.h"  // need244：setEnvVar 隔离 ~/.claude.json
 
-#include <eui/dsl.h>
+#include <eui/dsl_shapes.h>
 #include <components/input.h>  // InputModel::InputState（参数输入框全选清空的测试注入用）
 
 #include <chrono>

@@ -21,7 +21,7 @@
 #include "ui_kit/dialog_shell.h"
 #include "ui_kit/metrics.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 #include <cmath>

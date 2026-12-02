@@ -21,7 +21,7 @@
 //（eui/dsl.h:9-10、types.h:36），不可在本头前向声明 class/struct——那会撞成
 // 「definition conflicts with type alias」。本头被 notepad_module.cpp /
 // notepad_window.cpp 等消费、需要完整定义，故直接引 EUI 头。
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 #include <components/markdown.h>  // MarkdownStyle（need345 预览选区样式快照字段）
 

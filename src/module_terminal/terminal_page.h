@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include "terminal_dir_menu.h"
 #include "terminal_fullscreen_bridge.h"

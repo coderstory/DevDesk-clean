@@ -14,7 +14,7 @@
 //             （调用方 compose 尾部 drawSplashOverlay），不再「淡出到空底再硬切」
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <functional>
 

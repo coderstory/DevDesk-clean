@@ -24,7 +24,7 @@
 #include "platform/json.h"
 #include "platform/process_runner.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <atomic>
 #include <chrono>

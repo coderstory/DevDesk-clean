@@ -11,7 +11,7 @@
 #include "imgui.h"  // vendor shim：ImDrawCmd / ImGui 注入面
 #include "md_block_model.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <components/markdown.h>
 

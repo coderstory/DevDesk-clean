@@ -14,7 +14,7 @@
 #include "module_agent/agent_store.h"
 #include "platform/http_client.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cmath>

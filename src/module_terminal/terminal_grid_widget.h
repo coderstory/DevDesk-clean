@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include "platform/terminal/terminal_backend.h"
 #include "terminal_metrics.h"

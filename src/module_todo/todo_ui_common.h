@@ -4,7 +4,8 @@
 #pragma once
 
 #include <core/theme.h>
-#include <eui/dsl.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <string>
 

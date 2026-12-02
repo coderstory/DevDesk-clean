@@ -25,7 +25,9 @@
 #include <core/sql_dump.h>
 
 #include <eui/app.h>
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <components/button.h>
 #include <components/input.h>

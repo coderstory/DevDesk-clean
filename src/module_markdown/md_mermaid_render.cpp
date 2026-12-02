@@ -6,6 +6,9 @@
 // 线段画法 = 胶囊 polygon（linechart.h / logo.cpp 已验证的圆帽斜线惯例——dsl 无
 // stroke 原语）；多边形描边同因 PolygonPrimitive 无 border，退化为逐边胶囊。
 #include "md_mermaid_render.h"
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include "md_block_interact.h"
 
 #include "mermaid_model.h"

@@ -6,6 +6,9 @@
 // 色值纪律见 light_toast.h 文件头注释（D-03 语义常量 + 例外说明，两档口径）。
 // 模式仿 W2b button.cpp（学其 stack 包 rect.bg + text 的层级模式 + 颜色走 token）。
 #include <ui_kit/light_toast.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <algorithm>
 #include <chrono>

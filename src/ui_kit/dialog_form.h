@@ -9,7 +9,7 @@
 
 #include <components/theme.h>
 #include <core/theme.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <ui_kit/metrics.h>
 
 #include <functional>

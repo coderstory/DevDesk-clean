@@ -37,7 +37,7 @@
 #include <components/switch.h>
 #include <core/window/window_backend.h>
 #include <core/platform/platform.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <ui_kit/dialog_form.h>
 #include <ui_kit/metrics.h>
 #include <ui_kit/button.h>

@@ -24,6 +24,7 @@
 //
 // 产物写 tests 临时目录（test_support::TempDir，析构整棵删），不污染仓库。
 #include "probes/probe_harness.h"  // GL / GLFW 头由 harness 统一给（glad 路线）
+#include <eui/dsl_shapes.h>
 #include "test_support.h"
 
 #include <png.h>

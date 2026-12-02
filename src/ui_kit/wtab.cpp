@@ -9,6 +9,9 @@
 // 组内上次激活 tab 的指示条目标几何，本帧按 elapsed 手工插值画 <id>.ind。
 #include <ui_kit/wtab.h>
 
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include <ui_kit/text_metrics.h>
 
 #include <components/theme.h>

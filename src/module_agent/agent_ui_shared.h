@@ -3,6 +3,9 @@
 #pragma once
 
 #include <functional>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include <string>
 
 #include "core/logging.h"

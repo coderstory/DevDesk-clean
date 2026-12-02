@@ -14,7 +14,7 @@
 #include "core/router.h"
 #include "platform/reduced_motion.h"  // 减动效 override 缝（CI runner 系统设置不可控）
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cmath>

@@ -21,7 +21,9 @@
 #include <core/platform/platform.h>  // need365：关闭引导后唤醒一帧，立即消失
 #include <core/render/text.h>       // need365：引导按钮文字实测宽
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <components/linechart.h>
 #include <components/button.h>

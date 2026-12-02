@@ -1,6 +1,7 @@
 // src/ui_kit/card.cpp — 卡片底板绘制。
 #include <ui_kit/card.h>
 
+#include <eui/dsl_shapes.h>
 #include <core/component_theme.h>
 
 #include <components/theme.h>

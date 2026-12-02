@@ -15,7 +15,7 @@
 #include "core/module_interface.h"
 #include "core/proxy_stats.h"
 #include "core/theme.h"
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <memory>
 #include <string>
 #include <vector>

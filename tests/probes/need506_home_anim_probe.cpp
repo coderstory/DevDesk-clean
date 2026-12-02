@@ -2,6 +2,8 @@
 // 产出：默认窗档 4 张（B1/B2/B3 深色 + B3 浅色）；--size 1000x640 复跑 = B3 最小窗档。
 // 判据：层元素在树 + 帧位随相位漂移；像素层实拍非背景占比判黑帧（debt#507）。
 #include "probes/probe_harness.h"
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 
 #include "core/theme.h"
 #include "ui_kit/home_anim.h"

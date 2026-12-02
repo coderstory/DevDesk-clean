@@ -1,6 +1,8 @@
 // src/ui_kit/home_anim.cpp — need506 定稿：点阵波纹层 + 打字机组绘制。
 #include "home_anim.h"
 
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include "core/component_theme.h"
 
 #include <components/theme.h>  // withOpacity

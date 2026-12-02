@@ -29,7 +29,8 @@
 
 using module::markdown::kEditorInputId;
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 #include <eui/types.h>
 
 #include <components/input.h>

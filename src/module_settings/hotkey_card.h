@@ -15,7 +15,7 @@
 #include "core/global_hotkey_actions.h"
 #include "core/global_hotkey_registry.h"
 
-#include <eui/dsl.h>  // eui::KeyEvent 类型桥接（core 既有惯例）
+#include <eui/dsl_base.h>  // eui::KeyEvent 类型桥接（core 既有惯例）
 
 #include <string>
 #include <vector>

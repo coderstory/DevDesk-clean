@@ -16,7 +16,7 @@
 #include "core/router.h"
 #include "app_registry.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 
 #include <algorithm>
 #include <cmath>

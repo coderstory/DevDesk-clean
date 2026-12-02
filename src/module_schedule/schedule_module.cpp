@@ -3,6 +3,7 @@
 // ScheduleEngine）+ onStop 释放。引擎在 onStart 订阅全局唯一 1Hz ticker 泵
 //（§2.4 反重构：禁逐规则重注册），onStop 先停引擎再释放其引用的装配。
 #include "module_schedule/schedule_module.h"
+#include <eui/dsl_text.h>
 
 #include "core/database.h"
 #include "core/logging.h"

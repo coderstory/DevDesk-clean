@@ -10,7 +10,7 @@
 #pragma once
 
 #include <core/theme.h>
-#include <eui/dsl.h>
+#include <eui/dsl_shapes.h>
 
 #include <algorithm>
 

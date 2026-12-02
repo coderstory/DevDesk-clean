@@ -4,6 +4,8 @@
 // lineChart 同款胶囊 polygon（18 点：两端各 8 段圆弧）——dsl 无 stroke 原语，此为
 // 仓库已验证的圆帽斜线惯例画法（components/linechart.h drawCapsuleSegment）。
 #include <ui_kit/logo.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 
 #include <algorithm>
 #include <cmath>

@@ -2,6 +2,9 @@
 // 色值全部走 core::theme::current().colors.wechat.* 令牌，禁裸 hex（D-03）。
 // 既有页面 button 调用不动；本 helper 供 W5-W10 逐页切换调用。
 #include <ui_kit/button.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <algorithm>
 

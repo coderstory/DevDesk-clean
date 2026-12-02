@@ -61,7 +61,7 @@
 
 #include <utility>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/dsl_app.h>
 #include <core/render/text.h>
 #include <core/window/window_backend.h>

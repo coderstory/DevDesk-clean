@@ -12,7 +12,7 @@
 #include "core/module_interface.h"
 #include "module_todo/todo_observability.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <chrono>
 #include <iostream>

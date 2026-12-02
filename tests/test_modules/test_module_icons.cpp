@@ -11,7 +11,7 @@
 
 #include "core/module_interface.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 #include <eui/types.h>
 
 #include <memory>

@@ -14,7 +14,7 @@
 #include "core/database.h"
 #include "core/theme.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/dsl_app.h>
 
 #include <cmath>

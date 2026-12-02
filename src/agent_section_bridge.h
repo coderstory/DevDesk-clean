@@ -6,7 +6,7 @@
 // composeOverlays；同一时刻 Router 只 compose 一个宿主，无双画。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <cstddef>
 #include <cstdint>

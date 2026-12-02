@@ -15,7 +15,7 @@
 
 #include "ui_kit/logo.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 #include <cmath>

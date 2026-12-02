@@ -4,6 +4,8 @@
 // 仿 button.cpp 模式：helper 自由函数 + const auto& wc = t.colors.wechat +
 // eui::Ui DSL stack / rect + 接收 const core::theme::Tokens& t。
 #include <ui_kit/wswitch.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 
 namespace ui_kit {
 

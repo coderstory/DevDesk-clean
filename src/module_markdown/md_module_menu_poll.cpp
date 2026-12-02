@@ -4,6 +4,7 @@
 // 本文件只承载成员函数体，纯代码搬移，逻辑与签名零变化。
 
 #include "markdown_module_internal.h"
+#include <eui/dsl_layout.h>
 
 #include <ui_kit/dialog_shell.h>  // bug165：新建笔记弹窗迁标准壳（need156）
 #include <core/window/window_backend.h>  // bug547：预览复制 setClipboardText

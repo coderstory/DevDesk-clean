@@ -23,7 +23,7 @@
 #include "module_wallpaper/platform/player_backend.h"
 #include "module_wallpaper/wallpaper_module.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <chrono>

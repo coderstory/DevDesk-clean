@@ -18,6 +18,7 @@
 // 链接面，故 dslAppConfig() 由本 TU 提供桩，requestShow/requestUpdate 的内联定义
 // 也在本 TU 落地（GLFW 初始化后调用安全）。
 #include "probes/probe_harness.h"
+#include <eui/dsl_text.h>
 #include <eui/detail/dsl_app_impl.h>  // app::requestShow/requestUpdate 内联实现
 
 #include "app_assembly.h"   // assembleAndStart / dispatchModuleToggle

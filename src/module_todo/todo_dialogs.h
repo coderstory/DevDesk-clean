@@ -7,7 +7,7 @@
 
 #include <core/markdown_notes_source.h>
 #include <core/theme.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cstdint>

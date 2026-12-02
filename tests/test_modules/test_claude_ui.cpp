@@ -29,7 +29,7 @@
 #include "provider_config.h"
 #include "settings_sync.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <components/input.h>   // InputState：读回编辑框文本（格式化当场改写的判据）
 
 #include <chrono>

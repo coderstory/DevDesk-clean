@@ -18,7 +18,7 @@
 #include "core/theme.h"  // 顶部留白断言直接比 spacingXXLarge token
 #include "core/window_effect_state.h"  // 侧栏底 alpha 按窗口效果档位（UAT2 B 批）
 
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 
 #include <cmath>
 #include <filesystem>

@@ -549,6 +549,9 @@ fi
 # 本脚本未开 set -u）
 BUILD_TARGET_ARGS=()
 [ -n "$BUILD_TARGET" ] && BUILD_TARGET_ARGS=(--target "$BUILD_TARGET")
+# -- -k 0（ninja keep-going，2026-12-02 老板令固化）：构建失败不在首个错停下，
+# 一轮跑完收全所有编译错误——红绿迭代从 N 轮（fail-fast 每轮只见首批错）变 1 轮。
+# 失败时 exit code 仍非零，门禁语义不变；错误摘要 grep 会多收几条（本来就要看）。
 echo "── 构建（增量${BUILD_TARGET:+ · 单编 ${BUILD_TARGET}}）──"
 # DEVDESK_BUILD_VERBOSE=1 → 构建输出**实时流式**打印（默认关）。默认把 ninja 输出整个吞进
 # 变量、只在结束时打尾两行，本地看着清爽，但在 CI 里整个构建阶段一行不刷 —— 十几分钟的编译
@@ -559,7 +562,7 @@ if [ "${DEVDESK_BUILD_VERBOSE:-0}" = "1" ]; then
   #   变量，又豁免 set -e —— 错误摘要与「❌ 构建失败」得以在 exit 前打印（裸跑管道时
   #   set -e 会在摘要打印前把脚本杀掉，诊断全丢）。
   _build_rc=0
-  cmake --build "$BUILD_DIR" "${BUILD_TARGET_ARGS[@]}" 2>&1 | tee "$_build_log" || _build_rc=$?
+  cmake --build "$BUILD_DIR" "${BUILD_TARGET_ARGS[@]}" -- -k 0 2>&1 | tee "$_build_log" || _build_rc=$?
   if [ "$_build_rc" -ne 0 ]; then
     echo "──── 错误摘要 ────"
     # bug173：'command not found' 类失败不含 error/FAILED 字样——并入 'not found'。
@@ -569,7 +572,7 @@ if [ "${DEVDESK_BUILD_VERBOSE:-0}" = "1" ]; then
   rm -f "$_build_log"
   echo "✅ 构建成功"
 else
-  BUILD_OUT=$(cmake --build "$BUILD_DIR" "${BUILD_TARGET_ARGS[@]}" 2>&1) || {
+  BUILD_OUT=$(cmake --build "$BUILD_DIR" "${BUILD_TARGET_ARGS[@]}" -- -k 0 2>&1) || {
     # bug173：'command not found' 不含 error/FAILED——并入 'not found'；摘要仍空再兜底
     # tail -20（非 verbose 模式全输出吞进变量，空摘要＝零错误输出假败）。
     _sum="$(echo "$BUILD_OUT" | grep -iE "error|FAILED|not found" | head -30)" || true

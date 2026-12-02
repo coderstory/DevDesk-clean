@@ -28,7 +28,9 @@
 #include <core/render/text.h>  // core::TextPrimitive::measureTextWidth
 #include <ui_kit/text_metrics.h>  // need:296 D2：估宽缓存归一
 
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <platform/http_client.h>  // mcp.health 回环探活（need 219）
 #include <platform/json.h>  // 池146：解析 inputSchema / 组装试跑入参

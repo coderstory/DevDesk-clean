@@ -20,7 +20,7 @@
 #include "module_schedule/schedule_ui_list.h"
 #include "settings_config.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <chrono>
 #include <cmath>

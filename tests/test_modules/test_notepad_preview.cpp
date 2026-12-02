@@ -10,7 +10,7 @@
 #include "module_notepad/notepad_session.h"
 #include "platform/json.h"
 #include <components/markdown.h>  // need345 选区缝（displayTextOf/矩形/点反查）
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>  // std::min（need345 码点计数步进）
 #include <cmath>

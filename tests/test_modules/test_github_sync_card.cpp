@@ -32,7 +32,7 @@
 #include "settings_ui_cards.h"
 #include "settings_ui_logic.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cmath>

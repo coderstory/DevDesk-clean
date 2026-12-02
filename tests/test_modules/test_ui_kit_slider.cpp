@@ -9,7 +9,7 @@
 #include "module_settings/settings_ui_logic.h"
 #include "ui_kit/slider.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <cmath>
 

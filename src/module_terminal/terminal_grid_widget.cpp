@@ -1,5 +1,8 @@
 // src/module_terminal/terminal_grid_widget.cpp
 #include "terminal_grid_widget.h"
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
 #include <algorithm>
 #include <cmath>

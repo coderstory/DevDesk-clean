@@ -7,7 +7,7 @@
 #include "doctest.h"
 #include "core/theme.h"
 #include "ui_kit/window_ring.h"
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 REGISTER_TEST(window_ring_maximized_branch,
               "ui_kit window_ring: 细黑边最大化隐藏分支——常态仅 base 黑描边、绿段 id 已撤销（need184③）", {

@@ -2,6 +2,9 @@
 // 模式仿 W2b button.cpp（颜色走 theme token，禁裸 hex）。防 §4.12 禁止项见 header。
 #include <ui_kit/empty_state.h>
 
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 #include <components/theme.h>
 
 #include <core/render/text.h>

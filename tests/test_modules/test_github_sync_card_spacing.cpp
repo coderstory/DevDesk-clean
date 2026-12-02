@@ -26,7 +26,7 @@
 
 #include <core/theme.h>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <cmath>
 #include <string>

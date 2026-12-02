@@ -12,7 +12,7 @@
 #include <core/component_theme.h>  // core::theme::componentTokensWeChat（panelShadow 入参）
 #include <core/theme.h>            // core::theme::Tokens
 #include <components/theme.h>      // components::theme::panelShadow
-#include <eui/dsl.h>               // eui::Ui / RectBuilder
+#include <eui/dsl_shapes.h>               // eui::Ui / RectBuilder
 #include <ui_kit/glass.h>          // glassFill（与 itemSurface 同源）
 
 #include <chrono>

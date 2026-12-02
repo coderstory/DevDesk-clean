@@ -16,7 +16,7 @@
 #include "ui_kit/text_metrics.h"  // need532：wtab 指示条宽与文字宽同源
 #include "ui_kit/wtab.h"
 #include "ui_kit/wswitch.h"
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 #include <chrono>

@@ -1,6 +1,8 @@
 // 主窗活体流质背景 + 20fps 限帧泵（自 app_sidebar.cpp 拆出；纯搬移，语义零变更）。
 // 接口仍在 app_sidebar.h（测试缝不变），本 TU 只承载实现。
 #include "app_sidebar.h"
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
 #include "app_sidebar_internal.h"
 
 #include "core/database.h"

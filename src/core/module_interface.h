@@ -3,7 +3,7 @@
 
 #include <string>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/types.h>
 
 namespace core {

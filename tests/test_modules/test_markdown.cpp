@@ -35,7 +35,7 @@ using module::markdown::kEditorInputId;
 #include <components/markdown.h>   // MarkdownStyle（块间隙/圆角/色表比对口径）
 #include <components/theme.h>      // withAlpha（活动块边框色口径）
 #include <core/dsl_runtime.h>
-#include <eui/dsl.h>
+#include <eui/dsl_text.h>
 #include <eui/app.h>   // app::consumeWindowRequests/DslWindowRequest 声明（app.h:206，定义在
                        // EUI-NEO 库、链接期解析；禁含 detail/dsl_app_impl.h——devdesk_tests 链
                        // glfw_app_main.obj，实现头非 inline 定义必撞 multiple definition）

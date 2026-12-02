@@ -1,6 +1,7 @@
 // src/ui_kit/form_row.cpp — 表单栅格 helper 实现（spec §4.15）。
 // label 定宽 110px + control 填满剩余宽；垂直居中。色值走 wechat 令牌（D-03）。
 #include <ui_kit/form_row.h>
+#include <eui/dsl_text.h>
 
 #include <algorithm>
 

@@ -6,6 +6,7 @@
 // 二维码/绑定/自诊区齐备、错误态文案、二维码矩阵按 rect 落树；并采样二维码
 // 绘制（~数百 rect）与无 QR 卡的 compose 帧耗时差。
 #include "probes/probe_harness.h"
+#include <eui/dsl_layout.h>
 #include <eui/detail/dsl_app_impl.h>
 #include "core/module_interface.h"
 #include "settings_config.h"

@@ -20,7 +20,7 @@
 #include "core/theme.h"
 #include "platform/wallpaper_capability.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <ui_kit/columns.h>
 

@@ -26,7 +26,7 @@
 #include <string>
 #include <vector>
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 namespace {
 

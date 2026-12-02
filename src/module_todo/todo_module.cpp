@@ -26,7 +26,7 @@
 #include "todo_view_state.h"
 
 #include <eui/app.h>
-#include <eui/dsl.h>
+#include <eui/dsl_layout.h>
 
 #include <algorithm>
 #include <atomic>

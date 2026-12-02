@@ -7,7 +7,7 @@
 // 打字机：82ms 打 / 1700ms 停 / 26ms 擦 / 320ms 轮换 / 26 字截断 / 4 条轮换。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include "core/theme.h"
 

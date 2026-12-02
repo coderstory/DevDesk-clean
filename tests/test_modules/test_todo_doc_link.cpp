@@ -18,7 +18,7 @@
 #include "module_todo/todo_dialogs.h"
 #include "module_todo/todo_service.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <filesystem>
 #include <memory>

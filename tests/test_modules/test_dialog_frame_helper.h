@@ -6,7 +6,7 @@
 // 收缩动画，layout frame 不含 transform，关态断言无意义。
 #pragma once
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <cmath>
 #include <string>

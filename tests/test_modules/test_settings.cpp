@@ -35,7 +35,7 @@
 
 #include <eui/app.h>
 #include <eui/detail/dsl_app_impl.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/dsl_app.h>
 #include <components/input_model.h>  // InputState（池358：同步卡配置输入框 state 断言）
 

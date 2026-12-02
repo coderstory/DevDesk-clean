@@ -4,7 +4,7 @@
 #pragma once
 
 #include <components/theme.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <cstddef>
 #include <string>

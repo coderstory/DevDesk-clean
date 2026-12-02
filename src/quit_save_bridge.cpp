@@ -5,7 +5,7 @@
 
 #include <core/window/window_backend.h>
 #include <eui/app.h>  // app::requestExit
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <eui/dsl_app.h>
 
 #include "ui_kit/confirm_window_shell.h"

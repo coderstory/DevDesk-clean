@@ -94,7 +94,7 @@
 #include "platform/notification.h"
 
 #include <components/input.h>   // InputState：读回弹窗内输入框真实文本（预填判据）
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 #include <ui_kit/card.h>
 #include <ui_kit/materials.h>
 

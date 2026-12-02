@@ -12,7 +12,7 @@
 
 #include <core/render/text.h>
 #include <core/dsl_runtime.h>
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include <chrono>
 #include <cstdio>

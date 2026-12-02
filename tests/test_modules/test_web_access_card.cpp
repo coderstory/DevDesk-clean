@@ -2,7 +2,7 @@
 // 断言节点存在/不存在，不退回状态枚举；二维码矩阵用真实编码器产出（与探针同源）。
 #include "doctest.h"
 
-#include <eui/dsl.h>
+#include <eui/dsl_base.h>
 
 #include "frame_env.h"
 #include "test_support.h"

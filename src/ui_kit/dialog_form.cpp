@@ -2,6 +2,7 @@
 // need533（批次 C-1）：外框 drawDialogFrame 与按钮对 drawDialogButtons 已删
 // （全仓零调用，弹窗壳已统一走 dialog_shell）。
 #include <ui_kit/dialog_form.h>
+#include <eui/dsl_text.h>
 
 namespace ui_kit {
 
