@@ -14,6 +14,10 @@
 #include "settings_ui_cards.h"
 #include "web_access_card.h"
 
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -139,6 +143,93 @@ REGISTER_TEST(web_access_card_unbound_state,
         return true;
     }));
     return true;
+})
+
+REGISTER_TEST(web_access_card_qr_seam_merge,
+              "web_access_card: QR 横向相邻暗模块并入同一 rect（bug#567 接缝回归锁）", {
+    // 防「手机扫不识别」回归：逐模块独立 rect 在相邻模块共享边各留一道 AA
+    // 羽化，定位图形连续暗边出现周期性浅色缺口（135% DPI 实测 63~123 灰度），
+    // 手机解码器对定位图形连续性极敏感。契约：横向相邻暗模块必须由**同一个**
+    // rect 覆盖——回退成逐模块绘制时相邻对被拆进两个 rect，本用例必红。
+    CardFixture fx;
+    const auto snap = unboundSnapshot();
+    test_support::HeadlessFrame f("webaccessqrmerge");
+    // compose 只建树不排版：Runtime::compose 在 body 返回后才统一 layout（dsl
+    // 帧序 begin→body→end→layout），frame 读取必须在帧外——帧内读全是 0
+    //（test_app_sidebar.cpp 头注同款前提）
+    DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
+        fx.draw(ui, "web.unbound", snap);
+        return true;
+    }));
+    eui::Ui& ui = *f.ui;  // 帧后元素树存活（下一次 begin 才清空），frame 已 layout
+    // 期望矩阵：fixture 同载荷重编（encode 确定性，与 unboundSnapshot 同源）
+    module::terminal::web::QrMatrix expect;
+    DOCTEST_REQUIRE(module::terminal::web::encode(
+        "http://192.168.1.23:7878/#b=cardtest-token-0123456789",
+        module::terminal::web::QrEcLevel::L, expect));
+    const int n = expect.size;
+    const auto dark = [&expect, n](int r, int c) {
+        return expect.modules[static_cast<std::size_t>(r) * static_cast<std::size_t>(n) +
+                                   static_cast<std::size_t>(c)] != 0;
+    };
+    // 收集树里全部 qr.m rect，frame 反推模块半开区段（r0,c0,r1,c1）
+    const auto* bg = ui.find("web.unbound.qr.bg");
+    DOCTEST_REQUIRE(bg != nullptr);
+    const float mod = bg->frame.width / static_cast<float>(n + 8);  // +8=两侧静区
+    std::vector<std::array<int, 4>> segs;
+    std::function<void(const core::dsl::Element*)> walk =
+        [&](const core::dsl::Element* e) {
+            if (e == nullptr) return;
+            if (e->id.find("web.unbound.qr.m.") != std::string::npos) {
+                const int r0 = static_cast<int>(
+                                  std::lround((e->frame.y - bg->frame.y) / mod)) - 4;
+                const int c0 = static_cast<int>(
+                                  std::lround((e->frame.x - bg->frame.x) / mod)) - 4;
+                const int r1 = r0 + static_cast<int>(std::lround(e->frame.height / mod));
+                const int c1 = c0 + static_cast<int>(std::lround(e->frame.width / mod));
+                segs.push_back({r0, c0, r1, c1});
+            }
+            for (const auto& ch : e->children) walk(ch.get());
+        };
+    for (const auto& root : ui.roots()) walk(root.get());
+    DOCTEST_CHECK(!segs.empty());
+    // 覆盖矩阵：暗模块恰好覆盖 1 次、亮模块 0 次（防漏画/越界画亮/重叠）
+    std::vector<std::vector<int>> cover(static_cast<std::size_t>(n),
+                                        std::vector<int>(static_cast<std::size_t>(n), 0));
+    for (const auto& s : segs) {
+        for (int r = s[0]; r < s[2]; ++r) {
+            for (int c = s[1]; c < s[3]; ++c) {
+                DOCTEST_CHECK(r >= 0 && c >= 0 && r < n && c < n);
+                if (r >= 0 && c >= 0 && r < n && c < n)
+                    cover[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] += 1;
+            }
+        }
+    }
+    bool coverOk = true;
+    for (int r = 0; r < n; ++r)
+        for (int c = 0; c < n; ++c)
+            if (cover[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] !=
+                (dark(r, c) ? 1 : 0))
+                coverOk = false;
+    DOCTEST_CHECK(coverOk);
+    // 回归锁核心：横向相邻暗模块必须同段覆盖（含定位图形 7 模块连续边框）
+    //（segs 行主序 {r0,c0,r1,c1}——r 界取 s[0]/s[2]、c 界取 s[1]/s[3]）
+    auto segOf = [&segs](int r, int c) -> const std::array<int, 4>* {
+        for (const auto& s : segs)
+            if (r >= s[0] && r < s[2] && c >= s[1] && c < s[3]) return &s;
+        return nullptr;
+    };
+    bool mergedOk = true;
+    for (int r = 0; r < n; ++r) {
+        for (int c = 0; c + 1 < n; ++c) {
+            if (!dark(r, c) || !dark(r, c + 1)) continue;
+            const auto* a = segOf(r, c);
+            const auto* b = segOf(r, c + 1);
+            if (a == nullptr || b == nullptr || a != b) mergedOk = false;
+        }
+    }
+    DOCTEST_CHECK(mergedOk);
+    return coverOk && mergedOk;
 })
 
 REGISTER_TEST(web_access_card_bound_state,

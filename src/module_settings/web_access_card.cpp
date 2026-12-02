@@ -25,6 +25,7 @@
 #include <ctime>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace module::settings {
@@ -341,22 +342,69 @@ void drawWebAccessCard(const CardDrawArgs& args) {
                 constexpr int kQuiet = 4;  // 4 模块静区
                 const int total = s.qrSize + kQuiet * 2;
                 const float mod = box / static_cast<float>(total);
+                // bug#567：相邻暗模块必须合并为一个 rect 再绘制（行游程 + 纵向同
+                // 宽段合并）。逐模块独立 rect 在共享边上各留一道 AA 羽化，alpha 叠
+                // 合成后定位图形的连续暗边每模块出现一个浅色缺口（135% DPI 实测
+                // 63~123 灰度），手机解码器对定位图形连续性极敏感而拒识；逻辑坐标
+                // 无法对齐物理像素（×contentScale 后必为小数），合并是唯一与缩放
+                // 无关的根治法。rect id 取暗块首模块 r0.c0——(0,0) 是定位图形角点
+                // 恒为暗，探针/单测的 qr.m.0.0 断言不变。
+                const auto darkAt = [&s](int r, int c) {
+                    return s.qrMatrix[static_cast<std::size_t>(r) *
+                                         static_cast<std::size_t>(s.qrSize) +
+                                     static_cast<std::size_t>(c)] != 0;
+                };
+                struct DarkSeg { int r0, c0, r1, c1; };  // 模块半开区
+                struct OpenSeg { int r0, c0, c1; };       // 延续中的段（r1=闭合行）
+                std::vector<OpenSeg> open;
+                std::vector<DarkSeg> segs;
                 for (int r = 0; r < s.qrSize; ++r) {
-                    for (int c = 0; c < s.qrSize; ++c) {
-                        if (!s.qrMatrix[static_cast<std::size_t>(r) *
-                                            static_cast<std::size_t>(s.qrSize) +
-                                        static_cast<std::size_t>(c)]) {
-                            continue;
+                    std::vector<std::pair<int, int>> runs;  // 本行暗游程 (c0,c1)
+                    int c = 0;
+                    while (c < s.qrSize) {
+                        if (darkAt(r, c)) {
+                            const int c0 = c;
+                            while (c < s.qrSize && darkAt(r, c)) ++c;
+                            runs.emplace_back(c0, c);
+                        } else {
+                            ++c;
                         }
-                        ui.rect(id + ".qr.m." + std::to_string(r) + "." +
-                                std::to_string(c))
-                            .position(kPadX + static_cast<float>(c + kQuiet) * mod,
-                                      roundFs(l.qrY) +
-                                          static_cast<float>(r + kQuiet) * mod)
-                            .size(mod, mod)
-                            .color(eui::Color{0.0f, 0.0f, 0.0f, 1.0f})
-                            .build();
                     }
+                    for (auto it = open.begin(); it != open.end();) {
+                        const bool cont = std::any_of(
+                            runs.begin(), runs.end(),
+                            [&it](const std::pair<int, int>& k) {
+                                return k.first == it->c0 && k.second == it->c1;
+                            });
+                        if (!cont) {
+                            segs.push_back(DarkSeg{it->r0, it->c0, r, it->c1});
+                            it = open.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
+                    for (const auto& k : runs) {
+                        const bool known = std::any_of(
+                            open.begin(), open.end(),
+                            [&k](const OpenSeg& o) {
+                                return o.c0 == k.first && o.c1 == k.second;
+                            });
+                        if (!known)
+                            open.push_back(OpenSeg{r, k.first, k.second});
+                    }
+                }
+                for (const OpenSeg& o : open)
+                    segs.push_back(DarkSeg{o.r0, o.c0, s.qrSize, o.c1});
+                for (const DarkSeg& d : segs) {
+                    ui.rect(id + ".qr.m." + std::to_string(d.r0) + "." +
+                            std::to_string(d.c0))
+                        .position(kPadX + static_cast<float>(d.c0 + kQuiet) * mod,
+                                  roundFs(l.qrY) +
+                                      static_cast<float>(d.r0 + kQuiet) * mod)
+                        .size(static_cast<float>(d.c1 - d.c0) * mod,
+                              static_cast<float>(d.r1 - d.r0) * mod)
+                        .color(eui::Color{0.0f, 0.0f, 0.0f, 1.0f})
+                        .build();
                 }
             } else {
                 ui.rect(id + ".qr.placeholder")
