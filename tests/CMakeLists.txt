@@ -500,6 +500,11 @@ target_link_libraries(devdesk_tests PRIVATE
     devdesk_module_schedule
 )
 
+# Common-Controls v6 manifest（同主程序；EUI 手势桥 GetWindowSubclass 只在
+# comctl32 6.0 导出，缺 manifest 加载即 ENTRY_POINT_NOT_FOUND→bash 127）
+if(WIN32)
+    target_sources(devdesk_tests PRIVATE "${CMAKE_BINARY_DIR}/devdesk_manifest.rc")
+endif()
 
 add_test(NAME devdesk_unit_tests COMMAND devdesk_tests)
 
@@ -745,6 +750,9 @@ foreach(_probe_source ${_devdesk_probe_sources})
     elseif(MINGW)
         target_link_options(${_probe_name} PRIVATE -mconsole)
     endif()
+    if(WIN32)
+        target_sources(${_probe_name} PRIVATE "${CMAKE_BINARY_DIR}/devdesk_manifest.rc")
+    endif()
     # 图标字体塞到 exeDir/assets（EUI-NEO resolveProjectAssetPath 的第一候选）。
     # 不补这步时资源只能靠 cwd 命中 <build>/assets：ctest 跑（cwd=build/tests、
     # `../assets` 生效）图标正常，但从仓库根手跑 ./build/tests/xxx 就整片空白 ——
@@ -907,6 +915,9 @@ if(MSVC)
     target_link_options(devdesk_ui_driver PRIVATE /SUBSYSTEM:CONSOLE)
 elseif(MINGW)
     target_link_options(devdesk_ui_driver PRIVATE -mconsole)
+endif()
+if(WIN32)
+    target_sources(devdesk_ui_driver PRIVATE "${CMAKE_BINARY_DIR}/devdesk_manifest.rc")
 endif()
 # 用法错（无 --script 且无 --dump-ids）必须真红：单独注册一条裸命令回归（无显示
 # 环境下它不碰窗口，恒可跑，不需要 SKIP_RETURN_CODE）。

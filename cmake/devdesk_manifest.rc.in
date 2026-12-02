@@ -1,0 +1,12 @@
+// cmake/devdesk_manifest.rc.in —— configure 期经 configure_file(@ONLY) 生成
+// <build>/devdesk_manifest.rc，由 windres 编译为 RT_MANIFEST（类型 24）资源 ID 1，
+// 内嵌进全部 EUI 链接 exe（主程序 / devdesk_tests / 探针 / ui_driver）。
+//
+// 为什么必须内嵌：EUI-NEO 手势桥（gesture_bridge.c）用 comctl32 子类化四件套
+//（SetWindowSubclass/GetWindowSubclass/...）；GetWindowSubclass 只在 comctl32 6.0
+// 导出。无 manifest 的 exe，Windows 加载器按 WinSxS 默认绑 5.82——其余三件 5.82
+// 都有、唯独缺 GetWindowSubclass → 加载即 STATUS_ENTRY_POINT_NOT_FOUND
+//（0xC0000139；bash 侧退出码 127、零输出）。manifest 声明 Common-Controls v6
+// 依赖后加载器改绑 WinSxS 6.0 目录，四件齐。
+// 资源 ID/类型不可改：exe 的 manifest 资源契约 = ID 1 / RT_MANIFEST(24)。
+1 24 "@DEVDESK_MANIFEST_ESCAPED@"

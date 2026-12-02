@@ -432,6 +432,17 @@ target_include_directories(devdesk_home_anim PUBLIC
     ${CMAKE_SOURCE_DIR}/src/module_settings)
 target_link_libraries(devdesk_home_anim PUBLIC devdesk_core devdesk_platform)
 
+# Windows manifest（RT_MANIFEST 资源，生成于 <build>/devdesk_manifest.rc）：声明
+# Common-Controls v6 依赖——EUI-NEO 手势桥的 GetWindowSubclass 只在 comctl32 6.0
+# 导出，无 manifest 时加载器绑 WinSxS 5.82，缺该入口点 → exe 加载即
+# STATUS_ENTRY_POINT_NOT_FOUND（bash 退出码 127 零输出）。须在 add_subdirectory(tests)
+# 之前生成：tests 侧三处（devdesk_tests / 探针循环 / ui_driver）与下方主程序共用。
+if(WIN32)
+    file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/devdesk_exe.manifest" DEVDESK_MANIFEST_NATIVE)
+    string(REPLACE "\\" "\\\\" DEVDESK_MANIFEST_ESCAPED "${DEVDESK_MANIFEST_NATIVE}")
+    configure_file(cmake/devdesk_manifest.rc.in "${CMAKE_BINARY_DIR}/devdesk_manifest.rc" @ONLY)
+endif()
+
 add_subdirectory(tests)
 
 # 主程序（app_sidebar.cpp = 侧边栏 + 根布局，app_assembly.cpp = 装配层，
@@ -677,6 +688,8 @@ if(WIN32)
     string(REPLACE "\\" "\\\\" DEVDESK_ICON_ICO_ESCAPED "${DEVDESK_ICON_ICO_NATIVE}")
     configure_file(src/devdesk.rc.in "${CMAKE_BINARY_DIR}/devdesk.rc" @ONLY)
     target_sources(DevDesk PRIVATE "${CMAKE_BINARY_DIR}/devdesk.rc")
+    # Common-Controls v6 manifest（生成处见上方 add_subdirectory(tests) 前的 WIN32 块）
+    target_sources(DevDesk PRIVATE "${CMAKE_BINARY_DIR}/devdesk_manifest.rc")
 endif()
 
 # 启动 splash shader（assets/shaders/splash.frag，随仓库分发；运行时经
