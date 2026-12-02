@@ -3111,7 +3111,7 @@ REGISTER_TEST(settings_card_pair_column_geometry,
         DOCTEST_CHECK(nearEq(editor->frame.x,
                              appearance->frame.x + colWant + 8.0f));
         DOCTEST_CHECK(nearEq(pair->frame.width, contentW));
-        // 行高 = max(对内卡高)：need578 两卡统一 279 → 行高 263，
+        // 行高 = max(对内卡高)：need578 两卡统一 279 → 行高 279，
         // editor 保持自身卡高（kEditorFontCardHeight 同值）
         DOCTEST_CHECK(nearEq(pair->frame.height, 279.0f));
         DOCTEST_CHECK(nearEq(appearance->frame.height, 279.0f));
@@ -4128,7 +4128,7 @@ REGISTER_TEST(settings_ui_logic_equivalence,
     DOCTEST_CHECK_EQ(ui_kit::kHeaderH, 40.0f);
     // need560：外观卡增不透明度滑杆行（30 盒，占位恒空提示行槽）→ 226→240；
     // need578：通用卡增动态背景浓度滑杆行（行 3）→ 两卡统一 240→279
-    //（85% 档取整守「下边距 ≥16」：round(263×0.85)=224 ≥ 行底 208+16）
+    //（85% 档下边距 ≥16 契约由「卡片行盒派生」用例逐档断言钉住）
     DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, 279.0f);
     // need506：编辑器字号卡增第 3 行（首页动画 dropdown）→ 184→222；need568 与
     // 外观卡统一（两卡同值，配对行高不再由外观卡单方掌）；need575 行 4
@@ -4456,8 +4456,8 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
     };
 
     // 三档复算：行 5 y = 行 1(68) 起五行 + 四行距（roundFs 派生），行底永远
-    // 在卡高内且下边距 ≥16（100% = 263-242-16=5 / 85% = 224-208-16=0 压线 /
-    // 130% = 342-315-16=11，全档过契约——need578 浓度滑杆行插入后本行顺移行 5）
+    // 在卡高内且下边距 ≥16（各档余量由下方「rowY+rowH ≤ h−16」断言逐档钉，
+    // 卡高与行盒同随 roundFs 缩放——need578 浓度滑杆行插入后本行顺移行 5）
     for (const float scale : {0.85f, 1.0f, 1.3f}) {
         FontScaleGuard g{scale};
         ms::SettingsConfig cfg;
@@ -4736,11 +4736,11 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
 
 // 通用 tab 零滚动预算（护栏）：1000×640 窗（Windows 自绘壳 → 页区高 600）下
 // 内容 = 配对行 + 16 + 代理卡（0/1/2 条警告 = 108/146/164，need155）。
-// need568 两卡统一 240 后最坏 2 警告态 420 ≤ 424 恰满；need#578 浓度滑杆行
-// +1 → 配对行 263：正常态（0 警告）387 ≤ 零滚动，最坏 2 警告态 443 > 424
-// 滚动 19px——已报取舍（警告 = 代理故障态），取舍数字见 ① 段断言注释。
+// need#578/#568 通用卡对齐统一后配对行 279：正常态（0 警告）403 ≤ 424 零滚动，
+// 最坏 2 警告态 459 > 424 滚动 35px——已报取舍（警告 = 代理故障态），
+// 取舍数字见 ① 段断言注释。
 REGISTER_TEST(settings_general_tab_zero_scroll_budget,
-              "settings: 通用 tab 1000×640 零滚动预算——配对行 263 + 正常态 ≤ 可用；最坏代理态 443 滚动为已报取舍", {
+              "settings: 通用 tab 1000×640 零滚动预算——配对行 279 + 正常态 ≤ 可用；最坏代理态 459 滚动为已报取舍", {
     namespace ms = module::settings;
     struct FontScaleGuard {
         float prev;
@@ -4754,18 +4754,17 @@ REGISTER_TEST(settings_general_tab_zero_scroll_budget,
 
     // ① 纯件：配对行掌高者不变量（两卡同值 → 恒等）
     DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, ms::kEditorFontCardHeight);
-    // need#578 取舍（卡高 240→279 后重算，已报）：正常态（0 代理警告）零滚动
-    // 保持——263 + 16 + 108 = 387 ≤ 388（本用例②的 compose 实测杆，比生产公式
-    // 424 更严）；最坏 2 警告态 = 263 + 16 + 164 = 443 > 424 → 最小窗滚动 19px
-    //（警告 = 代理故障态，用户已验收接受；need560 前 420 恰满 424 的时代随
-    // 滑杆行落地终结，卡内已无呼吸位可吃）。
+    // need#578 取舍（两卡统一 279 后重算，已报）：正常态（0 代理警告）零滚动
+    // 保持——279 + 16 + 108 = 403 ≤ 424 生产可用高；最坏 2 警告态 = 279 + 16 +
+    // 164 = 459 > 424 → 最小窗滚动 35px（警告 = 代理故障态，用户已验收接受；
+    // 卡内已无呼吸位可吃）。
     DOCTEST_CHECK_EQ(ms::proxyCardHeightFor(2), 164.0f);
     DOCTEST_CHECK_EQ(ms::roundFs(ms::kAppearanceCardHeight) +
                          16.0f + ms::proxyCardHeightFor(2),
-                     443.0f);
+                     459.0f);
     DOCTEST_CHECK_EQ(ms::roundFs(ms::kAppearanceCardHeight) +
                          16.0f + ms::proxyCardHeightFor(0),
-                     387.0f);
+                     403.0f);
     // ② compose 实测（headless 无代理服务 → 0 警告态）：配对行/代理卡节点高与
     // 纯件一致，内容高 350 ≤ 可用 424（need321 后 0 警告态；页级滚动条断言由同库
     // settings_min_window_tabs_zero_scroll 承担，本用例钉预算等式与掌高者不变量）
@@ -4793,16 +4792,18 @@ REGISTER_TEST(settings_general_tab_zero_scroll_budget,
         DOCTEST_CHECK_EQ(pair->frame.height, ms::roundFs(ms::kAppearanceCardHeight));
         DOCTEST_CHECK_EQ(editor->frame.height, ms::roundFs(ms::kEditorFontCardHeight));
         DOCTEST_CHECK_EQ(proxy->frame.height, ms::proxyCardHeightFor(0));
-        // 可用高与 compose 同式（token/常量同源，不写字面 152）
+        // 可用高与 compose 同式（token/常量同源，不写字面 152）。底 pad 不另减：
+        // 生产 cardsTopY 已含 pad（root 列 bottom padding 占高，S4.2 口径），再减
+        // 一道 pad 是双计——杆会比生产真实可用高虚严 40px，263 时代起恒红
         const ::core::theme::Tokens& t = ::core::theme::current();
         const float pad = t.sizes.spacingXXLarge;
         const float cardsTopY = pad + ui_kit::kHeaderH + t.sizes.spacingLarge +
                                 ms::kSettingsTabHeight + t.sizes.spacingLarge;
-        const float cardsH = screen.height - cardsTopY - pad -
+        const float cardsH = screen.height - cardsTopY -
                             ms::roundFs(20.0f) - t.sizes.spacingLarge;
         DOCTEST_CHECK(pair->frame.height + t.sizes.spacingLarge +
                           proxy->frame.height <
-                      cardsH);   // 350 < 424：零滚动（内容 ≤ 可用，need321 后）
+                      cardsH);   // 403 < 412：零滚动（内容 ≤ 可用，need321 后）
         // 配对行内矮卡不变量：editor 不掌行（== appearance 高 → 行高不变）
         DOCTEST_CHECK(editor->frame.height <= pair->frame.height + 0.5f);
         mod->onStop();

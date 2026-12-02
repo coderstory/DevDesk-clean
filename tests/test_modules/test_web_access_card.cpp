@@ -5,8 +5,9 @@
 #include "doctest.h"
 
 #include <eui/dsl_base.h>
-// dslAppState：无头环境注入 app::contentScale（默认 1.0，验不出小数 scale 对齐路径）
-#include <eui/detail/dsl_app_impl.h>
+#include <eui/detail/dsl_app_state.h>  // dslAppState（contentScale 注入；独立头无 impl 全套定义）
+// app:: 其余运行时符号由同 exe 的 test_settings.cpp（impl include 唯一 TU）供给；
+// 本 TU 再 include impl 会生成第二份 header 强符号（devdesk_tests 链接 ODR 撞）。
 
 #include "frame_env.h"
 #include "test_support.h"
@@ -391,7 +392,11 @@ REGISTER_TEST(web_access_card_bound_state,
         DOCTEST_CHECK(ui.find("web.bound.bind.last") == nullptr);
         const auto* unbindBtn = ui.find("web.bound.unbind");
         DOCTEST_REQUIRE(unbindBtn != nullptr);
-        DOCTEST_CHECK(unbindBtn->text.find("解绑") != std::string::npos);
+        // EUI components::button 文案恒为逐态实现 .text.normal（core::Color 默认
+        // alpha=1 → 必走 states 变体，无裸 .text 子节点）——同 test_agent_ui 口径
+        const auto* unbindLabel = ui.find("web.bound.unbind.text.normal");
+        DOCTEST_REQUIRE(unbindLabel != nullptr);
+        DOCTEST_CHECK(unbindLabel->text.find("解绑") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.bound.qr.bg") == nullptr);
         // need583：旧内联确认行（confirm.*）由 D1 弹窗替代——本卡零 confirm.* 节点
         DOCTEST_CHECK(ui.find("web.bound.confirm.text") == nullptr);
@@ -549,8 +554,12 @@ REGISTER_TEST(web_access_card_geometry,
     eui::Ui& ui = *f.ui;  // 帧后读 frame（seam 用例同前提：layout 已完成）
     const auto* qrBg = ui.find("web.geo.qr.bg");
     DOCTEST_REQUIRE(qrBg != nullptr);
-    DOCTEST_CHECK(std::fabs(qrBg->frame.width - 160.0f) < 1.0f);
-    DOCTEST_CHECK(std::fabs(qrBg->frame.height - 160.0f) < 1.0f);
+    // QR 盒按物理整模块对齐（floor）：渲染盒 = modPx×total，恒 ≤ 160 槽、差 < total；
+    // 有效 QR 版本的 total（qrSize+8 静区）都除不尽 160，「恰好 160」在对齐口径下不成立
+    const int qrTotal = s1.qrSize + 8;
+    DOCTEST_CHECK(qrBg->frame.width <= 160.0f);
+    DOCTEST_CHECK(qrBg->frame.width > 160.0f - static_cast<float>(qrTotal));
+    DOCTEST_CHECK(std::fabs(qrBg->frame.width - qrBg->frame.height) < 0.01f);
     const auto* confirmBtn = ui.find("web.geo.bind.confirm");
     DOCTEST_REQUIRE(confirmBtn != nullptr);
     DOCTEST_CHECK(std::fabs(confirmBtn->frame.width - 96.0f) < 0.5f);
@@ -627,7 +636,10 @@ REGISTER_TEST(web_access_card_unbind_dialog,
     DOCTEST_CHECK(ui.find("settings.web.unbind.cancel") != nullptr);
     const auto* confirm = ui.find("settings.web.unbind.confirm");
     DOCTEST_REQUIRE(confirm != nullptr);
-    DOCTEST_CHECK(confirm->text.find("解绑") != std::string::npos);
+    // 同上：弹窗壳按钮走 EUI components::button，文案在 .text.normal
+    const auto* confirmLabel = ui.find("settings.web.unbind.confirm.text.normal");
+    DOCTEST_REQUIRE(confirmLabel != nullptr);
+    DOCTEST_CHECK(confirmLabel->text.find("解绑") != std::string::npos);
     // open=false：整弹窗零渲染
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui2) {
         const eui::Screen screen{1600.0f, 1000.0f};

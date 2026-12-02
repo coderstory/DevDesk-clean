@@ -548,7 +548,7 @@ void drawEditorFontCard(const CardDrawArgs& args) {
                       [f = a.applyHomeAnimEnabled](bool v) { f(v); });
             // 行 5：防系统休眠（need575）：仅 Windows 真实生效，mac 显示 no-op——
             // 描述标注平台边界，不做行隐藏（need578 滑杆行插入后本行顺移至行 5，
-            // 行底 242 + 16 下边距 ≤ 263，预算取舍见 kEditorFontCardHeight 注释）
+            // 行底 242 + 16 下边距 ≤ 279，预算取舍见 kEditorFontCardHeight 注释）
             toggleRow(".sleep", "防止系统休眠", "阻止系统自动休眠（仅 Windows 生效）",
                       row3Y + rowH + roundFs(6.0f), in.cfg.preventSleepEnabled,
                       [f = a.applyPreventSleepEnabled](bool v) { f(v); });

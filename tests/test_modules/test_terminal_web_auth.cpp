@@ -143,7 +143,11 @@ REGISTER_TEST(webAuthQrConfirmLoop,
     for (int i = 0; i < kMaxConfirmFailures; ++i) {
         DOCTEST_CHECK(confirmQrBindToken(bad, "000000", 7000) ==
                       ConfirmOutcome::InvalidCode);
-        DOCTEST_CHECK_EQ(bad.state, BindTokenState::Unclaimed);
+        // 终态在累计满 kMaxConfirmFailures 的当次即落：末次确认后已是 Terminal，
+        // 末次前各次保持 Unclaimed 未推进 Claimed
+        if (i + 1 < kMaxConfirmFailures) {
+            DOCTEST_CHECK_EQ(bad.state, BindTokenState::Unclaimed);
+        }
     }
     DOCTEST_CHECK_EQ(bad.state, BindTokenState::Terminal);
     DOCTEST_CHECK_EQ(bad.terminal, BindTokenTerminal::WrongCodes);
