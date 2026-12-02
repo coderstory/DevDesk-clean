@@ -116,6 +116,22 @@ REGISTER_TEST(keyencoderControlCombos,
     return true;
 })
 
+REGISTER_TEST(keyencoderCtrlVContract,
+              "terminal keyencoder: Ctrl+V=C0 \\x16 需页闸先拦 / Cmd+V 零字节（bug#569 锚）", {
+    std::string out;
+    // encodeKey 是平台无关纯表：win 粘贴主键 Ctrl+V 仍编 \x16（SYN）。真实粘贴
+    // 由 EUI pasteText 通道承载，terminal_page.cpp onKeyEvent 在 encodeKey 之前
+    // 吞掉 shortcut+V——本用例锁死该分工：删掉页闸会红 + 真机 Ctrl+V 往 shell
+    // 泄 \x16（bash quoted-insert 语义=吞粘贴流首字节，等价「无输入」）。
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::V, mods(true), out));
+    DOCTEST_CHECK(out == "\x16");
+    out.clear();
+    // mac 粘贴主键 Cmd+V 走 super 门禁不编键流（keyencoderSilentKeys 的 V 补充锚）
+    DOCTEST_CHECK(!terminal::encodeKey(eui::InputKey::V, mods(false, false, false, true), out));
+    DOCTEST_CHECK(out.empty());
+    return true;
+})
+
 REGISTER_TEST(keyencoderSilentKeys,
               "terminal keyencoder: 可打印/修饰单按/Cmd 不出字节", {
     std::string out;

@@ -12,6 +12,7 @@
 #include "platform/terminal/terminal_backend.h"
 #include "terminal_fullscreen_bridge.h"
 #include <core/platform/platform.h>  // core::platform::requestUiUpdate（bug249 输出唤醒出口）
+#include <core/window/window_backend.h>  // clipboardText（bug#569 无焦点 Ctrl+V 兜底粘贴）
 
 namespace terminal {
 
@@ -241,6 +242,24 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
                                         static_cast<int32_t>(text.size()));
             return true;
         }
+    }
+    // bug#569：无焦点兜底粘贴。EUI pasteText 只派发给聚焦元素——进页未点网格、
+    // 或点过非聚焦元素（工具栏钮/右键菜单项都会把键盘焦点清空）后 Ctrl+V 会
+    // 整链落空：键经 main.cpp 全局键兜底 → Router 落到本模块，这里读剪贴板直写
+    // PTY（bracketed paste 语义，与右键菜单「粘贴」项同一 writeToActive 通道）。
+    // 不会双发：聚焦在输入组件时组件已吞 shortcut+V（components/input.h 返回
+    // true 不落键流），聚焦在 term.input 时页闸先吞（terminal_page.cpp bug#569）。
+    if (event.isDown() && event.modifiers.shortcut() && !event.modifiers.alt &&
+        event.key == eui::InputKey::V) {
+        if (controller_.active() != nullptr) {
+            const std::string clip = core::window::clipboardText(nullptr);
+            if (!clip.empty()) {
+                controller_.writeToActive(
+                    reinterpret_cast<const uint8_t*>(clip.data()),
+                    static_cast<int32_t>(clip.size()), true);
+            }
+        }
+        return true;
     }
     return false;
 }

@@ -335,6 +335,37 @@ REGISTER_TEST(moduleTerminalNoSessionAtStart,
     return true;
 })
 
+// bug#569：模块级 Ctrl+V 兜底——无焦点时 EUI pasteText 不派发（只送聚焦元素），
+// 键经 main.cpp 全局键兜底落到 TerminalModule::onKeyEvent：必须消费（return
+// true）且不向会话泄脏字节。doctest 环境无 GLFW 窗口 → clipboardText 读空 →
+// 零写入；真剪贴板读写链（读剪贴板 → writePaste bracketed）由
+// terminal_paste_probe 在真窗口里验证。两修饰位同置与 terminal_interaction_probe
+// 同口径（win shortcut=control / mac shortcut=super）。
+REGISTER_TEST(moduleCtrlVPasteFallbackConsumes,
+              "terminal module: 无焦点 Ctrl+V 模块兜底消费、零字节、Release 不吃（bug#569）", {
+    FakeBackend backend;
+    terminal::TerminalModule m(&backend);
+    m.controllerForTest().startSession();
+    DOCTEST_CHECK(m.sessionCount() == 1);
+    DOCTEST_CHECK(backend.last != nullptr);
+    backend.last->writeCount = 0;
+    eui::KeyEvent v;
+    v.key = eui::InputKey::V;
+    v.action = eui::KeyAction::Press;
+    v.modifiers.control = true;
+    v.modifiers.super = true;
+    DOCTEST_CHECK(m.onKeyEvent(v));
+    DOCTEST_CHECK(backend.last->writeCount == 0);  // 剪贴板读空：不写、不泄 \x16
+    v.action = eui::KeyAction::Release;            // isDown 门：Release 不吃
+    DOCTEST_CHECK(!m.onKeyEvent(v));
+    // 非粘贴键保持原样透传（模块无 V 外新增分支回归锚）：
+    eui::KeyEvent other = v;
+    other.key = eui::InputKey::G;
+    other.action = eui::KeyAction::Press;
+    DOCTEST_CHECK(!m.onKeyEvent(other));
+    return true;
+})
+
 // bug249/bug305（2026-11-18）：出帧策略。有 Running 会话之前用常驻 onFrame 泵兜底
 // （EUI 契约 onFrame 每帧置 composeRequested → 空闲也 60fps 空转）；平台提供输出通知
 // 路径后必须按需出帧（泵不挂）。无 Running 会话（含 exit 收割后）零帧。

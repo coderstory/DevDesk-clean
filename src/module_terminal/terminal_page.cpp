@@ -243,6 +243,15 @@ bool TerminalPage::startNewSession(SessionController& controller,
     return true;
 }
 
+// 设置面板滚动画布高——必须与 compose 内容 lambda 的 y 累加同式：三行外观/一行
+// shell 每行后都有 8px 间隙（含配色末行），目录块底缘即「+ 添加目录」钮底缘。
+// 少算一个间隙 = 画布低于内容底缘，滚动区永远裁掉末尾元素底部、无法滚入。
+float settingsPanelCanvasHeight(float rowH, int dirCount) {
+    const float groupHead = 12.0f + kGroupHeadH + 8.0f;
+    return groupHead + 3.0f * (rowH + 8.0f) + groupHead + (rowH + 8.0f) +
+           groupHead + startupDirsBlockHeight(dirCount);
+}
+
 GridLayout TerminalPage::compose(
     eui::Ui& ui, const eui::Screen& screen, SessionController& controller,
     const std::function<void(const uint8_t*, int32_t)>& onKeyBytes,
@@ -902,6 +911,16 @@ GridLayout TerminalPage::compose(
                             return true;
                         }
                         return false;
+                    }
+                    // bug#569：粘贴主键在此吞掉（return true、零字节）。EUI pasteText
+                    // 通道（queueKeyInput 读剪贴板 → onTextInput）已把粘贴文本单独送达；
+                    // 若放行会落进 encodeKey 的 C0 分支把 Ctrl+V 编成 \x16（SYN）误发
+                    // 进 PTY——bash 里是 quoted-insert，会吞掉粘贴流的首个 \x1b 造成
+                    // 「看似无输入/乱码」。mac 的 Cmd+V 走 super 门禁本就不编键流，
+                    // 此闸对 mac 只是吞掉空事件（EUI 粘贴通道行为不变）。
+                    if (e.modifiers.shortcut() && !e.modifiers.alt &&
+                        e.key == eui::InputKey::V) {
+                        return true;
                     }
                     std::string bytes;
                     if (terminal::encodeKey(e.key, e.modifiers, bytes)) {
@@ -2187,13 +2206,9 @@ GridLayout TerminalPage::compose(
 
                 // 行画布高。C-4（need380）砍掉回滚行数/光标两行；need#490 W6 恢复
                 // 启动目录行——会话组 = 默认 shell + 启动目录两行。
-                float canvasH = 12.0f + kGroupHeadH + 8.0f;          // 分组头「外观」
-                canvasH += rowH + 8.0f + rowH + 8.0f + rowH;         // 字体/字号/配色
-                canvasH += 12.0f + kGroupHeadH + 8.0f;               // 分组头「会话」
-                canvasH += rowH + 8.0f;                              // 默认 shell
-                // need#452：启动目录输入行 → 常用目录管理区（全内宽块，§3.2）
-                canvasH += 12.0f + kGroupHeadH + 8.0f +
-                           startupDirsBlockHeight(static_cast<int>(settings.startupDirs.size()));
+                const float canvasH =
+                    settingsPanelCanvasHeight(rowH, static_cast<int>(
+                                                          settings.startupDirs.size()));
 
                 const float titleBlock = kPanelPad + 28.0f + 12.0f;
                 const float footerBlock = 12.0f + 1.0f + 12.0f + 32.0f + kPanelPad;
