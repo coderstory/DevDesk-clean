@@ -236,7 +236,7 @@ REGISTER_TEST(mcp_settings_save_load_roundtrip_19_keys,
     DOCTEST_CHECK_EQ(loaded.mcpPort, 9800);
     DOCTEST_CHECK_TRUE(loaded.mcpAllowDestructive);
     // 顶层键数从 SettingsStore::topLevelKeyCount()（与 save rows[] 编译期互锁）派生，
-    // 不再硬编码数字；#532 移除 releaseReminderPopup 后为 30。本断言钉「save 写全部
+    // 不再硬编码数字；need#575 防休眠开关 +1 后为 33。本断言钉「save 写全部
     // 顶层键、eraseWithPrefixExcept keep 全部键（新键落库不吞旧键）」语义。
     auto rows = core::appconfig::listWithPrefix(*::core::appDatabase(),
                                                 SettingsStore::keyNamespace());

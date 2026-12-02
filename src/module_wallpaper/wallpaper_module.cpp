@@ -10,9 +10,10 @@ namespace module::wallpaper {
 
 ::core::PageId WallpaperModule::pageId() const { return ::core::PageId::Wallpaper; }
 
-std::string WallpaperModule::displayName() const { return "壁纸"; }
+// need563 显示名与注册表同源（侧栏行标签走本 getter、托盘走表列，两处必须同值）。
+std::string WallpaperModule::displayName() const { return "动态壁纸"; }
 
-std::string WallpaperModule::shortName() const { return "壁纸"; }
+std::string WallpaperModule::shortName() const { return "动态壁纸"; }
 
 // fa-image (U+F03E) 的 UTF-8 字节；须与 app_registry 表行 iconGlyph 列同值。
 std::string WallpaperModule::iconGlyph() const { return "\xEF\x80\xBE"; }

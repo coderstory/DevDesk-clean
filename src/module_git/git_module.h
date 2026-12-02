@@ -19,8 +19,9 @@ public:
     ~GitModule() override;
 
     ::core::PageId pageId() const override { return ::core::PageId::Git; }
-    std::string displayName() const override { return "Git"; }
-    std::string shortName() const override { return "Git"; }
+    // need563 显示名与注册表同源（侧栏行标签走本 getter、托盘走表列，两处必须同值）
+    std::string displayName() const override { return "变更管理"; }
+    std::string shortName() const override { return "变更管理"; }
     std::string iconGlyph() const override { return "\xEF\x84\xA6"; }  // U+F126 fa-code-branch
 
     void compose(eui::Ui& ui, const eui::Screen& screen) override;

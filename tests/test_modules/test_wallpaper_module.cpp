@@ -136,7 +136,7 @@ REGISTER_TEST(wallpaper_registry_row,
     DOCTEST_REQUIRE(row->gatingKey != nullptr);
     DOCTEST_CHECK_EQ(std::string(row->gatingKey),
                      std::string(module::settings::kModuleIdWallpaper));
-    DOCTEST_CHECK_EQ(std::string(row->shortName), std::string("壁纸"));
+    DOCTEST_CHECK_EQ(std::string(row->shortName), std::string("动态壁纸"));  // need563 改名
     DOCTEST_CHECK_EQ(std::string(row->iconGlyph), std::string("\xEF\x80\xBE"));
 
     std::unique_ptr<::core::Module> mod(row->factory());
@@ -147,7 +147,7 @@ REGISTER_TEST(wallpaper_registry_row,
     }
     DOCTEST_REQUIRE(mod != nullptr);
     DOCTEST_CHECK(mod->pageId() == ::core::PageId::Wallpaper);
-    DOCTEST_CHECK_EQ(mod->shortName(), std::string("壁纸"));
+    DOCTEST_CHECK_EQ(mod->shortName(), std::string("动态壁纸"));  // need563：与注册表同源
     DOCTEST_CHECK_EQ(mod->iconGlyph(), std::string("\xEF\x80\xBE"));
     return true;
 })

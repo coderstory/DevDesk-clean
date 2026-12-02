@@ -38,7 +38,7 @@ REGISTER_TEST(gitRegistryRowAndOrder, "注册表：Git 行存在 + 门控键 + �
     DOCTEST_REQUIRE(entry != nullptr);
     if (entry == nullptr) return false;
     DOCTEST_CHECK(std::string(entry->gatingKey) == kModuleIdGit);
-    DOCTEST_CHECK(std::string(entry->shortName) == "Git");
+    DOCTEST_CHECK(std::string(entry->shortName) == "变更管理");  // need563 改名
 
     // 位置：紧跟笔记（Markdown）之后（决策④），枚举序 = 表序
     int markdownIdx = -1, gitIdx = -1, i = 0;
@@ -73,8 +73,8 @@ REGISTER_TEST(gitModuleFactoryContract, "真工厂：create_git_module 三同值
     DOCTEST_REQUIRE(mod != nullptr);
     if (mod == nullptr) return false;
     DOCTEST_CHECK(mod->pageId() == ::core::PageId::Git);
-    DOCTEST_CHECK(mod->displayName() == "Git");
-    DOCTEST_CHECK(mod->shortName() == "Git");
+    DOCTEST_CHECK(mod->displayName() == "变更管理");  // need563：与注册表同源
+    DOCTEST_CHECK(mod->shortName() == "变更管理");
     DOCTEST_CHECK_FALSE(mod->iconGlyph().empty());
     // 首启（无记忆）compose = 空态页，无仓库路径输入也能安全出帧
     eui::Screen screen;
