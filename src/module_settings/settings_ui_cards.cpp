@@ -115,6 +115,10 @@ void statusPill(eui::Ui& ui, const std::string& id, const core::theme::Tokens& t
     const float textW =
         core::TextPrimitive::measureTextWidth(text, {}, fs(11.0f), 600);
     const float pillW = 10.0f + 6.0f + 6.0f + textW + 10.0f;
+    // 字高真居中（与 dot 同构）：lineHeight(容器高) 撑满是假居中——EUI-NEO 行内
+    // 基线自线盒顶排布，容器高被拉成行高会把字钉在盒顶；文本盒收成字高
+    // textH = fs×1.15（ascent+descent 口径）后 y 居中放置才是真居中。
+    const float textH = fs(11.0f) * 1.15f;
     ui.stack(id)
         .position(x, y)
         .size(pillW, pillH)
@@ -132,12 +136,12 @@ void statusPill(eui::Ui& ui, const std::string& id, const core::theme::Tokens& t
                 .radius(3.0f)
                 .build();
             ui.text(id + ".label")
-                .position(10.0f + 6.0f + 6.0f, 0.0f)
-                .size(textW + 4.0f, pillH)
+                .position(10.0f + 6.0f + 6.0f, (pillH - textH) * 0.5f)
+                .size(textW + 4.0f, textH)
                 .text(text)
                 .fontSize(fs(11.0f))
                 .fontWeight(600)
-                .lineHeight(pillH)
+                .lineHeight(textH)
                 .color(fg)
                 .build();
         })
@@ -211,12 +215,13 @@ void drawAppearanceCard(const CardDrawArgs& args) {
                                 [f = a.applyFontScalePercent](float v) {
                                     f(fontScalePercentFromRatio(v));
                                 });
+                            const float pctTextH = fs(13.0f) * 1.15f;  // 字高真居中（同 statusPill）
                             ui.text(id + ".font.pct")
-                                .position(sliderW + roundFs(8.0f), 0.0f)
-                                .size(pctW, ch)
+                                .position(sliderW + roundFs(8.0f), (ch - pctTextH) * 0.5f)
+                                .size(pctW, pctTextH)
                                 .text(std::to_string(in.cfg.fontScalePercent) + "%")
                                 .fontSize(fs(13.0f))
-                                .lineHeight(ch)
+                                .lineHeight(pctTextH)
                                 .color(t.colors.textSecondary)
                                 .build();
                         })
@@ -294,12 +299,14 @@ void drawAppearanceCard(const CardDrawArgs& args) {
                 [&](eui::Ui& ui, float cx, float cy, float cw, float ch) {
                     if (in.cfg.windowEffect != kWindowEffectTranslucent &&
                         in.cfg.windowEffect != kWindowEffectFrosted) {
+                        // 字高真居中（同 statusPill：lineHeight(行盒高) 是假居中）
+                        const float textH = fs(12.0f) * 1.15f;
                         ui.text(id + ".opacity.off")
-                            .position(cx, cy)
-                            .size(cw, ch)
+                            .position(cx, cy + (ch - textH) * 0.5f)
+                            .size(cw, textH)
                             .text("关闭档无透明度可调")
                             .fontSize(fs(12.0f))
-                            .lineHeight(ch)
+                            .lineHeight(textH)
                             .color(t.colors.textTertiary)
                             .build();
                         return;
@@ -327,12 +334,13 @@ void drawAppearanceCard(const CardDrawArgs& args) {
                                  minPct](float v) {
                                     f(windowOpacityPercentFromRatio(v, minPct));
                                 });
+                            const float pctTextH = fs(13.0f) * 1.15f;  // 字高真居中（同 statusPill）
                             ui.text(id + ".opacity.pct")
-                                .position(sliderW + roundFs(8.0f), 0.0f)
-                                .size(pctW, ch)
+                                .position(sliderW + roundFs(8.0f), (ch - pctTextH) * 0.5f)
+                                .size(pctW, pctTextH)
                                 .text(std::to_string(pct) + "%")
                                 .fontSize(fs(13.0f))
-                                .lineHeight(ch)
+                                .lineHeight(pctTextH)
                                 .color(t.colors.textSecondary)
                                 .build();
                         })
@@ -377,8 +385,8 @@ void drawAppearanceCard(const CardDrawArgs& args) {
 //（被字号缩放替代；md 编辑器经 mdEditorFontSize() 仍消费该通道，持久化键与
 // core::theme 通道保留，池163 B4 批在 md 编辑器页内重建设置复用同键）。
 // 「动态背景」自外观卡标题带迁入（152），两行同款行几何（label + 说明 + 右贴
-// 44×24 wswitch，autostart 行先例）；卡高 kEditorFontCardHeight 不变 → 配对行高
-// 与通用 tab 零滚动预算逐值保持。
+// 44×24 wswitch，autostart 行先例）；卡高见 kEditorFontCardHeight 注释
+//（need568 与外观卡统一为 240，配对行高不变）→ 通用 tab 零滚动预算逐值保持。
 void drawEditorFontCard(const CardDrawArgs& args) {
     eui::Ui& ui = args.ui;
     const std::string& id = args.id;
@@ -402,12 +410,16 @@ void drawEditorFontCard(const CardDrawArgs& args) {
         const float labelW = roundFs(92.0f);
         const float descX = 28.0f + labelW + roundFs(8.0f);
         const float descW = w - 28.0f - kAutostartSwitchW - roundFs(12.0f) - descX;
+        // 字高真居中（同 statusPill）：lineHeight(行盒高) 撑满是假居中，开关
+        //（wswitch）已按行盒居中，label/desc 须同口径才能与开关基线对齐。
+        const float labelTextH = (t.sizes.fontSizeBody - 1.0f) * 1.15f;
+        const float descTextH = fs(12.0f) * 1.15f;
         ui.text(id + suffix + ".label")
-            .position(28.0f, rowY)
-            .size(labelW, rowH)
+            .position(28.0f, rowY + (rowH - labelTextH) * 0.5f)
+            .size(labelW, labelTextH)
             .text(label)
             .fontSize(t.sizes.fontSizeBody - 1.0f)
-            .lineHeight(rowH)
+            .lineHeight(labelTextH)
             .fontWeight(600)
             .color(t.colors.textPrimary)
             .maxWidth(labelW)
@@ -417,13 +429,14 @@ void drawEditorFontCard(const CardDrawArgs& args) {
         // D-11（#152 附带）：列宽放不下描述全文（旧省略号截断丢语义）→ 2 行全文
         // （行高 15 × 2 = 行盒 30，不拖高卡高）。仅列宽 ≥120 启用；820 档通用
         // 半宽卡列宽只剩 36（3 字/行，2 行反而不成句）→ 回退单行省略原行为。
+        // 单行分支同 label 字高真居中；两行分支行高 15 为多行自然行距，不居中。
         const bool descTwoLine = descW >= roundFs(120.0f);
         ui.text(id + suffix + ".desc")
-            .position(descX, rowY)
-            .size(std::max(0.0f, descW), rowH)
+            .position(descX, descTwoLine ? rowY : rowY + (rowH - descTextH) * 0.5f)
+            .size(std::max(0.0f, descW), descTwoLine ? rowH : descTextH)
             .text(desc)
             .fontSize(fs(12.0f))
-            .lineHeight(descTwoLine ? roundFs(15.0f) : rowH)
+            .lineHeight(descTwoLine ? roundFs(15.0f) : descTextH)
             .wrap(descTwoLine)
             .color(t.colors.textTertiary)
             .maxWidth(std::max(0.0f, descW))
@@ -879,23 +892,26 @@ void drawProxyCard(const CardDrawArgs& args) {
                         .radius(t.sizes.radiusSmall)
                         .build();
                     const float iconX = contX + pad;
+                    // 字高真居中（同 statusPill）：icon/label 与带内首行文字基线对齐
+                    const float warnIconTextH = fs(12.0f) * 1.15f;
                     ui.text(id + ".warn.icon")
-                        .position(iconX, warnBandY)
-                        .size(12.0f, contH)
+                        .position(iconX, warnBandY + (contH - warnIconTextH) * 0.5f)
+                        .size(12.0f, warnIconTextH)
                         .icon(0xF071)  // fa-triangle-exclamation
                         .fontSize(fs(12.0f))
                         .fontWeight(600)
-                        .lineHeight(contH)
+                        .lineHeight(warnIconTextH)
                         .color(t.colors.warning)
                         .build();
                     const float labelX = iconX + 12.0f + 4.0f;
+                    const float warnLabelTextH = fs(11.0f) * 1.15f;
                     ui.text(id + ".warn.label")
-                        .position(labelX, warnBandY)
-                        .size(48.0f, contH)
+                        .position(labelX, warnBandY + (contH - warnLabelTextH) * 0.5f)
+                        .size(48.0f, warnLabelTextH)
                         .text("同步警告")
                         .fontSize(fs(11.0f))
                         .fontWeight(600)
-                        .lineHeight(contH)
+                        .lineHeight(warnLabelTextH)
                         .color(t.colors.warning)
                         .build();
                     // 正文行 flex：宽窗增量只进正文列（R2）；条距 2。
@@ -1143,13 +1159,15 @@ void drawReminderCard(const CardDrawArgs& args) {
                                            const std::function<void(bool)>& on) {
                 const float rowY = roundFs(rowYBase);
                 const float rowH = roundFs(28.0f);
-                // label 列定宽（窄档省略号兜底，label 不缩挤压开关）
+                // label 列定宽（窄档省略号兜底，label 不缩挤压开关）。
+                // 字高真居中（同 statusPill）：开关已按行盒居中，label 须同口径。
+                const float labelTextH = fs(13.0f) * 1.15f;
                 ui.text(rowId + ".label")
-                    .position(28.0f, rowY)
-                    .size(labelW, rowH)
+                    .position(28.0f, rowY + (rowH - labelTextH) * 0.5f)
+                    .size(labelW, labelTextH)
                     .text(labelText)
                     .fontSize(fs(13.0f))
-                    .lineHeight(rowH)
+                    .lineHeight(labelTextH)
                     .fontWeight(600)
                     .color(t.colors.textPrimary)
                     .maxWidth(labelW)
@@ -1343,12 +1361,14 @@ void drawDatabaseBackupCard(const CardDrawArgs& args) {
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "数据备份");
             cardDesc(ui, id, t, 40.0f, std::max(0.0f, w - 56.0f), 16.0f,
                      "每小时整点备份数据库，滚动保留最近 24 份");
+            // 字高真居中（同 statusPill）：开关已按行盒居中，label 须同口径。
+            const float labelTextH = fs(13.0f) * 1.15f;
             ui.text(id + ".label")
-                .position(28.0f, rowY)
-                .size(labelW, rowH)
+                .position(28.0f, rowY + (rowH - labelTextH) * 0.5f)
+                .size(labelW, labelTextH)
                 .text("自动备份")
                 .fontSize(fs(13.0f))
-                .lineHeight(rowH)
+                .lineHeight(labelTextH)
                 .fontWeight(600)
                 .color(t.colors.textPrimary)
                 .maxWidth(labelW)
