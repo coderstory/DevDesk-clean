@@ -42,11 +42,11 @@ struct ModuleEntry {
 inline constexpr ModuleEntry kModuleRegistry[] = {
     {::core::PageId::Home,        nullptr,                          "首页",   "\xEF\x80\x95", &create_home_module},      // U+F015 fa-house
     {::core::PageId::Markdown,    module::settings::kModuleIdMarkdown,     "笔记",   "\xEF\x81\x84", &create_markdown_module},  // U+F044 fa-pen-to-square
-    {::core::PageId::Git,         module::settings::kModuleIdGit,          "Git",    "\xEF\x84\xA6", &create_git_module},       // U+F126 fa-code-branch
+    {::core::PageId::Git,         module::settings::kModuleIdGit,          "变更管理",    "\xEF\x84\xA6", &create_git_module},       // U+F126 fa-code-branch
     {::core::PageId::Todo,        module::settings::kModuleIdTodo,         "待办",   "\xEF\x81\x98", &create_todo_module},      // U+F058 fa-circle-check
     {::core::PageId::Schedule,    module::settings::kModuleIdSchedule, "定时",   "\xEF\x80\x97", &create_schedule_module},   // U+F017 fa-clock
     {::core::PageId::ClaudeProxy, module::settings::kModuleIdClaudeProxy,  "Claude", "\xEF\x80\xA1", &create_claude_module},     // U+F021 fa-arrows-rotate
-    {::core::PageId::Wallpaper,   module::settings::kModuleIdWallpaper,    "壁纸",   "\xEF\x80\xBE", &create_wallpaper_module},  // U+F03E fa-image
+    {::core::PageId::Wallpaper,   module::settings::kModuleIdWallpaper,    "动态壁纸",   "\xEF\x80\xBE", &create_wallpaper_module},  // U+F03E fa-image
     {::core::PageId::Mcp,         module::settings::kModuleIdMcp,          "MCP",    "\xEF\x87\xA6", &create_mcp_page_module},   // U+F1E6 fa-plug
     {::core::PageId::Terminal,    module::settings::kModuleIdTerminal,     "终端",   "\xEF\x84\xA0", &create_terminal_module},   // U+F120 fa-terminal
     {::core::PageId::Settings,    nullptr,                          "设置",   "\xEF\x80\x93", &create_settings_module},    // U+F013 fa-gear
