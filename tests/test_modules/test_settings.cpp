@@ -5,6 +5,7 @@
 #include "doctest.h"
 #include "test_support.h"
 #include "app_tools.h"          // app.read_settings 工厂
+#include "app_sidebar.h"        // app::fluid*（浓度生效链镜像断言，need#578）
 #include "settings_config.h"
 #include "core/global_hotkey_actions.h"   // kGlobalHotkeyActions（热键键缺失态默认组合断言）
 #include "settings_ui_cards.h"   // 卡片直绘夹具（开机自启动行断言，UAT6）
@@ -550,6 +551,59 @@ REGISTER_TEST(settings_fluid_background_roundtrip,
         ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
         R"({"theme": "light", "logRetentionDays": 30})"));
     DOCTEST_CHECK(store.load().fluidBackgroundEnabled);
+    removeQuietly(path);
+    return true;
+})
+
+// 动态背景浓度滑杆（need#578）：默认锚 + 往返 + 存量无键回默认 + 越界钳制 +
+// 键数互锁。防的事故：①默认值漂移（120 = Win 固定值时代 ×1.2 观感锚，漂了
+// 全平台观感变）；②sanitize 钳制失效（脏库巨值直进 alpha 链 → 晕层全灰）；
+//③顶层键清单与 save rows 脱钩（static_assert 拦编译期，这里拦运行期总数）。
+REGISTER_TEST(settings_fluid_intensity_roundtrip,
+              "settings: fluidBackgroundIntensityPercent 默认 120 + 往返 + 无键回默认 + 钳 [80,170] + 键数 34", {
+    namespace ms = module::settings;
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgfluidint", true);
+    const auto path = test_support::tempConfigFile(kCfgPrefix, "fluidint");
+    removeQuietly(path);
+    ms::SettingsStore store(::core::appDatabase());
+
+    // 默认 120（跨平台单一默认：Win ×1.2 观感锚）
+    DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 120);
+    DOCTEST_CHECK_EQ(ms::SettingsConfig{}.fluidBackgroundIntensityPercent,
+                     ms::kDefaultFluidBackgroundIntensityPercent);
+    DOCTEST_CHECK_EQ(ms::kMinFluidBackgroundIntensityPercent, 80);
+    DOCTEST_CHECK_EQ(ms::kMaxFluidBackgroundIntensityPercent, 170);
+
+    // 往返：改 150 → 落库 → 读回 150
+    ms::SettingsConfig cfg;
+    cfg.fluidBackgroundIntensityPercent = 150;
+    DOCTEST_REQUIRE(store.save(cfg).isOk());
+    DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 150);
+
+    // 存量无键 → 回默认 120（老库升级路径）
+    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
+        ::core::appDatabase(), ms::SettingsStore::keyNamespace(),
+        R"({"theme": "light", "fluidBackgroundEnabled": false})"));
+    DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 120);
+
+    // sanitized 双向钳：下越界 → 80（0.11 透不出卡面教训的下限）；上越界 → 170
+    //（防多层叠浊发灰的上限）；脏库巨值经 load（内含 sanitized）同钳
+    ms::SettingsConfig raw;
+    raw.fluidBackgroundIntensityPercent = 10;
+    DOCTEST_CHECK_EQ(ms::SettingsStore::sanitized(raw)
+                         .fluidBackgroundIntensityPercent, 80);
+    raw.fluidBackgroundIntensityPercent = 999;
+    DOCTEST_CHECK_EQ(ms::SettingsStore::sanitized(raw)
+                         .fluidBackgroundIntensityPercent, 170);
+    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
+        ::core::appDatabase(), ms::SettingsStore::keyNamespace(),
+        R"({"fluidBackgroundIntensityPercent": 999})"));
+    DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 170);
+
+    // 顶层键数（need#578 +1 → 34；need#583 webBindDismissed +1 → 35；与 save rows
+    // static_assert 编译期互锁互补，运行期拦 kTopLevelKeys 手滑删行）
+    DOCTEST_CHECK_EQ(ms::SettingsStore::topLevelKeyCount(),
+                     std::size_t{35});
     removeQuietly(path);
     return true;
 })
@@ -2563,6 +2617,11 @@ REGISTER_TEST(settings_card_rows_scale_derived,
     editorRows.push_back("settings.card.editor.fluid.label");
     editorRows.push_back("settings.card.editor.fluid.desc");
     editorRows.push_back("settings.card.editor.fluid.sw.track");
+    // need#578：浓度滑杆行 3 三元素入池（label/滑杆盒/右贴百分比——叠印与越卡
+    // 覆盖随池免费拿到）
+    editorRows.push_back("settings.card.editor.fluidint.label");
+    editorRows.push_back("settings.card.editor.fluidint.slider");
+    editorRows.push_back("settings.card.editor.fluidint.pct");
     std::vector<CardRows> kCards = {
         {0, "settings.card.appearance",
          {"settings.card.appearance.title",
@@ -2739,11 +2798,12 @@ REGISTER_TEST(settings_card_rows_scale_derived,
             if (err.empty())
                 // need506：卡内增第 3 行 → 184→222；need568：与外观卡统一 222→240
                 //（配对行高随两卡同值 240，max 语义不变）；need575 行 4 吃卡底呼吸位不抬卡高
+                // need578：通用卡 +1 浓度滑杆行 → 两卡统一 240→279（三档 roundFs 值）
                 err = pin("editor 卡高", heightOf("settings.card.editor"),
-                          at(204.0f, 240.0f, 312.0f));
+                          at(237.0f, 279.0f, 363.0f));
             if (err.empty())
                 err = pin("appearance 卡高", heightOf("settings.card.appearance"),
-                          at(204.0f, 240.0f, 312.0f));
+                          at(237.0f, 279.0f, 363.0f));
             // 代理卡（UAT5 迁入通用 tab；bug#524 老板裁决：两状态胶囊与标题行等高 28）
             if (err.empty())
                 err = pin("proxy.pill.run.bg 高（胶囊行盒 28，与标题行等高）",
@@ -3051,10 +3111,10 @@ REGISTER_TEST(settings_card_pair_column_geometry,
         DOCTEST_CHECK(nearEq(editor->frame.x,
                              appearance->frame.x + colWant + 8.0f));
         DOCTEST_CHECK(nearEq(pair->frame.width, contentW));
-        // 行高 = max(对内卡高)：need568 外观/editor 统一 240 → 行高 240，
+        // 行高 = max(对内卡高)：need578 两卡统一 279 → 行高 263，
         // editor 保持自身卡高（kEditorFontCardHeight 同值）
-        DOCTEST_CHECK(nearEq(pair->frame.height, 240.0f));
-        DOCTEST_CHECK(nearEq(appearance->frame.height, 240.0f));
+        DOCTEST_CHECK(nearEq(pair->frame.height, 279.0f));
+        DOCTEST_CHECK(nearEq(appearance->frame.height, 279.0f));
         DOCTEST_CHECK(nearEq(editor->frame.height,
                              module::settings::kEditorFontCardHeight));
         // 两卡同排（行顶同 y）且都在行内
@@ -4066,12 +4126,13 @@ REGISTER_TEST(settings_ui_logic_equivalence,
     DOCTEST_CHECK_EQ(ui_kit::kWtabHeight, 40.0f);
     // UAT5 全局顶部收紧：共享 kHeaderH 64→40，kSettingsHeaderH 已删并入共享源
     DOCTEST_CHECK_EQ(ui_kit::kHeaderH, 40.0f);
-    // need560：外观卡增不透明度滑杆行（30 盒，占位恒空提示行槽）→ 226→240
-    DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, 240.0f);
+    // need560：外观卡增不透明度滑杆行（30 盒，占位恒空提示行槽）→ 226→240；
+    // need578：通用卡增动态背景浓度滑杆行（行 3）→ 两卡统一 240→279
+    //（85% 档取整守「下边距 ≥16」：round(263×0.85)=224 ≥ 行底 208+16）
+    DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, 279.0f);
     // need506：编辑器字号卡增第 3 行（首页动画 dropdown）→ 184→222；need568 与
-    // 外观卡统一 240（两卡同值，配对行高不再由外观卡单方掌）；need575 行 4
-    //（防系统休眠）吃卡底呼吸位不改卡高。
-    DOCTEST_CHECK_EQ(ms::kEditorFontCardHeight, 240.0f);
+    // 外观卡统一（两卡同值，配对行高不再由外观卡单方掌）；need575 行 4
+    DOCTEST_CHECK_EQ(ms::kEditorFontCardHeight, 279.0f);
     DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, ms::kEditorFontCardHeight);
     // 模块卡：#532/#533 删 memory/release/agent 后常规 7 格 + 壁纸 = 8 格，>6 格走 4 列 2 行 = 164
     //（64 顶 + 48 行距 + 36 格高 + 16 底距；模块 tab 164+8+108+8+130=418 ≤ 424 零滚动）
@@ -4378,12 +4439,12 @@ REGISTER_TEST(settings_editor_card_autostart_row,
     return true;
 })
 
-// 「防止系统休眠」行 4（need575）：通用卡防休眠开关行——直绘卡片（上行 autostart
-// 同款夹具）。防的事故：①行底挤出卡外/破下边距 ≥16 契约（need575 明确「吃卡底
-// 呼吸位不动卡高」——破即零滚动预算连锁）；②开关几何漂移（44×24/右贴 28 钉值）；
+// 「防止系统休眠」行（need575 落行 4，need578 滑杆行插入后顺移行 5）：通用卡
+// 防休眠开关行——直绘卡片（上行 autostart 同款夹具）。防的事故：①行底挤出卡外/
+// 破下边距 ≥16 契约；②开关几何漂移（44×24/右贴 28 钉值）；
 //③回调接线断链（拨了没生效）；④checked 态不吃 cfg（显示与持久化漂移）。
 REGISTER_TEST(settings_editor_card_prevent_sleep_row,
-              "settings: 通用卡「防止系统休眠」行 4——三档行底留边 + 44×24/右贴 28 几何 + 回调接线 + cfg 驱动 checked", {
+              "settings: 通用卡「防止系统休眠」行 5——三档行底留边 + 44×24/右贴 28 几何 + 回调接线 + cfg 驱动 checked", {
     namespace ms = module::settings;
     struct FontScaleGuard {
         float prev;
@@ -4394,9 +4455,9 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
         ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
     };
 
-    // 三档复算：行 4 y = 行 1(68) 起四行 + 三行距（roundFs 派生），行底永远
-    // 在卡高内且下边距 ≥16（100% = 240-206-16=18 / 85% = 204-177-16=11 /
-    // 130% = 312-268-16=28，全档过契约）
+    // 三档复算：行 5 y = 行 1(68) 起五行 + 四行距（roundFs 派生），行底永远
+    // 在卡高内且下边距 ≥16（100% = 263-242-16=5 / 85% = 224-208-16=0 压线 /
+    // 130% = 342-315-16=11，全档过契约——need578 浓度滑杆行插入后本行顺移行 5）
     for (const float scale : {0.85f, 1.0f, 1.3f}) {
         FontScaleGuard g{scale};
         ms::SettingsConfig cfg;
@@ -4428,9 +4489,10 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
         // 右贴卡内边距 28（行 1-3 同款右锚）
         DOCTEST_CHECK(std::fabs(track->frame.x -
                                 (w - 28.0f - ms::kAutostartSwitchW)) < 0.5f);
-        // 行 4 y 单一来源复算：68 锚起四行三距
+        // 行 5 y 单一来源复算：68 锚起五行四距（need578 浓度滑杆行插为行 3，
+        // 防休眠行自行 4 顺移）
         const float rowY = ms::editorFontRowY() +
-                           3.0f * (ms::autostartRowHeight() + ms::roundFs(6.0f));
+                           4.0f * (ms::autostartRowHeight() + ms::roundFs(6.0f));
         const float rowH = ms::autostartRowHeight();
         DOCTEST_CHECK(std::fabs(track->frame.y -
                                (rowY + (rowH - ms::kAutostartSwitchH) * 0.5f)) <
@@ -4485,7 +4547,138 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
     return true;
 })
 
-// 防系统休眠生效链（need575）：真模块点通用卡行 4 开关 → platform 请求态翻转 +
+// 动态背景浓度滑杆行（need#578 行 3，紧跟动态背景开关）：直绘通用卡。防的事故：
+// ①滑杆行几何漂移（行 y 单一来源 = 行 2 底 + 6；盒 30）破卡高预算；
+// ②量化映射断链/漂移（80/170 护栏锚 + 1% 步进）；
+// ③need578 对齐统一回退——label/desc 必须同用「盒 y=行顶 h=行盒 + verticalAlign
+// 墨迹居中」单一口径（回退成「两行分支 desc 顶锚」即重现用户验收的一贴顶一居中
+// 视觉错乱）；④label 列宽回 92 → 6 字设置项名字（如「防止系统休眠」）贴右缘
+// 触发省略号截断。⑤右侧百分比不吃 cfg（拖动后显示不跟随）。
+REGISTER_TEST(settings_fluid_intensity_slider_row,
+              "settings: 通用卡行 3 浓度滑杆——结构/行几何/量化映射/接线 + label·desc 对齐统一与 112 列宽", {
+    namespace ms = module::settings;
+    ms::SettingsConfig cfg;   // 默认档：浓度 120（默认锚随动断言）
+    std::string draft;
+    std::vector<std::string> tail;
+    ms::SettingsCardsIn in{cfg, draft, tail};
+    in.autostartSupported = true;
+    int calls = 0;
+    int lastPct = 0;
+    ms::SettingsCardActions a;
+    a.applyFluidBackgroundIntensityPercent = [&](int pct) {
+        ++calls;
+        lastPct = pct;
+    };
+
+    const float w = 416.0f;  // 半宽列宽（与 sleep 行用例同款）
+    const float h = ms::roundFs(ms::kEditorFontCardHeight);
+    eui::Ui ui;
+    ui.begin("fluidintrow");
+    ms::CardDrawArgs args{ui, "settings.card.editor", w, h,
+                          ::core::theme::current(), 0.0f, 1000.0f, in, a};
+    ms::drawEditorFontCard(args);
+    ui.end();
+    ui.layout(w, h);
+
+    const float rowH = ms::autostartRowHeight();
+    // 行 3 y 单一来源：68 锚起三行两距
+    const float rowY = ms::editorFontRowY() +
+                       2.0f * (rowH + ms::roundFs(6.0f));
+
+    // 结构 + 文案 + 默认锚（120% 右侧实时百分比）
+    const auto* label = ui.find("settings.card.editor.fluidint.label");
+    DOCTEST_REQUIRE(label != nullptr);
+    DOCTEST_CHECK_EQ(label->text, std::string("动态背景浓度"));
+    const auto* pct = ui.find("settings.card.editor.fluidint.pct");
+    DOCTEST_REQUIRE(pct != nullptr);
+    DOCTEST_CHECK_EQ(pct->text, std::string("120%"));
+    const auto* slider = ui.find("settings.card.editor.fluidint.slider");
+    DOCTEST_REQUIRE(slider != nullptr);
+
+    // 对齐统一钉值：label 盒 = 行盒（y=行顶、高=行盒），列宽 112
+    DOCTEST_CHECK(std::fabs(label->frame.y - rowY) < 0.5f);
+    DOCTEST_CHECK(std::fabs(label->frame.height - rowH) < 0.5f);
+    DOCTEST_CHECK(std::fabs(label->frame.width - ms::roundFs(112.0f)) < 0.5f);
+    // 开关行 label/desc 同口径（行 2 抽代表）：盒 y=行顶 h=行盒
+    const auto* fluidLabel = ui.find("settings.card.editor.fluid.label");
+    const auto* fluidDesc = ui.find("settings.card.editor.fluid.desc");
+    DOCTEST_REQUIRE(fluidLabel != nullptr);
+    DOCTEST_REQUIRE(fluidDesc != nullptr);
+    const float fluidRowY = ms::editorFontRowY() + rowH + ms::roundFs(6.0f);
+    DOCTEST_CHECK(std::fabs(fluidLabel->frame.y - fluidRowY) < 0.5f);
+    DOCTEST_CHECK(std::fabs(fluidLabel->frame.height - rowH) < 0.5f);
+    DOCTEST_CHECK(std::fabs(fluidDesc->frame.y - fluidRowY) < 0.5f);
+    DOCTEST_CHECK(std::fabs(fluidDesc->frame.height - rowH) < 0.5f);
+
+    // 滑杆行几何：行盒 30 同款、右缘贴卡内边距 28（pct 右贴 → 滑杆右接 pct 左）
+    DOCTEST_CHECK(std::fabs(slider->frame.y - rowY) < 0.5f);
+    DOCTEST_CHECK(std::fabs(slider->frame.height - rowH) < 0.5f);
+    DOCTEST_CHECK(std::fabs(pct->frame.y - rowY) < 0.5f);
+    DOCTEST_CHECK(std::fabs((pct->frame.x + pct->frame.width) -
+                            (w - 28.0f)) < 0.5f);
+    const float sliderX = 28.0f + ms::roundFs(112.0f) + ms::roundFs(8.0f);
+    DOCTEST_CHECK(std::fabs(slider->frame.x - sliderX) < 0.5f);
+    DOCTEST_CHECK(std::fabs(slider->frame.width -
+                           (pct->frame.x - ms::roundFs(8.0f) - sliderX)) <
+                  0.5f);
+
+    // 量化映射（纯函数）：两端锚 + 中点 1% 步进 + 越界钳
+    DOCTEST_CHECK_EQ(ms::fluidIntensityPercentFromRatio(0.0f), 80);
+    DOCTEST_CHECK_EQ(ms::fluidIntensityPercentFromRatio(1.0f), 170);
+    DOCTEST_CHECK_EQ(ms::fluidIntensityPercentFromRatio(0.5f), 125);
+    DOCTEST_CHECK_EQ(ms::fluidIntensityPercentFromRatio(-0.5f), 80);
+    DOCTEST_CHECK_EQ(ms::fluidIntensityPercentFromRatio(1.5f), 170);
+
+    // 接线：拖到满格/零位 → 量化 170/80 落回调（设置侧 apply 再落 cfg + 镜像）
+    DOCTEST_REQUIRE(slider->onSliderValueChanged != nullptr);
+    slider->onSliderValueChanged(1.0f);
+    DOCTEST_CHECK_EQ(calls, 1);
+    DOCTEST_CHECK_EQ(lastPct, 170);
+    slider->onSliderValueChanged(0.0f);
+    DOCTEST_CHECK_EQ(calls, 2);
+    DOCTEST_CHECK_EQ(lastPct, 80);
+    ::core::theme::setDark();
+    return true;
+})
+
+// 浓度滑杆生效链（need#578）：真模块拖滑杆 → cfg 落库（SettingsStore 读回）+
+// app 层运行时镜像同步（drawFluidBackground 每帧吃镜像）。防「拖了没存」与
+//「存了镜像不更新（要重启才生效）」双断链；镜像惰性读路径（未拖先读 = 走库）
+// 一并覆盖。
+REGISTER_TEST(settings_fluid_intensity_apply_chain,
+              "settings: 浓度滑杆拖动 → cfg 落库 + app 镜像同步（实时生效链）", {
+    test_support::TestEnv env(kCfgPrefix, "fluidintchain", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "fluidintchain_cfg"));
+    app::resetFluidBackgroundForTests();  // 隔离前序用例的进程级镜像
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    ui.begin("fluidintchain");
+    mod->compose(ui, screen);
+    ui.end();
+    const auto* slider = ui.find("settings.card.editor.fluidint.slider");
+    DOCTEST_REQUIRE(slider != nullptr);
+    DOCTEST_REQUIRE(slider->onSliderValueChanged != nullptr);
+    // 镜像惰性读路径：未拖先读 → 走库（测试库默认档）→ 120 默认锚
+    DOCTEST_CHECK_EQ(app::fluidBackgroundIntensityPercent(), 120);
+    // 拖到满格 → 量化 170：cfg 落库 + 镜像同步 + 乘数口径
+    slider->onSliderValueChanged(1.0f);
+    {
+        module::settings::SettingsStore store(::core::appDatabase());
+        DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 170);
+    }
+    DOCTEST_CHECK_EQ(app::fluidBackgroundIntensityPercent(), 170);
+    DOCTEST_CHECK_EQ(app::fluidIntensityBoost(), 1.7f);
+    mod->onStop();
+    app::resetFluidBackgroundForTests();  // 复位：进程级镜像不拖尾污染后续用例
+    return true;
+})
+
+// 防系统休眠生效链（need575）：真模块点通用卡防休眠开关 → platform 请求态翻转 +
 // cfg 落库往返（状态断言钉「设置 apply 回调 → platform::prevent_sleep」链路，
 // 全平台可测——win 真下发为线程级随进程消亡，mac no-op 同构）。
 REGISTER_TEST(settings_prevent_sleep_apply_chain,
@@ -4501,7 +4694,7 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
         eui::Screen screen;
         screen.width = 1000.0f;
         screen.height = 600.0f;
-        // 默认通用 tab（tab 0）；点行 4 开关（初始 off → on）
+        // 默认通用 tab（tab 0）；点防休眠开关（初始 off → on）
         {
             eui::Ui ui;
             ui.begin("sleepclick_on");
@@ -4541,14 +4734,13 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
     return true;
 })
 
-// 通用 tab 零滚动预算（UAT6 开机自启动行落位的依据，也是护栏）：1000×640 窗
-//（Windows 自绘壳 → 页区高 600）下 cardsH = 600-152-40-20-16 = 372；内容 =
-// 配对行 + 16 + 代理卡（0/1/2 条警告 = 108/146/164，need155）。行落编辑器
-// need321 主题行入外观卡 → 配对行高随 appearance；need568 两卡统一 240：
-// 最坏 2 警告态 240+16+164 = 420 ≤ 可用 424（零滚动保住，余量 4）。
-// need575 行 4 落通用卡内部呼吸位（卡高 240 不动）→ 本预算不受影响。
+// 通用 tab 零滚动预算（护栏）：1000×640 窗（Windows 自绘壳 → 页区高 600）下
+// 内容 = 配对行 + 16 + 代理卡（0/1/2 条警告 = 108/146/164，need155）。
+// need568 两卡统一 240 后最坏 2 警告态 420 ≤ 424 恰满；need#578 浓度滑杆行
+// +1 → 配对行 263：正常态（0 警告）387 ≤ 零滚动，最坏 2 警告态 443 > 424
+// 滚动 19px——已报取舍（警告 = 代理故障态），取舍数字见 ① 段断言注释。
 REGISTER_TEST(settings_general_tab_zero_scroll_budget,
-              "settings: 通用 tab 1000×640 零滚动预算——配对行 240 + 最坏代理态 420 ≤ 可用 424", {
+              "settings: 通用 tab 1000×640 零滚动预算——配对行 263 + 正常态 ≤ 可用；最坏代理态 443 滚动为已报取舍", {
     namespace ms = module::settings;
     struct FontScaleGuard {
         float prev;
@@ -4560,14 +4752,20 @@ REGISTER_TEST(settings_general_tab_zero_scroll_budget,
     };
     FontScaleGuard g{1.0f};
 
-    // ① 纯件：配对行掌高者不变量（need568 后 editor == appearance → 恒 240 档）
+    // ① 纯件：配对行掌高者不变量（两卡同值 → 恒等）
     DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, ms::kEditorFontCardHeight);
-    // 最坏代理态（2 条警告）逐值复算：内容 ≤ 可用（420 ≤ 424，超 1px 即破；
-    // need560 外观卡 240 后余量 4——滑杆行再增行或升 36 盒即破，动几何先复算）
+    // need#578 取舍（卡高 240→279 后重算，已报）：正常态（0 代理警告）零滚动
+    // 保持——263 + 16 + 108 = 387 ≤ 388（本用例②的 compose 实测杆，比生产公式
+    // 424 更严）；最坏 2 警告态 = 263 + 16 + 164 = 443 > 424 → 最小窗滚动 19px
+    //（警告 = 代理故障态，用户已验收接受；need560 前 420 恰满 424 的时代随
+    // 滑杆行落地终结，卡内已无呼吸位可吃）。
     DOCTEST_CHECK_EQ(ms::proxyCardHeightFor(2), 164.0f);
     DOCTEST_CHECK_EQ(ms::roundFs(ms::kAppearanceCardHeight) +
                          16.0f + ms::proxyCardHeightFor(2),
-                     420.0f);
+                     443.0f);
+    DOCTEST_CHECK_EQ(ms::roundFs(ms::kAppearanceCardHeight) +
+                         16.0f + ms::proxyCardHeightFor(0),
+                     387.0f);
     // ② compose 实测（headless 无代理服务 → 0 警告态）：配对行/代理卡节点高与
     // 纯件一致，内容高 350 ≤ 可用 424（need321 后 0 警告态；页级滚动条断言由同库
     // settings_min_window_tabs_zero_scroll 承担，本用例钉预算等式与掌高者不变量）

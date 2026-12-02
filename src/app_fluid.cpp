@@ -50,6 +50,10 @@ namespace {
 // 配置运行时镜像：首帧惰性读 SettingsStore（fluidBackgroundEnabled）一次，
 // 此后设置页经 setFluidBackgroundEnabled 写（持久化由设置侧 persist 落库）。
 std::optional<bool> g_fluidEnabled;
+// 浓度镜像（need#578，%）：与开关同款惰性读缓存；设置页滑杆经
+// setFluidBackgroundIntensity 写。真值在 SettingsStore 的
+// fluidBackgroundIntensityPercent（sanitized 钳 [80,170]，默认 120）。
+std::optional<int> g_fluidIntensity;
 // 窗可见态测试覆写（nullopt = 跟平台查询走）；生产路径恒 nullopt
 std::optional<bool> g_fluidVisibleMode;
 // 相位源（秒）：71ce7d4c 起走壁钟 elapsed（fluidPhaseSeconds() =
@@ -176,6 +180,30 @@ bool fluidBackgroundEnabled() {
 
 void setFluidBackgroundEnabled(bool enabled) { g_fluidEnabled = enabled; }
 
+// 浓度取值（need#578）：与 fluidBackgroundEnabled 同款取值路径——首读惰性查库
+// 一次并缓存（此后每帧零 DB 查询），库未就绪按默认值不刷 ERROR 日志。
+int fluidBackgroundIntensityPercent() {
+    if (!g_fluidIntensity.has_value()) {
+        ::core::data::SqliteDb* db = ::core::appDatabase();
+        if (db != nullptr) {
+            const module::settings::SettingsStore store(db);
+            g_fluidIntensity = store.load().fluidBackgroundIntensityPercent;
+        } else {
+            g_fluidIntensity =
+                module::settings::SettingsConfig{}.fluidBackgroundIntensityPercent;
+        }
+    }
+    return *g_fluidIntensity;
+}
+
+void setFluidBackgroundIntensity(int percent) {
+    g_fluidIntensity = percent;
+}
+
+float fluidIntensityBoost() {
+    return static_cast<float>(fluidBackgroundIntensityPercent()) / 100.0f;
+}
+
 float fluidPhaseSeconds() {
     using namespace std::chrono;
     return duration<float>(steady_clock::now() - g_fluidEpoch).count();
@@ -187,6 +215,7 @@ void setFluidWindowVisibleMode(std::optional<bool> mode) {
 
 void resetFluidBackgroundForTests() {
     g_fluidEnabled.reset();
+    g_fluidIntensity.reset();
     g_fluidVisibleMode.reset();
     g_fluidEpoch = std::chrono::steady_clock::now();
     fluidPump().setActive(false);  // 泵随门控回厂（bug#194）：用例间不残留激活态
@@ -229,14 +258,6 @@ void drawFluidBackground(eui::Ui& ui, const eui::Screen& screen) {
 
     constexpr int kHalos = 14;           // B5（2026-11-02）：7→14 小晕，铺满窗口不挤成一坨
     constexpr float kMaxAlpha = 0.19f;   // 单层峰值（2026-11-01 重构 0.11→0.19：0.11 透不出卡面）
-    // 2026-12-02 老板令：Win 低素质屏颜色发暗，整条 alpha 链乘平台浓度系数补偿
-    //（只动浓度不动色值）；单点平台差异属视觉参数非业务逻辑，不做 platform 接口
-    // 抽象。观感值 1.4 起步，用户装机后验，嫌不够再调。
-#if defined(_WIN32)
-    constexpr float kPlatformHaloBoost = 1.4f;
-#else
-    constexpr float kPlatformHaloBoost = 1.0f;
-#endif
     constexpr int kSatsPerHalo = 3;      // 卫星/层（2→3 更细碎，液体感更强）
     // 层参数表（锚点 = 窗口比例；速度 rad/s；相位 rad 防共漂；半径 = 短边比例）
     // B5 提速 ×2：速度翻倍后漂移周期 ~75s→~38s，振幅同步下调（0.16/0.13→0.13/0.10）
@@ -284,8 +305,10 @@ void drawFluidBackground(eui::Ui& ui, const eui::Screen& screen) {
                              std::cos(kSpeedY[j] * phase + kPhase[j]);
         const float r = minDim * kRadiusFrac[j];
         // 内浓外淡：14 层时原式 (1 - 0.13j) 在 j=13 算出负 alpha（圆不可见/渲染异常），
-        // 改每档 0.05 + 下限 0.30（方案 §10.6）；bug274 起乘 haloBoost（档位提亮）。
-        const float alpha = kMaxAlpha * haloBoost * kPlatformHaloBoost *
+        // 改每档 0.05 + 下限 0.30（方案 §10.6）；bug274 起乘 haloBoost（档位提亮）；
+        // need578 起乘用户滑杆浓度（fluidIntensityBoost，[80,170]% 默认 120% ——
+        // 平台固定值系数退役，观感主观值交用户自调；只动浓度不动色值）。
+        const float alpha = kMaxAlpha * haloBoost * fluidIntensityBoost() *
                             std::max(0.30f, 1.0f - 0.05f * static_cast<float>(j));
         // 浅色档三色轮替：同族不同明度 → 液面深浅流动，而非一整块绿
         //（kLightHalo 已上提至匿名 namespace）；

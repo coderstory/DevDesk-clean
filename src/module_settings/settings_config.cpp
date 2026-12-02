@@ -34,6 +34,10 @@ constexpr const char* kKeyFullscreenPopup = "fullscreenPopup";
 constexpr const char* kKeyHourlyBackup = "hourlyBackupEnabled";
 // 动态背景（UAT6 主窗活体流质）：bool 直存；键缺失（存量库/旧版本升级）→ 默认开
 constexpr const char* kKeyFluidBackground = "fluidBackgroundEnabled";
+// 动态背景浓度滑杆（need#578，int % 直存 = alpha 链乘数；键缺失 = 存量库 →
+// 默认 120 = Win 固定值时代 ×1.2 观感锚；越界由 sanitized 钳回 [80,170]）
+constexpr const char* kKeyFluidBackgroundIntensity =
+    "fluidBackgroundIntensityPercent";
 // need506 定稿：首页留白动画组合开关 bool 直存；键缺失（存量库）→ 默认开
 constexpr const char* kKeyHomeAnimEnabled = "homeAnimEnabled";
 constexpr const char* kKeyProxyPort = "claudeProxyPort";
@@ -63,6 +67,8 @@ constexpr const char* kKeySidebarCollapsed = "sidebarCollapsed";
 // 字面量保存量兼容）：bool 直存；键缺失（存量库/旧版本升级）→ 默认关
 constexpr const char* kKeyNotepadAssocEnabled = "mdAssocEnabled";
 constexpr const char* kKeyNotepadAssocEverEnabled = "mdAssocEverEnabled";
+// need#583：绑定面板 S4 收起标志（暂不绑定/解绑后落点，跨重启保留用户意图）
+constexpr const char* kKeyWebBindDismissed = "webBindDismissed";
 constexpr const char* kKeyAccentTheme = "accentTheme";
 // 窗体记忆（UAT6）：还原态尺寸 0 = 无记录；sanitized 负值/越此上限归 0
 //（巨值/微值的可用性由恢复侧钳制链兜底，这里只防脏数据落账）
@@ -218,9 +224,9 @@ std::string aboutEuiNeoLine() {
 
 SettingsStore::SettingsStore(core::data::SqliteDb* db) : db_(db) {}
 
-// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 33 个；
+// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 34 个；
 // #532 删上线提醒键 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2，
-// need#575 防休眠开关 +1）。
+// need#575 防休眠开关 +1，need#578 动态背景浓度滑杆 +1）。
 constexpr const char* kTopLevelKeys[] = {
     kKeyTheme,
     kKeyThemeMode,
@@ -234,6 +240,7 @@ constexpr const char* kTopLevelKeys[] = {
     kKeyFullscreenPopup,
     kKeyHourlyBackup,
     kKeyFluidBackground,
+    kKeyFluidBackgroundIntensity,
     kKeyHomeAnimEnabled,
     kKeyProxyPort,
     kKeyMcpPort,
@@ -242,6 +249,7 @@ constexpr const char* kTopLevelKeys[] = {
     kKeySidebarCollapsed,
     kKeyNotepadAssocEnabled,
     kKeyNotepadAssocEverEnabled,
+    kKeyWebBindDismissed,
     kKeyAccentTheme,
     kKeyWindowRestoreWidth,
     kKeyWindowRestoreHeight,
@@ -317,6 +325,11 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
     out.windowFrostedOpacityPercent =
         std::clamp(out.windowFrostedOpacityPercent, kMinWindowFrostedOpacityPercent,
                    kMaxWindowOpacityPercent);
+    // 动态背景浓度钳 [80,170]（护栏依据见 settings_config.h 常量注释）
+    out.fluidBackgroundIntensityPercent = std::clamp(
+        out.fluidBackgroundIntensityPercent,
+        kMinFluidBackgroundIntensityPercent,
+        kMaxFluidBackgroundIntensityPercent);
     if (out.accentTheme != "clay" && out.accentTheme != "purple" &&
         out.accentTheme != "pink" && out.accentTheme != "blue") {
         out.accentTheme = "clay";
@@ -652,6 +665,16 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
             v.errorCode(), v.errorMessage());
         if (v.value().isBool()) cfg.fluidBackgroundEnabled = v.value().asBool();
     }
+    // 动态背景浓度滑杆（need#578）：键缺失（存量库）→ 默认 120；越界由 sanitized 钳回
+    if (auto raw = readRow(kKeyFluidBackgroundIntensity); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyFluidBackgroundIntensity), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isNumber()) {
+            cfg.fluidBackgroundIntensityPercent =
+                static_cast<int>(v.value().asInt());
+        }
+    }
     // need506 定稿：首页留白动画开关；缺键 → 默认开。
     if (auto raw = readRow(kKeyHomeAnimEnabled); raw.isOk()) {
         auto v = parseRow(configKey(kKeyHomeAnimEnabled), raw.value());
@@ -714,6 +737,13 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
         if (v.isFail()) return core::Result<SettingsConfig>::fail(
             v.errorCode(), v.errorMessage());
         if (v.value().isBool()) cfg.notepadAssocEverEnabled = v.value().asBool();
+    }
+    // need#583：键缺失（存量库/旧版本升级）→ 默认收起前的展开态按 false 处理
+    if (auto raw = readRow(kKeyWebBindDismissed); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyWebBindDismissed), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isBool()) cfg.webBindDismissed = v.value().asBool();
     }
     // MCP 页「破坏性工具」开关：缺键 = 存量库 → 默认关；坏值原样 fail，不静默当 false
     if (auto raw = readRow(kKeyMcpAllowDestructive); raw.isOk()) {
@@ -891,6 +921,8 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyFullscreenPopup, platform::json::makeBool(cfg.fullscreenPopup)},
         {kKeyHourlyBackup, platform::json::makeBool(cfg.hourlyBackupEnabled)},
         {kKeyFluidBackground, platform::json::makeBool(cfg.fluidBackgroundEnabled)},
+        {kKeyFluidBackgroundIntensity,
+         platform::json::makeInt(cfg.fluidBackgroundIntensityPercent)},
         {kKeyHomeAnimEnabled, platform::json::makeBool(cfg.homeAnimEnabled)},
         {kKeyProxyPort, platform::json::makeInt(cfg.proxyPort)},
         {kKeyMcpPort, platform::json::makeInt(cfg.mcpPort)},
@@ -904,6 +936,7 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeySidebarCollapsed, platform::json::makeBool(cfg.sidebarCollapsed)},
         {kKeyNotepadAssocEnabled, platform::json::makeBool(cfg.notepadAssocEnabled)},
         {kKeyNotepadAssocEverEnabled, platform::json::makeBool(cfg.notepadAssocEverEnabled)},
+        {kKeyWebBindDismissed, platform::json::makeBool(cfg.webBindDismissed)},
         {kKeyAccentTheme, platform::json::makeString(cfg.accentTheme)},
         {kKeyWindowRestoreWidth, platform::json::makeInt(cfg.windowRestoreWidth)},
         {kKeyWindowRestoreHeight, platform::json::makeInt(cfg.windowRestoreHeight)},

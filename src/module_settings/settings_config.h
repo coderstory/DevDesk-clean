@@ -86,6 +86,15 @@ constexpr int kMinWindowFrostedOpacityPercent =
     kDefaultWindowFrostedOpacityPercent;
 constexpr int kMaxWindowOpacityPercent = 100;
 
+// 动态背景浓度滑杆值域（need#578，% = 晕层 alpha 链乘数，120 = ×1.2）。
+// 下限 80：守「0.11 时代透不出卡面」教训（0.19×0.8 = 0.152 仍高于旧基线 0.11）；
+// 上限 170：防多层半透明叠浊发灰（×1.4 固定值时代用户实测「整体更灰暗」）。
+// 默认 120 跨平台单一值 = Win 固定值时代 ×1.2 的观感锚；mac 由 ×1.0 微增浓到
+// ×1.2（取舍见 need#578 报告——观感主观值交滑杆，不再平台分档）。
+constexpr int kDefaultFluidBackgroundIntensityPercent = 120;
+constexpr int kMinFluidBackgroundIntensityPercent = 80;
+constexpr int kMaxFluidBackgroundIntensityPercent = 170;
+
 // 主题模式三档："auto"（默认，跟随系统）|"light"|"dark"；字符串直接持久化。
 inline constexpr const char* kThemeModeAuto = "auto";
 inline constexpr const char* kThemeModeLight = "light";
@@ -122,6 +131,10 @@ struct SettingsConfig {
     // 关闭是给省电/静音偏好的出口（关闭 = 主窗恢复静态背景、帧泵零成本）。
     // 运行时镜像在 app 侧（app_sidebar 持有，设置页经 setFluidBackgroundEnabled 写）。
     bool fluidBackgroundEnabled = true;
+    // 动态背景浓度（need#578，% = 晕层 alpha 链乘数）：sanitized 钳 [80,170]；
+    // 运行时镜像在 app 侧（app_fluid 缓存，设置页滑杆拖动经 setFluidBackgroundIntensity
+    // 写 + requestUiUpdate 下一帧重画晕层）。键缺失（存量库）→ 默认 120。
+    int fluidBackgroundIntensityPercent = kDefaultFluidBackgroundIntensityPercent;
     // need506 定稿：首页留白动画组合（点阵波纹 × 打字机）开关，默认开。
     // 运行时镜像在 home_anim 缝（home_anim_impl.cpp），设置页经 applyHomeAnimEnabled 写。
     bool homeAnimEnabled = true;
@@ -154,6 +167,11 @@ struct SettingsConfig {
     // 是否曾开启过（状态字四态判据：关+曾开过=「已停止自动维护」/关+从未开过=
     // 无状态字）。只置位不翻转：开路径置 true，关路径不动。
     bool notepadAssocEverEnabled = false;
+    // need#583 绑定面板收起标志（S4 落点）：true = 未绑定态收起显示（暂不绑定/
+    // 解绑后落点），false = 展开绑定面板。跨重启保留「收起」用户意图；「展开」
+    // 依赖服务层绑定令牌（不跨会话留存），重启后由面板状态机按本标志 + 令牌
+    // 现值重新推导。
+    bool webBindDismissed = false;
     // 窗体记忆（UAT6）：上次退出时的还原态客户区尺寸（逻辑单位）+ 最大化标志；0 = 无记录
     //（首次启动 / 异常退出未落盘），启动回退默认尺寸。恢复钳制链见
     // core/window_layout::restoreInitialWindow；sanitized 负值/越上限归 0
@@ -254,9 +272,9 @@ public:
     // 与 load() 同源，但把「库未就绪 / 表不存在 / 单键读失败」如实报出（ErrorCode + 原因）。
     core::Result<SettingsConfig> loadChecked() const;
 
-    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 33 个：
+    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 34 个：
     // #532 移除 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2 → 32，
-    // need#575 防休眠开关 +1 → 33）
+    // need#575 防休眠开关 +1 → 33，need#578 动态背景浓度滑杆 +1 → 34）
     // 在一个事务里 UPSERT，并清掉本轮不再写出的旧键。
     core::Result<void> save(const SettingsConfig& cfg) const;
 

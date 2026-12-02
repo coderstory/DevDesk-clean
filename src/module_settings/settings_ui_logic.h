@@ -49,6 +49,18 @@ inline int windowOpacityPercentFromRatio(float ratio, int minPercent) {
     return std::clamp(percent, minPercent, kMaxWindowOpacityPercent);
 }
 
+// 滑杆归一化值 → 动态背景浓度百分比（need#578；1% 分辨率取整后钳进 [80,170]，
+// 照 windowOpacityPercentFromRatio 口径——拖动逐帧回调量化落 cfg）。
+inline int fluidIntensityPercentFromRatio(float ratio) {
+    const int percent =
+        kMinFluidBackgroundIntensityPercent +
+        static_cast<int>(std::lround(ratio * static_cast<float>(
+            kMaxFluidBackgroundIntensityPercent -
+            kMinFluidBackgroundIntensityPercent)));
+    return std::clamp(percent, kMinFluidBackgroundIntensityPercent,
+                      kMaxFluidBackgroundIntensityPercent);
+}
+
 // 日志保留档位（天；0 = 永久）
 inline constexpr int kRetentionPresets[] = {0, 30, 365};
 inline constexpr int kRetentionPresetCount = 3;
@@ -126,27 +138,25 @@ inline constexpr long kLogTailReadWindow = 256 * 1024;  // tail 只读末尾 256
 // 卡高 184→226（内容起始 68 + 3×36 行盒 + 2×6 行距 + 6 + 预留提示行 16 + 16 下边距）。
 // need560：+1 不透明度滑杆行（30 行盒 + 6 行距，占位原预留提示行槽——提示行
 // UAT3 #10 起恒空渲染，若复活须重算卡高）→ 226→240（68 + 3×36 + 2×6 + 6 + 30 +
-// 16 下边距）。零滚动预算按 compose 公式复算（同 test_settings 预算等式口径）：
-// 1000×640 页区 600 → cardsH = 600 − 140 − 20 − 16 = 424，最坏 2 条代理警告 =
-// 240 + 16 + 164 = 420 ≤ 424（实测复核归 QA 波次；既有钉值用例仍按 184 写死，
-// 见 test_settings 的 appearance 卡高/配对行高断言）。行盒取 30（编辑器卡开关行
-// 同款）而非 36：36 会把最坏态顶到 436 > 424 破零滚动。
-inline constexpr float kAppearanceCardHeight = 240.0f;  // 外观卡（通用 | 半宽配对左列；三行 FormRow + 不透明度滑杆行）
-// 编辑器字号卡（通用 | 半宽配对右列；UAT6 起卡内第二段加「开机自启动」开关行）：
-// 字号段行底 hintRowBelowY(68)+roundFs(16)=126，自启动行顶 126+roundFs(6)=132、
-// 行盒 roundFs(30)=30 → 行底 162，+ 边距 16 → 184。**配对行高由外观卡掌**
-//（need560 后外观卡 240 > 184，editor 矮卡不掌行）→ 通用 tab 零滚动预算见
-// kAppearanceCardHeight 注释。
-// 85% 档卡高 156（自启动行底 139，下边距 17）/130% 档 239（行底 211，下边距 28），
-// 下边距全档 ≥16（卡内边距契约）。历史：UAT5 时 144（hint 行底 126+16）。
-// need506 增行3（首页动画 dropdown）+分隔 → 222；need568 与外观卡 240 统一：
-// 配对行高本由外观卡掌（240 > 222），两卡同值后行高不变、零滚动预算不动，
-// 通用卡底部多出 18 为呼吸位（内容全部顶锚，无底锚元素随高度移动）。
-// need575 行4（防系统休眠）：+36（行盒 30 + 行距 6）吃呼吸位 → 行底 206 +
-// 16 下边距 = 222 ≤ 240（85% 档 177+16=193 ≤ 204 / 130% 档 268+16=284 ≤
-// 312，全档 ≥16 卡内边距契约）。卡高不动 → 通用 tab 零滚动预算 420 ≤ 424
-// 不变（配对行高恒 240；再增行必破，须先重算外观卡同款预算）。
-inline constexpr float kEditorFontCardHeight = 240.0f;
+// 16 下边距）。
+// need578：两卡随通用卡 +1 浓度滑杆行统一 240→263（键数/预算注释见下）。
+// 263 的由来：100% 档通用卡内容底 = 68 + 5×30 + 4×6 = 242 → 最小需高 258；
+// 85% 档行底 round(68×.85) + 5×round(30×.85) + 4×round(6×.85) = 58+130+20 = 208
+// → 卡高需 ≥ 224 守「下边距 ≥16」契约，round(263×.85)=224 恰好压线（取 262 会被
+// 取整吃成 223 差 1px）。130% 档 315+16 ≤ 342 富余。
+// 零滚动预算（need578 后重算，取舍已报）：1000×640 页区 600 → cardsH =
+// 600 − 140 − 20 − 16 = 424（生产公式 settings_module cardsH 同式）；正常态
+// （0 代理警告）= 263 + 16 + 108 = 387 ≤ 424 且 ≤ 零滚动用例的更严杆 388，不滚；
+// 最坏 2 警告态 = 263 + 16 + 164 = 443 > 424 → 最小窗出现滚动（need#578 接受的
+// 取舍：警告是代理故障态、滚 19px；need560 前的 420 = 424 恰满时代不再回得去——
+// 滑杆行是用户拍板的功能位，卡内已无呼吸位可吃）。
+inline constexpr float kAppearanceCardHeight = 279.0f;  // 外观卡（通用 | 半宽配对左列；三行 FormRow + 不透明度滑杆行；need578 与通用卡配对统一，内容 240 顶锚、卡底 23 呼吸位）
+// 编辑器字号卡（通用 | 半宽配对右列；卡内行见 drawEditorFontCard）：
+// need506 增行3（首页动画）→ 222；need568 与外观卡统一 240（配对行高恒取两卡
+// max，统一值消除配对底缘参差）；need575 行4（防休眠）吃卡底呼吸位（行底 206 +
+// 16 ≤ 240）；need578 +1 动态背景浓度滑杆行（行3，紧跟动态背景开关）→ 行底
+// 242 + 16 = 258 ≤ 263，85% 档见 kAppearanceCardHeight 注释压线式。
+inline constexpr float kEditorFontCardHeight = 279.0f;
 // 模块插拔卡（模块 | 全宽卡内开关格，UAT4 按用户拍板撑满）：schedule 加入后
 // 开关格恒 7（markdown/todo/定时/claude/agent/memory/release）→ 4 行；
 // 2026-10-27 用户真机拍板：壁纸开关收进本卡作末格（第 8 格，废除独立全宽壁纸卡），

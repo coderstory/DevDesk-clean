@@ -65,6 +65,12 @@ void toggleSidebarGroup(::core::PageId parent);
 // 写镜像（持久化由设置侧 persist 落库）；库未就绪按默认值，不刷 ERROR 日志。
 bool fluidBackgroundEnabled();
 void setFluidBackgroundEnabled(bool enabled);
+// 浓度（need#578，% = 晕层 alpha 链乘数，[80,170] 默认 120）：取值路径与开关
+// 同款（惰性读库缓存 + 设置页滑杆经 setFluidBackgroundIntensity 写镜像）；
+// fluidIntensityBoost = percent/100，drawFluidBackground 每帧一读。
+int fluidBackgroundIntensityPercent();
+void setFluidBackgroundIntensity(int percent);
+float fluidIntensityBoost();
 // 相位钟（秒）：只在帧泵 onFrame 里推进——最小化/藏托盘帧不回调即冻结，
 // 恢复可见从冻结相位继续（无跳变）。测试/调试读口。
 float fluidPhaseSeconds();
