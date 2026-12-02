@@ -26,6 +26,8 @@ constexpr const char* kKeyFontScale = "fontScalePercentV3";
 constexpr const char* kKeyLogRetention = "logRetentionDays";
 constexpr const char* kKeyProxyAutoStart = "claudeProxyAutoStart";
 constexpr const char* kKeyAutostart = "autostartEnabled";
+// 防系统休眠开关（need575；缺键 = 存量库 → 默认关）；仅 Windows 真实生效
+constexpr const char* kKeyPreventSleep = "preventSleepEnabled";
 // 调度全屏弹窗总开关（默认关；缺键 = 存量库 → 默认关）
 constexpr const char* kKeyFullscreenPopup = "fullscreenPopup";
 // 数据库每小时自动备份（need455；缺键 = 存量库 → 默认开）
@@ -216,8 +218,9 @@ std::string aboutEuiNeoLine() {
 
 SettingsStore::SettingsStore(core::data::SqliteDb* db) : db_(db) {}
 
-// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 32 个；
-// #532 删上线提醒键 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2）。
+// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 33 个；
+// #532 删上线提醒键 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2，
+// need#575 防休眠开关 +1）。
 constexpr const char* kTopLevelKeys[] = {
     kKeyTheme,
     kKeyThemeMode,
@@ -227,6 +230,7 @@ constexpr const char* kTopLevelKeys[] = {
     kKeyLogRetention,
     kKeyProxyAutoStart,
     kKeyAutostart,
+    kKeyPreventSleep,
     kKeyFullscreenPopup,
     kKeyHourlyBackup,
     kKeyFluidBackground,
@@ -623,6 +627,13 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
             v.errorCode(), v.errorMessage());
         if (v.value().isBool()) cfg.autostartEnabled = v.value().asBool();
     }
+    // need575：防系统休眠；缺键（存量库/旧版本升级）→ 默认关
+    if (auto raw = readRow(kKeyPreventSleep); raw.isOk()) {
+        auto v = parseRow(configKey(kKeyPreventSleep), raw.value());
+        if (v.isFail()) return core::Result<SettingsConfig>::fail(
+            v.errorCode(), v.errorMessage());
+        if (v.value().isBool()) cfg.preventSleepEnabled = v.value().asBool();
+    }
     if (auto raw = readRow(kKeyFullscreenPopup); raw.isOk()) {
         auto v = parseRow(configKey(kKeyFullscreenPopup), raw.value());
         if (v.isFail()) return core::Result<SettingsConfig>::fail(
@@ -876,6 +887,7 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyLogRetention, platform::json::makeInt(cfg.logRetentionDays)},
         {kKeyProxyAutoStart, platform::json::makeBool(cfg.claudeProxyAutoStart)},
         {kKeyAutostart, platform::json::makeBool(cfg.autostartEnabled)},
+        {kKeyPreventSleep, platform::json::makeBool(cfg.preventSleepEnabled)},
         {kKeyFullscreenPopup, platform::json::makeBool(cfg.fullscreenPopup)},
         {kKeyHourlyBackup, platform::json::makeBool(cfg.hourlyBackupEnabled)},
         {kKeyFluidBackground, platform::json::makeBool(cfg.fluidBackgroundEnabled)},

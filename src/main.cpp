@@ -43,6 +43,7 @@
 #include "module_mcp/mcp_service.h"
 #include "module_mcp/mcp_tools_builtin.h"
 #include "platform/autostart.h"
+#include "platform/prevent_sleep.h"  // need575 防系统休眠：启动按 cfg 应用一次
 #include "platform/credential_protection.h"
 #include "platform/message_box.h"
 #include "platform/file_open.h"
@@ -1015,6 +1016,9 @@ const DslAppConfig& dslAppConfig() {
             static_cast<float>(cfg.fontScalePercent) / 100.0f);
         // 透明帧缓冲 hint 创建期不可逆，常开；off 档 alpha=1 视觉等价；实际档位经 activeWindowEffect() 回查
         module::settings::applyWindowVisuals(cfg);
+        // need575：防系统休眠启动应用一次（仅 Windows 真实生效，mac no-op；
+        // 运行期变更走设置页 applyPreventSleepEnabled 即时生效）
+        platform::prevent_sleep::setPreventSleep(cfg.preventSleepEnabled);
         return true;
     }();
     (void)themeRestored;

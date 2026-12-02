@@ -44,6 +44,7 @@ if(WIN32)
         wallpaper_capability_win.cpp    # 壁纸宿主能力：WorkerW/mpv 路线可用（true）
         window_visibility_win.cpp       # 主窗可见态：EnumWindows 捕获 HWND + IsIconic/IsWindowVisible
         reduced_motion_win.cpp          # 系统减动效：SPI_GETCLIENTAREAANIMATION
+        prevent_sleep_win.cpp           # 防系统休眠：SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)（need575）
         terminal/terminal_backend_win.cpp  # 终端会话后端（v1 缺口补挂：此前从未进任何 WIN32 目标，
                                            # need:127 Phase 1 本 TU 换 ConPTY 真实现）。
                                            # ⚠ 路径含 terminal/ 子目录（相对 src/platform）：
@@ -76,6 +77,7 @@ elseif(APPLE)
         wallpaper_capability_macos.cpp  # 壁纸宿主能力：AVFoundation + 桌面层窗口，恒 true
         window_visibility_macos.cpp     # 主窗可见态：当前 GLFW 上下文窗口的 ICONIFIED/VISIBLE（无句柄 fail-open）
         reduced_motion_macos.cpp        # 系统减动效：NSWorkspace accessibilityDisplayShouldReduceMotion（objc C API）
+        prevent_sleep_macos.cpp         # 防系统休眠 no-op：需求仅 Windows（need575），状态照记
         file_association_macos.mm      # .md 文件关联：LS/NSWorkspace 双路径（F-09，版本分支收敛单文件；ObjC++ 落点偏差见文件头）
         open_settings_macos.cpp         # 无按类型默认页直达：恒 false，UI 走文字指引（F-10）
         file_trash_macos.mm             # 移入废纸篓：NSFileManager trashItemAtURL:（need356，ARC）
@@ -104,6 +106,7 @@ else()
         # 保持 POSIX/UNIX 构建链路可链接。
         window_visibility_macos.cpp
         reduced_motion_macos.cpp        # POSIX 兜底：objc 缺失 → 恒 false（不减动效）
+        prevent_sleep_macos.cpp         # POSIX 兜底：no-op（无 objc 依赖，macos 文件直接复用）
         open_settings_posix.cpp         # POSIX 兜底：恒不支持（F-10）
         file_trash_posix.cpp            # 移入废纸篓兜底：诚实 TrashUnavailable，不直删（need356）
     )

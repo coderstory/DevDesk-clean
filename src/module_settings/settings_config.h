@@ -125,6 +125,10 @@ struct SettingsConfig {
     // need506 定稿：首页留白动画组合（点阵波纹 × 打字机）开关，默认开。
     // 运行时镜像在 home_anim 缝（home_anim_impl.cpp），设置页经 applyHomeAnimEnabled 写。
     bool homeAnimEnabled = true;
+    // 防系统休眠（need575，默认关）：仅 Windows 真实生效（应用运行期间系统不
+    // 自动休眠，不阻息屏）；mac 恒 no-op（设置页行显示，描述标注仅 Windows）。
+    // 启动按 cfg 应用一次 + 设置页拨动即时生效（经 platform::prevent_sleep）。
+    bool preventSleepEnabled = false;
     // Claude 代理监听端口：非法值回落默认 8888；运行中改端口自动 stop→start 重启。
     int proxyPort = kDefaultProxyPort;
     // MCP 服务监听端口：非法值回落默认 8931（与 proxyPort 同口径，不钳边界）；
@@ -250,8 +254,9 @@ public:
     // 与 load() 同源，但把「库未就绪 / 表不存在 / 单键读失败」如实报出（ErrorCode + 原因）。
     core::Result<SettingsConfig> loadChecked() const;
 
-    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 32 个：
-    // #532 移除 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2 → 32）
+    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 33 个：
+    // #532 移除 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2 → 32，
+    // need#575 防休眠开关 +1 → 33）
     // 在一个事务里 UPSERT，并清掉本轮不再写出的旧键。
     core::Result<void> save(const SettingsConfig& cfg) const;
 

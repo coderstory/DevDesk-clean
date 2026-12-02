@@ -387,6 +387,8 @@ void drawAppearanceCard(const CardDrawArgs& args) {
 // 「动态背景」自外观卡标题带迁入（152），两行同款行几何（label + 说明 + 右贴
 // 44×24 wswitch，autostart 行先例）；卡高见 kEditorFontCardHeight 注释
 //（need568 与外观卡统一为 240，配对行高不变）→ 通用 tab 零滚动预算逐值保持。
+// need575 增行 4（防系统休眠）：行底 206 + 16 下边距 ≤ 240，吃卡底呼吸位、
+// 卡高与零滚动预算不动（取舍数字见 kEditorFontCardHeight 注释）。
 void drawEditorFontCard(const CardDrawArgs& args) {
     eui::Ui& ui = args.ui;
     const std::string& id = args.id;
@@ -402,6 +404,7 @@ void drawEditorFontCard(const CardDrawArgs& args) {
     const float row2Y = in.autostartSupported
                             ? row1Y + rowH + roundFs(6.0f)
                             : row1Y;   // POSIX 无行 1 → 动态背景顶到行 1 位
+    const float row3Y = row2Y + rowH + roundFs(6.0f);  // 留白动画（行 3）
     // 两行共用行绘制：label（92）+ 说明（省略号兜底）+ 右贴 44×24 wswitch，
     // 行盒内垂直居中、开关右贴卡内边距 28（原 autostart 行同款）
     const auto toggleRow = [&](const char* suffix, const char* label,
@@ -485,8 +488,15 @@ void drawEditorFontCard(const CardDrawArgs& args) {
 
             // 行 3：留白动画开关（need506 定稿：组合动效，默认开）
             toggleRow(".homeanim", "留白动画", "点阵波纹 + 打字机组合动效；关闭恢复静态",
-                      row2Y + rowH + roundFs(6.0f), in.cfg.homeAnimEnabled,
-                      [f = a.applyHomeAnimEnabled](bool v) { f(v); });        })
+                      row3Y, in.cfg.homeAnimEnabled,
+                      [f = a.applyHomeAnimEnabled](bool v) { f(v); });
+            // 行 4：防系统休眠（need575）：仅 Windows 真实生效，mac 显示 no-op——
+            // 描述标注平台边界，不做行隐藏（卡高不动，吃卡底呼吸位：行底 206 +
+            // 16 ≤ 240，通用 tab 零滚动预算 420 ≤ 424 不变）
+            toggleRow(".sleep", "防止系统休眠", "阻止系统自动休眠（仅 Windows 生效）",
+                      row3Y + rowH + roundFs(6.0f), in.cfg.preventSleepEnabled,
+                      [f = a.applyPreventSleepEnabled](bool v) { f(v); });
+        })
         .build();
 }
 

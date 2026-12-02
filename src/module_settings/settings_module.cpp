@@ -23,6 +23,7 @@
 #include "web_access_card.h"      // drawWebAccessCard（need#490 W6 网页访问专区）
 #include "hotkey_card.h"          // drawHotkeyCard + 录制状态机（need556 快捷键卡）
 #include "platform/open_settings.h"  // oneClickAvailable（引导行卡高平台档）
+#include "platform/prevent_sleep.h"  // need575 防系统休眠（仅 Windows 真实生效）
 
 #include "core/claude_proxy_service.h"
 #include "core/database.h"
@@ -612,6 +613,19 @@ public:
         persist();
         setStatus(on ? "留白动画已开启（点阵波纹 × 打字机）" : "留白动画已关闭");
         LOG_INFO("Settings: homeAnimEnabled → " + std::string(on ? "true" : "false"));
+    }
+
+    // need575：防系统休眠开关——cfg 落库 + platform 即时下发（仅 Windows 真实
+    // 生效，mac no-op；幂等见 prevent_sleep.h）。开关拨动自身触发重绘，无需
+    // requestUiUpdate（同 applyHourlyBackup——无布局/图层联动）。
+    void applyPreventSleepEnabled(bool on) {
+        cfg_.preventSleepEnabled = on;
+        platform::prevent_sleep::setPreventSleep(on);
+        persist();
+        setStatus(on ? "防系统休眠已开启（应用运行期间系统不自动休眠）"
+                     : "防系统休眠已关闭（恢复系统默认）");
+        LOG_INFO("Settings: preventSleepEnabled → " +
+                 std::string(on ? "true" : "false"));
     }
 
     // 应用代理端口（need155：反馈位在卡内说明列，机制=MCP 端口行同款；setStatus
@@ -1993,6 +2007,7 @@ private:
         a.applyAutostartEnabled = [this](bool on) { applyAutostartEnabled(on); };
         a.applyFluidBackgroundEnabled = [this](bool on) { applyFluidBackgroundEnabled(on); };
         a.applyHomeAnimEnabled = [this](bool on) { applyHomeAnimEnabled(on); };
+        a.applyPreventSleepEnabled = [this](bool on) { applyPreventSleepEnabled(on); };
         a.applyNotepadAssocEnabled = [this](bool on) { applyNotepadAssocEnabled(on); };
         a.requestLogTailReload = [this] { logTailDirty_ = true; };
         a.logViewScrolled = [this](float v) { logViewScrollOffset_ = v; };

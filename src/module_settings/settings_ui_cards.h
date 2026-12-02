@@ -120,6 +120,7 @@ struct SettingsCardActions {
     std::function<void(bool)> applyHourlyBackup;              // 数据库每小时自动备份开关（need455，默认开）
     std::function<void(bool)> applyFluidBackgroundEnabled;   // 动态背景开关（UAT6 活体流质）
     std::function<void(bool)> applyHomeAnimEnabled;           // need506 留白动画开关
+    std::function<void(bool)> applyPreventSleepEnabled;        // need575 防系统休眠开关（仅 Windows 真实生效）
     std::function<void(bool)> applyNotepadAssocEnabled;      // 记事本文件关联开关（F-18）
     std::function<void()> requestLogTailReload;               // 日志查看卡刷新
     std::function<void(float)> logViewScrolled;               // 日志查看卡内滚动

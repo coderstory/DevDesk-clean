@@ -41,6 +41,7 @@
 | http_client_ca | — | ✅ | ✅ | |
 | message_box | ✅ | ✅ | ✅ | |
 | notification | ✅(.mm) | ✅ | ✅ | 唯一 Objective-C++ 文件 |
+| prevent_sleep | ✅ | ✅ | ✅ | need575 防系统休眠；macos/posix = no-op（无 objc 依赖，else() 分支复用 _macos 文件） |
 | process_host | — | ✅ | ✅ | |
 | process_runner | ✅ | ✅ | ✅ | |
 | single_instance | ✅ | ✅ | ✅ | |
