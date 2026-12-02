@@ -88,6 +88,19 @@ Handshaken doHandshake(CryptoSessionTable& table) {
 constexpr const char* kTestSpoofAddr = "192.168.99.50";
 constexpr const char* kWebKeyService = "devdesk.web_terminal";
 constexpr const char* kWebKeyAccount = "cookie_key";
+// need#583：与 web_terminal_service.cpp 匿名空间同值（服务侧常量不可见测试侧）
+constexpr const char* kTotpSecretAccount = "totp_secret";
+
+// 从 QR payload（otpauth URI）解析 base32 secret——桌面确认用码的推导路径，
+// 与真实用户路径同构（扫码 → 验证器得 secret → 出码）
+std::vector<std::uint8_t> secretFromQrPayload(const std::string& payload) {
+    const auto secretPos = payload.find("secret=");
+    if (secretPos == std::string::npos) return {};
+    const auto secretEnd = payload.find('&', secretPos);
+    if (secretEnd == std::string::npos) return {};
+    auto decoded = wc::base32Decode(payload.substr(secretPos + 7, secretEnd - secretPos - 7));
+    return decoded.isOk() ? decoded.value() : std::vector<std::uint8_t>{};
+}
 
 struct EnvHttpClient {
     std::string base;
@@ -526,8 +539,10 @@ REGISTER_TEST(web_terminal_service_tick_drains_commands,
 })
 
 
-REGISTER_TEST(web_qr_matrix_from_token,
-              "web: 绑定二维码由令牌 URL 生成（P0-1：快照 qrSize/qrMatrix 非空）", {
+REGISTER_TEST(web_qr_matrix_from_otpauth,
+              "web: 绑定二维码直出 otpauth URI（标准 MFA）+ 缓存矩阵不重编", {
+    // need#583 契约：QR 内容 = claim 下发的 otpauth URI（手机验证器扫码即添加条目），
+    // 不再是绑定 URL（扫码开网页绕行）。防回退：payload 若回退成 http:// 开头即红。
     setEnv("DEVDESK_WEB_PORT", "28787");
     WebTerminalService service;
     clearEnv("DEVDESK_WEB_PORT");
@@ -536,6 +551,10 @@ REGISTER_TEST(web_qr_matrix_from_token,
     auto snap = service.snapshot();
     DOCTEST_CHECK(snap.running);
     DOCTEST_CHECK(snap.tokenRemainingSec > 0);
+    const std::string payload = service.qrPayloadForTest();
+    DOCTEST_CHECK(payload.rfind("otpauth://totp/DevDesk:web-terminal?secret=", 0) == 0);
+    DOCTEST_CHECK(payload.find("&issuer=DevDesk") != std::string::npos);
+    DOCTEST_CHECK(payload.rfind("http://", 0) != 0);
     DOCTEST_CHECK(snap.qrSize >= 21);
     DOCTEST_CHECK_EQ(snap.qrMatrix.size(),
                      static_cast<std::size_t>(snap.qrSize) *
@@ -543,11 +562,11 @@ REGISTER_TEST(web_qr_matrix_from_token,
     int dark = 0;
     for (auto m : snap.qrMatrix) dark += m ? 1 : 0;
     DOCTEST_CHECK(dark > 0);
-    // 同一令牌重复快照必须命中缓存：编码调用数不增（防每帧重跑 QR 编码）。
+    // 同一 payload 重复快照必须命中缓存：编码调用数不增（防每帧重跑 QR 编码）。
     const int encodesAfterFirst = service.qrEncodeCountForTest();
     for (int i = 0; i < 5; ++i) (void)service.snapshot();
     DOCTEST_CHECK_EQ(service.qrEncodeCountForTest(), encodesAfterFirst);
-    // 令牌刷新 → URL 变 → 重编一次，矩阵随之更新（同一主机/端口，只有 token 变了）
+    // 令牌刷新 → 新 secret → payload 变 → 重编一次，矩阵随之更新
     const auto before = snap.qrMatrix;
     DOCTEST_REQUIRE(service.refreshToken().isOk());
     auto after = service.snapshot();
@@ -557,6 +576,85 @@ REGISTER_TEST(web_qr_matrix_from_token,
     (void)service.stop();
     return true;
 });
+
+// need#583：桌面六位码确认闭环（服务级）。错码可重试不锁死；对码完成绑定并落
+// app_secrets；完成后令牌消费不可重复绑定。
+REGISTER_TEST(web_desktop_confirm_binding_loop,
+              "web: 桌面 confirmBinding 错码可重试/对码完成/完成即消费", {
+    clearEnv("DEVDESK_WEB_AUTOSTART");
+    clearEnv("DEVDESK_WEB_PORT");
+    test_support::TestDb tdb("devdesk_test_webtotp_", "confirm");
+    test_support::ScopedAppDatabase reg(tdb.handle());
+    WebTerminalService svc;
+    DOCTEST_REQUIRE(svc.start().isOk());
+    (void)svc.snapshot();  // QR 缓存由快照填充，payload 断言前先出一帧
+    const auto secret = secretFromQrPayload(svc.qrPayloadForTest());
+    DOCTEST_REQUIRE(secret.size() == std::size_t{20});
+    const std::string good = totpCode(secret, testNow());
+
+    // 错码：bad_code（可重试语义），绑定未完成、令牌不消费
+    auto wrong = svc.confirmBinding("000000");
+    DOCTEST_CHECK(wrong.isFail());
+    DOCTEST_CHECK_EQ(wrong.errorMessage(), "bad_code");
+    DOCTEST_CHECK_EQ(svc.snapshot().bindTime, std::int64_t{0});
+
+    // 对码：完成绑定 + 落库行出现（20B secret → 40 hex）
+    DOCTEST_REQUIRE(svc.confirmBinding(good).isOk());
+    DOCTEST_CHECK(svc.snapshot().bindTime > 0);
+    auto stored = core::secrets_store::get(tdb.handle(), kWebKeyService, kTotpSecretAccount);
+    DOCTEST_REQUIRE(stored.isOk());
+    DOCTEST_CHECK_EQ(stored.value().size(), std::size_t{40});
+
+    // 令牌已消费：再对码 = bad_token（不可重复绑定）
+    auto again = svc.confirmBinding(good);
+    DOCTEST_CHECK(again.isFail());
+    DOCTEST_CHECK_EQ(again.errorMessage(), "bad_token");
+    (void)svc.stop();
+    return true;
+})
+
+// need#583 追加（重启即丢=验证器条目作废是硬伤）：绑定确认后 secret/绑定时间落
+// app_secrets——重启（新实例同库）绑定完整还原；撤销清行，再重启不再复活。
+REGISTER_TEST(web_totp_binding_persists_across_restart,
+              "web: TOTP 绑定落 app_secrets，重启还原/撤销不复活", {
+    clearEnv("DEVDESK_WEB_AUTOSTART");
+    clearEnv("DEVDESK_WEB_PORT");
+    test_support::TestDb tdb("devdesk_test_webtotp_", "restart");
+    test_support::ScopedAppDatabase reg(tdb.handle());
+    std::int64_t bindTimeA = 0;
+    std::string storedHex;
+    {
+        WebTerminalService a;
+        DOCTEST_REQUIRE(a.start().isOk());
+        (void)a.snapshot();  // QR 缓存由快照填充
+        const auto secret = secretFromQrPayload(a.qrPayloadForTest());
+        DOCTEST_REQUIRE(secret.size() == std::size_t{20});
+        DOCTEST_REQUIRE(a.confirmBinding(totpCode(secret, testNow())).isOk());
+        bindTimeA = a.snapshot().bindTime;
+        DOCTEST_REQUIRE(bindTimeA > 0);
+        auto stored = core::secrets_store::get(tdb.handle(), kWebKeyService,
+                                               kTotpSecretAccount);
+        DOCTEST_REQUIRE(stored.isOk());
+        storedHex = stored.value();
+        (void)a.stop();
+    }
+    // 重启：新实例同一 app_secrets——绑定态还原（修复前 bound_ 纯内存必丢）
+    WebTerminalService b;
+    DOCTEST_CHECK_EQ(b.snapshot().bindTime, bindTimeA);
+    auto storedB = core::secrets_store::get(tdb.handle(), kWebKeyService,
+                                           kTotpSecretAccount);
+    DOCTEST_REQUIRE(storedB.isOk());
+    DOCTEST_CHECK_EQ(storedB.value(), storedHex);
+    // 撤销验证器绑定：持久化行一并清除
+    DOCTEST_REQUIRE(b.revokeBinding().isOk());
+    DOCTEST_CHECK_EQ(b.snapshot().bindTime, std::int64_t{0});
+    auto gone = core::secrets_store::get(tdb.handle(), kWebKeyService, kTotpSecretAccount);
+    DOCTEST_CHECK(gone.isFail());
+    // 再重启：不复活（用户语义：删除绑定后下次要重绑）
+    WebTerminalService c;
+    DOCTEST_CHECK_EQ(c.snapshot().bindTime, std::int64_t{0});
+    return true;
+})
 
 REGISTER_TEST(web_session_prune_reopens_capacity,
               "web: 64 空闲会话清理后新握手成功（P0-B prune 生效）", {

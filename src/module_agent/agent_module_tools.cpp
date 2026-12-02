@@ -1,4 +1,4 @@
-// 智能体模块·工具块（AgentModule 成员函数定义）：「可用工具」注册表快照的惰性
+// 智能体模块·工具块（AgentModule 成员函数定义）：工具注册表快照的惰性
 // 缓存（ensureToolsCache）+ 系统通知授权的一次性请求时机
 //（requestNotificationAuthorizationOnce，挂 pollRunEnd 的启动通道）。
 // 拆分（04 号票）产物：类定义在 agent_module.h，跨 TU 共享助手在
@@ -8,7 +8,8 @@
 
 namespace module::agent {
 
-// 「可用工具」注册表快照（惰性装载；展开时强制重装反映模块启停）
+// 工具注册表快照（惰性装载；forceReload=true 供模块启停后强制刷新，现无调用方，
+// 留参保住详情弹窗两个调用点的签名稳定）
 void AgentModule::ensureToolsCache(bool forceReload) {
     if (toolsCacheLoaded_ && !forceReload) return;
     toolsCache_ = listRegisteredTools();

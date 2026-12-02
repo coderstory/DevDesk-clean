@@ -385,10 +385,10 @@ void drawAppearanceCard(const CardDrawArgs& args) {
 //（被字号缩放替代；md 编辑器经 mdEditorFontSize() 仍消费该通道，持久化键与
 // core::theme 通道保留，池163 B4 批在 md 编辑器页内重建设置复用同键）。
 // 「动态背景」自外观卡标题带迁入（152），两行同款行几何（label + 说明 + 右贴
-// 44×24 wswitch，autostart 行先例）；卡高见 kEditorFontCardHeight 注释
-//（need568 与外观卡统一为 240，配对行高不变）→ 通用 tab 零滚动预算逐值保持。
-// need575 增行 4（防系统休眠）：行底 206 + 16 下边距 ≤ 240，吃卡底呼吸位、
-// 卡高与零滚动预算不动（取舍数字见 kEditorFontCardHeight 注释）。
+// 44×24 wswitch，autostart 行先例）；need568 与外观卡统一 240 → 通用 tab 零滚动
+// 预算逐值保持；need575 增行 4（防系统休眠）吃卡底呼吸位。need578 增行 3（动态
+// 背景浓度滑杆）+ 对齐统一（label/desc 墨迹居中口径）→ 卡高 240→263（两卡统一，
+// 预算取舍见 kEditorFontCardHeight 注释）。
 void drawEditorFontCard(const CardDrawArgs& args) {
     eui::Ui& ui = args.ui;
     const std::string& id = args.id;
@@ -404,26 +404,33 @@ void drawEditorFontCard(const CardDrawArgs& args) {
     const float row2Y = in.autostartSupported
                             ? row1Y + rowH + roundFs(6.0f)
                             : row1Y;   // POSIX 无行 1 → 动态背景顶到行 1 位
-    const float row3Y = row2Y + rowH + roundFs(6.0f);  // 留白动画（行 3）
-    // 两行共用行绘制：label（92）+ 说明（省略号兜底）+ 右贴 44×24 wswitch，
+    // 行 3 = 动态背景浓度滑杆（need#578，紧跟开关行分组）；行 4 起顺移。
+    const float fluidIntRowY = row2Y + rowH + roundFs(6.0f);
+    const float row3Y = fluidIntRowY + rowH + roundFs(6.0f);  // 留白动画（行 4）
+    // 两行共用行绘制：label（112）+ 说明（省略号兜底）+ 右贴 44×24 wswitch，
     // 行盒内垂直居中、开关右贴卡内边距 28（原 autostart 行同款）
     const auto toggleRow = [&](const char* suffix, const char* label,
                                const char* desc, float rowY, bool value,
                                const std::function<void(bool)>& on) {
-        const float labelW = roundFs(92.0f);
+        // need578：label 列宽 92→112——6 字标签（如「防止系统休眠」78px 标称）贴
+        // 92 右缘，系统字体 fallback 的实际 advance 略宽即触发省略号（用户验收
+        // 「设置项名字显示不全」）；112 = 8 字（13px）+ 8px 余量，desc 列起点同步右移。
+        const float labelW = roundFs(112.0f);
         const float descX = 28.0f + labelW + roundFs(8.0f);
         const float descW = w - 28.0f - kAutostartSwitchW - roundFs(12.0f) - descX;
-        // 字高真居中（同 statusPill）：lineHeight(行盒高) 撑满是假居中，开关
-        //（wswitch）已按行盒居中，label/desc 须同口径才能与开关基线对齐。
-        const float labelTextH = (t.sizes.fontSizeBody - 1.0f) * 1.15f;
+        // need578 对齐统一：label/desc 同用「行盒 + verticalAlign(Center) 墨迹
+        // 居中」单一口径（EUI-NEO 文本默认按 lineHeight 从盒顶起排——旧两行分支
+        // desc 顶锚 rowY 而 label 手工居中盒，宽列下 desc 只渲染一行时贴行顶，
+        // 一贴顶一居中视觉错乱）。墨迹居中与 wswitch 行盒居中同锚，单行/双行分支
+        // 不再各算各的居中位。
         const float descTextH = fs(12.0f) * 1.15f;
         ui.text(id + suffix + ".label")
-            .position(28.0f, rowY + (rowH - labelTextH) * 0.5f)
-            .size(labelW, labelTextH)
+            .position(28.0f, rowY)
+            .size(labelW, rowH)
             .text(label)
             .fontSize(t.sizes.fontSizeBody - 1.0f)
-            .lineHeight(labelTextH)
             .fontWeight(600)
+            .verticalAlign(core::VerticalAlign::Center)
             .color(t.colors.textPrimary)
             .maxWidth(labelW)
             .overflow(core::TextOverflow::Ellipsis)
@@ -432,15 +439,16 @@ void drawEditorFontCard(const CardDrawArgs& args) {
         // D-11（#152 附带）：列宽放不下描述全文（旧省略号截断丢语义）→ 2 行全文
         // （行高 15 × 2 = 行盒 30，不拖高卡高）。仅列宽 ≥120 启用；820 档通用
         // 半宽卡列宽只剩 36（3 字/行，2 行反而不成句）→ 回退单行省略原行为。
-        // 单行分支同 label 字高真居中；两行分支行高 15 为多行自然行距，不居中。
+        // 单行/两行只差 wrap/行距/截断方式，垂直居中同走 verticalAlign(Center)。
         const bool descTwoLine = descW >= roundFs(120.0f);
         ui.text(id + suffix + ".desc")
-            .position(descX, descTwoLine ? rowY : rowY + (rowH - descTextH) * 0.5f)
-            .size(std::max(0.0f, descW), descTwoLine ? rowH : descTextH)
+            .position(descX, rowY)
+            .size(std::max(0.0f, descW), rowH)
             .text(desc)
             .fontSize(fs(12.0f))
             .lineHeight(descTwoLine ? roundFs(15.0f) : descTextH)
             .wrap(descTwoLine)
+            .verticalAlign(core::VerticalAlign::Center)
             .color(t.colors.textTertiary)
             .maxWidth(std::max(0.0f, descW))
             .overflow(descTwoLine ? core::TextOverflow::Clip
@@ -486,13 +494,61 @@ void drawEditorFontCard(const CardDrawArgs& args) {
                       row2Y, in.cfg.fluidBackgroundEnabled,
                       [f = a.applyFluidBackgroundEnabled](bool v) { f(v); });
 
-            // 行 3：留白动画开关（need506 定稿：组合动效，默认开）
+            // 行 3：动态背景浓度滑杆（need#578）：80-170% 连续取值 1% 量化落 cfg
+            // + 右侧实时百分比，拖动实时生效（apply 回调写 app 侧运行时镜像 +
+            // requestUiUpdate 下一帧重画晕层，照 applyFluidBackgroundEnabled 链路）。
+            // 浓度即晕层 alpha 链乘数（app_fluid 读 cfg 驱动，无平台固定值）。
+            // label 列宽/对齐与开关行同款（112 列 + verticalAlign 墨迹居中）；滑杆
+            // 行盒 30 = 开关行同款（卡高公式见 kEditorFontCardHeight 注释）。
+            {
+                const float labelW = roundFs(112.0f);
+                const float pctW = kFontScalePctLabelW;
+                const float sliderX = 28.0f + labelW + roundFs(8.0f);
+                const float sliderW =
+                    std::max(0.0f, w - 28.0f - sliderX - pctW - roundFs(8.0f));
+                const float ratio =
+                    static_cast<float>(
+                        in.cfg.fluidBackgroundIntensityPercent -
+                        kMinFluidBackgroundIntensityPercent) /
+                    static_cast<float>(
+                        kMaxFluidBackgroundIntensityPercent -
+                        kMinFluidBackgroundIntensityPercent);
+                ui.text(id + ".fluidint.label")
+                    .position(28.0f, fluidIntRowY)
+                    .size(labelW, rowH)
+                    .text("动态背景浓度")
+                    .fontSize(t.sizes.fontSizeBody - 1.0f)
+                    .fontWeight(600)
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .color(t.colors.textPrimary)
+                    .maxWidth(labelW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
+                ui_kit::slider(ui, id + ".fluidint.slider", sliderX, fluidIntRowY,
+                               sliderW, rowH, ratio, t,
+                               [f = a.applyFluidBackgroundIntensityPercent](
+                                   float v) {
+                                   f(fluidIntensityPercentFromRatio(v));
+                               });
+                ui.text(id + ".fluidint.pct")
+                    .position(sliderX + sliderW + roundFs(8.0f), fluidIntRowY)
+                    .size(pctW, rowH)
+                    .text(std::to_string(in.cfg.fluidBackgroundIntensityPercent) +
+                          "%")
+                    .fontSize(fs(13.0f))
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .color(t.colors.textSecondary)
+                    .build();
+            }
+
+            // 行 4：留白动画开关（need506 定稿：组合动效，默认开）
             toggleRow(".homeanim", "留白动画", "点阵波纹 + 打字机组合动效；关闭恢复静态",
                       row3Y, in.cfg.homeAnimEnabled,
                       [f = a.applyHomeAnimEnabled](bool v) { f(v); });
-            // 行 4：防系统休眠（need575）：仅 Windows 真实生效，mac 显示 no-op——
-            // 描述标注平台边界，不做行隐藏（卡高不动，吃卡底呼吸位：行底 206 +
-            // 16 ≤ 240，通用 tab 零滚动预算 420 ≤ 424 不变）
+            // 行 5：防系统休眠（need575）：仅 Windows 真实生效，mac 显示 no-op——
+            // 描述标注平台边界，不做行隐藏（need578 滑杆行插入后本行顺移至行 5，
+            // 行底 242 + 16 下边距 ≤ 263，预算取舍见 kEditorFontCardHeight 注释）
             toggleRow(".sleep", "防止系统休眠", "阻止系统自动休眠（仅 Windows 生效）",
                       row3Y + rowH + roundFs(6.0f), in.cfg.preventSleepEnabled,
                       [f = a.applyPreventSleepEnabled](bool v) { f(v); });

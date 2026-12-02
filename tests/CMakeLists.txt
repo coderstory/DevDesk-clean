@@ -708,10 +708,13 @@ foreach(_probe_source ${_devdesk_probe_sources})
     endif()
     # mcp_dialog_probe（bug180 两态对照）：McpPageModule + McpToolRegistry 真类型
     # mcp_card_343_probe（need343 卡重排可视基线）：同上真类型
+    # need581_align_audit_probe（need581 全页对齐审计）：kModuleRegistry 表遍历
+    # odr-use create_mcp_page_module——MCP 页必须进审计范围
     if(_probe_name STREQUAL "mcp_dialog_probe" OR
        _probe_name STREQUAL "mcp_card_343_probe" OR
        # mcp_e2e_probe（need381）：真 globalMcpService + ToolMirror 镜像链路
-       _probe_name STREQUAL "mcp_e2e_probe")
+       _probe_name STREQUAL "mcp_e2e_probe" OR
+       _probe_name STREQUAL "need581_align_audit_probe")
         target_link_libraries(${_probe_name} PRIVATE devdesk_module_mcp)
     endif()
     # git_page_probe（need:7 批次二）：fixture 仓用 git2 C API 直建（离线零 CLI）。

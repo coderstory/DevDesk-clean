@@ -44,6 +44,10 @@ const app::DslAppConfig& dslAppConfig() {
     return config;
 }
 void compose(eui::Ui&, const eui::Screen&) {}
+// 流质背景两桥桩（同 web_access_page_probe：真值面在 app_fluid.cpp，探针最小
+// 链接面不拖 app 层——settings compose 滑杆 live 路径引用，缺桩链接红）。
+void setFluidBackgroundEnabled(bool) {}
+void setFluidBackgroundIntensity(int) {}
 }  // namespace app
 
 namespace {

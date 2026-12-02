@@ -108,6 +108,59 @@ REGISTER_TEST(webAuthConfirmConsumes,
     return true;
 });
 
+REGISTER_TEST(webAuthQrConfirmLoop,
+              "web auth: 桌面 QR 确认——对码过完成绑定、错码保持未确认可整码重试", {
+    using namespace module::terminal::web;
+    // 对码：Unclaimed 起步一次通过——claim→confirm 一次走完，绑定完成（Used 终态）
+    auto made = makeBindToken(5000);
+    DOCTEST_REQUIRE(made.isOk());
+    BindToken t = made.value();
+    DOCTEST_CHECK_EQ(t.state, BindTokenState::Unclaimed);
+    const std::string good = totpCode(t.secret, 5000 + 30);
+    DOCTEST_CHECK(confirmQrBindToken(t, good, 5000) == ConfirmOutcome::Ok);
+    DOCTEST_CHECK_EQ(t.state, BindTokenState::Terminal);
+    DOCTEST_CHECK_EQ(t.terminal, BindTokenTerminal::Used);
+    // 已完成后再确认 = NotClaimed（不可重复绑定）
+    DOCTEST_CHECK(confirmQrBindToken(t, good, 5000) == ConfirmOutcome::NotClaimed);
+
+    // 错码：保持 Unclaimed（未确认、绑定未完成），confirmFailures 计数；随后对码
+    // 仍可完成——防「一次输错就把绑定流程锁死」
+    auto made2 = makeBindToken(6000);
+    DOCTEST_REQUIRE(made2.isOk());
+    BindToken r = made2.value();
+    DOCTEST_CHECK(confirmQrBindToken(r, "000000", 6000) == ConfirmOutcome::InvalidCode);
+    DOCTEST_CHECK_EQ(r.state, BindTokenState::Unclaimed);
+    DOCTEST_CHECK_EQ(r.confirmFailures, 1);
+    DOCTEST_CHECK(confirmQrBindToken(r, totpCode(r.secret, 6000), 6000) ==
+                  ConfirmOutcome::Ok);
+    DOCTEST_CHECK_EQ(r.terminal, BindTokenTerminal::Used);
+
+    // 错码累计 5 次 → WrongCodes 终态（与 confirmBindToken 同一防爆破口径），
+    // 期间始终未推进 Claimed，作废后对码也不再可用
+    auto made3 = makeBindToken(7000);
+    DOCTEST_REQUIRE(made3.isOk());
+    BindToken bad = made3.value();
+    for (int i = 0; i < kMaxConfirmFailures; ++i) {
+        DOCTEST_CHECK(confirmQrBindToken(bad, "000000", 7000) ==
+                      ConfirmOutcome::InvalidCode);
+        DOCTEST_CHECK_EQ(bad.state, BindTokenState::Unclaimed);
+    }
+    DOCTEST_CHECK_EQ(bad.state, BindTokenState::Terminal);
+    DOCTEST_CHECK_EQ(bad.terminal, BindTokenTerminal::WrongCodes);
+    DOCTEST_CHECK(confirmQrBindToken(bad, totpCode(bad.secret, 7000), 7000) ==
+                  ConfirmOutcome::NotClaimed);
+
+    // 终态/过期口径与 claimBindToken 同源：过期确认转终态并拒绝
+    auto made4 = makeBindToken(8000);
+    DOCTEST_REQUIRE(made4.isOk());
+    BindToken late = made4.value();
+    const std::int64_t at = 8000 + kBindTokenTtlSec + 1;
+    DOCTEST_CHECK(confirmQrBindToken(late, totpCode(late.secret, at), at) ==
+                  ConfirmOutcome::NotClaimed);
+    DOCTEST_CHECK_EQ(late.terminal, BindTokenTerminal::Expired);
+    return true;
+});
+
 REGISTER_TEST(webAuthTotpRfc6238,
               "web auth: TOTP RFC 6238 SHA1 向量 + 6 位产品码 ±1 步（need#490 §7.2）", {
     using namespace module::terminal::web;

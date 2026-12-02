@@ -43,18 +43,18 @@ using module::settings::SettingsConfig;
 constexpr float kCardW = 540.0f;
 
 // 卡绘制：构造只读入参/空回调（探针不点击，回调不触发）。
+// need#583：面板状态机三槽由模块覆写——探针镜像模块采样口径（bindPanel 槽）。
 void drawCard(eui::Ui& ui, const std::string& id,
-              const core::WebAccessSnapshot& snap, float w, bool confirm) {
+              const core::WebAccessSnapshot& snap, float w) {
     static SettingsConfig cfg;
     static std::string proxyDraft;
     static std::vector<std::string> logTail;
     SettingsCardsIn in{cfg, proxyDraft, logTail};
     in.webAccess = snap;
-    in.webBindingConfirm = confirm;
     SettingsCardActions a;
     const auto& t = core::theme::current();
     CardDrawArgs args{ui, id, w,
-                      module::settings::webAccessCardHeight(snap, confirm, w), t,
+                      module::settings::webAccessCardHeight(snap, w), t,
                       0.0f, 0.0f, in, a, /*narrow=*/false};
     module::settings::drawWebAccessCard(args);
 }
@@ -99,6 +99,9 @@ core::WebAccessSnapshot makeUnbound(int qrSize, std::vector<uint8_t> qr) {
     s.qrSize = qrSize;
     s.qrMatrix = std::move(qr);
     s.tokenRemainingSec = 272;
+    // need#583：面板状态机三槽（模块采样口径镜像——真实快照未绑定展开）
+    s.bindPanel = core::WebBindPanelState::Unbound;
+    s.bindRemainingAttempts = module::settings::kWebBindMaxAttempts;
     return s;
 }
 
@@ -153,6 +156,10 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     core::WebAccessSnapshot unbound = service.snapshot();
+    // need#583：服务快照不含面板状态机三槽（模块覆写契约）——探针在此镜像
+    // module_settings 采样口径：未绑定展开态
+    unbound.bindPanel = core::WebBindPanelState::Unbound;
+    unbound.bindRemainingAttempts = module::settings::kWebBindMaxAttempts;
     if (!unbound.running || unbound.qrSize < 21 || unbound.qrMatrix.empty() ||
         unbound.tokenRemainingSec <= 0) {
         std::cerr << "web_access_probe: FAIL——真实服务快照缺二维码/令牌"
@@ -168,6 +175,7 @@ int main(int argc, char* argv[]) {
     bound.bindTime = 1763900000;
     bound.lastLogin = 1763903600;
     bound.onlineCount = 2;
+    bound.bindPanel = core::WebBindPanelState::Bound;
 
     // 2×2 四态图（截图证据）
     core::dsl::Ui* ui = nullptr;
@@ -176,12 +184,17 @@ int main(int argc, char* argv[]) {
         const float colW = (w - 48.0f) / 2.0f;
         uiRef.row("probe.grid").size(w, h).gap(16.0f).content([&] {
             uiRef.column("probe.col1").size(colW, h).gap(16.0f).content([&] {
-                drawCard(uiRef, "web.closed", closed, colW, false);
-                drawCard(uiRef, "web.unbound", unbound, colW, false);
+                // 未绑定卡必须排首列首位：QR 盒（卡内 y=240 逻辑）是本探针
+                // --screenshot 渲染取证的唯一拍摄对象，排在关闭卡（高 ~500）
+                // 之后会被推出工作区窗口（探针窗口高被钳到 ~726 逻辑）——
+                // bug#576 复验因此取证不到像素。四态断言全部按 id 查树，
+                // 与可视位置无关，本顺序不影响任何断言。
+                drawCard(uiRef, "web.unbound", unbound, colW);
+                drawCard(uiRef, "web.closed", closed, colW);
             });
             uiRef.column("probe.col2").size(colW, h).gap(16.0f).content([&] {
-                drawCard(uiRef, "web.error", error, colW, false);
-                drawCard(uiRef, "web.bound", bound, colW, true);
+                drawCard(uiRef, "web.error", error, colW);
+                drawCard(uiRef, "web.bound", bound, colW);
             });
         });
     };
@@ -202,13 +215,13 @@ int main(int argc, char* argv[]) {
          passed = false);
     ui->find("web.closed.addr.empty") == nullptr ||
         (std::cerr << "web_access_probe: FAIL——地址块未删净\n", passed = false);
-    requireText(*ui, "web.closed.bind.empty", "开启后在此显示二维码", &passed);
+    requireText(*ui, "web.closed.bind.empty", "开启网页终端后可在此绑定", &passed);
     requireText(*ui, "web.closed.diag.title", "自诊信息", &passed);
 
     // 错误态：红字含「端口」
     requireText(*ui, "web.error.error", "端口", &passed);
 
-    // 未绑定态：二维码 + 倒计时；地址行已删（F2）
+    // 未绑定态：二维码 + 步骤列 + 确认行（need583：倒计时/刷新/说明列退役）；地址行已删
     ui->find("web.unbound.addr.0.text") == nullptr ||
         (std::cerr << "web_access_probe: FAIL——未绑定态地址行未删净\n",
          passed = false);
@@ -229,21 +242,46 @@ int main(int argc, char* argv[]) {
                   << qrRects << "）\n";
         passed = false;
     }
-    requireText(*ui, "web.unbound.qr.countdown", "剩余", &passed);
+    ui->find("web.unbound.qr.countdown") == nullptr ||
+        (std::cerr << "web_access_probe: FAIL——旧倒计时列未删净\n",
+         passed = false);
+    ui->find("web.unbound.qr.refresh") == nullptr ||
+        (std::cerr << "web_access_probe: FAIL——旧刷新钮未删净\n",
+         passed = false);
+    requireText(*ui, "web.unbound.step1.text", "扫二维码", &passed);
+    requireText(*ui, "web.unbound.step2.text", "6 位数字", &passed);
+    requireText(*ui, "web.unbound.step.note", "均可", &passed);
+    ui->find("web.unbound.code.input") != nullptr ||
+        (std::cerr << "web_access_probe: FAIL——缺六位码输入框\n",
+         passed = false);
+    requireText(*ui, "web.unbound.bind.confirm", "确认绑定", &passed);
 
-    // 已绑定态：状态字 + 删除绑定 + 无二维码 + 无日志目录按钮（F3）
+    // 已绑定态：状态点+状态字+解绑钮+无二维码；旧内联确认行退役（need583 D1 弹窗）
     requireText(*ui, "web.bound.bind.state", "验证器已绑定", &passed);
-    ui->find("web.bound.unbind") != nullptr ||
-        (std::cerr << "web_access_probe: FAIL——已绑定态缺删除按钮\n",
+    ui->find("web.bound.bind.dot") == nullptr ||
+        (std::cerr << "web_access_probe: FAIL——缺状态点\n", passed = false);
+    ui->find("web.bound.bind.last") != nullptr ||
+        (std::cerr << "web_access_probe: FAIL——左列最近登录行未删（need583 去重）\n",
          passed = false);
-    ui->find("web.bound.diag.logdir") == nullptr ||
-        (std::cerr << "web_access_probe: FAIL——日志目录按钮未删净\n",
-         passed = false);
+    const auto* unbindBtn = ui->find("web.bound.unbind");
+    if (unbindBtn == nullptr) {
+        std::cerr << "web_access_probe: FAIL——已绑定态缺解绑按钮\n";
+        passed = false;
+    } else if (unbindBtn->text.find("解绑") == std::string::npos) {
+        std::cerr << "web_access_probe: FAIL——解绑钮文案=\"" << unbindBtn->text
+                  << "\" 不含 \"解绑\"\n";
+        passed = false;
+    }
     if (ui->find("web.bound.qr.bg") != nullptr) {
         std::cerr << "web_access_probe: FAIL——已绑定态仍渲染二维码\n";
         passed = false;
     }
-    requireText(*ui, "web.bound.confirm.text", "确认删除绑定", &passed);
+    // need583：旧内联确认行由 D1 弹窗替代——本卡 confirm.* 节点必须为零
+    ui->find("web.bound.confirm.text") != nullptr ||
+        ui->find("web.bound.confirm.yes") != nullptr ||
+        ui->find("web.bound.confirm.no") != nullptr ||
+        (std::cerr << "web_access_probe: FAIL——旧内联确认行未删净（D1 弹窗替代）\n",
+         passed = false);
     // F4 并排带：两分组标题同树；自诊改 label-value 两列
     requireText(*ui, "web.bound.bind.title", "验证器绑定", &passed);
     requireText(*ui, "web.bound.diag.port.label", "监听地址", &passed);
@@ -255,10 +293,10 @@ int main(int argc, char* argv[]) {
 
     // QR 绘制耗时采样：未绑定卡（含 ~数百 rect）vs 关闭卡
     auto composeUnbound = [&](eui::Ui& u, const eui::Screen&) {
-        drawCard(u, "solo.unbound", unbound, kCardW, false);
+        drawCard(u, "solo.unbound", unbound, kCardW);
     };
     auto composeClosed = [&](eui::Ui& u, const eui::Screen&) {
-        drawCard(u, "solo.closed", closed, kCardW, false);
+        drawCard(u, "solo.closed", closed, kCardW);
     };
     const double msClosed = averageComposeMs(runtime, window, "timing-a",
                                              kCardW, 900.0f, composeClosed, 10);
