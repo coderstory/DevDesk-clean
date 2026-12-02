@@ -1150,9 +1150,15 @@ const DslAppConfig& dslAppConfig() {
                 }
                 if (std::string(id) == "jumpTerminal") {
                     // F3：直达终端（模块开关关 = 不导航；unregister 已由 F8 联动做）
+                    // 窗口托盘/最小化态下只导航 = 用户不可见：requestShow 先恢复置前
+                    //（托盘隐藏/最小化/失焦三态同一调用覆盖，可见时仅置前幂等）；
+                    // requestUpdate 必补——compose 按需重组，缺它窗口还原后仍渲
+                    // 旧页树（navigateFromTray 跳页链同款两拍）。
+                    app::requestShow();
                     if (auto* router = getRouter()) {
                         router->navigateTo(core::PageId::Terminal);
                     }
+                    app::requestUpdate();
                     return;
                 }
             }
