@@ -229,6 +229,14 @@ void drawFluidBackground(eui::Ui& ui, const eui::Screen& screen) {
 
     constexpr int kHalos = 14;           // B5（2026-11-02）：7→14 小晕，铺满窗口不挤成一坨
     constexpr float kMaxAlpha = 0.19f;   // 单层峰值（2026-11-01 重构 0.11→0.19：0.11 透不出卡面）
+    // 2026-12-02 老板令：Win 低素质屏颜色发暗，整条 alpha 链乘平台浓度系数补偿
+    //（只动浓度不动色值）；单点平台差异属视觉参数非业务逻辑，不做 platform 接口
+    // 抽象。观感值 1.4 起步，用户装机后验，嫌不够再调。
+#if defined(_WIN32)
+    constexpr float kPlatformHaloBoost = 1.4f;
+#else
+    constexpr float kPlatformHaloBoost = 1.0f;
+#endif
     constexpr int kSatsPerHalo = 3;      // 卫星/层（2→3 更细碎，液体感更强）
     // 层参数表（锚点 = 窗口比例；速度 rad/s；相位 rad 防共漂；半径 = 短边比例）
     // B5 提速 ×2：速度翻倍后漂移周期 ~75s→~38s，振幅同步下调（0.16/0.13→0.13/0.10）
@@ -277,7 +285,7 @@ void drawFluidBackground(eui::Ui& ui, const eui::Screen& screen) {
         const float r = minDim * kRadiusFrac[j];
         // 内浓外淡：14 层时原式 (1 - 0.13j) 在 j=13 算出负 alpha（圆不可见/渲染异常），
         // 改每档 0.05 + 下限 0.30（方案 §10.6）；bug274 起乘 haloBoost（档位提亮）。
-        const float alpha = kMaxAlpha * haloBoost *
+        const float alpha = kMaxAlpha * haloBoost * kPlatformHaloBoost *
                             std::max(0.30f, 1.0f - 0.05f * static_cast<float>(j));
         // 浅色档三色轮替：同族不同明度 → 液面深浅流动，而非一整块绿
         //（kLightHalo 已上提至匿名 namespace）；
