@@ -478,30 +478,30 @@ void drawHistoryDrawer(eui::Ui& ui, const eui::Screen& screen, const core::theme
                     },
                     x0, listTop, contentW, listH, t);
             } else {
+                // 滚动区锚到内容区（x0/contentW）而非面板 x=0 全宽：content 列的
+                // 流式游标会接管子元素 x/y，行卡上的 .position(x0,·) 被静默忽略
+                // ——卡贴面板左缘缺 24 边距（bug 574）；竖向节奏由 gap(kCardGap)
+                // 的流式堆叠承担，行卡不再手工累加 cardY。
                 components::scrollView(ui, "schedule.history.scroll")
-                    .position(0.0f, listTop)
-                    .size(w, listH)
+                    .position(x0, listTop)
+                    .size(contentW, listH)
                     .theme(themeTokens)
                     .scrollbarOverlay(true)
                     .gap(kCardGap)
                     .contentKey("sched.hist." + std::to_string(host.items.size()))
                     .content([&](eui::Ui& inner, float cw, float) {
-                        const float cardW = std::max(0.0f, cw - ui_kit::kDialogBodyInsetX);
-                        float cardY = 0.0f;
                         for (size_t i = 0; i < host.items.size(); ++i) {
                             const auto& item = host.items[i];
                             const bool hasDetail =
                                 !item.run.error.empty() || !item.run.resultSummary.empty();
                             const float cardH = hasDetail ? kCardHWithDetail : kCardH;
                             inner.stack("schedule.history.row." + std::to_string(i))
-                                .position(x0, cardY)
-                                .size(cardW, cardH)
+                                .size(cw, cardH)
                                 .content([&] {
-                                    drawRunCard(inner, i, item, cardW, cardH, st, host, t,
+                                    drawRunCard(inner, i, item, cw, cardH, st, host, t,
                                                 themeTokens);
                                 })
                                 .build();
-                            cardY += cardH + kCardGap;
                         }
                     })
                     .build();

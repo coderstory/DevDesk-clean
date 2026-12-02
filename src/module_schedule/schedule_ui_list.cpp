@@ -678,40 +678,46 @@ void ScheduleListUi::drawNoticesDialog(eui::Ui& ui, const eui::Screen& screen,
                                area.x, ui_kit::dialogHeaderH(), area.w, area.h, t);
             return;
         }
+        // 滚动区锚到内容区（area.x/area.w）而非面板 x=0 全宽：content 列的流式
+        // 游标会接管子元素 x/y（散件直挂会被竖着摞起来，empty_state.cpp 同坑
+        // 注记）——每行收成单件 stack 流子元素，行内子元素坐标相对行根（bug 574
+        // 弹窗错乱根因：旧版 bg/dot/title/body/hit 五件直挂滚动列，position 全被
+        // 忽略、逐件竖排）。
         components::scrollView(ui, "schedule.notices.scroll")
-            .position(0.0f, ui_kit::dialogHeaderH())
-            .size(area.w + ui_kit::kDialogBodyInsetX, area.h)
+            .position(area.x, area.y)
+            .size(area.w, area.h)
             .theme(themeTokens).scrollbarOverlay(true).gap(kGap)
             .contentKey("sched.notices." + std::to_string(items.size()) + "." +
                         std::to_string(unread))
             .content([&](eui::Ui& inner, float cw, float) {
-                const float cardW = std::max(0.0f, cw - ui_kit::kDialogBodyInsetX);
-                const float textX = area.x + kPad + kDot + 10.0f;
-                const float textW = std::max(0.0f, area.x + cardW - textX - kPad);
-                float y = 0.0f;
+                const float rowW = std::max(0.0f, cw);
+                const float textX = kPad + kDot + 10.0f;
+                const float textW = std::max(0.0f, rowW - textX - kPad);
                 for (std::size_t i = 0; i < items.size(); ++i) {
                     const NoticeItem& it = items[i];
                     const std::string id = "schedule.notices.row." + std::to_string(i);
-                    inner.rect(id + ".bg").position(area.x, y).size(cardW, kRowH)
-                        .radius(t.sizes.radius).border(1.0f, t.colors.borderDefault)
-                        .color(t.isDark ? t.colors.surfaceElevated : t.colors.background).build();
-                    if (!it.read) inner.rect(id + ".dot")
-                        .position(area.x + kPad, y + kRowH * 0.5f - kDot * 0.5f)
-                        .size(kDot, kDot).radius(kDot * 0.5f).color(t.colors.primary).build();
-                    inner.text(id + ".title").position(textX, y + 8.0f).size(textW, 18.0f)
-                        .text(it.title).fontSize(t.sizes.fontSizeSmall).lineHeight(18.0f)
-                        .fontWeight(it.read ? 400 : 600)
-                        .color(it.read ? t.colors.textSecondary : t.colors.textPrimary).build();
-                    inner.text(id + ".body").position(textX, y + 28.0f).size(textW, 16.0f)
-                        .text(it.body + "  ·  " + noticeSourceLabel(it.sourceKey))
-                        .fontSize(t.sizes.fontSizeSmall - 1.0f).lineHeight(16.0f)
-                        .color(t.colors.textTertiary).build();
-                    auto hit = inner.rect(id + ".hit").position(area.x, y).size(cardW, kRowH)
-                                   .states(kNone, kNone, kNone);
-                    if (!it.read) hit.cursor(core::CursorShape::Hand)
-                        .onClick([key = it.dedupeKey] { appNoticeInbox().markRead(key); });
-                    hit.build();
-                    y += kRowH + kGap;
+                    inner.stack(id).size(rowW, kRowH).content([&] {
+                        inner.rect(id + ".bg").position(0.0f, 0.0f).size(rowW, kRowH)
+                            .radius(t.sizes.radius).border(1.0f, t.colors.borderDefault)
+                            .color(t.isDark ? t.colors.surfaceElevated : t.colors.background).build();
+                        if (!it.read) inner.rect(id + ".dot")
+                            .position(kPad, kRowH * 0.5f - kDot * 0.5f)
+                            .size(kDot, kDot).radius(kDot * 0.5f).color(t.colors.primary).build();
+                        inner.text(id + ".title").position(textX, 8.0f).size(textW, 18.0f)
+                            .text(it.title).fontSize(t.sizes.fontSizeSmall).lineHeight(18.0f)
+                            .fontWeight(it.read ? 400 : 600)
+                            .color(it.read ? t.colors.textSecondary : t.colors.textPrimary).build();
+                        inner.text(id + ".body").position(textX, 28.0f).size(textW, 16.0f)
+                            .text(it.body + "  ·  " + noticeSourceLabel(it.sourceKey))
+                            .fontSize(t.sizes.fontSizeSmall - 1.0f).lineHeight(16.0f)
+                            .color(t.colors.textTertiary).build();
+                        auto hit = inner.rect(id + ".hit").position(0.0f, 0.0f)
+                                       .size(rowW, kRowH)
+                                       .states(kNone, kNone, kNone);
+                        if (!it.read) hit.cursor(core::CursorShape::Hand)
+                            .onClick([key = it.dedupeKey] { appNoticeInbox().markRead(key); });
+                        hit.build();
+                    }).build();
                 }
             })
             .build();
@@ -1405,6 +1411,10 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                         .content([&] {
                             const std::vector<ListRow>& rows =
                                 userTab ? assembly_.userRows : assembly_.systemRows;
+                            // 空态盒高 = 流式占位高：归档卡基线要叠上它。空用户
+                            // 列表时 userMasonryH 若留 0，归档卡画到 y=32——叠上
+                            // 空态、跑到折叠头（流在 y=160 之后）上方（bug 574）。
+                            constexpr float kUserEmptyH = 160.0f;
                             float userMasonryH = 0.0f;
                             if (rows.empty()) {
                                 // 空态（need297 E2-b）：裸灰字换 ui_kit::emptyState
@@ -1427,7 +1437,9 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                                                    opts, core::theme::scaled(16.0f),
                                                    core::theme::scaled(8.0f),
                                                    std::max(0.0f, w - core::theme::scaled(32.0f)),
-                                                   160.0f, t);
+                                                   kUserEmptyH, t);
+                                // 空态是单件流子元素（stack 根），列内占 kUserEmptyH 高
+                                userMasonryH = kUserEmptyH;
                             } else {
                                 userMasonryH = drawMasonry(ui, rows,
                                                            userTab ? "schedule.list.user."
@@ -1466,8 +1478,8 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                                     .build();
                                 if (archiveExpanded_ &&
                                     !assembly_.archivedRows.empty()) {
-                                    // 卡基线 = 用户段流高 + 折叠头高（32），见
-                                    // drawMasonry 的 yFlowOffset 注释
+                                    // 卡基线 = 用户段流高（空态时 = 空态盒高）+
+                                    // 折叠头高（32），见 drawMasonry 的 yFlowOffset 注释
                                     drawMasonry(ui, assembly_.archivedRows,
                                                 "schedule.list.archive.", w,
                                                 userMasonryH +

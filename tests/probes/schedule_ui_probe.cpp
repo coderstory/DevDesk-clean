@@ -17,8 +17,12 @@
 //      系统卡同法验 hover 浏览反馈（且无按下果冻接线）；指针移出 → tint 回 0。
 //   D. 点卡开编辑弹窗：弹窗「启用」开关在表单首行、编辑态左下「删除」文字钮
 //      存在；新建弹窗（页头唯一入口）无删除钮。
-//   E. 归档折叠段：点折叠头展开 → 归档卡整卡可点 + hover 反馈。
-//   G. 运行历史抽屉（原 D 段保留）：卡片/状态点/渠道 chip/重试 + 右边界同基准。
+//   E. 归档折叠段：点折叠头展开 → 归档卡整卡可点 + 卡位在折叠头下方（bug 574
+//      空用户列表时曾画到折叠头上方/空态上——--empty-rules 档同场景复现）+ hover。
+//   G. 运行历史抽屉（原 D 段保留）：卡片/状态点/渠道 chip/重试 + 右边界同基准
+//      + 行卡左缘 = 面板左 24（bug 574 贴左缘回归）。
+//   H. 通知中心弹窗（bug 574）：行收单件流子元素 + title 落行盒内 + 内容区
+//      左边距 24——旧版五散件直挂滚动列被流式竖摞成错乱。
 //   F. 删除链路：编辑弹窗左下「删除」→ 既有删除确认小弹窗 → 软删落库。
 //
 // 种子走真 ScheduleStore::createRule 落库口；系统卡经 provider 注册缝挂静态
@@ -105,7 +109,8 @@ int main(int argc, char* argv[]) {
     {
         module::schedule::ScheduleStore store(tdb.handle());
         const int64_t now = static_cast<int64_t>(core::time::nowUnix());
-        // --empty-rules：不播规则（用户定时空态档）
+        // --empty-rules：不播常规规则（用户定时空态档；归档卡仍种一条——
+        // 空用户列表 + 归档段展开 = bug 574「归档卡跑顶」的复现场景）
         int64_t ruleId = 0;
         if (!emptyRules) {
         module::schedule::RuleRecord r1;
@@ -136,9 +141,11 @@ int main(int argc, char* argv[]) {
             probe::terminateWindowBackend();
             return 3;
         }
-        // 归档卡种子：归档走 archiveRule 专用口——updateRule 按契约不写
-        // archived_at（归档/软删只有 archiveRule / deleteRule 入口，防误写解归档）；
-        // 直接 updateRule 塞 archivedAt 会被静默丢弃 → 归档段永远空（bug 150 收口）。
+        }  // if (!emptyRules)
+        // 归档卡种子（两种模式都种）：归档走 archiveRule 专用口——updateRule 按
+        // 契约不写 archived_at（归档/软删只有 archiveRule / deleteRule 入口，防误写
+        // 解归档）；直接 updateRule 塞 archivedAt 会被静默丢弃 → 归档段永远空
+        // （bug 150 收口）。
         module::schedule::RuleRecord r3;
         r3.name = "已归档提醒";
         r3.kind = "once";
@@ -152,7 +159,6 @@ int main(int argc, char* argv[]) {
                 std::cerr << "schedule_ui_probe: 种子 archiveRule 失败\n";
             }
         }
-        }  // if (!emptyRules)
 
         // 渠道配置（运行历史抽屉的渠道 chip 用它显示可读名）
         module::schedule::ChannelRecord ch;
@@ -440,6 +446,24 @@ int main(int argc, char* argv[]) {
         }
         if (passed) std::cout << "S1 PASS 空态 kit 标准档 + 用户 TAB 就近钮 + 页头唯一新建 Primary\n";
         shot(shotEmpty);
+        // bug 574 复现场景：空用户列表 + 归档段展开——归档卡必须落在折叠头下方
+        // （旧代码基线漏算空态 160 流高，卡画到 y=32 叠空态、跑到头上方）
+        if (const auto* header = findElement("schedule.list.archive.header")) {
+            clickElement(*header);
+            settleFrames(15);
+            const auto* card = expectNode("schedule.list.archive.0", &passed);
+            if (card != nullptr &&
+                card->frame.y < header->frame.y + header->frame.height - 0.5f) {
+                std::cerr << "schedule_ui_probe: S1 FAIL 归档卡跑到折叠头上方 cardY="
+                          << card->frame.y << " headerBottom="
+                          << (header->frame.y + header->frame.height) << "\n";
+                passed = false;
+            }
+        } else {
+            std::cerr << "schedule_ui_probe: S1 FAIL 归档折叠头缺失（归档种子未生效）\n";
+            passed = false;
+        }
+        if (passed) std::cout << "S1 PASS 空态档归档卡落在折叠头下方（bug 574）\n";
         if (!passed) {
             std::cerr << "schedule_ui_probe: FAILED\n";
             core::window::destroyWindow(window);
@@ -647,12 +671,19 @@ int main(int argc, char* argv[]) {
         expectNode("schedule.list.archive.0.hit", &passed);
         expectHitSurface("schedule.list.archive.0", /*clickable=*/true, &passed);
         if (const auto* card = findElement("schedule.list.archive.0")) {
+            // bug 574：归档卡基线必须落在折叠头下方（空用户列表时会跑到头上方）
+            if (card->frame.y < header->frame.y + header->frame.height - 0.5f) {
+                std::cerr << "schedule_ui_probe: E FAIL 归档卡跑到折叠头上方 cardY="
+                          << card->frame.y << " headerBottom="
+                          << (header->frame.y + header->frame.height) << "\n";
+                passed = false;
+            }
             hoverAt(card->frame.x + card->frame.width * 0.5f,
                     card->frame.y + card->frame.height * 0.5f, 6);
             expectTintOpacity("schedule.list.archive.0", 1.0f, &passed);
             moveAway();
         }
-        if (passed) std::cout << "E PASS 归档折叠段整卡可点 + hover 反馈\n";
+        if (passed) std::cout << "E PASS 归档折叠段整卡可点 + 卡位在折叠头下方 + hover 反馈\n";
     } else {
         std::cerr << "schedule_ui_probe: E FAIL 归档折叠头缺失\n";
         passed = false;
@@ -701,6 +732,16 @@ int main(int argc, char* argv[]) {
         }
     }
     if (const auto* card = findElement("schedule.history.row.0")) {
+        // bug 574：行卡左缘 = 抽屉面板左 + 24（内容区 inset）——滚动列流式游标
+        // 忽略 .position(x0,·) 时卡会贴面板左缘
+        if (const auto* panel = findElement("schedule.history.drawer.panel")) {
+            if (std::fabs(card->frame.x - (panel->frame.x + 24.0f)) > 1.5f) {
+                std::cerr << "schedule_ui_probe: 行卡左边距 "
+                          << (card->frame.x - panel->frame.x)
+                          << "（期望 24，bug 574 贴左缘回归）\n";
+                passed = false;
+            }
+        }
         if (const auto* retry = findElement("schedule.history.row.0.retry")) {
             const float cardRight = card->frame.x + card->frame.width;
             const float retryRight = retry->frame.x + retry->frame.width;
@@ -718,6 +759,50 @@ int main(int argc, char* argv[]) {
         settleFrames(15);
     }
     }  // else: 非空历史档
+
+    // ---------- H. 通知中心弹窗（bug 574：行收单件流子元素 + 锚内容区） ----------
+    {
+        module::schedule::NoticeItem note;
+        note.sourceKey = "todo";
+        note.title = "探针通知";
+        note.body = "行几何断言用";
+        note.dueAt = static_cast<int64_t>(core::time::nowUnix());
+        note.dedupeKey = "probe.notice.0";
+        note.read = false;
+        module::schedule::appNoticeInbox().push(note);
+        if (const auto* btn = findElement("schedule.list.notices")) {
+            clickElement(*btn);
+            settleFrames(15);
+        }
+        const auto* panel = expectNode("schedule.notices.dialog.panel", &passed);
+        const auto* bg = expectNode("schedule.notices.row.0.bg", &passed);
+        const auto* title = expectNode("schedule.notices.row.0.title", &passed);
+        // 行卡左缘 = 弹窗面板左 + 24（内容区 inset）
+        if (panel != nullptr && bg != nullptr) {
+            if (std::fabs(bg->frame.x - (panel->frame.x + 24.0f)) > 1.5f) {
+                std::cerr << "schedule_ui_probe: H FAIL 通知行左边距 "
+                          << (bg->frame.x - panel->frame.x)
+                          << "（期望 24）\n";
+                passed = false;
+            }
+        }
+        // title 必须落在行卡盒内：旧错乱形态是 bg/dot/title/body/hit 散件被
+        // 滚动列流式竖摞，title 掉到 bg 下方
+        if (bg != nullptr && title != nullptr) {
+            if (title->frame.y + title->frame.height > bg->frame.y + bg->frame.height + 0.5f ||
+                title->frame.y < bg->frame.y - 0.5f) {
+                std::cerr << "schedule_ui_probe: H FAIL 通知行 title 越出行卡盒 "
+                             "titleBottom=" << (title->frame.y + title->frame.height)
+                          << " rowBottom=" << (bg->frame.y + bg->frame.height) << "\n";
+                passed = false;
+            }
+        }
+        if (const auto* close = findElement("schedule.notices.dialog.cancel")) {
+            clickElement(*close);
+            settleFrames(15);
+        }
+        if (passed) std::cout << "H PASS 通知行单件成行 + 内容区左边距（bug 574）\n";
+    }
 
     // ---------- F. 删除链路：编辑弹窗左下删除 → 确认弹窗 → 软删落库 ----------
     if (const auto* card = findElement("schedule.list.user.0")) {
