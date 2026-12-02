@@ -169,7 +169,10 @@ filter_platform() {
 probe_tus() {
     local eui="$1" tus_file="$2" cxx="$3"
     local flags helper total red_list
-    flags="-std=c++20 -fsyntax-only -I$ROOT/src -iquote $ROOT/src"
+    # third_party/imgui_rich_md_mermaid：need559 vendor shim 的 imgui.h 注入面——
+    # md_mermaid_render.h:11 include 它，真实构建经目标 include 拿到；探测缺此 -I
+    # 会把版本兼容探测误报成 imgui.h 找不到（fatal 覆盖真诊断）。
+    flags="-std=c++20 -fsyntax-only -I$ROOT/src -iquote $ROOT/src -I$ROOT/third_party/imgui_rich_md_mermaid"
     local d
     # DevDesk 自己的头用 -iquote 而不是 -I：-iquote 只对 "" 形式生效，不参与 <>
     # 解析。用 -I 把 src 下**每个子目录**都加进去时，src/core/time.h 会遮蔽标准库的

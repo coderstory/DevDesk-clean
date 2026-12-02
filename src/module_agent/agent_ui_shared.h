@@ -11,6 +11,7 @@
 #include "core/logging.h"
 #include "core/router.h"
 #include "core/theme.h"
+#include <components/theme.h>  // 本头自含契约：ThemeColorTokens/withOpacity 此前靠消费方先包含——独立 -fsyntax-only 探测（check-eui-neo-version.sh）按单 TU 编译即暴露
 #include "module_agent/agent_store.h"
 #include "module_agent/trigger_config.h"
 

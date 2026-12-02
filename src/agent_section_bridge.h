@@ -7,6 +7,7 @@
 #pragma once
 
 #include <eui/dsl_base.h>
+#include <eui/types.h>  // 本头自含契约：eui::KeyEvent 此前靠消费方先包含——独立 -fsyntax-only 探测按单 TU 编译即暴露
 
 #include <cstddef>
 #include <cstdint>
