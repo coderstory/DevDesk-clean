@@ -260,6 +260,16 @@ public:
         return activeGlobal_;
     }
 
+    // 测试缝（resetCaseGlobals 消费）：用例经设置模块注册的全域残留（模块 onStart
+    // 门控注册、fail-fast 跳过尾部注销）会让后续用例的「注册表空态」断言吃到脏数据。
+    // 全域清空；pageBindings/seeded_ 一并清回未播态——仅有的两个消费用例都自行
+    // seedPageBindings() 先行，清场不破坏它们。
+    void resetForTest() {
+        activeGlobal_.clear();
+        pageBindings_.clear();
+        seeded_ = false;
+    }
+
     // main 装配区初始化：登记静态页面绑定（代码枚举实测，见文件头清单）。
     void seedPageBindings() {
         if (seeded_) return;

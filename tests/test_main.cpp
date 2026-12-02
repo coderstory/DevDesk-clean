@@ -11,6 +11,8 @@
 #include "core/router.h"
 #include "core/service_locator.h"
 #include "core/theme.h"
+#include "core/global_hotkey_registry.h"   // 复位项 17：全局域登记表 + 组合解析
+#include <core/hotkey/global_hotkey.h>     // 复位项 17：EUI OS 热键注销（stub 于非 Win）
 #include "git_open_bridge.h"
 #include "module_toggle_bridge.h"
 #include "mcp_service_bridge.h"
@@ -105,6 +107,32 @@ void setEnvVar(const char* key, const std::string& value) {
 core::log::Level g_logLevelBaseline = core::log::Level::Info;
 // 每用例的测试数据根（resetCaseGlobals 建、用例体跑完后主循环删）；空 = 未建或已清。
 std::filesystem::path g_testDataRoot;
+
+// 热键泵 + 流质泵的进程级线程收口（resetCaseGlobals 复位项 17/18 与主循环收尾共用）。
+// 热键链：按 DevDesk 全域登记表逐组合 OS 注销（EUI 注册表清空后泵自停——
+// maybeStopPumpAfterUnregister → stopPumpThread join/detach，两者皆非 joinable 态），
+// 再清登记簿。EUI 泵线程是命名空间级全局（global_hotkey_win.cpp g_pumpThread），
+// 退出静态析构期仍 joinable = std::terminate（139 首行 terminate 的来源）；复位项
+// 只在每用例前跑，**末用例的注册没人收**——主循环收尾必须再调一次本函数。
+void hotkeyAndPumpTeardown() {
+    for (const auto& entry :
+         ::core::GlobalHotkeyRegistry::instance().activeGlobals()) {
+        const auto parsed = ::core::globalHotkeyParseCombo(entry.first);
+        if (!parsed) continue;
+        ::core::hotkey::HotKey hk;
+        hk.key = parsed->second;
+        hk.modifiers = parsed->first;
+        ::core::hotkey::unregisterHotKey(hk);
+    }
+    // 全域登记簿同清：设置模块 onStart（终端门控注册）等用例会往 DevDesk
+    // 注册表 bindGlobal 留残留，后续用例的「注册表空态」断言（seed 清单）
+    // 会吃到脏数据——复位项 17 的账面侧。
+    ::core::GlobalHotkeyRegistry::instance().resetForTest();
+    // 流质双泵源回厂：用例留 active/homeActive=true 时 20fps 泵线程在退出
+    // 静态析构期间仍 50ms 节拍调 requestUiUpdate——踩已析构 platform 静态的
+    // 隐患面（泵线程自身 dtor join 干净，问题只在析构序与析构期抖动）。
+    ::app::resetFluidPumpSourcesForTests();
+}
 
 void resetCaseGlobals() {
     // 1) core::theme：默认深色 / 编辑器字号 15 / 缩放 1.0（与 theme.h 契约一致）。
@@ -204,6 +232,8 @@ void resetCaseGlobals() {
     // 16. F-01 第二实例路径队列 / OS 打开漏斗（app_assembly.h）：监听线程送达残留会
     // 让后续 drain 断言多出幻影路径；出厂态 = 空队列 + 无漏斗
     ::app::assembly::resetSecondInstanceFilesForTest();
+    // 17/18) OS 热键 + 流质泵源收口（实现与机制注释见 hotkeyAndPumpTeardown）
+    hotkeyAndPumpTeardown();
 }
 
 // 结果先收集、循环结束后统一批量输出：全量 800+ 例时逐条 std::endl 强 flush 是
@@ -458,6 +488,9 @@ int main(int argc, char** argv) {
             std::cerr << ".";
         }
     }
+    // 主循环收尾：末用例的注册/泵态没有任何后续复位项收——静态析构期
+    // EUI 泵线程 joinable 即 terminate（139）。与 resetCaseGlobals 17/18 同一收口。
+    hotkeyAndPumpTeardown();
     // 批量输出：\n 不触发 flush，打印完统一 flush 一次
     for (const auto& r : results) {
         std::cout << '[' << r.status << "] " << r.name << " [" << r.ms
