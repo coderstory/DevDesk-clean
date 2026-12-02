@@ -255,13 +255,14 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
     // 40 / macOS 系统标题栏 30，compose 的 bodyScreen 已统一扣除）。离散三档、档位
     // 切换无过渡动画：
     //   正常档 H≥712：topPad 32 / brandNavGap 28 / gap 4 / itemH 40（导航起点见
-    //     navStart）、钮 34.6 / 预留区 50.6（§10.2；bug144/146 两轮放大定稿 dd0f28db）
+    //     navStart）、钮展开 38.4/折叠 32、预留区 57.0/50.6（§10.2）
     //   紧凑档 680≤H<712：16 / 16 / 4 / 40（起点 88；最小窗 1200×720 → H=680 落此
-    //     档）、钮 31.2 / 预留区 47.2
-    //   极紧档 H<680：12 / 12 / 2 / 36（起点 80）、钮 31.2 / 预留区 47.2
+    //     档）、钮展开 34.8/折叠 29、预留区 53.0/47.2
+    //   极紧档 H<680：12 / 12 / 2 / 36（起点 80）、钮展开 34.8/折叠 29、预留区 53.0/47.2
     // 2026-11-25 老板令：面积缩小 25%（直径 ×0.866）——三档钮径与预留区同步下缩。
     // logo 不再随高三档写死（bug165 v3 = need241 §9.3，见下方公式）；钮径/预留区
-    // 仍随高三档（两态一致不回退）。压缩顺序：先压品牌区上下留白 → 再压行距 →
+    // 随高三档且按折叠态分流（bug582：折叠回原 32/29、展开 48 再缩 20%）。压缩
+    // 顺序：先压品牌区上下留白 → 再压行距 →
     // 最后压行高。分档几何用常量不走 token：矮窗帧 theme::setWindowHeight 会重建
     // 字号 token，布局分档必须与字号档解耦。
     const float availH = screen.height;
@@ -269,20 +270,29 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
     float brandNavGap = 28.0f;
     float gap = 4.0f;
     float itemH = ui_kit::kNavItemH;  // 40（正常/紧凑档）
-    float toggleSize = 48.0f;  // 视觉钮径（2026-12-01 老板令 28→32 放大一档；2026-12-02 老板令：32→48 放大 50%）；热区 = 钮径外扩 4px，预留区不随钮缩
-    float toggleZoneH = 66.6f;  // 预留区（按钮在其内垂直居中后上提 4px；随钮径放大 +16）
+    // 钮径两态分流（bug582 2026-12-02 老板令：need562 的 48/43.5 只保留在展开
+    // 态并再缩 20%；折叠态回 need562 前原值）。热区 = 钮径外扩 4px，预留区
+    // = 钮径 + 18.6/18.2（同差联动）。
+    float toggleSize = 38.4f;  // 展开态视觉钮径（正常档）
+    float toggleZoneH = 57.0f;  // 展开态预留区（按钮在其内垂直居中后上提 4px）
     if (availH < 680.0f) {
         topPad = 12.0f;
         brandNavGap = 12.0f;
         gap = 2.0f;
         itemH = 36.0f;
-        toggleSize = 43.5f;
-        toggleZoneH = 61.7f;
+        toggleSize = 34.8f;
+        toggleZoneH = 53.0f;
     } else if (availH < 712.0f) {
         topPad = 16.0f;
         brandNavGap = 16.0f;
-        toggleSize = 43.5f;
-        toggleZoneH = 61.7f;
+        toggleSize = 34.8f;
+        toggleZoneH = 53.0f;
+    }
+    // 折叠档回原值；两态分流只在此一处——下方绘制/热区/粒子包络/视口预算
+    // 全部读这两个变量，不设第二处折叠档副本。
+    if (collapsed) {
+        toggleSize = (availH < 712.0f) ? 29.0f : 32.0f;
+        toggleZoneH = (availH < 712.0f) ? 47.2f : 50.6f;
     }
     const float padX = t.sizes.spacingLarge;
     // 展开态 logo = 槽位可用空间的 38.5%：槽位宽 = 侧栏宽扣两侧 padX；槽位高 = 总高扣
