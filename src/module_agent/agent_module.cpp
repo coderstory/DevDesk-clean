@@ -1,5 +1,4 @@
-// 智能体页模块：生命周期 + UI（页头工具入口钮 / 任务列表 / 任务弹窗 / 详情弹窗 /
-// 可用工具弹窗——池170，原页内工具区块已退役迁弹窗）。
+// 智能体页模块：生命周期 + UI（任务列表 / 任务弹窗 / 详情弹窗）。
 // 弹窗关闭态不建内容节点（存在性即开关状态，测试据此判开合）；可点元素契约：id 元素
 // 须带 text 与 onClick（button 的 onClick 落在 .bg 上）→ chip 手搓两层；弹窗字段标签
 // 一律 .caption：dropdown 内部占用 <id>.label，同 id 会串位。
@@ -85,11 +84,7 @@ namespace {
 AgentModule* s_bound = nullptr;
 
 constexpr float kNewTaskBtnW = 140.0f;
-// 页头「可用工具」入口钮（池170）：工具区块退役后的唯一入口。宽不再固定
-//（bug #6：原 132×40 次钮在工具数位数增长 9→12→108 时压叠图标/文本），
-// 按 toolsEntryButtonWidth()（agent_ui_shared.h）流式自适应：图标 + 文字 +
-// 计数 badge，右缘锚定、向左长（title 同步让宽）。
-constexpr float kPageHeaderBtnGap = 8.0f;   // 设计 §3.1：两钮间距 8
+constexpr float kPageHeaderBtnGap = 8.0f;   // 行 gap：spacer 与「+ 新建任务」钮之间，spacerW 公式按 1 个计
 // B3（F-66-2）任务卡网格化：单列每卡 = 内容宽 −2×inset，1600 窗下 1536×68 ≈ 22:1，
 // 是横条不是卡。改多列网格锁 340–420 宽 × 120 高（≈3:1），窄窗自动退化为 1 列。
 constexpr float kTaskCardPad = 12.0f;
@@ -158,89 +153,6 @@ void iconActionChip(::eui::Ui& ui, const std::string& id, unsigned int codepoint
         .color(iconColor)
         .hitTestMode(::core::dsl::HitTestMode::None)
         .onClick(onClick)
-        .build();
-}
-
-// 页头「可用工具」入口钮（池170 v2 §关键决策 3，bug #6）：图标 −6− 文字 −8−
-// 计数 badge（primarySoftBg pill）。components::button 无 badge 槽位，按
-// iconActionChip 同款手搓两层：.bg 命中面（三态/描边/禁用/onClick）+ 内容穿透。
-// 宽度一律 toolsEntryButtonWidth()（agent_ui_shared.h）；badge 右缘贴按钮右内边距
-// ——位数增长只向左扩，页头 title 同步让宽，按钮右缘锚定不变。
-// 配色全走 token：次钮底 surface + buttonHover/Pressed（与 components 次钮同源）、
-// badge 底 primarySoftBg / 字 primary（与 Outline 变体同配对）；禁用统一 40% 置灰。
-void toolsEntryButton(::eui::Ui& ui, const std::string& id, int toolCount,
-                      const components::theme::ThemeColorTokens& tokens,
-                      bool enabled, std::function<void()> onClick) {
-    const float w = toolsEntryButtonWidth(toolCount);
-    const float h = 40.0f;
-    const float font = core::theme::scaled(14.0f);
-    const float iconW = core::theme::scaled(16.0f);
-    const float textW = 4.0f * font;
-    const float padX = core::theme::scaled(10.0f);
-    // badge 宽由同一公式反解（右缘贴 padX），改宽公式只动 toolsEntryButtonWidth 一处
-    const float badgeW = w - 2.0f * padX - iconW - 6.0f - textW - 8.0f;
-    const float badgeH = core::theme::scaled(20.0f);
-    ::core::Color fg = tokens.text;
-    if (!enabled) fg = components::theme::withOpacity(fg, 0.40f);
-    const ::core::Color base = tokens.surface;
-    const std::string countText = std::to_string(toolCount < 0 ? 0 : toolCount);
-
-    ui.stack(id)
-        .size(w, h)
-        .visualStateFrom(id + ".bg", 0.965f)  // 与 components::button pressScale 同档
-        .content([&] {
-            ui.rect(id + ".bg")
-                .size(w, h)
-                .states(base, components::theme::buttonHover(tokens, base),
-                        components::theme::buttonPressed(tokens, base))
-                .radius(6.0f)
-                .border(components::theme::buttonBorder(tokens, false))
-                .disabled(!enabled)
-                .onClick(onClick)
-                .build();
-            ui.text(id + ".icon")
-                .position(padX, 0.0f)
-                .size(iconW, h)
-                .icon(::eui::utf8(0xF1E6))  // fa-plug，与原 components 版同图标
-                .fontSize(font)
-                .lineHeight(font)
-                .horizontalAlign(eui::HorizontalAlign::Center)
-                .verticalAlign(eui::VerticalAlign::Center)
-                .color(fg)
-                .build();
-            ui.text(id + ".text")
-                .position(padX + iconW + 6.0f, 0.0f)
-                .size(textW, h)
-                .text("可用工具")
-                .fontSize(font)
-                .lineHeight(font)
-                .horizontalAlign(eui::HorizontalAlign::Center)
-                .verticalAlign(eui::VerticalAlign::Center)
-                .color(fg)
-                .build();
-            ui.stack(id + ".badge")
-                .position(w - padX - badgeW, (h - badgeH) * 0.5f)
-                .size(badgeW, badgeH)
-                .content([&] {
-                    ui.rect(id + ".badge.pill")
-                        .size(badgeW, badgeH)
-                        .color(tokens.primarySoftBg)
-                        .radius(badgeH * 0.5f)  // 全圆角 = pill
-                        .build();
-                    ui.text(id + ".badge.count")
-                        .size(badgeW, badgeH)
-                        .text(countText)
-                        .fontSize(font)
-                        .lineHeight(font)
-                        .horizontalAlign(eui::HorizontalAlign::Center)
-                        .verticalAlign(eui::VerticalAlign::Center)
-                        .color(enabled ? tokens.primary
-                                       : components::theme::withOpacity(
-                                             tokens.primary, 0.40f))
-                        .build();
-                })
-                .build();
-        })
         .build();
 }
 
@@ -524,12 +436,6 @@ void AgentModule::onStop() {
     expandedMsgSeqs_.clear();
     autoExpandedSeq_.reset();
     pressedMsgSeqs_.clear();
-    toolsDialogOpen_ = false;
-    toolsSearch_.clear();
-    toolsExpandedNames_.clear();
-    toolsPressedCards_.clear();
-    toolsHoverCard_.clear();
-    toolsSearchFocusPending_ = false;
     hoverHolder_.clear();
     hoverHideDueMs_.clear();
     taskDialogOpen_ = false;
@@ -551,7 +457,7 @@ void AgentModule::onStop() {
 // ── need#533 R1a：任务区 / 弹窗 / 桥绑定（页内与 MCP 桥嵌共用真源）──
 
 // 根级弹窗与页级 toast 的统一收口：taskDialogOpen_ 先判（draft 叠其上），
-// 其余按既有 z 序（tools/detail/deleteConfirm→toast 最后）。AgentModule::compose
+// 其余按既有 z 序（detail/deleteConfirm→toast 最后）。AgentModule::compose
 // 与桥嵌 composeOverlays 都走这里；Router 单页 compose，同帧只有一个宿主调用。
 void AgentModule::composeOverlaysInto(::eui::Ui& ui, const ::eui::Screen& screen) {
     const auto& t = ::core::theme::current();
@@ -561,9 +467,6 @@ void AgentModule::composeOverlaysInto(::eui::Ui& ui, const ::eui::Screen& screen
     }
     if (taskDialogOpen_ && draftDialogOpen_) {
         composeDraftDialog(ui, screen, t, themeTokens);
-    }
-    if (toolsDialogOpen_) {
-        composeToolsDialog(ui, screen, t, themeTokens);
     }
     if (detailTaskId_) {
         composeTaskDetailDialog(ui, screen, t, themeTokens);
@@ -589,49 +492,36 @@ void AgentModule::composeSectionInto(::eui::Ui& ui, float x, float y, float w,
     const float headH = core::theme::scaled(
         ::app::agent_section::kSectionHeadH);
 
-    // 区头 = 右锚工具条（need#572）：「MCP 任务」标题与任务计数已归并到宿主
-    // 页级 tab 行（mcp.tabs，wtabRow 计数钉行右缘），本行只剩操作组（「可用工具」
-    // + 有任务时「+ 新建任务」）。行盒仍 kSectionHeadH（桥高公式单源不动）。
+    // 区头 = 右锚操作行：标题与任务计数由宿主页级 tab 行承载（mcp.tabs），
+    // 本行只剩有任务时的「+ 新建任务」钮——工具清单在宿主页「注册的工具」
+    // TAB。行盒仍 kSectionHeadH 且空任务时也保留（桥高公式无条件计入本行高）。
     ui.stack("agent.section")
         .position(x, y)
         .size(w, h)
         .clip()
         .content([&] {
-            // ⚠ spacer 宽度公式必须对**全部行子元素**与全部行 gap 求和——旧公式
-            // 挂着 title+chip 子元素却只减两钮宽、gap 只计 2 个，行总宽溢出 ~46px，
-            // 右端「+ 新建任务」钮被 section stack 的 clip 裁一截（need#572
-            // 「新建按钮显示不全」根因）。
+            // ⚠ spacer 宽度公式必须对全部行子元素与全部行 gap 求和（行 = spacer +
+            // 有任务时的「+ 新建任务」钮，gap 恰 1 个）——漏计即行总宽溢出，
+            // 右端钮被 section stack 的 clip 裁一截。
+            // 钮顶对齐行盒而非 CENTER：宿主页 tab 行与滚动区之间另有页级间距，
+            // CENTER 对称摊 4/4 会叠成「上大下小」；顶对齐 0/8 最接近观感均衡。
             ui.row("agent.section.head")
                 .position(0.0f, 0.0f)
                 .size(w, headH)
-                .alignItems(eui::Align::CENTER)
+                .alignItems(eui::Align::START)
                 .gap(kPageHeaderBtnGap)
                 .content([&] {
-                    const float toolsBtnW = toolsEntryButtonWidth(
-                        static_cast<int>(toolsCache_.size()));
-                    // 右锚：钮组贴区头右缘，spacer 吃剩余宽
+                    // 右锚：钮贴区头右缘，spacer 吃剩余宽
                     const float newTaskW =
                         tasks_.empty() ? 0.0f : kNewTaskBtnW;
                     const float gapW =
-                        (tasks_.empty() ? 1.0f : 2.0f) * kPageHeaderBtnGap;
+                        (tasks_.empty() ? 0.0f : 1.0f) * kPageHeaderBtnGap;
                     const float spacerW =
-                        std::max(0.0f, w - toolsBtnW - newTaskW - gapW);
+                        std::max(0.0f, w - newTaskW - gapW);
                     ui.rect("agent.section.head.spacer")
                         .size(spacerW, 1.0f)
                         .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
                         .build();
-                    toolsEntryButton(ui, "agent.section.tools",
-                                     static_cast<int>(toolsCache_.size()),
-                                     themeTokens, store_ != nullptr,
-                                     [this] {
-                                         toolsSearch_.clear();
-                                         toolsExpandedNames_.clear();
-                                         toolsHoverCard_.clear();
-                                         toolsPressedCards_.clear();
-                                         toolsSearchFocusPending_ = false;
-                                         toolsDialogOpen_ = true;
-                                         ensureToolsCache(/*forceReload=*/true);
-                                     });
                     if (!tasks_.empty()) {
                         components::button(ui, "agent.section.newTask")
                             .size(kNewTaskBtnW,
@@ -1393,18 +1283,6 @@ bool AgentModule::onKeyEvent(const ::eui::KeyEvent& event) {
     if (event.key != eui::InputKey::Escape) return false;
     if (deleteConfirmTaskId_) {
         deleteConfirmTaskId_.reset();   // 确认弹窗是最上层：Esc 只关它，不碰底下弹窗
-        return true;
-    }
-    if (toolsDialogOpen_) {
-        // 池170 v2 §3.6 Esc 优先级：搜索框有输入先清搜索（弹窗不关，焦点回输入框，
-        // compose 帧内 requestFocus），空输入才关弹窗。输入框聚焦时 Esc 在组件内
-        // 消费（onCancel 同语义），本分支兜的是焦点在卡面/页面的情况。
-        if (!toolsSearch_.empty()) {
-            toolsSearch_.clear();
-            toolsSearchFocusPending_ = true;
-            return true;
-        }
-        toolsDialogOpen_ = false;   // 工具弹窗与页面弹窗互不并存（backdrop 挡页）
         return true;
     }
     if (detailTaskId_) {

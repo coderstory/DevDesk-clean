@@ -140,11 +140,17 @@ namespace {
 // 自适应：列数按「能放下多少列最小宽」取，卡宽 = (内容宽 - 列间距×(列数-1)) / 列数。
 // 区间锁 340–420：太窄描述挤、太宽一行字飘。
 // 页头卡折叠箭头与宿主安装区行盒尺寸
-// need#572：折叠箭头换 FA 图标字体（fa-chevron-right，项目图标惯例）+ 14px 档
-//（13–15 区间取中）+ 真实行高居中（bug#565 同族：textH = fs×1.15、y=(H-textH)
-// ×0.5——lineHeight(容器高) 撑满是假居中，勿回退）。展开态旋 90°（右指→下指）。
+// 折叠箭头（FA fa-chevron-right，项目图标惯例）14px 档（13–15 取中）。竖直锚=
+// 标题文字墨心而非行盒中心：标题 Top 对齐 + lineHeight(titleH)，DevDeskSans 的
+// hhea ascent=1.16em（titleH 即该档），基线≈titleY+titleH；标题墨带≈基线上
+// 0.8em（Latin cap 0.74 / CJK 0.85），光学中心≈基线上 0.4em，比行盒中心低
+// ~0.2×字号——按行盒中心居中会把图标顶高 ~4px（14px 图标肉眼可见）。EUI-NEO
+// verticalAlign(Center) 是墨迹精确居中（ink 盒中心钉到盒中心，lineHeight 与
+// fs×1.15 都不参与竖直定位），勿改回行盒中心或 fs×1.15 假居中；标题若改钉
+// 行盒中心，本锚须同步回 0.5×titleH。展开态旋 90°（右指→下指）。
 constexpr float kHeadChevronFs = 14.0f;
 constexpr float kHeadChevronBoxW = 24.0f;
+constexpr float kHeadTitleInkCenterEm = 0.4f;  // 标题墨心在基线上方（×fontSizeLarge）
 constexpr unsigned int kHeadChevronGlyph = 0xF054u;  // fa-chevron-right
 constexpr float kHeadChevronExpandedRad = 1.5707963f;
 constexpr float kHostRowH = 36.0f;
@@ -349,10 +355,9 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 .states(kTransparent, kTransparent, kTransparent)
                                 .onClick([this] { headExpanded_ = !headExpanded_; })
                                 .build();
-                            // need#572：折叠箭头换 FA 图标字体 + 14px 档 + 真实行高
-                            // 居中（bug#565 同族：textH = fs×1.15、y=(H-textH)×0.5，
-                            // 勿用「lineHeight(容器高) 撑满」假居中）；展开旋 90°
-                            //（右指 → 下指）。
+                            // 折叠箭头：竖直锚=标题墨心（字体度量推导见
+                            // kHeadTitleInkCenterEm 头注释）；Center 为墨迹精确
+                            // 居中，盒中心即图标墨心。
                             const float chevronTextH =
                                 core::theme::scaled(kHeadChevronFs) * 1.15f;
                             const float chevronBoxW =
@@ -360,7 +365,9 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                             const float chevronX =
                                 head.pad + headInnerW - chevronBoxW;
                             const float chevronY =
-                                head.titleY + (head.titleH - chevronTextH) * 0.5f;
+                                head.titleY + head.titleH
+                                - kHeadTitleInkCenterEm * t.sizes.fontSizeLarge
+                                - chevronTextH * 0.5f;
                             const float headTitleW = std::max(
                                 0.0f, headInnerW - chevronBoxW - t.sizes.spacing);
                             ui.text("mcp.title")

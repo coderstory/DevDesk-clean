@@ -279,28 +279,13 @@ private:
     void toggleMessageExpanded(int64_t seq);
     // 默认展开最近一条带 text 的 assistant 消息；目标 seq 变化才动展开集，手动收起不被顶回
     void applyDefaultMessageExpansion();
-    // 「可用工具」注册表快照：惰性装载，弹窗打开时强制重装（反映模块启停变化）
+    // 工具注册表快照：惰性装载（详情弹窗「任务配置」tab 的 MCP 工具清单数据源）
     void ensureToolsCache(bool forceReload);
-    // 可用工具弹窗（池170）：关闭态不建内容节点（同两张既有弹窗口径）
-    void composeToolsDialog(::eui::Ui& ui, const ::eui::Screen& screen,
-                            const ::core::theme::Tokens& t,
-                            const components::theme::ThemeColorTokens& themeTokens);
     // 任务网格内容真源（store 错误行 / 空态 / 多列网格，:659-1185 迁入）。
     // 每帧先做任务区数据维护（reapDraftJob / 脏刷 / ensureToolsCache）——桥嵌宿主
     // 的 compose 不跑 AgentModule::compose，这些必须随区走。
     void composeTaskGridContent(::eui::Ui& inner, float cw, float gridMinW,
                                 float gridMaxW, int gridMaxCols, float gridGap);
-    // 工具卡渲染（池170 v2 / need178 v3）：瀑布流内按 masonry 给定 frame 绘制，
-    // 高随内容自适应；长文卡（描述 >3 行）才有 hover/按下/展开态，短文查阅卡零交互
-    void renderToolCard(::eui::Ui& inner, float cw, float cardH,
-                        size_t visibleIdx, const ToolInfo& tool,
-                        const std::string& queryLower,
-                        const ::core::theme::Tokens& t);
-    // 工具卡内容高测量（need178 瀑布流）：masonry 分配前按列宽测高，
-    // 与 renderToolCard 同口径（含展开态）
-    float measureToolCardHeight(const ToolInfo& tool, float cardW) const;
-    // 长文卡展开/收起（按工具名定位——搜索过滤后下标会漂移，名字稳定）
-    void toggleToolCardExpanded(const std::string& name);
     // 单条消息行渲染：徽章头行（徽章+时间+展开/复制 chip）+ 收起预览 / 展开块级全文
     //（prefix = 宿主节点前缀；refSec = 选中 run 的 startedAt，消息时间同日/跨日口径的参照）
     void renderMessageRow(::eui::Ui& inner, float cw, const std::string& prefix,
@@ -506,18 +491,9 @@ private:
     bool messagesOpen_ = false;
     // 页级复制 toast（spec D13，`agent.detail.toast`）：compose() 尾部最后绘制
     ui_kit::ToastState toast_;
-    // 「可用工具」弹窗（池170）：开 = 页头钮/弹窗关闭面互斥切换；工具注册表快照
-    // 同步装载（ensureToolsCache），打开即 forceReload
-    bool toolsDialogOpen_ = false;
-    std::vector<ToolInfo> toolsCache_;      // 注册表快照（惰性装载）
+    // 工具注册表快照（详情弹窗「任务配置」tab 的 MCP 工具清单数据源）
+    std::vector<ToolInfo> toolsCache_;
     bool toolsCacheLoaded_ = false;
-    // 池170 v2 搜索/卡片态（全部仅主线程；弹窗每次打开重置）
-    std::string toolsSearch_;                   // 搜索输入（空 = 全量）
-    std::set<std::string> toolsExpandedNames_;  // 长文卡展开集（按工具名）
-    std::string toolsHoverCard_;                // hover 中的长文卡（边框加深档每帧读）
-    std::set<std::string> toolsPressedCards_;   // 按下中的长文卡（果冻 0.96 每帧读）
-    bool toolsSearchFocusPending_ = false;      // Esc 清搜索后焦点回输入框（帧内消费）
-    uint64_t toolsListVersion_ = 0;             // 展开/收起 bump → scrollView 重测
     // 任务弹窗：taskDialogOpen_ 控开关，editingTaskId_ 非空 = 编辑态，字段两态共用
     bool taskDialogOpen_ = false;
     int currentStep_ = 0;            // 当前步骤索引（0=基础 1=触发 2=指令 3=执行与安全）

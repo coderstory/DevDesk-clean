@@ -77,7 +77,7 @@ int main(int argc, char* argv[]) {
     auto args = probe::parseProbeArgs(argc, argv);
     // 本探针私有构图开关（parseProbeArgs 未知参数忽略，这里自己收）
     std::string shotTask, shotTaskPlain, shotDetail, shotDraft, shotDraftError,
-        shotDraftFail, shotTools, shotPage, shotEdit, shotStep0, shotStep3;
+        shotDraftFail, shotPage, shotEdit, shotStep0, shotStep3;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--shot-task" && i + 1 < argc) {
@@ -92,8 +92,6 @@ int main(int argc, char* argv[]) {
             shotDraftError = argv[++i];
         } else if (arg == "--shot-draft-fail" && i + 1 < argc) {
             shotDraftFail = argv[++i];
-        } else if (arg == "--shot-tools" && i + 1 < argc) {
-            shotTools = argv[++i];
         } else if (arg == "--shot-page" && i + 1 < argc) {
             shotPage = argv[++i];
         } else if (arg == "--shot-edit" && i + 1 < argc) {
@@ -849,7 +847,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // ---------- D. 池162 消息卡整卡命中面 + 池170 可用工具弹窗（B 段末详情弹窗开着、tab 1） ----------
+    // ---------- D. 池162 消息卡整卡命中面（B 段末详情弹窗开着、tab 1） ----------
     {
         // D1：消息卡 .hit 整卡点击开合（真指针 Press/Release 隔帧成对）。
         // 注意 toggle 后默认展开规则会自动展开最终 assistant 消息——断言「点击翻转
@@ -923,120 +921,12 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // D2：关详情弹窗（backdrop 在面板外，点左上角落）→ 开工具弹窗
+        // D2：关详情弹窗（backdrop 在面板外，点左上角落）——复位页面态
         clickPoint(10.0f, 10.0f);
         composeFrame();
         if (findElement("agent.dialog.detail.msg.0") != nullptr) {
             std::cerr << "agent_dialog_probe: backdrop 点击未关闭详情弹窗\n";
             passed = false;
-        }
-        const auto* toolsBtn = findElement("agent.section.tools.bg");
-        if (toolsBtn == nullptr) {
-            std::cerr << "agent_dialog_probe: 区头缺 agent.section.tools 入口钮\n";
-            passed = false;
-        } else {
-            clickElement(*toolsBtn);
-            composeFrame();
-            composeFrame();
-            const auto* toolsPanel = findElement("agent.dialog.tools.panel");
-            const auto* toolsMasonry =
-                findElement("agent.dialog.tools.masonry");
-            if (toolsPanel == nullptr || toolsMasonry == nullptr) {
-                std::cerr << "agent_dialog_probe: 工具弹窗未打开（缺 panel/scroll）\n";
-                passed = false;
-            } else {
-                std::cout << "D2 tools dialog panel " << toolsPanel->frame.width
-                          << "x" << toolsPanel->frame.height << "\n";
-                // 命中面级：卡 0 点击区（.bg）必须落在弹窗面板框内（网格不溢出）
-                const auto* card0 = findElement("agent.dialog.tools.card.0.bg");
-                if (card0 == nullptr) {
-                    std::cerr << "agent_dialog_probe: 工具弹窗缺卡 0\n";
-                    passed = false;
-                } else {
-                    const auto& pf = toolsPanel->frame;
-                    const auto& cf = card0->frame;
-                    const bool contained = cf.x >= pf.x - 0.5f &&
-                                           cf.y >= pf.y - 0.5f &&
-                                           cf.x + cf.width <= pf.x + pf.width + 0.5f &&
-                                           cf.y + cf.height <= pf.y + pf.height + 0.5f;
-                    if (!contained) {
-                        std::cerr << "agent_dialog_probe: 工具卡 0 越出弹窗面板框\n";
-                        passed = false;
-                    }
-                    // need178 瀑布流（v3）：卡 0/1 等宽（同列宽）；两卡或同列
-                    // 纵向堆叠（窄窗 1 列）或同行异列（宽窗多列）。v2 全宽单列
-                    // 契约与 v1 「2 列同行定高」契约均已退役。
-                    const auto* card1 = findElement("agent.dialog.tools.card.1");
-                    if (card1 != nullptr) {
-                        const auto& f0 = card0->frame;
-                        const auto& f1 = card1->frame;
-                        if (std::fabs(f0.width - f1.width) > 1.0f) {
-                            std::cerr << "agent_dialog_probe: 瀑布流前两卡列宽不等\n";
-                            passed = false;
-                        } else {
-                            const bool sameCol =
-                                std::fabs(f0.x - f1.x) <= 1.0f;
-                            const bool stacked =
-                                f1.y >= f0.y + f0.height - 1.0f;
-                            const bool sideBySide =
-                                std::fabs(f0.y - f1.y) <= 1.0f &&
-                                f1.x > f0.x + f0.width + 4.0f;
-                            if (sameCol ? !stacked : !sideBySide) {
-                                std::cerr << "agent_dialog_probe: 瀑布流前两卡既未"
-                                             "同行异列也未同列堆叠\n";
-                                passed = false;
-                            } else {
-                                std::cout << "D2 tools masonry cards "
-                                          << (sameCol ? "stacked(1列)"
-                                                      : "side-by-side(多列)")
-                                          << " colW=" << f0.width << "\n";
-                            }
-                        }
-                    }
-                }
-                // 底区「关闭」钮真点击关闭（need156 迁壳后 ✕ 已退役，关闭走
-                // 壳 .cancel；关闭态不建内容节点）
-                const auto* closeBg = findElement("agent.dialog.tools.cancel.bg");
-                if (closeBg == nullptr) {
-                    std::cerr << "agent_dialog_probe: 工具弹窗缺底区关闭钮\n";
-                    passed = false;
-                } else {
-                    clickElement(*closeBg);
-                    composeFrame();
-                    if (findElement("agent.dialog.tools.masonry") != nullptr) {
-                        std::cerr << "agent_dialog_probe: 关闭钮点击未关闭工具弹窗\n";
-                        passed = false;
-                    } else {
-                        std::cout << "D2 tools dialog 关闭 OK\n";
-                    }
-                }
-            }
-        }
-    }
-
-    // 构图 D：工具弹窗稳定帧（网格卡 + 头部 ✕ 同帧在场）
-    if (!shotTools.empty()) {
-        // D2 已关闭弹窗 → 复开到稳定态再落图
-        const auto* toolsBtn2 = findElement("agent.section.tools.bg");
-        if (toolsBtn2 == nullptr) {
-            std::cerr << "agent_dialog_probe: --shot-tools 复开缺入口钮\n";
-            passed = false;
-        } else {
-            clickElement(*toolsBtn2);
-            composeFrame();
-            composeFrame();
-            composeFrame();
-            if (!probe::captureFramePng(window, runtime, shotTools)) {
-                std::cerr << "agent_dialog_probe: --shot-tools 落图失败: "
-                          << shotTools << "\n";
-                passed = false;
-            }
-            // 复位：关掉弹窗再退出（下一批探针/驱动拿干净页态）
-            const auto* closeBg2 = findElement("agent.dialog.tools.cancel.bg");
-            if (closeBg2 != nullptr) {
-                clickElement(*closeBg2);
-                composeFrame();
-            }
         }
     }
 
