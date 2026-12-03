@@ -40,22 +40,30 @@ void showLightToast(eui::Ui& ui, const std::string& id, const std::string& messa
                     float cx, float cy, const core::theme::Tokens& t) {
     LightToastState& s = lightToastState();
     const auto now = std::chrono::steady_clock::now();
+    const float sinceLastCall =
+        std::chrono::duration<float>(now - s.lastCall).count();
+    const bool staleHang = s.open && sinceLastCall >= kLightToastDurationSec;
 
-    // 新 message 触发：覆盖前一条，重新计时（单实例无队列，符合「轻提示」语义）
+    // 同文案分两路（bug#588 修陈旧悬挂吞提示）：
+    //  · 连续每帧调用（sinceLastCall≈0）：elapsed ≥ dur → 正常过期收尾，
+    //    不再重开——调用方仍在帧循环里，这条 toast 的时间到点了；
+    //  · 停调后悬挂（open=true 但距上次调用 ≥ dur）：上次展示从未收尾，
+    //    本次同文案调用视为新一波提示，重新计时。
     if (s.message != message) {
         s.message = message;
         s.open = true;
         s.startTime = now;
-    }
-
-    // 自动消失：elapsed >= duration → dismiss（§4.10 1.5s）
-    if (s.open) {
-        const float elapsed = std::chrono::duration<float>(now - s.startTime).count();
+    } else if (staleHang || (!s.open && sinceLastCall >= kLightToastDurationSec)) {
+        s.open = true;
+        s.startTime = now;
+    } else if (s.open) {
+        const float elapsed =
+            std::chrono::duration<float>(now - s.startTime).count();
         if (elapsed >= kLightToastDurationSec) {
-            s.open = false;
+            s.open = false;  // 自动消失（§4.10 1.5s；连续调用路径）
         }
     }
-
+    s.lastCall = now;
     if (!s.open || s.message.empty()) return;
 
     drawLightToastPill(ui, id, s.message, cx, cy, t);
@@ -107,6 +115,7 @@ void resetLightToastForTests() {
     s.open = false;
     s.message.clear();
     s.startTime = std::chrono::steady_clock::time_point{};
+    s.lastCall = std::chrono::steady_clock::time_point{};
 }
 
 LightToastState& lightToastStateForTests() {

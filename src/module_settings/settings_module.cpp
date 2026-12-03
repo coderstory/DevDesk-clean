@@ -1760,7 +1760,9 @@ public:
                 refreshWebToken();
             }
             // S1 令牌到期沿自动重生成（设计 §6「服务开即生成密钥，无空档」）：
-            // 上一帧 >0 本帧 ≤0 触发一次；刷新失败不重试（沿不再出现，防每帧刷屏）
+            // 上一帧 >0 本帧 ≤0 触发一次；刷新失败不重试（沿不再出现，防每帧刷屏）。
+            // bug#588：重生成=旧二维码作废（用户已扫的验证器条目随之失配、此后
+            // 每个码必错）——静默换码是报障根因之一，落一条持久可见告知。
             if (webBindLastTokenSec_ > 0 &&
                 webSnapshot_.tokenRemainingSec <= 0 &&
                 webSnapshot_.bindTime == 0 && webSnapshot_.running &&
@@ -1768,6 +1770,8 @@ public:
                 refreshWebToken();
                 webBind_.remainingAttempts = kWebBindMaxAttempts;
                 webBind_.code.clear();
+                webBind_.codeIncomplete = false;
+                webError_ = "二维码已更新，请重新扫码";
             }
             // 首访分支（审查 P1）：设置页首开时令牌可能已过期（服务开≥5 分钟后
             // 首进页、lastTokenSec_ 初值 -1 永不满足上方沿条件）——S1 会拿无 QR
@@ -1784,6 +1788,7 @@ public:
                 classifyWebBindPanel(webSnapshot_, webBind_, nowSec);
             webSnapshot_.bindRemainingAttempts = webBind_.remainingAttempts;
             webSnapshot_.bindLockUntil = webBind_.lockUntil;
+            webSnapshot_.bindCodeIncomplete = webBind_.codeIncomplete;
         }
         if (!webError_.empty()) webSnapshot_.error = webError_;
         webAccessHeight_ = webAccessCardHeight(webSnapshot_, contentW);
@@ -2046,6 +2051,7 @@ private:
 
     void setWebBindCode(const std::string& v) {
         webBind_.code = sanitizeWebBindCode(v);
+        webBind_.codeIncomplete = false;  // 键入即清短码提示（bug#588）
     }
 
     void discardWebBindCode() {
@@ -2080,11 +2086,19 @@ private:
     void confirmWebBinding() {
         auto* svc = webService();
         if (svc == nullptr) return;
-        if (webBind_.code.size() != 6 || webBind_.lockUntil != 0) return;
+        // bug#588：短码点击不再静默——按钮保持可点（卡内未就绪档只降视觉），
+        // 此处置反馈位驱动错误行「请输入 6 位数字」；锁定态有专属可见行
+        //（S3 锁定文案），维持静默返回。
+        if (webBind_.code.size() != 6) {
+            if (webBind_.lockUntil == 0) webBind_.codeIncomplete = true;
+            return;
+        }
+        if (webBind_.lockUntil != 0) return;
         const auto r = svc->confirmBinding(webBind_.code);
         if (r.isOk()) {
             // S5：绑定真值下一帧由快照反映；面板全清（含 dismiss——已绑定无收起态）
             webBind_ = WebBindPanelState{};
+            webError_.clear();
             showWebBindToast("绑定成功");
             if (cfg_.webBindDismissed) {
                 cfg_.webBindDismissed = false;

@@ -34,6 +34,9 @@ struct WebBindPanelState {
     int remainingAttempts = kWebBindMaxAttempts;  // 错码剩余可试次数
     std::int64_t lockUntil = 0;  // unix 秒锁定截止；0 = 未锁定
     std::string code;            // 六位码草稿（sanitizeWebBindCode 口径）
+    // bug#588：短码点击守卫的可见反馈位——确认时草稿非 6 位置真（键入即清），
+    // 卡内在 S2 错误行同位渲染「请输入 6 位数字」。防「禁用态按钮零反馈」。
+    bool codeIncomplete = false;
 };
 
 // 纯逻辑：六位码输入过滤——只收数字（粘贴滤净）、超 6 位截断（设计 §5）。

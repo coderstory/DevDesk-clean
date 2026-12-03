@@ -56,6 +56,9 @@ struct LightToastState {
     bool open = false;
     std::string message;                                // 当前展示的 message
     std::chrono::steady_clock::time_point startTime{};  // open=true 那一刻
+    // bug#588：上次 showLightToast 调用时刻——区分「调用方每帧连调」（正常
+    // 过期判定）与「停调后悬挂的陈旧 open」（同文案新一波提示需重新计时）。
+    std::chrono::steady_clock::time_point lastCall{};
 };
 
 // §4.10 微信式轻提示：调用方每帧调，函数内部判断是否显示。

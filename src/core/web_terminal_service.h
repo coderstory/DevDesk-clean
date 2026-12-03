@@ -50,6 +50,9 @@ struct WebAccessSnapshot {
     WebBindPanelState bindPanel = WebBindPanelState::UnboundCollapsed;
     int bindRemainingAttempts = 5;      // 错码剩余可试次数（5 = 服务防爆破策略上限）
     std::int64_t bindLockUntil = 0;     // unix 秒锁定截止；0 = 未锁定
+    // bug#588 第四槽：短码点击守卫的可见反馈（同三槽口径，模块每帧覆写，
+    // 服务实现不填——默认 false 即未触发）
+    bool bindCodeIncomplete = false;
 };
 
 // 未设置的字段 = 保持原值（补丁语义，唯一写入入口 writeSettings 消费）

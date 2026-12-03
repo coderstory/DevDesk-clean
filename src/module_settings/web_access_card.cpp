@@ -165,7 +165,8 @@ Layout layout(const core::WebAccessSnapshot& s, float cardW) {
     l.locked = l.running && s.bindPanel == core::WebBindPanelState::Locked;
     l.bindErr = l.running &&
                 s.bindPanel == core::WebBindPanelState::Unbound &&
-                s.bindRemainingAttempts < kWebBindMaxAttempts;
+                (s.bindRemainingAttempts < kWebBindMaxAttempts ||
+                 s.bindCodeIncomplete);
     l.qrPanel = (l.running &&
                  s.bindPanel == core::WebBindPanelState::Unbound) || l.locked;
     l.s4 = l.running && !l.qrPanel &&
@@ -607,14 +608,16 @@ void drawWebAccessCard(const CardDrawArgs& args) {
             if (confirmEnabled) {
                 confirmBtn.theme(compTheme, /*primary=*/true);
             } else {
-                // disabled 档（§4.3）：底 surfaceElevated、边 borderMuted、字 textDisabled
+                // 未就绪档（§4.3 视觉：底 surfaceElevated、边 borderMuted、字
+                // textDisabled）——只降视觉不置 element disabled：禁用元素点击
+                // 零派发，用户点了没反应即报障「啥提示都没」；保持可点让
+                // confirmWebBinding 的短码守卫给出可见提示（bug#588）。
                 confirmBtn
                     .colors(t.colors.surfaceElevated, t.colors.surfaceElevated,
                             t.colors.surfaceElevated)
                     .border(1.0f, t.colors.borderMuted)
                     .textColor(t.colors.textDisabled)
-                    .disabledTextColor(t.colors.textDisabled)
-                    .disabled();
+                    .disabledTextColor(t.colors.textDisabled);
             }
             confirmBtn.onClick([f = a.confirmWebBinding] { f(); }).build();
 
@@ -628,13 +631,21 @@ void drawWebAccessCard(const CardDrawArgs& args) {
                     12.0f, kErrRowH, t.colors.errorText);
             } else if (l.bindErr) {
                 const int n = s.bindRemainingAttempts;
-                const std::string tail =
-                    n <= 1 ? std::string("（最后 1 次尝试）")
-                            : "（还剩 " + std::to_string(n) + " 次）";
-                textLineCentered(ui, id + ".bind.err", kPadX,
-                                 roundFs(l.bindErrY), l.leftW,
-                                 "验证码不对，请对照 App 重输" + tail, 12.0f,
-                                 kErrRowH, t.colors.errorText);
+                // bug#588：短码守卫提示与错码行同位互斥呈现
+                if (s.bindCodeIncomplete && n >= kWebBindMaxAttempts) {
+                    textLineCentered(ui, id + ".bind.err", kPadX,
+                                     roundFs(l.bindErrY), l.leftW,
+                                     "请输入 6 位数字后再确认", 12.0f, kErrRowH,
+                                     t.colors.errorText);
+                } else {
+                    const std::string tail =
+                        n <= 1 ? std::string("（最后 1 次尝试）")
+                                : "（还剩 " + std::to_string(n) + " 次）";
+                    textLineCentered(ui, id + ".bind.err", kPadX,
+                                     roundFs(l.bindErrY), l.leftW,
+                                     "验证码不对，请对照 App 重输" + tail, 12.0f,
+                                     kErrRowH, t.colors.errorText);
+                }
             }
 
             // 跳过行（§4.3）：文字钮——透明底、hover 浅染 + 字色 accentText
