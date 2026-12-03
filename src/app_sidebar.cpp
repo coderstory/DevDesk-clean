@@ -4,6 +4,7 @@
 #include "app_registry.h"  // 分组父项元数据（登记表 parent 列）
 #include "app_sidebar.h"
 #include "app_sidebar_internal.h"  // TU 内部缝：fluidHash01 / drawTitlebar（拆 TU 共用）
+#include "app_logo_collapse.h"  // need541
 
 #include "core/component_theme.h"
 #include "core/database.h"
@@ -352,6 +353,13 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
             ui.stack("app.sidebar.brand")
                 .position(0.0f, topPad)
                 .size(kWidth, brandH)
+                .onPress([](const eui::PointerEvent& e, const eui::Rect&) {
+                    ::app::logo_collapse::onBrandPress(e.x, e.y);
+                })
+                .onHover([](bool hovered) {
+                    ::app::logo_collapse::onBrandHover(hovered);
+                })
+                .cursor(eui::CursorShape::Arrow)
                 .content([&] {
                     ui_kit::drawDevDeskLogo(
                         ui, "app.sidebar.brand.mark",
@@ -1037,8 +1045,7 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     // 窗体记忆记账（UAT6）：每帧记录还原态客户区逻辑尺寸 + 最大化标志（退出落盘的
     // 数据源）。须在 splash 早退之前——splash 帧也是主窗帧，启动即最大化的会话靠它
     // 记下最大化态（尺寸则由 main.cpp 的播种兜底）。最大化帧不记尺寸（保留还原态）
-    ::core::window_geometry::noteFrame(screen.width, screen.height,
-                                       app::mainWindowMaximized());
+    ::app::logo_collapse::noteGeometryFrame(screen.width, screen.height);
     // H19 窗高驱动字号封顶：每帧喂窗口逻辑高；封顶档变化时 theme 内部重建 token + 广播
     ::core::theme::setWindowHeight(screen.height);
     // 启动 splash（#196 裁决 2026-11-07）：总长 1.2s = 0.2s 淡入 + 0.9s 进度 +
@@ -1123,6 +1130,7 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     // 2026-11-01 F-09：时长与图标全站统一（此前此处 4.5s / 0xF05A 是全站唯一例外）
     ui_kit::drawToast(ui, screen, "app.notice", g_appNotice,
                       core::theme::componentTokensWeChat(core::theme::current()));
+    ::app::logo_collapse::composeOverlay(ui, screen);  // need541：过渡层/提示
     // 池168（2026-11-04 老板撤销绿白虚框改细黑边）：窗口边框——全窗最外缘非交互
     // 覆盖，放最后保证不被任何内容盖住。最大化态隐藏（need184③）。
     // 圆角按平台真实窗体圆角传入（2026-11-06 修 mac 贴边）：macOS = AppKit 原生

@@ -450,6 +450,8 @@ add_subdirectory(tests)
 add_executable(DevDesk src/main.cpp src/app_sidebar.cpp src/app_assembly.cpp
     # app 壳 TU 拆分（debt419）：流质背景 + 20fps 泵 / 自绘标题栏（原先均在 app_sidebar.cpp）
     src/app_fluid.cpp src/app_titlebar.cpp
+    # need541：主窗 logo 坍缩态控制器（窗口胶水；纯逻辑在 core/logo_collapse_anim）
+    src/app_logo_collapse.cpp
     src/module_toggle_bridge.cpp src/wallpaper_tray_bridge.cpp
     # MCP 桥实现缝（B3）：app_assembly / settings_module 引用 app::mcp::* 符号；
     # 缝本体只依赖 core，不产生 module_mcp 链接边

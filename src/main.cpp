@@ -40,6 +40,7 @@
 #include "git_open_bridge.h"
 #include "module_git/git_module.h"
 #include "app_sidebar.h"
+#include "app_logo_collapse.h"  // need541：logo 坍缩态接线（install / 热键判向）
 #include "module_mcp/mcp_service.h"
 #include "module_mcp/mcp_tools_builtin.h"
 #include "platform/autostart.h"
@@ -1145,6 +1146,8 @@ const DslAppConfig& dslAppConfig() {
                 if (globals.at(combo) != id) continue;
                 if (std::string(id) == "toggleWindow") {
                     // F2：窗口显隐（复用 EUI-NEO requestShow / requestHide 通道）
+                    // need541：logo 态/动画中热键改判为展开（D4），不落隐藏
+                    if (app::logo_collapse::expand()) return;
                     if (app::isMainWindowHidden()) {
                         app::requestShow();
                     } else {
@@ -1199,6 +1202,9 @@ const DslAppConfig& dslAppConfig() {
         core::ticker::subscribe(std::move(drainSub));
         // --minimized 旗标捕获（UAT6 开机自启动）：命中 → 主窗保持托盘态（compose 首帧执行）
         app::assembly::captureMinimizedFlagFromArgv();
+        // need541：logo 坍缩态接线（主窗焦点转发 E3 + 显示请求接管 E5；窗口句柄
+        // 未就绪时由首次焦点回调回填）
+        app::logo_collapse::install();
         LOG_INFO("DevDesk 启动中...");
         LOG_INFO("应用数据目录: " + paths::appDataDir().string());
         // 数据根内置 .gitignore：挡 devdesk.db/-wal 被 `git add .` 误提交；写失败只 WARN 不阻断启动
