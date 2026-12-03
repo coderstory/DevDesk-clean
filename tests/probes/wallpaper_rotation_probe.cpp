@@ -320,6 +320,12 @@ int main(int argc, char* argv[]) {
                      "<exeDir>/assets/mpv/mpv.exe / 开发兜底）\n";
         return 4;
     }
+    // 同 wallpaper_desktop_probe：env 注入归一探针与 controller 的 Release 兜底口径。
+#if defined(_WIN32)
+    ::_putenv((std::string(module::wallpaper::kMpvPathEnvVar) + "=" + mpvPath).c_str());
+#else
+    ::setenv(module::wallpaper::kMpvPathEnvVar, mpvPath.c_str(), 1);
+#endif
     if (usedDevFallback) {
         std::cout << "[INFO] 使用开发兜底 mpv: " << mpvPath << "\n";
     }

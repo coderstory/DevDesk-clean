@@ -167,6 +167,14 @@ int main(int argc, char* argv[]) {
         cleanup();
         return 7;
     }
+    // 探针按「允许兜底」解析，但 Release（NDEBUG）下 controller 侧 devFallbackAllowed()
+    // 拒用同一兜底（mpv_controller.cpp）——把探针解析出的路径经 env 显式注入：env 命中
+    // 是 controller resolve 的最高优先级且不受 Release 限制，两侧口径归一。
+#if defined(_WIN32)
+    ::_putenv((std::string(module::wallpaper::kMpvPathEnvVar) + "=" + mpvPath).c_str());
+#else
+    ::setenv(module::wallpaper::kMpvPathEnvVar, mpvPath.c_str(), 1);
+#endif
     if (usedDevFallback) {
         std::cout << "[INFO] 使用开发兜底 mpv: " << mpvPath << "\n";
     }
