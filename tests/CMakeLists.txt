@@ -47,6 +47,8 @@ add_executable(devdesk_tests
     # bug#570：IME 锚点视口钳制（EUI-NEO clampImeRectToViewport）——候选窗
     # 画到窗体外的防回归几何锚（真 IME 无头不可测，钉纯几何契约）
     test_core/test_ime_anchor_clamp.cpp
+    # need#541：主窗 logo 坍缩态纯逻辑（状态机/插值/双击/账本），无窗口依赖
+    test_core/test_logo_collapse_state.cpp
     # bug#228：主窗可见态裁定的纯逻辑（visibleFromNativeFlags，含 cloak 归一入参）
     test_platform/test_window_visibility.cpp
     test_core/test_tool_registry.cpp
