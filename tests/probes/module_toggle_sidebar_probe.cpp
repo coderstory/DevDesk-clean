@@ -369,8 +369,9 @@ int main(int argc, char* argv[]) {
               countId(*ui, "app.sidebar.item.Git.hit") == 1,
           "重复 on：Git 条目应恰好 1 份（幂等注册，不产生重复条目）");
 
-    // 6) 收缩按钮几何（直径按档 28/25 正圆 + 1px 常态描边 + 区 50.6/47.2 内垂直
-    //    居中后上提 4px + 热区外扩 4px）+ 真点击切换侧栏宽度 + hover 一次性粒子
+    // 6) 收缩按钮几何（直径展开 38.4/34.8、折叠 32/29 正圆 + 1px 常态描边 +
+    //    区展开 57/53、折叠 50.6/47.2 内垂直居中后上提 4px + 热区外扩 4px）+
+    //    真点击切换侧栏宽度 + hover 一次性粒子
     //（12 颗 / 4~6px / 0.75 / 800ms+延迟 0~80ms；迸发/自止/重触发）。
     //    hover 驱动走热区 onHoverChanged 手调（锁屏机无真实指针 move 注入；与真指针
     //    共用同一接线，回调由 EUI 命中派发写入）。
@@ -385,9 +386,12 @@ int main(int argc, char* argv[]) {
                                        ? sidebarRoot->frame.height
                                        : static_cast<float>(args.windowH) - 40.0f;
         const bool tierNormal = availHActual >= 712.0f;
-        // 2026-12-01 老板令（app_sidebar.cpp:271-285）：视觉钮径 28→32 / 25→29
-        // 放大一档（仍正圆，热区外扩 4px → 40/37，预留区 50.6/47.2 不变）。
-        const float expToggleSize = tierNormal ? 32.0f : 29.0f;
+        // bug#582 两态分流（app_sidebar.cpp:271-295）：#562 的放大只保留在展开态
+        // 且再缩 20%（48/43.5 → 38.4/34.8，预留区 57.0/53.0）；折叠态回原
+        // 32/29 + 预留区 50.6/47.2。本段先测展开态（侧栏 200 起步），折叠后
+        // 按折叠态值验水平居中与钮径。
+        const float expToggleSize = tierNormal ? 38.4f : 34.8f;
+        const float expFoldedSize = tierNormal ? 32.0f : 29.0f;
         const float expRadius = expToggleSize * 0.5f;
         const auto* toggle =
             ui != nullptr ? ui->find("app.sidebar.toggle") : nullptr;
@@ -400,7 +404,7 @@ int main(int argc, char* argv[]) {
             check(nearEq(toggle->border.width, 1.0f),
                   "§6 常态应有 1px 圆框描边");
             // 预留区内垂直居中后上提 4px：钮心 y = 侧栏底 − 区高一半 − 4
-            const float expZone = tierNormal ? 50.6f : 47.2f;
+            const float expZone = tierNormal ? 57.0f : 53.0f;
             const auto* sidebarEl = ui->find("app.sidebar");
             check(sidebarEl != nullptr &&
                       nearEq(toggle->frame.y + toggle->frame.height * 0.5f,
@@ -413,7 +417,8 @@ int main(int argc, char* argv[]) {
             if (hot != nullptr) {
                 check(nearEq(hot->frame.width, expToggleSize + 8.0f) &&
                           nearEq(hot->frame.height, expToggleSize + 8.0f),
-                      "§6 热区应 40/37（绘制区外扩 4px）");
+                      "§6 热区应绘制区外扩 4px（展开态 " +
+                          std::to_string(expToggleSize + 8.0f) + "）");
                 check(hot->onClick != nullptr, "§6 点击回调应在热区");
             }
             // 真点击（Press/Release 成对排队 → 下一帧消费）→ 侧栏 200→72。
@@ -426,11 +431,16 @@ int main(int argc, char* argv[]) {
                 const auto* folded =
                     ui != nullptr ? ui->find("app.sidebar.toggle") : nullptr;
                 const float expFoldX =
-                    (72.0f - expToggleSize) * 0.5f;  // 20（正常）/ 21.5（矮窗档）
+                    (72.0f - expFoldedSize) * 0.5f;  // 20（正常）/ 21.5（矮窗档）
                 check(folded != nullptr &&
                           nearEq(folded->frame.x, expFoldX),
                       "§6 折叠态按钮应水平居中 ((72-尺寸)/2=" +
                           std::to_string(expFoldX) + ")");
+                // bug#582 契约：折叠态回原钮径 32/29（两态分流的另一半）
+                check(folded != nullptr &&
+                          nearEq(folded->frame.width, expFoldedSize) &&
+                          nearEq(folded->frame.height, expFoldedSize),
+                      "§6 折叠态按钮直径应 " + std::to_string(expFoldedSize));
                 const auto* foldedHot =
                     ui != nullptr ? ui->find("app.sidebar.toggle.hot") : nullptr;
                 if (foldedHot != nullptr) {

@@ -190,11 +190,13 @@ int main(int argc, char* argv[]) {
           "F2 聚焦后 Ctrl+V 零 \\x16（页闸吞键，无 keyencoder C0 泄漏）");
 
     // ── C. 其他 Ctrl 组合不受页闸影响：Ctrl+L 仍编 \x0c ──
+    // 注入用纯 CONTROL：Ctrl+L 是终端语义键，真实平台无 Ctrl+Super 同按组合——
+    // 双修饰嵌合会撞 keyencoder 的 super 门禁（mac Cmd 不进终端键流）按设计被拒。
     const std::size_t beforeC = backend.last->writes.size();
     probe::queueKey(window, runtime, GLFW_KEY_L, core::KeyAction::Press,
-                    GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
+                    GLFW_MOD_CONTROL);
     probe::queueKey(window, runtime, GLFW_KEY_L, core::KeyAction::Release,
-                    GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
+                    GLFW_MOD_CONTROL);
     composeFrame();
     check(backend.last->writes.size() == beforeC + 1 &&
               hasWrite(*backend.last, "\x0c", false),
