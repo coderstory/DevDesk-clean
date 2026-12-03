@@ -90,6 +90,8 @@ constexpr const char* kWebKeyService = "devdesk.web_terminal";
 constexpr const char* kWebKeyAccount = "cookie_key";
 // need#583：与 web_terminal_service.cpp 匿名空间同值（服务侧常量不可见测试侧）
 constexpr const char* kTotpSecretAccount = "totp_secret";
+// bug#588 续：同款口径
+constexpr const char* kLastLoginAccount = "web_last_login";
 
 // 从 QR payload（otpauth URI）解析 base32 secret——桌面确认用码的推导路径，
 // 与真实用户路径同构（扫码 → 验证器得 secret → 出码）
@@ -546,6 +548,7 @@ REGISTER_TEST(web_qr_matrix_from_otpauth,
     setEnv("DEVDESK_WEB_PORT", "28787");
     WebTerminalService service;
     clearEnv("DEVDESK_WEB_PORT");
+    service.setPortForTest(0);  // 临时端口：真机应用开网页终端时 7878 必被占
     auto started = service.start();
     DOCTEST_REQUIRE(started.isOk());
     auto snap = service.snapshot();
@@ -586,6 +589,7 @@ REGISTER_TEST(web_desktop_confirm_binding_loop,
     test_support::TestDb tdb("devdesk_test_webtotp_", "confirm");
     test_support::ScopedAppDatabase reg(tdb.handle());
     WebTerminalService svc;
+    svc.setPortForTest(0);  // 临时端口：默认 7878 会被真机运行中的应用占用
     DOCTEST_REQUIRE(svc.start().isOk());
     (void)svc.snapshot();  // QR 缓存由快照填充，payload 断言前先出一帧
     const auto secret = secretFromQrPayload(svc.qrPayloadForTest());
@@ -625,6 +629,7 @@ REGISTER_TEST(web_totp_binding_persists_across_restart,
     std::string storedHex;
     {
         WebTerminalService a;
+        a.setPortForTest(0);  // 临时端口：同上（真机应用占 7878 时本用例必红）
         DOCTEST_REQUIRE(a.start().isOk());
         (void)a.snapshot();  // QR 缓存由快照填充
         const auto secret = secretFromQrPayload(a.qrPayloadForTest());
@@ -653,6 +658,43 @@ REGISTER_TEST(web_totp_binding_persists_across_restart,
     // 再重启：不复活（用户语义：删除绑定后下次要重绑）
     WebTerminalService c;
     DOCTEST_CHECK_EQ(c.snapshot().bindTime, std::int64_t{0});
+    return true;
+})
+
+// bug#588 续：最近登录落 app_secrets——重启（新实例）还原；撤销清行不复活。
+// 事故：票据/绑定都能活过重启而登录记录清零，设置卡「最近登录=从未登录」
+// 让已登录用户误判从没登录过（2026-12-03 真机报障：在线设备/登入记录没值）。
+REGISTER_TEST(web_last_login_persists_across_restart,
+              "web: 最近登录落 app_secrets，重启还原/撤销清行", {
+    clearEnv("DEVDESK_WEB_AUTOSTART");
+    clearEnv("DEVDESK_WEB_PORT");
+    test_support::TestDb tdb("devdesk_test_weblogin_", "restart");
+    test_support::ScopedAppDatabase reg(tdb.handle());
+    constexpr std::int64_t kLoginAt = 1763900000;
+    {
+        // 种入绑定（还原登录记录的前置：未绑定时还原无意义）+ 登录行。
+        // setPortForTest(0)=OS 临时端口：默认 7878 会被真机运行中的应用占用
+        // （2026-12-03 实测：应用开网页终端时本用例必红）。
+        WebTerminalService seed;
+        seed.setPortForTest(0);
+        DOCTEST_REQUIRE(seed.start().isOk());
+        (void)seed.snapshot();
+        const auto secret = secretFromQrPayload(seed.qrPayloadForTest());
+        DOCTEST_REQUIRE(seed.confirmBinding(totpCode(secret, testNow())).isOk());
+        (void)seed.stop();
+        auto saved = core::secrets_store::set(tdb.handle(), kWebKeyService,
+                                              kLastLoginAccount,
+                                              std::to_string(kLoginAt));
+        DOCTEST_REQUIRE(saved.isOk());
+    }
+    // 重启：新实例同库——登录记录还原（修复前纯内存必丢显示「从未登录」）
+    WebTerminalService b;
+    DOCTEST_CHECK_EQ(b.snapshot().lastLogin, kLoginAt);
+    // 撤销绑定：登录行随绑定清（绑定没了登录态无从谈起）
+    DOCTEST_REQUIRE(b.revokeBinding().isOk());
+    auto gone = core::secrets_store::get(tdb.handle(), kWebKeyService,
+                                         kLastLoginAccount);
+    DOCTEST_CHECK(gone.isFail());
     return true;
 })
 

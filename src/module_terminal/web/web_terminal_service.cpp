@@ -53,6 +53,10 @@ constexpr const char* kCookieKeyService = "devdesk.web_terminal";
 constexpr const char* kCookieKeyAccount = "cookie_key";
 constexpr const char* kTotpSecretAccount = "totp_secret";
 constexpr const char* kTotpBoundAtAccount = "totp_bound_at";
+// bug#588 续：最近登录同通道落库（unix 秒十进制文本）——票据/绑定都能活过
+// 服务重启，登录记录被清会让用户误判「从没登录过」。在线设备是当前连接
+// 语义，重启归零正确（浏览器重连即回），不持久化。
+constexpr const char* kLastLoginAccount = "web_last_login";
 
 std::string hexFromBytes(const std::vector<std::uint8_t>& bytes) {
     static const char kHex[] = "0123456789abcdef";
@@ -159,7 +163,7 @@ WebTerminalService::WebTerminalService()
     tickets_ = TicketStore::loadFromFile(core::paths::appDataDir() / "web_tickets.dat");
     // need#583 追加：已绑定态从 app_secrets 装载（重启后验证器条目不作废、
     // totp.login 验码链完整）；未落库 = 未绑定，库异常保持未绑定（restore 内判）
-    restoreTotpBinding();
+    restorePersistedAuthState();
     // cookie_key 不在此生成：必须从 app_secrets 载入/落库（重启后旧票据仍可验签）。
     if (devConfig_.autostart) {
         if (devConfig_.port > 0) port_ = devConfig_.port;
@@ -290,8 +294,10 @@ core::Result<void> WebTerminalService::revokeBinding() {
         boundAt_ = 0;
         lastLogin_ = 0;
         // need#583：删除绑定 = 验证器条目作废——持久化行必须一并清，否则重启后
-        // 旧绑定复活（用户语义：下次要重绑）
+        // 旧绑定复活（用户语义：下次要重绑）。登录记录同清（绑定都没了，登录
+        // 态无从谈起）。
         clearPersistedTotpLocked();
+        (void)core::secrets_store::erase(kCookieKeyService, kLastLoginAccount);
         persistTicketsLocked();
     }
     bridge_.publish("revoke", "{}", /*control=*/true);
@@ -333,7 +339,7 @@ bool WebTerminalService::completeBindingLocked(std::int64_t now) {
     // 落库失败回滚（settings 落库回滚先例）：不宣告完成、不留「重启即丢」的半绑定。
     // 原令牌已被 confirm 消费，重生成一张待绑定令牌让用户整流程重来。
     // 审查 P1：partial-write（secret 已落、bound_at 失败）必须清行——不清则重启
-    // restoreTotpBinding 复活半绑定（boundAt=0 误判未绑定，refreshToken 静默作废）。
+    // restorePersistedAuthState 复活半绑定（boundAt=0 误判未绑定，refreshToken 静默作废）。
     clearPersistedTotpLocked();
     totpSecret_.clear();
     auto token = makeBindToken(now);
@@ -375,7 +381,7 @@ void WebTerminalService::clearPersistedTotpLocked() const {
     }
 }
 
-void WebTerminalService::restoreTotpBinding() {
+void WebTerminalService::restorePersistedAuthState() {
     auto stored = core::secrets_store::get(kCookieKeyService, kTotpSecretAccount);
     if (stored.isFail()) {
         if (stored.errorCode() != core::ErrorCode::NotFound) {
@@ -402,6 +408,18 @@ void WebTerminalService::restoreTotpBinding() {
     totpSecret_ = std::move(secret);
     bound_ = true;
     boundAt_ = boundAt;
+    // bug#588 续：登录记录还原（票据在文件、绑定在库，各自还原后登录记录
+    // 单独在内存会与「票据免登录存活」矛盾——重启显示「从未登录」）
+    auto lastLoginStored =
+        core::secrets_store::get(kCookieKeyService, kLastLoginAccount);
+    if (lastLoginStored.isOk()) {
+        char* end = nullptr;
+        const long long parsed =
+            std::strtoll(lastLoginStored.value().c_str(), &end, 10);
+        if (end != nullptr && *end == '\0' && parsed > 0) {
+            lastLogin_ = static_cast<std::int64_t>(parsed);
+        }
+    }
 }
 
 core::Result<void> WebTerminalService::writeSettings(const core::TerminalSettingsPatch& patch) {
@@ -963,6 +981,9 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
             return makeInnerError(500, "ticket_failed");
         }
         lastLogin_ = now;
+        // bug#588 续：登录记录落库（重启还原）；失败不阻断登录（内存值已设）
+        (void)core::secrets_store::set(kCookieKeyService, kLastLoginAccount,
+                                       std::to_string(now));
         session->setTicketId(issued.value().ticket.idHex);
         persistTicketsLocked();
         JsonObject out;
@@ -1024,6 +1045,9 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
         auto issued = tickets_.issue(cookieKey_, now);
         if (!issued.isOk()) return makeInnerError(409, "too_many_tickets");
         lastLogin_ = now;
+        // bug#588 续：登录记录落库（重启还原）；失败不阻断登录（内存值已设）
+        (void)core::secrets_store::set(kCookieKeyService, kLastLoginAccount,
+                                       std::to_string(now));
         session->setTicketId(issued.value().ticket.idHex);
         persistTicketsLocked();
         JsonObject out;

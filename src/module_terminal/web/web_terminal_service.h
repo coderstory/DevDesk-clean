@@ -165,7 +165,7 @@ private:
     void clearPersistedTotpLocked() const;
     // 启动时装载持久化绑定（ctor 调用，无需 mutex_）。行缺失 = 未绑定；库不可用
     // /形态非法 → 保持未绑定并 LOG_ERROR（不生成假态冒充，口径同 cookie_key）
-    void restoreTotpBinding();
+    void restorePersistedAuthState();
     void persistTicketsLocked() const;
     void refreshAllowedHostsLocked();
 
