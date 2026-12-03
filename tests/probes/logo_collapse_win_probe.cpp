@@ -124,8 +124,9 @@ int main(int argc, char* argv[]) {
           "W4 程序化 setWindowRect 到 72x72 生效（min=max 等价锁尺寸）");
     core::window::setWindowSizeLimits(window, 1000, 640, 0, 0);
 
-    // ---- W3：SetWindowPos 逐帧帧时 ----
-    std::cout << "[W3] 逐帧 setWindowRect 帧时（40 帧）\n";
+    // ---- W3：SetWindowPos 逐帧帧时（72 限制生效下测——放宽后再测只是大窗帧时）----
+    std::cout << "[W3] 逐帧 setWindowRect 帧时（40 帧，min=72 生效）\n";
+    core::window::setWindowSizeLimits(window, 72, 72, 0, 0);
     double sum = 0.0, maxMs = 0.0;
     for (int i = 1; i <= 40; ++i) {
         const double t = static_cast<double>(i) / 40.0;
@@ -139,6 +140,7 @@ int main(int argc, char* argv[]) {
     }
     std::cout << "  avg=" << (sum / 40.0) << "ms max=" << maxMs << "ms\n";
     check((sum / 40.0) <= 5.0, "W3 平均帧时 ≤5ms（逐帧缩放可行）");
+    core::window::setWindowSizeLimits(window, 0, 0, 0, 0);
     core::window::setWindowRect(window, 200, 200, 480, 320);
 
     // ---- W1/W2：任务栏三态手点录制 ----

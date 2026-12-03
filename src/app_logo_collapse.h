@@ -16,7 +16,7 @@ namespace app::logo_collapse {
 // 需要窗口句柄的 E4/E6 在首次坍缩时再挂。
 void install();
 
-// 动画中或 logo 态（全局热键判向用：这些态下 F2 应展开而不是隐藏）。
+// 动画中或 logo 态（标题区命中守卫用：这些态下整窗算标题区）。
 bool isActive();
 
 // 展开入口（热键/Dock/显示请求之外的宿主侧入口）。已接管返回 true。

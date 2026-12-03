@@ -25,13 +25,17 @@ namespace {
 using namespace core::logo_collapse;
 
 // 主窗句柄无公开查询口，由首次主窗焦点回调回填；未就绪时不启动坍缩（不留半截态）。
-// 几何全部换算到窗口单位再进状态机——setWindowRect/尺寸限制同口径，逻辑值只在读
-// 侧栏元素时出现。
 core::window::Handle g_handle = nullptr;
-core::window::Handle g_styledHandle = nullptr;  // E6/E4 已挂句柄（幂等守卫）
+core::window::Handle g_styledHandle = nullptr;  // E4/E6/双击 已挂句柄（幂等守卫）
 float g_logicalW = 0.0f, g_logicalH = 0.0f;     // 当帧客户区逻辑尺寸
 bool g_maximized = false;
 Rect g_brandLogical{};  // 品牌 logo 当帧几何（逻辑单位）
+// 坍缩会话目标矩形 + 缩放：进入 Collapsing 时算一次——动画期窗口只有 72，侧栏
+// 布局会塌缩，品牌几何与多显示器枚举都不能每帧再取
+Rect g_logoRect{};
+double g_scale = 1.0;
+// 显示入口撞上托盘隐藏：默认恢复路径负责真正显示，焦点回调接上展开
+bool g_expandAfterShow = false;
 
 Animator g_animator;
 DoubleClick g_doubleClick{kClickMs, kClickSlop};
@@ -63,35 +67,39 @@ int units(double v) { return static_cast<int>(std::lround(v)); }
 Rect currentWindowRect() {
     int x = 0, y = 0;
     core::window::getWindowPos(g_handle, x, y);
-    const double s = unitScale();
     return Rect{static_cast<double>(x), static_cast<double>(y),
-                static_cast<double>(g_logicalW) * s, static_cast<double>(g_logicalH) * s};
+                static_cast<double>(g_logicalW) * g_scale,
+                static_cast<double>(g_logicalH) * g_scale};
 }
 
-// logo 屏幕中心：窗口原点 + 品牌元素中心（逻辑 → 窗口单位）
-Point logoScreenCenter() {
-    int x = 0, y = 0;
-    core::window::getWindowPos(g_handle, x, y);
-    const double s = unitScale();
-    return Point{static_cast<double>(x) + (g_brandLogical.x + g_brandLogical.w * 0.5) * s,
-                 static_cast<double>(y) + (g_brandLogical.y + g_brandLogical.h * 0.5) * s};
-}
-
-// logo 态目标矩形：以 C 为心的 72 方，越界整体平移入所在显示器工作区
-Rect logoWindowRect() {
-    const Point c = logoScreenCenter();
-    core::window_layout::WorkArea area;
+// 含 (px,py) 的显示器工作区；枚举失败返回 0 宽（clampInto 按「无信息」原样处理）
+core::window_layout::WorkArea workAreaAt(const Point& p) {
     for (const auto& monitor : core::window::getMonitorWorkAreas()) {
-        if (c.x >= monitor.x && c.x < monitor.x + monitor.width && c.y >= monitor.y &&
-            c.y < monitor.y + monitor.height) {
-            area.x = monitor.x;
-            area.y = monitor.y;
-            area.width = monitor.width;
-            area.height = monitor.height;
-            break;
+        if (p.x >= monitor.x && p.x < monitor.x + monitor.width && p.y >= monitor.y &&
+            p.y < monitor.y + monitor.height) {
+            return core::window_layout::WorkArea{monitor.x, monitor.y, monitor.width,
+                                                 monitor.height};
         }
     }
-    return clampInto(squareAround(c, kLogoWindow * unitScale()), area);
+    return core::window_layout::WorkArea{};
+}
+
+// 最大化时 glfwGetWindowPos / compose 尺寸都是「还原矩形」或铺满值：R0 与 logo 锚点
+// 一律按工作区原点 + 品牌偏移重算（D3：最大化态可坍缩）
+Rect workAreaWindowRect() {
+    int x = 0, y = 0;
+    core::window::getWindowPos(g_handle, x, y);
+    const core::window_layout::WorkArea area =
+        workAreaAt(Point{static_cast<double>(x) + 1.0, static_cast<double>(y) + 1.0});
+    if (area.width <= 0 || area.height <= 0) return currentWindowRect();
+    return Rect{static_cast<double>(area.x), static_cast<double>(area.y),
+                static_cast<double>(area.width), static_cast<double>(area.height)};
+}
+
+Rect logoRectFrom(double originX, double originY) {
+    const Point c{originX + (g_brandLogical.x + g_brandLogical.w * 0.5) * g_scale,
+                  originY + (g_brandLogical.y + g_brandLogical.h * 0.5) * g_scale};
+    return clampInto(squareAround(c, kLogoWindow * g_scale), workAreaAt(c));
 }
 
 void stopAnimation() {
@@ -115,8 +123,8 @@ void applyRect(const Rect& r) {
 
 void enterLogoSteadyState();
 void finishExpand();
+void startAnimation();
 
-// 逐帧：先推进再落矩形——终帧 progress 恰为 1（Logo）/ 0（Expanded），不会漏落
 void tick(core::ticker::Now, void*) {
     if (g_handle == nullptr) {
         stopAnimation();
@@ -127,7 +135,7 @@ void tick(core::ticker::Now, void*) {
         std::chrono::duration<double, std::milli>(now - g_lastTick).count();
     g_lastTick = now;
     const Step step = g_animator.advance(dtMs);
-    applyRect(lerpRect(g_animator.snapshot().rect, logoWindowRect(), g_animator.progress()));
+    applyRect(lerpRect(g_animator.snapshot().rect, g_logoRect, g_animator.progress()));
     if (step == Step::Running) {
         app::requestUpdate();
         return;
@@ -153,24 +161,42 @@ void startAnimation() {
         return;
     }
     const bool collapsing = g_animator.state() == State::Collapsing;
-    if (collapsing && !g_animator.snapshot().valid) {
+    g_scale = unitScale();
+    if (collapsing) {
         RestoreSnapshot snap;
-        snap.rect = currentWindowRect();
         snap.maximized = g_maximized;
-        snap.frozenLogicalWidth = g_logicalW;
-        snap.frozenLogicalHeight = g_logicalH;
+        if (g_maximized) {
+            // compose 尺寸此时是铺满值：还原尺寸只在账本（ledgerFrame 只写还原值）
+            const auto saved = core::window_geometry::current();
+            snap.rect = workAreaWindowRect();
+            snap.frozenLogicalWidth =
+                saved.valid ? static_cast<double>(saved.logicalWidth) : g_logicalW;
+            snap.frozenLogicalHeight =
+                saved.valid ? static_cast<double>(saved.logicalHeight) : g_logicalH;
+            g_logoRect = logoRectFrom(snap.rect.x, snap.rect.y);
+        } else {
+            snap.rect = currentWindowRect();
+            snap.frozenLogicalWidth = g_logicalW;
+            snap.frozenLogicalHeight = g_logicalH;
+            g_logoRect = logoRectFrom(snap.rect.x, snap.rect.y);
+        }
         snap.valid = true;
         g_animator.setSnapshot(snap);
+        // 只降下限、不设上限：max=tile 会连逐帧 SetWindowPos 一起钳到 72
+        //（Windows WM_GETMINMAXINFO 对程序化改尺寸同样生效），动画就无从展开
+        const int tile = units(kLogoWindow * g_scale);
+        core::window::setWindowSizeLimits(g_handle, tile, tile, 0, 0);
+    } else {
+        // 展开前放开 min=max：锁定态下每帧目标尺寸都会被钳回 logo 尺寸
+        core::window::setWindowSizeLimits(g_handle, 0, 0, 0, 0);
     }
-    // Windows 的 WM_GETMINMAXINFO 会钳一切改尺寸：先降下限再发第一帧
-    const int tile = units(kLogoWindow * unitScale());
-    core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);
     if (platform::reduced_motion::systemReducedMotion()) {
         g_animator.advance(kAnimMs);
-        applyRect(collapsing ? logoWindowRect() : g_animator.snapshot().rect);
         if (collapsing) {
+            applyRect(g_logoRect);
             enterLogoSteadyState();
         } else {
+            applyRect(g_animator.snapshot().rect);
             finishExpand();
         }
         app::requestUpdate();
@@ -186,7 +212,10 @@ void startAnimation() {
 void enterLogoSteadyState() {
     if (g_styledHandle != g_handle) {
         g_styledHandle = g_handle;
-        // 整窗面接管拖动/双击（E6）：拖拽仍交系统原生，只把双击接到展开
+        // 稳态锁死尺寸（动画期只锁下限，见 startAnimation）
+        const int tile = units(kLogoWindow * g_scale);
+        core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);
+        // 整窗面接管拖动与 hover（E6）：拖拽仍交系统原生，双击接到展开
         core::window::setCustomWindowChromeSurface(
             g_handle, true,
             core::platform::CustomChromeSurfaceCallbacks{
@@ -201,6 +230,10 @@ void enterLogoSteadyState() {
                 [] {
                     if (g_animator.request(Trigger::DoubleClick) == Action::Expand)
                         startAnimation();
+                },
+                [] {
+                    g_plateHovered = false;
+                    app::requestUpdate();
                 }});
         // 最小化请求否决（E4，Windows 任务栏按钮）：logo 态改展开并吞掉
         core::window::setWindowMinimizeRequestHandler(g_handle, [] {
@@ -208,6 +241,14 @@ void enterLogoSteadyState() {
             if (g_animator.request(Trigger::MinimizeRequest) == Action::Expand)
                 startAnimation();
             return true;
+        });
+        // 72 窗里标题区按钮带比窗还宽，标题区命中恒假（见 titlebarCaptionHit 的
+        // logo 态守卫）；双击语义必须由宿主的标题区双击接管，不吃框架默认的
+        // 「双击最大化」（Windows 自绘壳窗口过程）
+        core::window::setWindowCaptionDoubleClickHandler(g_handle, [] {
+            if (g_animator.request(Trigger::DoubleClick) == Action::Expand)
+                startAnimation();
+            return true;  // logo 态双击恒为展开，不走框架默认最大化/还原
         });
     }
     LOG_INFO("logo 坍缩：进入 logo 态");
@@ -218,10 +259,13 @@ void finishExpand() {
         core::window::setCustomWindowChromeSurface(
             g_handle, false, core::platform::CustomChromeSurfaceCallbacks{});
         core::window::setWindowMinimizeRequestHandler(g_handle, nullptr);
+        core::window::setWindowCaptionDoubleClickHandler(g_handle, nullptr);
         // 展开终帧后才放开下限（提前放开会把仍在 72 的窗口瞬间顶回）
         core::window::setWindowSizeLimits(g_handle, app::minimumWindowWidth(),
                                           app::minimumWindowHeight(), 0, 0);
         if (g_animator.snapshot().maximized) core::window::maximizeWindow(g_handle);
+        // 快照只服务本次坍缩：不清会让同会话第二次坍缩复用首次矩形
+        g_animator.setSnapshot(RestoreSnapshot{});
     }
     g_styledHandle = nullptr;
     g_plateHovered = false;
@@ -234,17 +278,26 @@ void install() {
     app::setMainWindowFocusChangedHandler(
         [](core::window::Handle handle, bool focused, app::WindowActivationSource source) {
             if (handle != nullptr) g_handle = handle;
-            // 只在 logo 态、且是外部激活（Dock/Alt+Tab）时展开；窗内点击激活不算
-            if (!focused || source != app::WindowActivationSource::External) return;
-            if (g_animator.state() == State::Logo &&
-                g_animator.request(Trigger::ExternalActivate) == Action::Expand)
+            if (!focused) return;
+            const bool afterShow = g_expandAfterShow;
+            g_expandAfterShow = false;
+            // 外部激活（Dock/Alt+Tab）才展开（D11）；托盘唤起后由 afterShow 接上
+            if (!afterShow && source != app::WindowActivationSource::External) return;
+            // 坍缩中 request 返回 DeferExpand（只挂一条），不会重启动画
+            if (g_animator.request(Trigger::ExternalActivate) == Action::Expand)
                 startAnimation();
         });
-    // 显示请求接管（E5）：托盘 Show / Dock reopen / requestShow 三路都经这里
+    // 显示请求接管（E5）：托盘 Show / Dock reopen / requestShow 三路都经这里。
+    // 不吞默认恢复——默认路径负责把托盘/最小化/隐藏三态真正显示出来；隐藏态
+    // 挂一条展开给焦点回调，已可见态当帧直接起动画
     app::setMainWindowRestoreHandler([] {
-        if (g_animator.state() == State::Expanded) return false;  // 走默认恢复
+        if (g_animator.state() == State::Expanded) return false;
+        if (app::isMainWindowHidden()) {
+            g_expandAfterShow = true;
+            return false;
+        }
         if (g_animator.request(Trigger::ShowRequest) == Action::Expand) startAnimation();
-        return true;
+        return false;
     });
 }
 
@@ -252,6 +305,12 @@ bool isActive() { return g_animator.state() != State::Expanded; }
 
 bool expand() {
     if (g_animator.state() == State::Expanded) return false;
+    if (app::isMainWindowHidden()) {
+        // 隐藏到托盘时窗口不可见：先走默认恢复显示，焦点回调接上展开
+        g_expandAfterShow = true;
+        app::requestShow();
+        return true;
+    }
     if (g_animator.request(Trigger::ShowRequest) == Action::Expand) startAnimation();
     return true;
 }
@@ -276,7 +335,6 @@ void onBrandHover(bool hovered) {
     if (g_animator.state() != State::Expanded) return;  // logo 态不出提示
     g_hoverSince = std::chrono::steady_clock::now();
     stopHover();
-    // 500ms 自计（TooltipBuilder 无延时能力）
     g_hoverTick = core::ticker::subscribe(core::ticker::Subscription{
         "logo_collapse.tooltip",
         [](core::ticker::Now, void*) {
@@ -296,12 +354,16 @@ void onBrandHover(bool hovered) {
 }
 
 void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
-    // 品牌几何每帧自取（运行时值；不往侧栏加查询函数）
     if (const core::dsl::Element* brand = ui.find("app.sidebar.brand.mark"))
         g_brandLogical = Rect{brand->frame.x, brand->frame.y, brand->frame.width,
                               brand->frame.height};
-    const core::theme::Tokens& t = core::theme::current();
     const State state = g_animator.state();
+    // F-08：logo 态被要求进全屏 = 展开（全屏由系统/用户撤出，EUI 无全屏退出 API）
+    if (state == State::Logo && app::mainWindowFullscreen()) {
+        if (g_animator.request(Trigger::ShowRequest) == Action::Expand) startAnimation();
+        return;
+    }
+    const core::theme::Tokens& t = core::theme::current();
     if (state == State::Expanded) {
         if (g_tooltipVisible) {
             components::tooltip(ui, "app.logo.tooltip")
@@ -314,7 +376,9 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
         }
         return;
     }
-    // 过渡/logo 态：面层随收拢进度淡入盖住内容；logo 恒在窗口中心（R1 以 C 为心）
+    // 内容 120ms 淡出/淡入落在根节点：opacity 在渲染时继承整树（POC P3 实证）
+    if (core::dsl::Element* root = ui.find("app.root"))
+        root->opacity = static_cast<float>(contentOpacity(state, g_animator.elapsedMs()));
     const double p = g_animator.progress();
     const eui::Color plate =
         (state == State::Logo && g_plateHovered) ? t.colors.hover : t.colors.sidebarBg;
@@ -335,18 +399,19 @@ void noteGeometryFrame(float liveW, float liveH) {
     g_logicalW = liveW;
     g_logicalH = liveH;
     g_maximized = app::mainWindowMaximized();
-    const LedgerFrame frame = core::logo_collapse::ledgerFrame(
-        g_animator.state(), g_animator.snapshot(), liveW, liveH, g_maximized);
+    const bool collapsed = g_animator.state() != State::Expanded;
+    const LedgerFrame frame =
+        ledgerFrame(g_animator.state(), g_animator.snapshot(), liveW, liveH, g_maximized);
     if (frame.width <= 0.0 || frame.height <= 0.0) {
-        core::window_geometry::noteFrame(liveW, liveH, g_maximized);  // 无冻结值：原样
+        // 最大化帧只刷新标志；坍缩态无冻结值（不可达）时不拿 72 写账本
+        if (!collapsed) core::window_geometry::noteFrame(liveW, liveH, frame.maximized);
         return;
     }
-    // noteFrame 在 maximized 帧不写尺寸：冻结值须尺寸与标志一并落，先写尺寸再写标志
+    // noteFrame 在最大化帧不写尺寸：冻结值须尺寸与标志一并落，先写尺寸再写标志
     core::window_geometry::noteFrame(static_cast<float>(frame.width),
                                      static_cast<float>(frame.height), false);
-    if (frame.maximized)
-        core::window_geometry::noteFrame(static_cast<float>(frame.width),
-                                         static_cast<float>(frame.height), true);
+    core::window_geometry::noteFrame(static_cast<float>(frame.width),
+                                     static_cast<float>(frame.height), frame.maximized);
 }
 
 }  // namespace app::logo_collapse

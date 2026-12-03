@@ -2,6 +2,7 @@
 // 公共接口在 app_sidebar.h；drawTitlebar 为本 TU 内部缝（app_sidebar_internal.h）。
 #include "app_sidebar.h"
 #include "app_sidebar_internal.h"
+#include "app_logo_collapse.h"  // need541：logo 态整窗算标题区
 
 #include "core/theme.h"
 
@@ -101,6 +102,8 @@ bool titlebarCaptionHit(const CaptionHitQuery& query) {
     if (!customTitlebarActive()) {
         return false;
     }
+    // logo 坍缩态：整窗即标题区（唯一交互面 = 拖动/双击展开）
+    if (::app::logo_collapse::isActive()) return true;
     if (query.y < 0.0f || query.y >= titlebarHeight()) {
         return false;
     }

@@ -49,6 +49,7 @@ public:
     // 收拢量：0=展开、1=logo。驱动者统一 rect=lerp(R0,R1,p)、logo=lerp(s0,48,p)，
     // 反向翻转时两端连续（坍缩末帧 1，展开首帧 1-ease(0)=1）
     double progress() const;
+    double elapsedMs() const { return elapsed_; }  // 内容淡入淡出取当前时间
     const RestoreSnapshot& snapshot() const { return snapshot_; }
     void setSnapshot(const RestoreSnapshot& s) { snapshot_ = s; }
     Action request(Trigger trigger);

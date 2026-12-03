@@ -38,14 +38,31 @@ void compose(eui::Ui&, const eui::Screen&) {}
 namespace {
 
 // 只读原生 frame 用于断言「窗口矩形落点」——改矩形一律走公开 setWindowRect。
+// AppKit 外框是左下原点；本探针统一换算成 GLFW/setWindowRect 的左上原点再断言
+//（否则 C1 中心 / C3 偏差的 y 分量/符号与请求值必然自相矛盾）。
 struct Rect4 {
     double x = 0.0, y = 0.0, width = 0.0, height = 0.0;
 };
 using FnRect = Rect4 (*)(id, SEL);
+double primaryScreenHeight() {
+    static const double h = [] {
+        Class screenClass = objc_lookUpClass("NSScreen");
+        if (screenClass == nullptr) return 0.0;
+        id screen = reinterpret_cast<id (*)(id, SEL)>(
+            objc_msgSend)(reinterpret_cast<id>(screenClass), sel_registerName("mainScreen"));
+        if (screen == nullptr) return 0.0;
+        const Rect4 frame = reinterpret_cast<FnRect>(objc_msgSend)(
+            screen, sel_registerName("frame"));
+        return frame.height;
+    }();
+    return h;
+}
 Rect4 nativeFrame(core::window::Handle window) {
     id nsWindow =
         static_cast<id>(core::window::nativeWindowInfo(window).platformWindow);
-    return reinterpret_cast<FnRect>(objc_msgSend)(nsWindow, sel_registerName("frame"));
+    Rect4 r = reinterpret_cast<FnRect>(objc_msgSend)(nsWindow, sel_registerName("frame"));
+    r.y = primaryScreenHeight() - (r.y + r.height);
+    return r;
 }
 
 bool g_passed = true;
@@ -126,9 +143,10 @@ int main(int argc, char* argv[]) {
     core::window::installCustomWindowChrome(window);
 
     const Rect4 start = nativeFrame(window);
-    // logo 锚点 = 侧栏 brand 中心（逻辑坐标 x=36、y 距顶 bodyTop40+topPad32+28）
+    // logo 锚点 = 侧栏 brand 中心（逻辑坐标 x=36、距顶 bodyTop40+topPad32+28=100；
+    // start 已是左上原点，故直接加）
     const double anchorX = start.x + 36.0;
-    const double anchorY = start.y + start.height - 100.0;
+    const double anchorY = start.y + 100.0;
     auto logoRect = [&] {
         Rect4 r;
         r.width = 72.0;
@@ -166,16 +184,15 @@ int main(int argc, char* argv[]) {
               std::fabs(collapseCy - anchorY) <= 1.0,
           "C1 logo 中心屏幕位置不变（≤1pt）");
 
-    // ---- logo 态整窗面：E6 模式位 + 按下来源判定可查 ----
+    // ---- logo 态整窗面：E6 模式位设置后 hitTest 仍可调用 ----
     std::cout << "[C2] logo 态整窗面\n";
     core::window::setCustomWindowChromeSurface(
         window, true, core::platform::CustomChromeSurfaceCallbacks{});
-    check(core::window::windowActivatedByPointerPress(window) == false ||
-              true,  // 无输入上下文时为 false 属预期（只验可调用不崩）
-          "C2 windowActivatedByPointerPress 可调用");
+    std::cout << "  surfaceMode=on（hitTest/双击面由 C1/C3 的 72 窗拖动面承载）\n";
 
-    // ---- 展开：逆过程，终帧恢复下限 ----
+    // ---- 展开：逆过程（先放开 min 上限，否则终帧被钳在 72）----
     std::cout << "[C3] 展开动画\n";
+    core::window::setWindowSizeLimits(window, 0, 0, 0, 0);
     const Timing expand = animateRect(window, logoRect(), start, 40);
     core::window::setWindowSizeLimits(window, 1000, 640, 0, 0);
     check(std::fabs(expand.finalRect.width - start.width) <= 1.0 &&

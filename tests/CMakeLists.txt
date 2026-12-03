@@ -7,6 +7,8 @@ add_executable(devdesk_tests
     ${CMAKE_SOURCE_DIR}/src/app_fluid.cpp
     ${CMAKE_SOURCE_DIR}/src/app_titlebar.cpp
     ${CMAKE_SOURCE_DIR}/src/app_assembly.cpp
+    # need541：app_sidebar 直编处须同编 logo 坍缩控制器（app::logo_collapse::*）
+    ${CMAKE_SOURCE_DIR}/src/app_logo_collapse.cpp
     # app::toggle 桥实现缝：settings_module.cpp 引用其符号；probe 同样需要
     #（probe 只链 module_* 库，app_assembly.cpp 不在 probe 链接集）
     ${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp
@@ -633,6 +635,7 @@ foreach(_probe_source ${_devdesk_probe_sources})
             "${CMAKE_SOURCE_DIR}/src/app_fluid.cpp"
             "${CMAKE_SOURCE_DIR}/src/app_titlebar.cpp"
             "${CMAKE_SOURCE_DIR}/src/app_assembly.cpp"
+            "${CMAKE_SOURCE_DIR}/src/app_logo_collapse.cpp"
             "${CMAKE_SOURCE_DIR}/src/module_mcp/claude_mcp_config.cpp"
             "${CMAKE_SOURCE_DIR}/src/module_mcp/zcode_mcp_config.cpp"
             "${CMAKE_SOURCE_DIR}/src/module_mcp/mcp_config_common.cpp"
@@ -653,7 +656,8 @@ foreach(_probe_source ${_devdesk_probe_sources})
             "${CMAKE_SOURCE_DIR}/src/app_sidebar.cpp"
             "${CMAKE_SOURCE_DIR}/src/app_fluid.cpp"
             "${CMAKE_SOURCE_DIR}/src/app_titlebar.cpp"
-            "${CMAKE_SOURCE_DIR}/src/app_assembly.cpp")
+            "${CMAKE_SOURCE_DIR}/src/app_assembly.cpp"
+            "${CMAKE_SOURCE_DIR}/src/app_logo_collapse.cpp")
     elseif(_probe_name STREQUAL "layout_guard_probe")
         # 池 #221：布局病守卫 kit——kit 实现随本目标一起编（layout_guard_kit.h
         # 为纯声明，layout_guard_kit.cpp 无 main，见上方 continue() 说明）
@@ -882,6 +886,7 @@ add_executable(devdesk_ui_driver
     ${CMAKE_SOURCE_DIR}/src/app_fluid.cpp
     ${CMAKE_SOURCE_DIR}/src/app_titlebar.cpp
     ${CMAKE_SOURCE_DIR}/src/app_assembly.cpp
+    ${CMAKE_SOURCE_DIR}/src/app_logo_collapse.cpp
     ${CMAKE_SOURCE_DIR}/src/module_mcp/claude_mcp_config.cpp
     ${CMAKE_SOURCE_DIR}/src/module_mcp/zcode_mcp_config.cpp
     "${CMAKE_SOURCE_DIR}/src/module_mcp/mcp_config_common.cpp"
@@ -1026,6 +1031,7 @@ if(DEVDESK_BUILD_LIVE_TOOLS AND UNIX)  # 2026-11-05：保持 UNIX（github_sync_
         ${CMAKE_SOURCE_DIR}/src/app_fluid.cpp
         ${CMAKE_SOURCE_DIR}/src/app_titlebar.cpp
         ${CMAKE_SOURCE_DIR}/src/app_assembly.cpp
+        ${CMAKE_SOURCE_DIR}/src/app_logo_collapse.cpp
         ${CMAKE_SOURCE_DIR}/src/module_mcp/claude_mcp_config.cpp
         ${CMAKE_SOURCE_DIR}/src/module_mcp/zcode_mcp_config.cpp
         "${CMAKE_SOURCE_DIR}/src/module_mcp/mcp_config_common.cpp"
