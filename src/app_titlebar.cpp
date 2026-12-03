@@ -102,8 +102,7 @@ bool titlebarCaptionHit(const CaptionHitQuery& query) {
     if (!customTitlebarActive()) {
         return false;
     }
-    // logo 坍缩态：整窗即标题区（唯一交互面 = 拖动/双击展开）
-    if (::app::logo_collapse::isActive()) return true;
+    if (::app::logo_collapse::logoTitlebarHit()) return true;  // 仅稳态整窗算标题区
     if (query.y < 0.0f || query.y >= titlebarHeight()) {
         return false;
     }
