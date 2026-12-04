@@ -1,5 +1,5 @@
 {
-  "setupVersion": "0.45.0",
+  "setupVersion": "0.47.0",
   "processLevel": "lite",
   "maxConcurrentSubagents": 8,
   "poolDir": "docs/pool/",

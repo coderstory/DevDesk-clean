@@ -4,6 +4,10 @@
       "WebSearch"
     ]
   },
+  "skillOverrides": {
+    "zcode-dsh-setup": "off",
+    "reverse-engineer-anything": "off"
+  },
   "enabledPlugins": {
     "code-modernization@claude-plugins-official": false,
     "ponytail@ponytail": false

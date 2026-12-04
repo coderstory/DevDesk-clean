@@ -129,26 +129,28 @@ main → module_*（Router 页面模块 + 独立子窗）
 
 ## 十、AI 开发作业纪律（流程权威在 devflow 插件，激活由其 SessionStart hook 自动注入）
 
-> 通用规则（S/M/L 分级与裁决、卡片链、完成定义 = 证据物实操实证、检索先行与 POC、代码负资产与最小 90%、注释与测试纪律、六角色白名单）的权威定义在 devflow 插件（`ask` / `consolidate` / 6 角色），每个会话由插件 hook 注入激活提示，本节不复制。以下仅**本项目特有**约定：
+> 通用规则（S/M/L 分级与裁决、卡片链、完成定义 = 证据物实操实证、检索先行与 POC、代码负资产与最小 90%、注释与测试纪律、8 角色白名单 + 项目 `.claude/agent-whitelist` 登记角色）的权威定义在 devflow 插件（`ask` / `consolidate` / 8 角色），每个会话由插件 hook 注入激活提示，本节不复制。以下仅**本项目特有**约定：
 
 - **检查点提交**：长任务（>3 文件）每完成一个环节，把本次任务相关文件以 `wip:` 临时 commit，收尾 squash 为单个 `feat:` / `fix:` / `docs:` commit；`git add` 前先 `git status` 确认不含他人未提交改动。
+- **提交归属（git 钩子硬门）**：装了 devflow 四件套（`.git/hooks/`）后，含代码的提交须带 `[pool:need:N]` / `[pool:bug:N]` / `[pool:debt:N]`，消息体带 `Tests:` / `Evidence:` 两行（证据文件在仓根 `evidence/` 下、不早于最新改动）；`chore` / `docs` / `wip` / `style` 前缀豁免；单次提交 >30 文件、新增 gitlink 拒。
 - **需求全流程纪律（老板 2026-10-31 令，2026-11-01 老板纠正措辞）**：需求**一条一条**处理（按条切不按天切：前一条走完流程再开下一条，不并行不打包）；每条需求走完整流程 = 需求分析 → 调研 → 技术方案 → 开发 → 测试 → 审计；**产物独立审计门与选面权威在 devflow ask skill**（不是只审代码）。
 - **Agent 评测任务集**：`docs/research/agent-eval-tasks.md`——真实失败当次入库、连续 5 次全过毕业为回归任务；复盘时读子代理完整汇报（transcript）。
-- **文档规范**：通用权威在插件 `devflow-setup` 的 docs-conventions 模板；本项目路径见 `DOCS-CONVENTIONS.md`。
+- **文档规范**：通用权威在插件 `devflow-ops` 的 docs-conventions 模板；本项目路径见 `DOCS-CONVENTIONS.md`。
 
 ## 十一、本项目 AI 适配件（仓库自含；通用能力全部在 devflow 插件，零副本）
 
 | 适配件 | 内容 |
 |---|---|
-| `.zcode/config.json` | 项目门禁（PreToolUse）：手敲 cmake ❌、写产物目录 ❌；脚本在 `.zcode/armory/gates/pre-tool-use.sh`；六角色白名单与 SessionStart 激活由插件 hook 供给 |
-| `.zcode/armory/evidence-capture.sh` | 薄委托插件采集器；证据归档 `evidence/`（已 git-ignore），路径写回测试清单卡 |
+| `.zcode/config.json` | 项目门禁（PreToolUse）：手敲 cmake ❌、写产物目录 ❌；脚本在 `.zcode/armory/gates/pre-tool-use.sh`；8 角色白名单与 SessionStart 激活由插件 hook 供给 |
+| `.zcode/armory/evidence-capture.sh` | 自包含证据采集副本（ZCode 侧）；证据归档 `evidence/`（已 git-ignore），路径写回测试清单卡 |
 | `.zcode/cheatsheets/platform-file-map.md` | 平台拆分文件映射（含 ⚠ 无 posix 兜底族），改平台代码前先查 |
 | `.zcode/lessons/<role>.md` | 角色经验沉淀：一事一行带日期与来源，与既有规则重复不记 |
 | `.claude/settings.json` | Claude Code 侧适配（discipline-reminders / strategy-guard 等跨平台活 hook + 插件开关）。写死 Windows 路径的 ledger-guard.py / uat62-whip.py 死 hook 与 ponytail/code-modernization 启停对冲已于 2026-11-02 清理（备份 settings.json.bak-20261102） |
+| `.git/hooks/`（commit-msg / pre-commit / post-commit / pre-push） | devflow git 钩子四件套（不入 git，换机 / 重新 clone 后重装）：提交归属 + Tests/Evidence 硬门、整目录暂存与新增 gitlink 拒、提交收据落 `.devflow/commit-receipts.jsonl`、push 前逐 commit 核对与 20 条上限 |
 
-插件源码 `~/dev/zcode-plugins/devflow`（另机 clone `coderstory/zcode-plugins`）；新项目初始化用插件的 `devflow-setup` skill。**改流程改插件，改约束改本文件 §一~§七。**
+插件源码 `~/dev/zcode-plugins/devflow`（另机 clone `coderstory/zcode-plugins`）；新项目初始化 / 重跑用插件的 `devflow-ops` skill。**改流程改插件，改约束改本文件 §一~§七。**
 
-## 十二、devflow 内建能力与宿主注记（setup 生成 0.45.0）
+## 十二、devflow 内建能力与宿主注记（setup 生成 0.47.0）
 
 - 接口级 E2E（`autoTestCapability`）：off——桌面 C++ 工程，无后端接口面
 - 前端 E2E（能力键 `webE2E`）：off——非前端工程，不启用

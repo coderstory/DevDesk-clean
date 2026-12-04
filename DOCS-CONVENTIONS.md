@@ -52,12 +52,12 @@
 | Agent 评测任务集 | `docs/research/agent-eval-tasks.md` | 活文档 |
 | 证据物 | `evidence/YYYYMMDD-<slug>/`（git-ignore） | 测试清单卡引用的保留 |
 | 能力 / 使用文档 | `docs/EUI-NEO-CAPABILITIES.md`、`USER_GUIDE.md` | 长期 |
-| 角色定义 | devflow 插件 `agents/`（方法论 + 默认模型；项目约束由 AGENTS.md 承载） | 插件维护 |
+| 角色定义 | devflow 插件 `agents/`（方法论，模型跑会话默认；项目约束由 AGENTS.md 承载） | 插件维护 |
 | 经验沉淀 | `.zcode/lessons/<role>.md` | 活文档（防膨胀规则见 AGENTS.md §九） |
 | 武器（脚本） | `.zcode/armory/`（门禁放 `gates/` 子目录） | 长期 |
 | 小抄 | `.zcode/cheatsheets/` | 活文档，注明生成日期 |
-| skill（流程类） | devflow 插件供给（`ask` / `req-analysis` / `tech-solution` / `consolidate` / `devflow-setup`）；自建 skill 才放 `.agents/skills/` | 长期 |
-| hooks 配置 | `.zcode/config.json`（项目门禁）；白名单与激活 hook 在插件 | 长期，改动须报备用户 |
+| skill（流程类） | devflow 插件供给（`ask` / `dispatch` / `consolidate` / `handoff` / `audit`，台账 `pool-usage`，运维 `devflow-ops`）；自建 skill 才放 `.agents/skills/` | 长期 |
+| hooks 配置 | `.zcode/config.json`（ZCode 侧项目门禁）与 `.claude/settings.json`（Claude Code 侧）；白名单与激活 hook 在插件 | 长期，改动须报备用户 |
 | 归档 / 产物（只读） | 原 `analysis/`、`pr-bodies/` 等已于 2026-10-29 废弃归档至工作区外备份（见迁移记录），仓库内不再保留，见 AGENTS.md §五 | 冻结 |
 | 历史文档（审计报告 / ADR / 旧计划） | `docs/reports/`、`docs/adr/`、`docs/superpowers/plans/` | 冻结；其中的代码路径以 git log 为准，不作现行结构依据 |
 | 环境文档 | 本项目无（桌面本地验证，无外部环境） | — |

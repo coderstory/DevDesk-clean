@@ -245,6 +245,21 @@ $nscan "
       */build/*|*/build-release/*|*eui-neo-dropdown-popup-z.patch*|*docs/pool/*)
         block "保护路径（只读 / 归档），修改前先征得用户同意（见 AGENTS.md）" ;;
     esac
+    # 绑定硬门禁（2026-12-02 用户令「没 needid 不能执行开发」）：源码文件须先 task_bind 绑定池条目
+    # （kind=need/bug；analysis 可改不可提交故放行改；无绑定=未开工即拦）。文档/配置/临时面不拦（提交门兜底）。
+    case "$fp" in
+      *.java|*.py|*.vue|*.ts|*.js|*.sql|*.rs|*.go)
+        case "$fp" in
+          *node_modules/*|*/tmp/*|*.devflow/*|*.claude/*) ;;
+          *)
+            bind=$(grep -o '"kind"[[:space:]]*:[[:space:]]*"[a-z]*"' "${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}/.devflow/context.json" 2>/dev/null | head -1)
+            case "$bind" in
+              *'"need"'*|*'"bug"'*|*'"analysis"'*) ;;
+              *)
+                block "源码改动须先绑定池条目（硬门禁）：python devflow/tools/task_bind.py --kind need|bug --id <N>（或 --new）；分析类 --kind analysis 可改不可提交" ;;
+            esac ;;
+        esac ;;
+    esac
     ;;
 esac
 exit 0

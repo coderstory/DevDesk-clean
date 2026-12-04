@@ -33,7 +33,7 @@
         ]
       },
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "Bash|PowerShell|mcp__.*ctx_execute",
         "hooks": [
           {
             "type": "command",

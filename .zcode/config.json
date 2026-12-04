@@ -43,18 +43,19 @@
   },
   "plugins": {
     "enabledPlugins": {
-      "zcode-site@zcode-plugins-official": true,
       "autoresearch@zcode-plugins-official": false,
       "zcode-auto-resume@local-auto-resume": false,
       "devflow@dev-zcode-plugins": true,
       "visualize@zcode-plugins-official": true,
       "design@zcode-plugins-official": true,
       "computer-use@zcode-plugins-official": true,
-      "image-generation@zcode-plugins-official": true,
-      "video-generation@zcode-plugins-official": true,
       "github@zcode-plugins-official": true,
-      "jev-decisions@zcode-plugins-official": true,
-      "frontend-design@claude-plugins-official": true
+      "video-generation@zcode-plugins-official": false,
+      "image-generation@zcode-plugins-official": false,
+      "jev-decisions@zcode-plugins-official": false,
+      "frontend-design@claude-plugins-official": false,
+      "mattpocock-skills@claude-plugins-official": false,
+      "zcode-site@zcode-plugins-official": false
     },
     "visualizeDefaultOffMigrated": true
   }
