@@ -7,7 +7,7 @@
 // 直操作 NSWindow 的写法不进本探针（只读回 frame 用于断言，见 nativeFrame 注释）。
 //
 // 运行：DEVDESK_DATA_ROOT=/tmp/devdesk-541-probe cd <build> &&
-//      ./tests/probes/logo_collapse_probe_macos_probe --screenshot /tmp/need541-logo.png
+//      ./tests/logo_collapse_probe_macos_probe --screenshot /tmp/need541-logo.png
 //（--screenshot 拍 logo 终态帧；起点帧另存同目录 .orig.png）
 #include "probes/probe_harness.h"
 
@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <ratio>
 #include <string>
 #include <vector>
 
@@ -83,12 +84,14 @@ Timing animateRect(core::window::Handle window, const Rect4& from, const Rect4& 
     for (int i = 1; i <= frames; ++i) {
         const double t = static_cast<double>(i) / static_cast<double>(frames);
         const double e = 1.0 - std::pow(1.0 - t, 3.0);
+        // 本帧请求矩形（整数化后即为 setWindowRect 实参）；偏差必须对本帧请求量，
+        // 不能对终态 to——终态差随进度单调减小，动画中段必然远大于 1pt（误红口径）
+        const int rx = static_cast<int>(std::lround(from.x + (to.x - from.x) * e));
+        const int ry = static_cast<int>(std::lround(from.y + (to.y - from.y) * e));
+        const int rw = static_cast<int>(std::lround(from.width + (to.width - from.width) * e));
+        const int rh = static_cast<int>(std::lround(from.height + (to.height - from.height) * e));
         const auto begin = std::chrono::steady_clock::now();
-        core::window::setWindowRect(
-            window, static_cast<int>(std::lround(from.x + (to.x - from.x) * e)),
-            static_cast<int>(std::lround(from.y + (to.y - from.y) * e)),
-            static_cast<int>(std::lround(from.width + (to.width - from.width) * e)),
-            static_cast<int>(std::lround(from.height + (to.height - from.height) * e)));
+        core::window::setWindowRect(window, rx, ry, rw, rh);
         glfwPollEvents();  // AppKit 通知只在事件泵里投递（POC 同款理由）
         const auto end = std::chrono::steady_clock::now();
         const double ms =
@@ -97,9 +100,8 @@ Timing animateRect(core::window::Handle window, const Rect4& from, const Rect4& 
         out.maxMs = std::max(out.maxMs, ms);
         const Rect4 actual = nativeFrame(window);
         const double dev =
-            std::max(std::max(std::fabs(actual.x - to.x), std::fabs(actual.y - to.y)),
-                     std::max(std::fabs(actual.width - to.width),
-                              std::fabs(actual.height - to.height)));
+            std::max(std::max(std::fabs(actual.x - rx), std::fabs(actual.y - ry)),
+                     std::max(std::fabs(actual.width - rw), std::fabs(actual.height - rh)));
         out.maxDev = std::max(out.maxDev, dev);
         out.finalRect = actual;
     }

@@ -134,11 +134,18 @@ REGISTER_TEST(window_geometry_wiring_contract,
     DOCTEST_CHECK(contains(main, "seedRestoreSize("));
     DOCTEST_CHECK(contains(main, "saveWindowGeometryOnExit"));
     DOCTEST_CHECK(contains(main, "std::atexit([] { saveWindowGeometryOnExit(); })"));
-    // app_sidebar.cpp：compose 每帧记账，且在 splash 早退之前（splash 帧也是主窗帧）
+    // app_sidebar.cpp：compose 每帧记账，且在 splash 早退之前（splash 帧也是主窗帧）。
+    // c014faf8 起 compose 改经 logo_collapse::noteGeometryFrame 转发（坍缩态账本要取
+    // 冻结值），真实 noteFrame 调用点在 src/app_logo_collapse.cpp；契约意图不变 =
+    // 每帧几何必须进账本，故两跳都要钉住（只钉 sidebar 会漏掉转发实现被掏空）
     const std::string sidebar = readSourceFile("src/app_sidebar.cpp");
     DOCTEST_CHECK(!sidebar.empty());
-    DOCTEST_CHECK(contains(sidebar, "window_geometry::noteFrame("));
+    DOCTEST_CHECK(contains(sidebar, "logo_collapse::noteGeometryFrame("));
     DOCTEST_CHECK(contains(sidebar, "app::mainWindowMaximized()"));
+    const std::string collapse = readSourceFile("src/app_logo_collapse.cpp");
+    DOCTEST_CHECK(!collapse.empty());
+    DOCTEST_CHECK(contains(collapse, "window_geometry::noteFrame("));
+    DOCTEST_CHECK(contains(collapse, "app::mainWindowMaximized()"));
     // settings_config.cpp：三键进 save 行清单（缺一行 = 退出落盘永远写不出该键）
     const std::string cfg = readSourceFile("src/module_settings/settings_config.cpp");
     DOCTEST_CHECK(!cfg.empty());

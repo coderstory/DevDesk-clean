@@ -8,7 +8,7 @@
 //   W4 min=max=72 下 WM_GETMINMAXINFO 等价锁尺寸
 //
 // 消息录制走 SetWindowLongPtr 子类（WndProc 链式转发），不改产品代码。
-// 运行（Windows 机）：cd <build> && ./tests/probes/logo_collapse_win_probe
+// 运行（Windows 机）：cd <build> && ./tests/logo_collapse_win_probe
 // 需真机可见窗（DEVDESK_PROBE_VISIBLE=1）：任务栏点击是不可模拟的外部输入，
 // 本探针建窗后让操作者手点任务栏三次，按消息录制结果断。无显示 / 无任务栏会话
 // 跳过（77）。
@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <ratio>
 #include <string>
 #include <vector>
 

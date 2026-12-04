@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <ratio>
 #include <utility>
 
 namespace app::logo_collapse {
