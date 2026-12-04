@@ -752,14 +752,32 @@ REGISTER_TEST(terminalQuitGuardEmptySessionNoConfirm,
 #if defined(__APPLE__)
 // 真后端链路根因实证（与 controllerMacSpawnInjection 同款真 mac backend）：
 // zsh 空提示符（shell 无后代）不拦；`sleep 30` 前台子进程出现后才拦。
+// CI ASan/Debug 档首跑即红 [42ms]（2026-12-04 run 47258991013，42ms=死于写命令前
+// 的早退）：spawn 就位与空提示符就位两处对慢环境敏感——shell 启动期的瞬态子进程
+// 在 ASan 慢机上活得更久，首查即撞上就误报忙。修法与下文 busy 轮询同款 ≤3s 有界
+// 等待，原断言语义不变（空档不拦 / 有真子进程才拦）。
 REGISTER_TEST(terminalQuitGuardBusyChildConfirm,
               "terminal quit guard: shell 之下有子进程才需要关窗确认（bug512）", {
     terminal::SessionController c;
     c.setBackend(platform::terminalBackendMac());
     const int idx = c.startSession();
     DOCTEST_REQUIRE(idx == 0);
-    DOCTEST_REQUIRE(c.at(idx)->state == terminal::SessionState::Running);
-    DOCTEST_CHECK_FALSE(terminal::anyRunningSession(c)); // 空提示符：shell 无后代
+    bool running = false;
+    for (int i = 0; i < 120 && !running; ++i) {  // ≤3s 有界等 spawn 就位（慢机窗口）
+        c.pollAll();
+        running = c.at(idx)->state == terminal::SessionState::Running;
+        if (!running) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    DOCTEST_REQUIRE_MESSAGE(running,
+                            "shell 3s 内未到 Running：spawn 链路问题（非判据回归）");
+    bool idle = false;
+    for (int i = 0; i < 120 && !idle; ++i) {  // ≤3s 有界等空提示符就位（瞬态子进程退场）
+        c.pollAll();
+        idle = !terminal::anyRunningSession(c);
+        if (!idle) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    DOCTEST_CHECK_MESSAGE(idle,
+                          "shell 就位 3s 后仍判忙：空提示符误报（瞬态子进程未退或误判）");
     const std::string cmd = "sleep 30\n";
     c.writeToActive(reinterpret_cast<const uint8_t*>(cmd.data()),
                     static_cast<int32_t>(cmd.size()));

@@ -866,6 +866,12 @@ if [ "$RUN_TEST" = "1" ]; then
         shard_fail_lines=$(grep -E "\[FAIL\]" "$log" 2>/dev/null | head -20) || true
         if [ -n "$shard_fail_lines" ]; then
           while IFS= read -r line; do SHARD_FAILS+="片 $i：$line"$'\n'; done <<<"$shard_fail_lines"
+          # 失败断言原文一并带回步输出（bug593）：CI 上分片 log 随 runner 消亡，不带回
+          # 下一轮就得盲猜红因。doctest 细节 = "FAIL [file:line]" 块 + 后随 assert 行。
+          shard_fail_detail=$(grep -E -A6 "^FAIL \[" "$log" 2>/dev/null | head -80) || true
+          if [ -n "$shard_fail_detail" ]; then
+            SHARD_FAILS+="── 片 $i 断言明细（截前 80 行）："$'\n'"$shard_fail_detail"$'\n'
+          fi
         else
           SHARD_FAILS+="片 $i：退出码 $rc，无 [FAIL] 行（0 命中/崩溃/参数错；看 $log）"$'\n'
         fi
