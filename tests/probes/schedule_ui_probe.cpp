@@ -452,11 +452,14 @@ int main(int argc, char* argv[]) {
             clickElement(*header);
             settleFrames(15);
             const auto* card = expectNode("schedule.list.archive.0", &passed);
-            if (card != nullptr &&
-                card->frame.y < header->frame.y + header->frame.height - 0.5f) {
+            // 折叠头在此重查：clickElement + settleFrames(15) 已 recompose，
+            // 上面捕获的 header 指针悬空（同 E 段：陈旧 y/h 随机漂移）
+            const auto* headerNow = findElement("schedule.list.archive.header");
+            if (card != nullptr && headerNow != nullptr &&
+                card->frame.y < headerNow->frame.y + headerNow->frame.height - 0.5f) {
                 std::cerr << "schedule_ui_probe: S1 FAIL 归档卡跑到折叠头上方 cardY="
                           << card->frame.y << " headerBottom="
-                          << (header->frame.y + header->frame.height) << "\n";
+                          << (headerNow->frame.y + headerNow->frame.height) << "\n";
                 passed = false;
             }
         } else {
@@ -672,10 +675,15 @@ int main(int argc, char* argv[]) {
         expectHitSurface("schedule.list.archive.0", /*clickable=*/true, &passed);
         if (const auto* card = findElement("schedule.list.archive.0")) {
             // bug 574：归档卡基线必须落在折叠头下方（空用户列表时会跑到头上方）
-            if (card->frame.y < header->frame.y + header->frame.height - 0.5f) {
+            // ⚠ 折叠头指针必须在此**重查**：上面的 clickElement + settleFrames(15)
+            // 已 recompose 重建元素树，开前捕获的 header 指针悬空（读到的 y/h 是
+            // 陈旧值，实测 headerBottom 在 324~980 间随机漂移 → 假红）。
+            const auto* headerNow = findElement("schedule.list.archive.header");
+            if (headerNow != nullptr &&
+                card->frame.y < headerNow->frame.y + headerNow->frame.height - 0.5f) {
                 std::cerr << "schedule_ui_probe: E FAIL 归档卡跑到折叠头上方 cardY="
                           << card->frame.y << " headerBottom="
-                          << (header->frame.y + header->frame.height) << "\n";
+                          << (headerNow->frame.y + headerNow->frame.height) << "\n";
                 passed = false;
             }
             hoverAt(card->frame.x + card->frame.width * 0.5f,
