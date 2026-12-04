@@ -874,6 +874,13 @@ if [ "$RUN_TEST" = "1" ]; then
           fi
         else
           SHARD_FAILS+="片 $i：退出码 $rc，无 [FAIL] 行（0 命中/崩溃/参数错；看 $log）"$'\n'
+          # 崩溃形态回传 log 尾（bug593 第 4 轮实证：ASan 收尾段崩溃无 FAIL 行，
+          # sanitizer 中止报告全在被丢弃的分片 log 里，CI 上该文件随 runner 消亡，
+          # 不带回=崩因永远不可见）。尾 60 行覆盖中止报告 + 最后数条用例名。
+          shard_crash_tail=$(tail -60 "$log" 2>/dev/null) || true
+          if [ -n "$shard_crash_tail" ]; then
+            SHARD_FAILS+="── 片 $i 崩溃现场（log 尾 60 行）："$'\n'"$shard_crash_tail"$'\n'
+          fi
         fi
       fi
     done
