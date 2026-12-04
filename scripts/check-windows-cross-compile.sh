@@ -155,6 +155,10 @@ build_incs() {
     [ -d "${ROOT}/third_party/libvterm/include" ] && INCS+=(-I "${ROOT}/third_party/libvterm/include")
     # vendored libgit2（need:7 git 管理器数据面依赖；test_platform git TU 引 git2.h）
     [ -d "${ROOT}/third_party/libgit2/include" ] && INCS+=(-I "${ROOT}/third_party/libgit2/include")
+    # vendored mermaid 后端（need559）：其 imgui.h 是 md_mermaid_render.h 的注入面，
+    # CMake 侧经 imgui_rich_md_mermaid PUBLIC include 传递到 DevDesk 目标——这里是
+    # 同一路径的静态镜像；漏了它 src 侧 include 链上的 TU 全数编不过（bug590）
+    [ -d "${ROOT}/third_party/imgui_rich_md_mermaid" ] && INCS+=(-I "${ROOT}/third_party/imgui_rich_md_mermaid")
     [ -n "$SQLITE_INC" ] && INCS+=(-I "$SQLITE_INC")
     [ -n "$OPENSSL_INC" ] && INCS+=(-I "$OPENSSL_INC")
     [ -n "$CURL_INC" ] && INCS+=(-I "$CURL_INC")
@@ -306,11 +310,16 @@ derive_sources() {
             awk -v DIRNAME="$d" -f "$CMAWK" "$cl"
         done
     } | LC_ALL=C sort -u | grep -v '^$' \
-      | grep -v '^tests/ui_driver/' > "$TMP/sources.txt"
+      | grep -v '^tests/ui_driver/' \
+      | grep -v '^third_party/' > "$TMP/sources.txt"
     # tests/ui_driver/（债-18 场景驱动 CLI）排除在语法守卫外：ui_driver_main.cpp
     # 是 probe 族真窗程序（经 probe_harness.h 拖 glad/png 生成面，本守卫的纯语法
     # 编译没有稳定 include 面），其 Windows 编译性由真 Windows 构建守；目录内
     # 四个纯函数无头单测 TU 仍在受编集合里（只多需上面的 vendored GLFW 常量头）。
+    # third_party/ vendored 源同样排除（bug590）：CMake 对 vendored 目标明确豁免
+    # -Werror（顶层 CMakeLists imgui_rich_md_mermaid 段「-Werror 只打自家 target，
+    # libvterm 同例」）——守卫按自家全档告警扫 vendored 源是口径错位，其编译正确性
+    # 由真实构建守。need559 的 mermaid 四文件进顶层 CMakeLists 后曾在此扫红两文件。
 
     : > "$TMP/sources_ok.txt"
     local f
