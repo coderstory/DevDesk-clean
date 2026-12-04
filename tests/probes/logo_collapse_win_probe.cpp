@@ -9,10 +9,12 @@
 //
 // 消息录制走 SetWindowLongPtr 子类（WndProc 链式转发），不改产品代码。
 // 运行（Windows 机）：cd <build> && ./tests/logo_collapse_win_probe
-// 需真机可见窗（DEVDESK_PROBE_VISIBLE=1）：任务栏点击是不可模拟的外部输入，
-// 本探针建窗后让操作者手点任务栏三次，按消息录制结果断。无显示 / 无任务栏会话
-// 跳过（77）。
+// W3~W6 自动段；W1/W2 任务栏手点仅 --manual + DEVDESK_PROBE_VISIBLE=1 时跑
+//（无显示会话 --manual 跳过 77）。W5/W6 走真 app 层（CMake 白名单分支编入）。
 #include "probes/probe_harness.h"
+
+#include "app_sidebar.h"
+#include "app_logo_collapse.h"
 
 #include <eui/detail/dsl_app_impl.h>
 
@@ -20,6 +22,7 @@
 #include <chrono>
 #include <cstdio>
 #include <iostream>
+#include <optional>
 #include <ratio>
 #include <string>
 #include <vector>
@@ -32,13 +35,15 @@
 #endif
 #include <windows.h>
 
+// 真 app 层（app_sidebar/app_titlebar/app_logo_collapse/app_assembly 由 CMake
+// 白名单分支编入）：W5/W6 走真 titlebarCaptionHit / composeOverlay。
+// dslAppConfig 定义在 main.cpp（probe 链接集外）；探针自有 main 不跑 app 主循环，桩即可。
 namespace app {
 const app::DslAppConfig& dslAppConfig() {
     static const DslAppConfig config =
         DslAppConfig{}.title("devdesk_logo_collapse_win_probe");
     return config;
 }
-void compose(eui::Ui&, const eui::Screen&) {}
 }  // namespace app
 
 namespace {
@@ -85,10 +90,12 @@ bool pumpUntil(HWND hwnd, Pred pred, int timeoutMs) {
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    (void)probe::parseProbeArgs(argc, argv);
+    const probe::ProbeArgs args = probe::parseProbeArgs(argc, argv);
     if (!probe::initializeWindowBackend()) return 1;
-    if (!probe::probeWindowVisible()) {
-        std::cerr << "PROBE_SKIP: logo_collapse_win_probe 需可见窗 + 任务栏手点，"
+    const bool visible = probe::probeWindowVisible();
+    // W1/W2 手点任务栏需可见窗；W3~W6 自动段不可见窗也能跑（SendMessage/compose 不依赖显示）
+    if (args.manual && !visible) {
+        std::cerr << "PROBE_SKIP: --manual 需可见窗 + 任务栏手点，"
                      "请设 DEVDESK_PROBE_VISIBLE=1 在有任务栏的会话运行\n";
         probe::terminateWindowBackend();
         return 77;
@@ -96,11 +103,14 @@ int main(int argc, char* argv[]) {
 
     core::window::WindowCreateRequest request;
     request.title = "need541_logo_collapse_win";
+    // 无装饰（产品主窗同款形态）：装饰窗的系统标题栏钮最小宽会把程序化 72 宽
+    // 钳到 ~164（135% DPI 实测），W4 min=max 锁尺寸前提只在无装饰壳下成立
+    request.decorated = false;
     request.width = 480;
     request.height = 320;
     request.resizable = true;
-    request.visible = true;
-    request.focusOnShow = true;
+    request.visible = visible;
+    request.focusOnShow = visible;
     request.renderApi = probe::configuredRenderApi();
     core::window::Handle window = core::window::createWindow(request);
     if (window == nullptr) {
@@ -121,6 +131,8 @@ int main(int argc, char* argv[]) {
     pumpUntil(hwnd, [] { return false; }, 200);
     RECT rc{};
     GetClientRect(hwnd, &rc);
+    std::cout << "  W4 实际 client=" << (rc.right - rc.left) << "x" << (rc.bottom - rc.top)
+              << "（期望 72x72）\n";
     check((rc.right - rc.left) == 72 && (rc.bottom - rc.top) == 72,
           "W4 程序化 setWindowRect 到 72x72 生效（min=max 等价锁尺寸）");
     core::window::setWindowSizeLimits(window, 1000, 640, 0, 0);
@@ -144,11 +156,12 @@ int main(int argc, char* argv[]) {
     core::window::setWindowSizeLimits(window, 0, 0, 0, 0);
     core::window::setWindowRect(window, 200, 200, 480, 320);
 
-    // ---- W1/W2：任务栏三态手点录制 ----
+    // ---- W1/W2：任务栏三态手点录制（仅 --manual）----
+    if (!args.manual) std::cout << "[W1/W2] 跳过（未给 --manual）\n";
     std::cout << "[W1/W2] 任务栏三态手点录制（每态 6 秒窗口）\n"
                  "  ① 让窗在后台 → 点任务栏按钮；② 让窗在前台 → 点任务栏按钮；"
                  "③ 最小化后 → 点任务栏按钮\n";
-    for (int phase = 1; phase <= 3; ++phase) {
+    for (int phase = 1; args.manual && phase <= 3; ++phase) {
         g_rec.messages.clear();
         g_rec.sawClickActive = false;
         g_rec.sawMinimize = false;
@@ -174,6 +187,64 @@ int main(int argc, char* argv[]) {
             check(g_rec.sawClickActive || phase == 1,
                   "W2 任务栏点击激活应带 WA_CLICKACTIVE（阶段 1/2）");
         }
+    }
+
+    // ---- W5：caption 命中 native 路由（真 titlebarCaptionHit 经 WM_NCHITTEST）----
+    std::cout << "[W5] caption 命中 native 路由\n";
+    app::setCustomTitlebarMode(true);
+    core::window::installCustomWindowChrome(window);
+    core::window::setWindowCaptionHitTestHandler(
+        window,
+        [](int x, int y, int w, int h, bool maximized) {
+            return app::titlebarCaptionHit({float(x), float(y), float(w), float(h), maximized});
+        },
+        true);
+    // 窗在 (200,200) 480×320（W3 已还原）：拖拽区 (100,20) → HTCAPTION；
+    // 钮热区 (460,20) → HTCLIENT；标题条下 (100,50) → HTCLIENT。
+    // logo 稳态 false 分支由单测 sidebar_caption_hit_logo_steady_yields_client 钉。
+    const auto hitAt = [&](int cx, int cy) {
+        return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(200 + cx, 200 + cy));
+    };
+    check(hitAt(100, 20) == HTCAPTION, "W5 拖拽区 WM_NCHITTEST=HTCAPTION（Expanded）");
+    check(hitAt(460, 20) == HTCLIENT, "W5 钮热区 WM_NCHITTEST=HTCLIENT");
+    check(hitAt(100, 50) == HTCLIENT, "W5 标题条下方 WM_NCHITTEST=HTCLIENT");
+    app::setCustomTitlebarMode(std::nullopt);
+
+    // ---- W6：坍缩过渡层 plate（真 composeOverlay）----
+    // g_handle 未就绪（无 app 级焦点回调）：双击瓦 → 状态机进 Collapsing 不起动画，
+    // 过渡层几何与动画期输入忽略可无头断言；logo 稳态四项归 SendInput 真窗脚本。
+    std::cout << "[W6] plate 过渡层几何 + 动画期输入忽略\n";
+    core::dsl::Runtime runtime;
+    runtime.initialize(window);
+    app::logo_collapse::noteBrandTile(12.0f, 4.0f, 36.0f, 100.0f, 48.0f, 48.0f);
+    app::logo_collapse::onBrandPress(60.0, 124.0);
+    app::logo_collapse::onBrandPress(60.0, 124.0);  // 双击成立 → Collapse
+    eui::Ui* plateUi = nullptr;
+    float composeW = 0.0f, composeH = 0.0f;
+    const auto composePlate = [&](eui::Ui& ui, const eui::Screen& s) {
+        plateUi = &ui;
+        composeW = s.width;
+        composeH = s.height;
+        app::logo_collapse::composeOverlay(ui, s);
+    };
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    const auto* plate = plateUi->find("app.logo.plate");
+    check(plate != nullptr, "W6 plate 存在（Collapsing 过渡层）");
+    if (plate != nullptr) {
+        check(plate->frame.width >= composeW - 1.0f && plate->frame.height >= composeH - 1.0f,
+              "W6 plate 铺满整窗");
+    }
+    // 动画期双击忽略（D7）：连点两次，过渡层仍在且 alpha 保持坍缩起点 0——
+    // 若误展开 plate alpha 会是 1（展开起点），本断言红
+    probe::click(window, runtime, 240.0, 160.0);
+    probe::click(window, runtime, 240.0, 160.0);
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    const auto* plateAfter = plateUi->find("app.logo.plate");
+    check(plateAfter != nullptr && plateAfter->color.a < 0.5f,
+          "W6 动画期双击忽略：过渡层仍在且 alpha=坍缩起点（未展开）");
+    if (!args.screenshotPath.empty() && visible) {
+        probe::FrameCapture capture(window);
+        capture.capturePng(runtime, args.screenshotPath);
     }
 
     SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_prevProc));

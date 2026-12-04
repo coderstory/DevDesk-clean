@@ -212,3 +212,79 @@ REGISTER_TEST(logo_ledger_uses_frozen, "账本：logo 态与动画期取冻结�
     const auto live = core::logo_collapse::ledgerFrame(State::Expanded, frozen, 1100.0, 700.0, false);
     return near(live.width, 1100.0) && near(live.height, 700.0) && !live.maximized;
 })
+
+REGISTER_TEST(logo_plate_press_double_click_expands, "plate 按下：物理折逻辑双击计数，Logo 稳态成立→Expand，动画期不武装", {
+    using core::logo_collapse::DoubleClick;
+    using core::logo_collapse::platePress;
+    Animator a = atState(State::Logo);
+    DoubleClick dc(500.0, 4.0);
+    // 135% 缩放：物理位移 4.05px 折逻辑 3.16 ≤ 4 → 第二击成立并展开
+    DOCTEST_CHECK_FALSE(platePress(a, dc, Point{135.0, 135.0}, 1.35, 0.0));
+    DOCTEST_CHECK(a.state() == State::Logo);
+    DOCTEST_CHECK(platePress(a, dc, Point{139.05, 136.35}, 1.35, 300.0));
+    DOCTEST_CHECK(a.state() == State::Expanding);
+    // 动画期不武装：Collapsing 结束后首击不得与残留半程凑成双击
+    Animator b = atState(State::Collapsing);
+    DoubleClick dc2(500.0, 4.0);
+    DOCTEST_CHECK_FALSE(platePress(b, dc2, Point{100.0, 100.0}, 1.0, 0.0));
+    b.advance(core::logo_collapse::kAnimMs);
+    DOCTEST_CHECK_FALSE(platePress(b, dc2, Point{100.0, 100.0}, 1.0, 100.0));
+    DOCTEST_CHECK(b.state() == State::Logo);
+    // scale 非法兜底 1.0：同点第二击仍成立
+    Animator c = atState(State::Logo);
+    DoubleClick dc3(500.0, 4.0);
+    DOCTEST_CHECK_FALSE(platePress(c, dc3, Point{10.0, 10.0}, 0.0, 0.0));
+    return platePress(c, dc3, Point{10.0, 10.0}, 0.0, 100.0);
+})
+
+// call-site 守卫 gap：startAnimation 取活窗位置（非快照 rect）无头不可达（需真窗
+// 句柄），由 SendInput 真窗脚本 D 落点断言钉；本用例只钉锚点纯计算，勿当 call-site 覆盖。
+REGISTER_TEST(logo_collapse_anchor_live_not_snapshot, "坍缩锚点=活窗位置+瓦中心×scale（最大化不得拿工作区快照当锚）", {
+    const Rect tile{16.0, 48.0, 48.0, 48.0};
+    const Point c = core::logo_collapse::collapseAnchor(Point{300.0, 200.0}, tile, 1.25);
+    DOCTEST_CHECK(near(c.x, 350.0));  // 300 + (16+24)×1.25
+    DOCTEST_CHECK(near(c.y, 290.0));  // 200 + (48+24)×1.25
+    // 工作区原点作锚是另一结果：活位置与快照原点不得混淆
+    const Point atOrigin = core::logo_collapse::collapseAnchor(Point{0.0, 0.0}, tile, 1.25);
+    DOCTEST_CHECK(near(atOrigin.x, 50.0));
+    const Rect logo = core::logo_collapse::squareAround(c, core::logo_collapse::kLogoWindow * 1.25);
+    return core::logo_collapse::contains(logo, c);
+})
+
+REGISTER_TEST(logo_drag_target_total_delta, "拖动移窗：目标=按下时窗位+累计位移（零位移窗不动，符号错必红）", {
+    const Point t = core::logo_collapse::dragTarget(Point{200.0, 100.0}, Point{40.0, -30.0});
+    DOCTEST_CHECK(near(t.x, 240.0));
+    DOCTEST_CHECK(near(t.y, 70.0));
+    // 手未动（累计位移 0）→ 窗不得抖动
+    const Point still = core::logo_collapse::dragTarget(Point{200.0, 100.0}, Point{0.0, 0.0});
+    return near(still.x, 200.0) && near(still.y, 100.0);
+})
+
+REGISTER_TEST(logo_plate_drag_slop_guard, "plate 拖动：微抖动≤slop 不 cancel 双击半程，超 slop 才 cancel+移窗（仅 Logo 态）", {
+    using core::logo_collapse::DoubleClick;
+    using core::logo_collapse::plateDrag;
+    using core::logo_collapse::platePress;
+    Animator a = atState(State::Logo);
+    DoubleClick dc(500.0, 4.0);
+    DOCTEST_CHECK_FALSE(platePress(a, dc, Point{100.0, 100.0}, 1.0, 0.0));  // 首击武装
+    // 微抖动（hypot 2.24 ≤ 4）：不 engage，半程保留 → 第二击仍成双击
+    DOCTEST_CHECK_FALSE(plateDrag(a, dc, Point{2.0, 1.0}, 1.0));
+    DOCTEST_CHECK(platePress(a, dc, Point{101.0, 100.0}, 1.0, 300.0));
+    DOCTEST_CHECK(a.state() == State::Expanding);
+    // 超 slop（5 > 4）：engage 并清半程 → 下一击重新武装而非立即双击
+    Animator b = atState(State::Logo);
+    DoubleClick dc2(500.0, 4.0);
+    DOCTEST_CHECK_FALSE(platePress(b, dc2, Point{50.0, 50.0}, 1.0, 0.0));
+    DOCTEST_CHECK(plateDrag(b, dc2, Point{5.0, 0.0}, 1.0));
+    DOCTEST_CHECK_FALSE(platePress(b, dc2, Point{50.0, 50.0}, 1.0, 100.0));
+    DOCTEST_CHECK(b.state() == State::Logo);
+    // 135% 缩放阈值随 scale：物理 5 ≤ 4×1.35=5.4 不 engage，5.5 才 engage
+    Animator c = atState(State::Logo);
+    DoubleClick dc3(500.0, 4.0);
+    DOCTEST_CHECK_FALSE(plateDrag(c, dc3, Point{5.0, 0.0}, 1.35));
+    DOCTEST_CHECK(plateDrag(c, dc3, Point{5.5, 0.0}, 1.35));
+    // 动画期不 engage
+    Animator d = atState(State::Collapsing);
+    DoubleClick dc4(500.0, 4.0);
+    return !plateDrag(d, dc4, Point{100.0, 100.0}, 1.0);
+})

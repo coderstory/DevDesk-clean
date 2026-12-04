@@ -134,4 +134,10 @@ float systemTitleBarInset();
 // scale<=0 按 1.0
 float windowCornerRadiusLogical(float contentScale);
 
+// DragEvent 位移（framebuffer 物理px）→ 窗位单位的乘数：Windows/posix = 1
+//（framebuffer px 即客户区物理px，与 setWindowPos 同单位）；macOS = 1/contentScale
+//（Retina framebuffer = 点×contentScale，setWindowPos 收点，不除回会 2× 过冲）。
+// contentScale<=0 按 1.0
+double dragDeltaToWindowUnits(double contentScale);
+
 } // namespace core::window_layout

@@ -34,7 +34,10 @@ double g_scale = 1.0;
 bool g_expandAfterShow = false;  // 显示入口撞上托盘隐藏：恢复显示后接上展开
 
 Animator g_animator;
-DoubleClick g_doubleClick{kClickMs, kClickSlop};
+DoubleClick g_doubleClick{kClickMs, kClickSlop}, g_plateClick{kClickMs, kClickSlop};
+// 右击菜单由宿主注入（托盘同款在 main.cpp；probe/测试最小链接面无该 TU）
+std::function<bool(int, int)> g_contextMenu;
+Point g_plateDragOrigin{};  // 按下时窗位（物理屏幕坐标）：拖动移窗原点
 core::ticker::Handle g_animTick = 0, g_hoverTick = 0;
 std::chrono::steady_clock::time_point g_lastTick{}, g_hoverSince{};
 bool g_plateHovered = false, g_brandHovered = false, g_tooltipVisible = false;
@@ -127,8 +130,11 @@ void startAnimation() {
         snap.frozenLogicalHeight = frozen ? double(saved.logicalHeight) : g_logicalH;
         snap.valid = true;
         g_animator.setSnapshot(snap);
-        const Point c{snap.rect.x + (g_tileAbsolute.x + g_tileAbsolute.w * 0.5) * g_scale,
-                      snap.rect.y + (g_tileAbsolute.y + g_tileAbsolute.h * 0.5) * g_scale};
+        // 落点取活窗位置：最大化时 snap.rect 是工作区，拿它当锚会把 logo 甩到
+        // 左上角；活位置在最大化时为还原矩形，落原 logo 位是用户接受口径
+        int wx = 0, wy = 0;
+        core::window::getWindowPos(g_handle, wx, wy);
+        const Point c = collapseAnchor(Point{double(wx), double(wy)}, g_tileAbsolute, g_scale);
         g_logoRect = clampInto(squareAround(c, kLogoWindow * g_scale), workAreaAt(c));
         // 只降下限：max=tile 会连逐帧 SetWindowPos 一起钳到 72（Windows
         // WM_GETMINMAXINFO 对程序化改尺寸同样生效），动画无从展开
@@ -152,12 +158,14 @@ void startAnimation() {
 void enterLogoSteadyState() {
     if (g_styledHandle == g_handle) return;
     g_styledHandle = g_handle;
+    g_plateClick.cancel();  // 清上一 logo 期残留半程，免与本期首击凑成双击
     const int tile = units(kLogoWindow * g_scale);
     core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);  // 稳态锁死
     // 悬浮置顶（老板令 2026-12-04）：logo 态是桌面悬浮件，压不住别的窗口就没法
     // 当快速入口用；展开终帧在 finishExpand 对称还原。
     core::window::setWindowAlwaysOnTop(g_handle, true);
-    // 整窗面接管拖动与 hover（E6）：拖拽交系统原生，双击接到展开
+    // 整窗面回调仅 macOS NSView 覆盖层消费（Windows 实现为 no-op）：hover 态。
+    // Windows 拖动/双击由 plate onDrag/onPress 承接（caption 已让位客户区）
     core::window::setCustomWindowChromeSurface(
         g_handle, true,
         core::platform::CustomChromeSurfaceCallbacks{
@@ -221,7 +229,11 @@ void install() {
     });
 }
 
-bool logoTitlebarHit() { return g_animator.state() == State::Logo; }
+bool logoSteady() { return g_animator.state() == State::Logo; }
+
+void setContextMenuHandler(std::function<bool(int, int)> handler) {
+    g_contextMenu = std::move(handler);
+}
 
 bool expand() {
     if (g_animator.state() == State::Expanded) return false;
@@ -308,12 +320,45 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
     if (core::dsl::Element* root = ui.find("app.root"))
         root->opacity = static_cast<float>(contentOpacity(state, g_animator.elapsedMs()));
     const double p = g_animator.progress();
-    const eui::Color plate =
-        (state == State::Logo && g_plateHovered) ? t.colors.hover : t.colors.sidebarBg;
+    const bool steady = state == State::Logo;
+    // 稳态全透明、hover 才显底色：alpha=0 仍参与命中，整窗双击/右击由本 rect
+    // 承接（caption 命中已让位客户区）
+    const eui::Color plate = (steady && g_plateHovered) ? t.colors.hover : t.colors.sidebarBg;
+    const double plateAlpha =
+        steady ? (g_plateHovered ? 1.0 : 0.0) : (state == State::Expanding ? 1.0 - p : p);
     ui.rect("app.logo.plate")
         .size(screen.width, screen.height)
-        .color(eui::Color{plate.r, plate.g, plate.b,
-                          static_cast<float>(state == State::Expanding ? 1.0 - p : p)})
+        .color(eui::Color{plate.r, plate.g, plate.b, static_cast<float>(plateAlpha)})
+        .onHover([](bool hovered) { g_plateHovered = hovered; app::requestUpdate(); })
+        .onPress([](const eui::PointerEvent& e, const eui::Rect&) {
+            // 仅 logo 稳态记拖动原点：动画期陈旧 origin 会让落定后首次拖动窗跳
+            if (g_animator.state() == State::Logo) {
+                int wx = 0, wy = 0;
+                core::window::getWindowPos(g_handle, wx, wy);
+                g_plateDragOrigin = Point{double(wx), double(wy)};
+            }
+            if (platePress(g_animator, g_plateClick, Point{e.x, e.y}, e.scale, nowMs()))
+                startAnimation();
+        })
+        .onDrag([](const core::dsl::DragEvent& e) {
+            // slop 守卫：低于双击位移阈值的微抖动不 cancel 不移窗（EUI onDrag 派发
+            // 无 slop，dragThreshold 不参与，守卫必须在本侧）
+            if (!plateDrag(g_animator, g_plateClick, Point{e.totalX, e.totalY}, e.scale)) return;
+            // caption 让位客户区后系统原生拖动不存在，整窗拖动由此承接。
+            // totalX/Y = framebuffer 物理px：mac 窗位单位是点（÷contentScale），win 同物理px
+            const double k = core::window_layout::dragDeltaToWindowUnits(e.scale);
+            const Point t = dragTarget(g_plateDragOrigin, Point{e.totalX * k, e.totalY * k});
+            core::window::setWindowPos(g_handle, units(t.x), units(t.y));
+        })
+        .onContextMenu([](const eui::PointerEvent& e, const eui::Rect&) {
+            if (g_animator.state() != State::Logo || !g_contextMenu) return;
+            // onContextMenu 坐标=逻辑（U1 契约）；菜单锚=物理屏幕坐标（窗位+点击偏移）
+            int wx = 0, wy = 0;
+            core::window::getWindowPos(g_handle, wx, wy);
+            const double s = e.scale > 0.0f ? e.scale : 1.0;
+            g_contextMenu(wx + static_cast<int>(std::lround(e.x * s)),
+                          wy + static_cast<int>(std::lround(e.y * s)));
+        })
         .build();
     const double side = lerp(g_tileAbsolute.w > 0.0 ? g_tileAbsolute.w : kLogoTile, kLogoTile, p);
     const float sx = static_cast<float>(screen.width * 0.5 - side * 0.5);

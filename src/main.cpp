@@ -824,33 +824,6 @@ std::vector<core::platform::TrayMenuItem> nativeTrayMenuItems() {
     return items;
 }
 
-// styled 托盘菜单；返回 false = 构建失败 → 原生降级；spec 按值捕获作回调映射
-bool showTrayStyledMenu(int x, int y) {
-    const auto spec = currentTraySpec();
-    std::vector<components::StyledMenuItem> items;
-    for (const auto& s : spec) {
-        components::StyledMenuItem item;
-        item.text = s.text;
-        item.iconCodepoint = s.iconCodepoint;
-        items.push_back(std::move(item));
-    }
-    // M-2（UAT2 一审）：托盘菜单与五模块 toast/菜单统一 wechat 皮肤
-    // UAT6 I 批：托盘菜单底色淡绿（#E8F7EE ~ #EAF8F0 档），hover/选中加深一档
-    components::StyledMenuStyle style(
-        core::theme::componentTokensWeChat(core::theme::current()));
-    style.background = eui::Color{0xE8, 0xF7, 0xEE, 0xFF};  // 淡绿底
-    style.hover = eui::Color{0xD0, 0xED, 0xD8, 0xFF};       // hover 加深一档
-    style.pressed = eui::Color{0xBE, 0xE4, 0xC8, 0xFF};     // 按下加深一档
-    return components::showStyledMenu("tray", std::move(items), style,
-                                      static_cast<float>(x), static_cast<float>(y),
-                                      [spec](const std::vector<int>& path) {
-                                          if (path.size() == 1 && path[0] >= 0 &&
-                                              static_cast<size_t>(path[0]) < spec.size()) {
-                                              executeTrayAction(spec[static_cast<size_t>(path[0])].action);
-                                          }
-                                      });
-}
-
 // 启动期窗口尺寸决策（逻辑单位）：windowSize 单位 Windows=物理像素、macOS=点，换算成
 // 窗口单位 + 非客户区外框后与工作区比较，放不下则收缩适配；纯函数在 core::window_layout。
 // 窗体记忆（UAT6）后这两个常量是「无记录时的回退默认」——上次退出尺寸优先（经
@@ -952,6 +925,34 @@ void saveWindowGeometryOnExit() {
 }
 
 } // namespace
+
+// styled 托盘菜单；返回 false = 构建失败 → 原生降级；spec 按值捕获作回调映射。
+// 外部链接：logo 稳态右击（app_logo_collapse.cpp）复用托盘同款菜单。
+bool showTrayStyledMenu(int x, int y) {
+    const auto spec = currentTraySpec();
+    std::vector<components::StyledMenuItem> items;
+    for (const auto& s : spec) {
+        components::StyledMenuItem item;
+        item.text = s.text;
+        item.iconCodepoint = s.iconCodepoint;
+        items.push_back(std::move(item));
+    }
+    // M-2（UAT2 一审）：托盘菜单与五模块 toast/菜单统一 wechat 皮肤
+    // UAT6 I 批：托盘菜单底色淡绿（#E8F7EE ~ #EAF8F0 档），hover/选中加深一档
+    components::StyledMenuStyle style(
+        core::theme::componentTokensWeChat(core::theme::current()));
+    style.background = eui::Color{0xE8, 0xF7, 0xEE, 0xFF};  // 淡绿底
+    style.hover = eui::Color{0xD0, 0xED, 0xD8, 0xFF};       // hover 加深一档
+    style.pressed = eui::Color{0xBE, 0xE4, 0xC8, 0xFF};     // 按下加深一档
+    return components::showStyledMenu("tray", std::move(items), style,
+                                      static_cast<float>(x), static_cast<float>(y),
+                                      [spec](const std::vector<int>& path) {
+                                          if (path.size() == 1 && path[0] >= 0 &&
+                                              static_cast<size_t>(path[0]) < spec.size()) {
+                                              executeTrayAction(spec[static_cast<size_t>(path[0])].action);
+                                          }
+                                      });
+}
 
 namespace app {
 
@@ -1205,6 +1206,8 @@ const DslAppConfig& dslAppConfig() {
         // need541：logo 坍缩态接线（主窗焦点转发 E3 + 显示请求接管 E5；窗口句柄
         // 未就绪时由首次焦点回调回填）
         app::logo_collapse::install();
+        // logo 右击 = 托盘同款菜单（handler 注入：logo TU 不 extern 直引本 TU 定义）
+        app::logo_collapse::setContextMenuHandler(&showTrayStyledMenu);
         LOG_INFO("DevDesk 启动中...");
         LOG_INFO("应用数据目录: " + paths::appDataDir().string());
         // 数据根内置 .gitignore：挡 devdesk.db/-wal 被 `git add .` 误提交；写失败只 WARN 不阻断启动

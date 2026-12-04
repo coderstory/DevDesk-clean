@@ -26,6 +26,27 @@ bool contains(const Rect& r, const Point& p) {
     return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 }
 Rect squareAround(const Point& c, double side) { return Rect{c.x - side * 0.5, c.y - side * 0.5, side, side}; }
+Point collapseAnchor(const Point& liveWindowPos, const Rect& tile, double scale) {
+    return Point{liveWindowPos.x + (tile.x + tile.w * 0.5) * scale,
+                 liveWindowPos.y + (tile.y + tile.h * 0.5) * scale};
+}
+Point dragTarget(const Point& windowPosAtPress, const Point& totalDelta) {
+    return Point{windowPosAtPress.x + totalDelta.x, windowPosAtPress.y + totalDelta.y};
+}
+bool platePress(Animator& animator, DoubleClick& clicks, const Point& physical, double scale,
+                double nowMs) {
+    if (animator.state() != State::Logo) return false;
+    const double s = scale > 0.0 ? scale : 1.0;
+    if (!clicks.click(Point{physical.x / s, physical.y / s}, nowMs)) return false;
+    return animator.request(Trigger::DoubleClick) == Action::Expand;
+}
+bool plateDrag(Animator& animator, DoubleClick& clicks, const Point& totalDelta, double scale) {
+    if (animator.state() != State::Logo) return false;
+    const double s = scale > 0.0 ? scale : 1.0;
+    if (std::hypot(totalDelta.x, totalDelta.y) <= kClickSlop * s) return false;
+    clicks.cancel();
+    return true;
+}
 // 工作区无效时不平移（保全原位）；工作区小于窗口时 pin 左上角
 Rect clampInto(const Rect& r, const core::window_layout::WorkArea& a) {
     if (a.width <= 0 || a.height <= 0) return r;

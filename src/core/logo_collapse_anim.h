@@ -27,6 +27,12 @@ double lerp(double from, double to, double t);
 Rect lerpRect(const Rect& from, const Rect& to, double e);  // 四边共用一条 e（I1/I2 前提）
 bool contains(const Rect& r, const Point& p);
 Rect squareAround(const Point& center, double side);        // C → 边长 side 的居中 R1
+// 坍缩锚点 = 活窗位置 + 瓦中心×scale。不得取快照 rect：最大化快照是工作区，
+// 拿它当锚会把 logo 甩到左上角
+Point collapseAnchor(const Point& liveWindowPos, const Rect& tile, double scale);
+// 拖动移窗目标 = 按下时窗位 + 累计拖动位移（同物理空间；用累计量不用逐帧 delta，
+// 免窗随光标移动后相对坐标反馈漂移）
+Point dragTarget(const Point& windowPosAtPress, const Point& totalDelta);
 Rect clampInto(const Rect& r, const core::window_layout::WorkArea& area);
 // 内容层不透明度：坍缩前 120ms 1→0、展开后 120ms 0→1
 double contentOpacity(State state, double elapsedMs);
@@ -67,4 +73,14 @@ private:
     bool armed_ = false;
     Point last_{};
 };
+
+// plate 按下判定（logo 稳态双击展开）：物理坐标须折逻辑再判位移阈值
+//（onPress U1 契约 = 物理像素）；动画期不武装。返回 true = 调用方执行展开。
+bool platePress(Animator& animator, DoubleClick& clicks, const Point& physical, double scale,
+                double nowMs);
+
+// plate 拖动判定：累计位移超双击 slop（kClickSlop×scale，同物理空间）且 Logo 稳态
+// 才判定为拖动并清双击半程；低于 slop 微抖动不判拖不 cancel——否则快速两击间的手抖
+// 会吃掉第二击。返回 true = 调用方执行移窗。
+bool plateDrag(Animator& animator, DoubleClick& clicks, const Point& totalDelta, double scale);
 } // namespace core::logo_collapse

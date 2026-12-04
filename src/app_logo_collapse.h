@@ -6,13 +6,20 @@
 
 #include <eui/dsl_base.h>
 
+#include <functional>
+
 namespace app::logo_collapse {
 
 // 注册主窗焦点转发（E3）与显示请求接管（E5）。幂等，可在窗口创建前调用。
 void install();
 
-// 标题区守卫：稳态 Logo 整窗算标题区；动画期不放行（D7 输入忽略）。
-bool logoTitlebarHit();
+// logo 稳态查询（state==Logo）：标题条/窗环退场、caption 命中让位客户区
+//（双击展开改由 plate onPress 承接，HTCAPTION 拖拽模态循环会吞快速第二击）。
+bool logoSteady();
+
+// 右击菜单 handler 注入（宿主侧托盘同款，参数=物理屏幕坐标）：未注入右击无操作
+//——probe/测试最小链接面没有托盘菜单 TU，不得 extern 直引其定义。
+void setContextMenuHandler(std::function<bool(int, int)> handler);
 
 // 展开入口（宿主侧）。已接管返回 true。
 bool expand();

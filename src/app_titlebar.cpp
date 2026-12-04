@@ -2,7 +2,7 @@
 // 公共接口在 app_sidebar.h；drawTitlebar 为本 TU 内部缝（app_sidebar_internal.h）。
 #include "app_sidebar.h"
 #include "app_sidebar_internal.h"
-#include "app_logo_collapse.h"  // need541：logo 态整窗算标题区
+#include "app_logo_collapse.h"  // logo 稳态查询：caption 让位客户区、标题条退场
 
 #include "core/theme.h"
 
@@ -94,15 +94,18 @@ core::platform::CustomTitlebarSkin titlebarSkinFromTheme(const ::core::theme::To
     return skin;
 }
 
-bool titlebarCaptionHit(const CaptionHitQuery& query) {
+namespace internal {
+bool captionHitDecision(bool chromeActive, bool logoSteady, const CaptionHitQuery& query) {
     // 拖拽区 = 标题条带内、右缘钮热区左侧之外（品牌文本区可拖）。
     // 标题条贴边处的八向 resize 热区在 EUI-NEO 层优先于本回调，此处不管边缘。
     // mac 侧三钮（Windows 同款，need:140 2026-11-06 改口径）占右缘 3×46，
     // Windows 侧两钮占 2×46——按平台分档由 kTitlebarButtonCount 决定。
-    if (!customTitlebarActive()) {
+    if (!chromeActive) {
         return false;
     }
-    if (::app::logo_collapse::logoTitlebarHit()) return true;  // 仅稳态整窗算标题区
+    // logo 稳态让位客户区：HTCAPTION 的 SC_MOVE 拖拽模态循环吞快速第二击，
+    // 双击展开改由 plate onPress 承接；此处返 true 会断双击链
+    if (logoSteady) return false;
     if (query.y < 0.0f || query.y >= titlebarHeight()) {
         return false;
     }
@@ -112,12 +115,20 @@ bool titlebarCaptionHit(const CaptionHitQuery& query) {
     const float buttonZone = kWindowButtonW * static_cast<float>(titlebarButtonCount());
     return query.x < query.width - buttonZone;
 }
+}  // namespace internal
+
+bool titlebarCaptionHit(const CaptionHitQuery& query) {
+    return internal::captionHitDecision(customTitlebarActive(), ::app::logo_collapse::logoSteady(),
+                                        query);
+}
 
 // 自绘标题条：左品牌文本、右两钮（关/最小）；不铺底色——半透/磨砂的 clearColor +
 // DWM backdrop 直接透到标题条区（D-R3-1 的落点：undecorated 后窗口效果铺满全窗）。
 // wechat 风格：灰字灰 hover；关闭钮 hover 红（theme warningRed #FA5151）+ 白叉
 namespace internal {
 void drawTitlebar(eui::Ui& ui, const eui::Screen& screen) {
+    // logo 稳态退场：标题条不随 app.root opacity 淡出，残留会在小窗上露出关闭钮
+    if (::app::logo_collapse::logoSteady()) return;
     const auto& t = ::core::theme::current();
     const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
     const float h = titlebarHeight();

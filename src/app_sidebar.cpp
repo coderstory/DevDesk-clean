@@ -1150,9 +1150,11 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     const float scale = app::contentScale();
     const float cornerRadiusLogical =
         ::core::window_layout::windowCornerRadiusLogical(scale);
-    ui_kit::drawWindowRing(ui, screen.width, screen.height,
-                           core::theme::current(), app::mainWindowMaximized(),
-                           scale, cornerRadiusLogical);
+    // logo 稳态去窗环：72 小窗整窗即 logo，包边会露出轮廓
+    if (!::app::logo_collapse::logoSteady())
+        ui_kit::drawWindowRing(ui, screen.width, screen.height,
+                               core::theme::current(), app::mainWindowMaximized(),
+                               scale, cornerRadiusLogical);
     // #196 交叉淡化盖顶：主界面帧画完后，splash 以递减透明度叠顶（0.9~1.2s 窗口期；
     // 窗口期外零元素零开销）。放最顶：淡化期间 splash 覆盖含窗口边框在内的全部内容。
     ui_kit::drawSplashOverlay(ui, screen);

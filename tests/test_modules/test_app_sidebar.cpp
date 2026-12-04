@@ -10,6 +10,7 @@
 #include "test_support.h"
 
 #include "app_sidebar.h"
+#include "app_sidebar_internal.h"  // captionHitDecision 纯决策缝（logo 稳态让位客户区）
 #include "terminal_fullscreen_bridge.h"  // 全屏 0 宽用例：桥 handler 注入（形态同生产装配）
 #include "settings_config.h"
 
@@ -1075,6 +1076,19 @@ REGISTER_TEST(sidebar_custom_titlebar_compose,
     app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
     app::setSidebarCollapsed(false);
     return true;
+})
+
+REGISTER_TEST(sidebar_caption_hit_logo_steady_yields_client, "caption 命中：logo 稳态任意点让位客户区（HTCAPTION 模态循环吞快速第二击）", {
+    // chrome 开 + logo 稳态：原拖拽区 / logo 小窗 / 最大化一律 false
+    DOCTEST_CHECK_FALSE(app::internal::captionHitDecision(true, true, {100.0f, 20.0f, 1600.0f, 1000.0f, false}));
+    DOCTEST_CHECK_FALSE(app::internal::captionHitDecision(true, true, {36.0f, 36.0f, 72.0f, 72.0f, false}));
+    DOCTEST_CHECK_FALSE(app::internal::captionHitDecision(true, true, {100.0f, 20.0f, 1600.0f, 1000.0f, true}));
+    // 非 logo：几何口径不变（拖拽区 true / 钮热区 false / 标题条下 false）
+    DOCTEST_CHECK(app::internal::captionHitDecision(true, false, {100.0f, 20.0f, 1600.0f, 1000.0f, false}));
+    DOCTEST_CHECK_FALSE(app::internal::captionHitDecision(true, false, {1555.0f, 20.0f, 1600.0f, 1000.0f, false}));
+    DOCTEST_CHECK_FALSE(app::internal::captionHitDecision(true, false, {100.0f, 41.0f, 1600.0f, 1000.0f, false}));
+    // chrome 关：恒 false
+    return !app::internal::captionHitDecision(false, false, {100.0f, 20.0f, 1600.0f, 1000.0f, false});
 })
 
 // need171（2026-11-03 设计文档 §2.2）：侧栏可用高驱动的离散三档间距——

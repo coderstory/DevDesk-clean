@@ -1,6 +1,7 @@
 // app 壳内部缝：自 app_sidebar.cpp 拆出的 TU 之间共享，不进公共头（app_sidebar.h）。
 #pragma once
 
+#include <eui/app.h>  // CaptionHitQuery
 #include <eui/dsl_base.h>
 #include <eui/types.h>
 
@@ -13,6 +14,10 @@ float fluidHash01(int n);
 
 // 自绘标题条（compose 顶层调用；实现见 app_titlebar.cpp）。
 void drawTitlebar(eui::Ui& ui, const eui::Screen& screen);
+
+// caption 命中纯决策（headless 可测）：chromeActive=自绘壳启用、logoSteady=logo
+// 稳态（让位客户区）。titlebarCaptionHit 只是取这两个运行期值的包装。
+bool captionHitDecision(bool chromeActive, bool logoSteady, const CaptionHitQuery& query);
 
 } // namespace internal
 } // namespace app

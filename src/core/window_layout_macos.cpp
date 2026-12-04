@@ -32,4 +32,9 @@ float windowCornerRadiusLogical(float contentScale) {
     return 16.0f;
 }
 
+double dragDeltaToWindowUnits(double contentScale) {
+    // Retina framebuffer = 点×contentScale；setWindowPos 收点，位移须除回
+    return contentScale > 0.0 ? 1.0 / contentScale : 1.0;
+}
+
 } // namespace core::window_layout

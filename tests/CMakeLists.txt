@@ -616,7 +616,8 @@ foreach(_probe_source ${_devdesk_probe_sources})
     # 初始化器取全部工厂地址，编 app_assembly.cpp 即 odr-use
     # create_mcp_page_module——其宿主库 devdesk_module_mcp 不在本分支链接集，
     # 该单源须编进来（自洽：只依赖 core/eui/桥缝，不依赖库内其他 TU）
-    if(_probe_name STREQUAL "module_toggle_sidebar_probe" OR
+    if(_probe_name STREQUAL "logo_collapse_win_probe" OR
+       _probe_name STREQUAL "module_toggle_sidebar_probe" OR
        _probe_name STREQUAL "wallpaper_probe" OR
        _probe_name STREQUAL "h13_fluid_background_probe" OR
        _probe_name STREQUAL "uat62_page_shots_probe" OR

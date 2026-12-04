@@ -26,4 +26,10 @@ float windowCornerRadiusLogical(float contentScale) {
     return 8.0f / s;
 }
 
+double dragDeltaToWindowUnits(double contentScale) {
+    // framebuffer px = 客户区物理px = 窗位单位，无需折算
+    (void)contentScale;
+    return 1.0;
+}
+
 } // namespace core::window_layout
