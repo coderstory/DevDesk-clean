@@ -60,6 +60,12 @@ void requestUpdate() {}
 void setCustomTitlebarSkin(core::platform::CustomTitlebarSkin) {}
 void setTitleBarAppearance(const core::platform::TitleBarAppearance&) {}
 void setQuitGuard(std::function<bool()>) {}
+bool isMainWindowHidden() { return false; }
+int minimumWindowWidth() { return 0; }
+int minimumWindowHeight() { return 0; }
+void setMainWindowRestoreHandler(std::function<bool()>) {}
+void setMainWindowFocusChangedHandler(
+    std::function<void(core::window::Handle, bool, WindowActivationSource)>) {}
 } // namespace app
 
 namespace {
