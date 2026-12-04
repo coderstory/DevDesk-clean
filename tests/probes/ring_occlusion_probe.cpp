@@ -225,13 +225,30 @@ int main(int argc, char* argv[]) {
     }
 
     // ---------- C 行为链：真点击侧边栏首行导航回 Home（点击必须穿透 ring） ----------
-    // hitTestInteractiveAt 扫侧边栏列，命中的第一个交互元素即首导航行成员。
+    // need541 起 brand 行自身可交互（logo 坍缩入口，onPress/onHover），裸扫
+    // "app.sidebar.*" 会先命中 brand、点击打进 logo 而导航链路根本没走。这里锚定
+    // 真导航项：命中 id 必须 = 某已注册模块导航行命中区
+    // "<prefix>app.sidebar.item.<Page>.hit"（同时天然排除 brand / 分组头）。
+    std::vector<std::string> navRowIds;
+    for (const auto& m : mods) {
+        if (!m) continue;
+        navRowIds.push_back(std::string("app.sidebar.item.") +
+                            ::core::pageIdToString(m->pageId()) + ".hit");
+    }
+    auto isNavHit = [&](const std::string& id) {
+        for (const auto& rowId : navRowIds) {
+            if (id.size() >= rowId.size() &&
+                id.compare(id.size() - rowId.size(), rowId.size(), rowId) == 0) {
+                return true;
+            }
+        }
+        return false;
+    };
     float navX = 24.0f, navY = -1.0f;
     std::string navHitId;
     for (float ly = 60.0f; ly < h - 60.0f && navY < 0.0f; ly += 8.0f) {
         const std::string id = runtime.hitTestInteractiveAt(navX, ly, scale);
-        if (!id.empty() &&
-            id.find("app.sidebar.") != std::string::npos) {
+        if (!id.empty() && isNavHit(id)) {
             navY = ly;
             navHitId = id;
         }
