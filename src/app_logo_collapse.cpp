@@ -154,6 +154,9 @@ void enterLogoSteadyState() {
     g_styledHandle = g_handle;
     const int tile = units(kLogoWindow * g_scale);
     core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);  // 稳态锁死
+    // 悬浮置顶（老板令 2026-12-04）：logo 态是桌面悬浮件，压不住别的窗口就没法
+    // 当快速入口用；展开终帧在 finishExpand 对称还原。
+    core::window::setWindowAlwaysOnTop(g_handle, true);
     // 整窗面接管拖动与 hover（E6）：拖拽交系统原生，双击接到展开
     core::window::setCustomWindowChromeSurface(
         g_handle, true,
@@ -178,6 +181,8 @@ void enterLogoSteadyState() {
 
 void finishExpand() {
     if (g_handle != nullptr) {
+        // 置顶还原（老板令 2026-12-04）：展开回主窗 = 回归普通 z 序
+        core::window::setWindowAlwaysOnTop(g_handle, false);
         core::window::setCustomWindowChromeSurface(
             g_handle, false, core::platform::CustomChromeSurfaceCallbacks{});
         core::window::setWindowMinimizeRequestHandler(g_handle, nullptr);
@@ -271,16 +276,16 @@ void onBrandHover(bool hovered) {
         nullptr, 0, 0, 0});
 }
 
+void noteBrandTile(float localX, float localY, float absX, float absY, float w, float h) {
+    g_tileLocal = Rect{localX, localY, w, h};
+    g_tileAbsolute = Rect{absX, absY, w, h};
+}
+
 void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
-    const auto* mark = ui.find("app.sidebar.brand.mark");
-    const auto* row = ui.find("app.sidebar.brand");
-    if (mark != nullptr) {
-        g_tileAbsolute = Rect{mark->frame.x, mark->frame.y, mark->frame.width,
-                              mark->frame.height};
-        if (row != nullptr)  // 同空间相减 = 行内偏移，与母空间口径无关
-            g_tileLocal = Rect{mark->frame.x - row->frame.x, mark->frame.y - row->frame.y,
-                               mark->frame.width, mark->frame.height};
-    }
+    // need541 修复（线索#355）：瓦几何改由 noteBrandTile 在 drawSidebar 绘制处
+    // 直报——此前这里 ui.find("app.sidebar.brand.mark") 读 mark->frame，compose
+    // 期 EUI 布局未跑、frame 恒为零，热区全零 = 双击/悬停全部按「瓦外」静默丢弃
+    //（真机实测 tileAbs 恒 0,0,0,0，见 evidence/20261204-need541-win-diag/）。
     const State state = g_animator.state();
     // F-08：logo 态被要求进全屏 = 展开（EUI 无全屏退出 API，交由用户撤出）
     if (state == State::Logo && app::mainWindowFullscreen()) {
@@ -321,6 +326,11 @@ void noteGeometryFrame(float liveW, float liveH) {
     g_logicalW = liveW;
     g_logicalH = liveH;
     g_maximized = app::mainWindowMaximized();
+    // need541 修复：insideTile 的物理→逻辑换算（press/光标 / g_scale）此前只在
+    // startAnimation 里取值（unitScale）——首次双击发生时 g_scale 还是初值 1.0，
+    // 135% 缩放机器上首次点击必判瓦外。每帧与几何同步取 app::contentScale()
+    //（与 PointerEvent::scale / Screen::scale 同源同值，EUI U1 尺度契约）。
+    g_scale = app::contentScale() > 0.0f ? app::contentScale() : 1.0;
     const LedgerFrame frame =
         ledgerFrame(g_animator.state(), g_animator.snapshot(), liveW, liveH, g_maximized);
     // 最大化/坍缩态一律不写实时尺寸（铺满值或 72 冒充还原尺寸会毁掉「记住窗体

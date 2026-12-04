@@ -207,7 +207,7 @@ float expandedLogoSize(float slotW, float slotH) {
 
 // 常驻侧边栏：row(侧边栏, 页面内容)，列出 Router 全部已注册模块，当前页高亮，点击 navigateTo。
 // EUI-NEO components/sidebar 是右侧滑出抽屉，不适合常驻导航栏，故按 spec token 自绘
-void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
+void drawSidebar(eui::Ui& ui, const eui::Screen& screen, float bodyTop) {
     ::core::Router* router = ::core::appRouter();
     if (!router) return;
 
@@ -361,10 +361,20 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen) {
                 })
                 .cursor(eui::CursorShape::Arrow)
                 .content([&] {
+                    // need541（线索#355 修复）：brand 瓦几何在绘制处直报——compose 期
+                    // ui.find 读 frame 恒为零（EUI 布局未跑），导致坍缩热区全零、
+                    // 双击/悬停全静默。markX/Y = 行内坐标；画布绝对 y 累加
+                    // bodyTop+topPad（侧栏在画布 x=0）。
+                    const float markX = (kWidth - logoSize) * 0.5f;
+                    const float markY = (brandH - logoSize) * 0.5f;
                     ui_kit::drawDevDeskLogo(
                         ui, "app.sidebar.brand.mark",
-                        (kWidth - logoSize) * 0.5f, (brandH - logoSize) * 0.5f,
+                        markX, markY,
                         logoSize, t.colors.primary, t.colors.surface);
+                    ::app::logo_collapse::noteBrandTile(
+                        markX, markY,
+                        markX, bodyTop + topPad + markY,
+                        logoSize, logoSize);
                 })
                 .build();
 
@@ -1105,7 +1115,7 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
         .position(0.0f, bodyTop)
         .size(screen.width, bodyScreen.height)
         .content([&] {
-            drawSidebar(ui, bodyScreen);
+            drawSidebar(ui, bodyScreen, bodyTop);
             const float pageW = pageContentWidth(screen.width);
             // 页面区原点 x = 侧边栏实际占宽；模块把窗口坐标指针位置换算成页面坐标时经 Router 取本值
             router->setPageOriginX(sidebarWidth());

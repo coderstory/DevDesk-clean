@@ -21,6 +21,13 @@ bool expand();
 void onBrandPress(double x, double y);
 void onBrandHover(bool hovered);
 
+// brand 瓦几何直报（need541 修复，线索#355）：compose 期 ui.find 读 frame 恒为
+// 零矩形（EUI 布局未跑），热区全零 = 双击/悬停全部静默丢弃。改为由 drawSidebar
+// 绘制 brand 行处直接上报——绘制时手里就有全部数值。local = brand 行内坐标
+// （onPress 事件坐标换算后的行内热区）；abs = 画布逻辑坐标（窗口锚点/光标
+// /scale 换算口径）；w/h = 瓦边长。侧栏画到的帧调用（全屏/未绘制帧不调）。
+void noteBrandTile(float localX, float localY, float absX, float absY, float w, float h);
+
 // 每帧绘制（须在主干内容之后调用）。
 void composeOverlay(eui::Ui& ui, const eui::Screen& screen);
 

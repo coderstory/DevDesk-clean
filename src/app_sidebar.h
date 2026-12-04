@@ -100,7 +100,7 @@ float pageContentWidth(float windowWidth);
 float expandedLogoSize(float slotW, float slotH);
 
 // 侧边栏自绘（模块导航 + 折叠态图标栏 + 折叠开关按钮）
-void drawSidebar(eui::Ui& ui, const eui::Screen& screen);
+void drawSidebar(eui::Ui& ui, const eui::Screen& screen, float bodyTop);
 
 // 应用根布局 row(侧边栏, 页面内容)，EUI-NEO app main 每帧回调。
 // customTitlebarActive() 时顶层先画自绘标题条（40px），根布局与页面内容整体下移
