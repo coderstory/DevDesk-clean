@@ -5,10 +5,16 @@
 namespace core::logo_collapse {
 namespace {
 double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
-// 展开类 = 用户表达「要回来」；InWindowPress 是拖动/按压
+// 展开类触发（logo 稳态）：用户表达「要回来」；InWindowPress 是拖动/按压
 bool isExpandTrigger(Trigger t) {
     return t == Trigger::DoubleClick || t == Trigger::ExternalActivate ||
            t == Trigger::ShowRequest || t == Trigger::MinimizeRequest;
+}
+// 动画期可挂起的反向「显示」请求：不含双击——F-01/F-04 规定动画期双击一律忽略
+//（三连击第三击 / 展开中再双击）；D7 挂起只覆盖外部显示入口
+bool isDeferrableShowRequest(Trigger t) {
+    return t == Trigger::ExternalActivate || t == Trigger::ShowRequest ||
+           t == Trigger::MinimizeRequest;
 }
 } // namespace
 double ease(double t) { const double u = 1.0 - clamp01(t); return 1.0 - u * u * u; }
@@ -44,8 +50,8 @@ LedgerFrame ledgerFrame(State s, const RestoreSnapshot& f, double w, double h, b
 Action classify(State s, Trigger t) {
     if (s == State::Expanded) return t == Trigger::DoubleClick ? Action::Collapse : Action::None;
     if (s == State::Logo) return isExpandTrigger(t) ? Action::Expand : Action::None;
-    // D7：反向请求挂一条、坍缩落位后接上；同向与其余忽略
-    if (s == State::Collapsing) return isExpandTrigger(t) ? Action::DeferExpand : Action::None;
+    // D7：反向显示请求挂一条、坍缩落位后接上；同向（双击）与其余忽略
+    if (s == State::Collapsing) return isDeferrableShowRequest(t) ? Action::DeferExpand : Action::None;
     // 展开中一切请求忽略，否则抖动回坍缩
     return Action::None;
 }
