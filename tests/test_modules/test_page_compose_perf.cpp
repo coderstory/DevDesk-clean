@@ -7,7 +7,8 @@
 //   - bug#471 mcp / wallpaper / settings 的每帧快照/有界读：同样实测。
 // 阈值策略（对齐 test_md_mode_switch_perf 既有约定）：**阈值判定由人工按打印数字
 // 裁决**，代码里只留「回归绊线」——阈值取实测值的 10 倍以上余量，机器抖动不假红，
-// 但一旦查询退化成整表扫/全表物化（几十倍放大）必红。
+// 但一旦查询退化成整表扫/全表物化（几十倍放大）必红。消毒构建（ASan/UBSan）另按
+// kSanitizerClockFactor 放大（bug592）——消毒档每帧慢 3~8 倍，绊线不随之放大必假红。
 #include "doctest.h"
 #include "test_support.h"
 
@@ -47,6 +48,30 @@ extern "C" ::core::Module* create_home_module();
 extern "C" ::core::Module* create_settings_module();
 
 constexpr const char* kPrefix = "devdesk_test_pageperf_";
+
+// 消毒构建墙钟放大系数（bug592）：ASan/UBSan 构建下每帧 compose/list 慢 3~8 倍，
+// 绊线是按非消毒实测标定的，不放大必假红（2026-12-04 CI macOS ASan 步首跑即红：
+// mcp 40 工具稳态 ~6ms 放大后超 20ms）。绊线的目的是拦「量级回归」（几十倍放大），
+// 乘上系数后依然拦得住；非消毒构建系数为 1，绊线原值不变。检测面：clang 走
+// __has_feature，GCC 走 __SANITIZE_ADDRESS__（GCC 无 UBSan 宏，但 CI 消毒档只在
+// macOS/clang 跑，覆盖已足）。
+#if defined(__SANITIZE_ADDRESS__) ||                                        \
+    (defined(__has_feature) &&                                              \
+     (__has_feature(address_sanitizer) ||                                    \
+      __has_feature(undefined_behavior_sanitizer)))
+constexpr double kSanitizerClockFactor = 8.0;
+#else
+constexpr double kSanitizerClockFactor = 1.0;
+#endif
+
+// Debug 构建放大系数（bug592 同源）：绊线基线取自 Release 实测，Debug 无优化每帧
+// 显著更慢——本机 Debug 实测 mcp 40 工具稳态贴着 20ms 绊线上下横跳（2026-12-04
+// 两红一绿），Release（NDEBUG）保持原绊线不变。
+#ifndef NDEBUG
+constexpr double kDebugClockFactor = 5.0;
+#else
+constexpr double kDebugClockFactor = 1.0;
+#endif
 
 double msSince(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double, std::milli>(
@@ -172,7 +197,7 @@ REGISTER_TEST(home_page_enter_scale_invariant,
     // 实测 ~4ms（100k 行 ~13ms，均已低于 50ms 决策线）。绊线取 50ms 而非 20ms：
     // doctest 6 分片并发下墙钟可放大数倍（实测噪声见过 5x），20ms 会假红；
     // 真退化（整表扫/全表物化）是十几倍量级，50ms 绊线依然拦得住。
-    DOCTEST_CHECK_MESSAGE(r30k < 50.0,
+    DOCTEST_CHECK_MESSAGE(r30k < 50.0 * kSanitizerClockFactor * kDebugClockFactor,
                           "3 万行进页耗时 " + std::to_string(r30k) +
                               "ms 超绊线 50ms（实测 ~4ms，放大十几倍即回归）");
     return true;
@@ -240,10 +265,10 @@ REGISTER_TEST(home_compose_frame_row_count_independent,
     // 墙钟断言在 6 分片并发下会漂（实测单跑 delta≈0，并发时抖动可超 5ms）——
     // 按 AGENTS §五「耐心非阈值」纪律，容差放宽：真直读库（getStats 100k 行
     // ≈12ms/次 × 每帧）会数倍超这量级，并发抖动只在几 ms 级。
-    DOCTEST_CHECK_MESSAGE(delta < 25.0,
+    DOCTEST_CHECK_MESSAGE(delta < 25.0 * kSanitizerClockFactor * kDebugClockFactor,
                           "100k 行下 compose 每帧多花 " + std::to_string(delta) +
                               "ms —— compose 疑似直读库（应只在 onStart/进页读）");
-    DOCTEST_CHECK_MESSAGE(bigMs < 60.0,
+    DOCTEST_CHECK_MESSAGE(bigMs < 60.0 * kSanitizerClockFactor * kDebugClockFactor,
                           "100k 行下 compose 稳态帧 " + std::to_string(bigMs) +
                               "ms 远超页切换预算（并发放宽；真慢会数倍超）");
     return true;
@@ -317,10 +342,10 @@ REGISTER_TEST(wallpaper_frame_snapshot_bounded,
                      "[bug471] wallpaper 5000 池: snapshot=%.3fms compose首帧=%.2fms "
                      "compose稳态最差=%.2fms\n",
                      snapMs, first, worst);
-        DOCTEST_CHECK_MESSAGE(snapMs < 5.0,
+        DOCTEST_CHECK_MESSAGE(snapMs < 5.0 * kSanitizerClockFactor * kDebugClockFactor,
                               "snapshot 单次 " + std::to_string(snapMs) +
                                   "ms 超绊线 5ms（实测 ~0.001ms，放大即回归）");
-        DOCTEST_CHECK_MESSAGE(worst < 20.0,
+        DOCTEST_CHECK_MESSAGE(worst < 20.0 * kSanitizerClockFactor * kDebugClockFactor,
                               "compose 稳态 " + std::to_string(worst) +
                                   "ms 超绊线 20ms（实测 ~0.5ms，放大即回归）");
         mod->onStop();
@@ -391,8 +416,9 @@ REGISTER_TEST(mcp_frame_snapshot_bounded,
               "bug471: mcp 生产规模工具数下每帧 list+compose 有界", {
     const double prodWorst = measureMcpTools(40, "生产规模");
     (void)measureMcpTools(200, "观察档");  // 仅观察，不断言
-    // 绊线：生产工具数（40）稳态 > 20ms 才算回归（实测 ~6ms）
-    DOCTEST_CHECK_MESSAGE(prodWorst < 20.0,
+    // 绊线：生产工具数（40）稳态 > 20ms 才算回归（实测 ~6ms；消毒构建下按
+    // kSanitizerClockFactor 放大，绊线拦的是几十倍的量级回归，放大后仍拦得住）
+    DOCTEST_CHECK_MESSAGE(prodWorst < 20.0 * kSanitizerClockFactor * kDebugClockFactor,
                           "mcp 40 工具稳态帧 " + std::to_string(prodWorst) +
                               "ms 超绊线 20ms（实测 ~6ms，放大即回归）");
     return true;
@@ -418,7 +444,7 @@ REGISTER_TEST(settings_frame_compose_bounded,
         if (i >= 2) worst = std::max(worst, msSince(t0));
     }
     std::fprintf(stderr, "[bug471] settings: compose稳态最差=%.2fms\n", worst);
-    DOCTEST_CHECK_MESSAGE(worst < 20.0,
+    DOCTEST_CHECK_MESSAGE(worst < 20.0 * kSanitizerClockFactor * kDebugClockFactor,
                           "settings 稳态帧 " + std::to_string(worst) +
                               "ms 超绊线 20ms（实测 ~0.8ms，放大即回归）");
     mod->onStop();
