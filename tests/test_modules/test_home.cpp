@@ -1087,8 +1087,24 @@ REGISTER_TEST(home_onboarding_gate,
                 claude->frame.x + claude->frame.width <= card->frame.x + card->frame.width + 1.0f,
                 "字号档 " + std::to_string(fs) + " 步骤按钮越出卡右缘");
         }
-        // ② 点跳过 → 落库；新实例重读（= 重启）→ 不再出现
-        ui.find("home.onboard.skip.bg")->onClick();
+        // ② 点跳过 → 落库；新实例重读（= 重启）→ 不再出现。
+        // ⚠ 必须在模块存活期触发 onClick（其捕获模块 this，契约 = App 内每帧活
+        //   模块）；旧写法在 launch 返回的树上触发 = 对已析构模块回调——ASan 实锤
+        //   heap-use-after-free（run 47277623831 崩溃现场，home_module.cpp:651 读
+        //   已释放内存），故此处内联一次「活模块启动→compose→点击」而非复用 ① 的树。
+        {
+            core::theme::setFontScale(1.0f);
+            std::unique_ptr<::core::Module> mod(create_home_module());
+            mod->onStart();
+            eui::Ui uiSkip;
+            eui::Screen screenSkip{1200.0f, 720.0f};
+            uiSkip.begin("home_onboard_skip");
+            mod->compose(uiSkip, screenSkip);
+            uiSkip.end();
+            uiSkip.layout(screenSkip.width, screenSkip.height);
+            uiSkip.find("home.onboard.skip.bg")->onClick();
+            mod->onStop();
+        }
         auto got = core::appconfig::get(env.db->db(), "home.onboarding.dismissed");
         DOCTEST_REQUIRE_MESSAGE(got.isOk(), "跳过标记未落库");
         DOCTEST_CHECK_EQ(got.value(), std::string("1"));
