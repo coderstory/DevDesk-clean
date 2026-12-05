@@ -240,6 +240,11 @@ void setContextMenuHandler(std::function<bool(int, int)> handler) {
     g_contextMenu = std::move(handler);
 }
 
+void setWindowHandleForTest(core::window::Handle handle) {
+    g_handle = handle;
+    g_styledHandle = nullptr;  // 同进程二次使用：清「已稳态」守卫，免静默跳过
+}
+
 bool expand() {
     if (g_animator.state() == State::Expanded) return false;
     if (app::isMainWindowHidden()) {  // 不可见：默认恢复显示，焦点回调接上展开

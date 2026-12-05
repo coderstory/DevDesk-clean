@@ -13,14 +13,20 @@
 //（无显示会话 --manual 跳过 77）。W5/W6 走真 app 层（CMake 白名单分支编入）。
 #include "probes/probe_harness.h"
 
-#include "app_sidebar.h"
 #include "app_logo_collapse.h"
+#include "app_sidebar.h"
+#include "core/ticker.h"
 
 #include <eui/detail/dsl_app_impl.h>
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
 #include <iostream>
 #include <optional>
 #include <ratio>
@@ -52,6 +58,30 @@ bool g_passed = true;
 void check(bool ok, const std::string& what) {
     std::cout << (ok ? "  PASS " : "  FAIL ") << what << "\n";
     if (!ok) g_passed = false;
+}
+
+// 证据目录：优先环境变量 DEVDESK_PROBE_EVIDENCE_DIR；未设才从 cwd 逐级上溯
+// 找 AGENTS.md 定位仓库根。落盘父目录由 writeRgbaToPng 自建，这里不预建。
+std::string evidenceDir() {
+    if (const char* env = std::getenv("DEVDESK_PROBE_EVIDENCE_DIR")) {
+        if (env[0] != '\0') {
+            std::cout << "probe: evidence dir (env) " << env << "\n";
+            return env;
+        }
+    }
+    std::error_code ec;
+    auto p = std::filesystem::current_path(ec);
+    for (int i = 0; i < 8 && !ec; ++i) {
+        if (std::filesystem::exists(p / "AGENTS.md", ec)) {
+            const auto dir = p / "evidence" / "20261205-need541-accept";
+            std::cout << "probe: evidence dir (repo root) " << dir.string() << "\n";
+            return dir.string();
+        }
+        if (!p.has_parent_path()) break;
+        p = p.parent_path();
+    }
+    std::cout << "probe: evidence dir (fallback cwd) evidence/20261205-need541-accept\n";
+    return "evidence/20261205-need541-accept";
 }
 
 // 录制到「GUI 线程可读」的消息环（单线程 WndProc，无需锁）
@@ -211,11 +241,20 @@ int main(int argc, char* argv[]) {
     app::setCustomTitlebarMode(std::nullopt);
 
     // ---- W6：坍缩过渡层 plate（真 composeOverlay）----
-    // g_handle 未就绪（无 app 级焦点回调）：双击瓦 → 状态机进 Collapsing 不起动画，
-    // 过渡层几何与动画期输入忽略可无头断言；logo 稳态四项归 SendInput 真窗脚本。
+    // 测试缝注入句柄：无 app 焦点回调时 g_handle 恒空 → startAnimation 直接返回，
+    // 双击只进 Collapsing 不启动画。注入后双击真起坍缩动画；W6 期间不 pump
+    // ticker，状态停在 Collapsing，plate alpha 仍为坍缩起点 0（断言口径不变）。
     std::cout << "[W6] plate 过渡层几何 + 动画期输入忽略\n";
     core::dsl::Runtime runtime;
     runtime.initialize(window);
+    app::logo_collapse::setWindowHandleForTest(window);
+    // 账本几何：真 app 每帧 noteGeometryFrame(当帧逻辑尺寸)；探针按窗口实际
+    // 逻辑尺寸（framebuffer / contentScale）报，坍缩/展开快照才与真窗一致。
+    // 不报则 g_logicalW=0，startAnimation 快照为零矩形，展开终帧会缩成零窗。
+    {
+        const auto [liveW, liveH] = probe::windowLogicalSize(window);
+        app::logo_collapse::noteGeometryFrame(liveW, liveH);
+    }
     app::logo_collapse::noteBrandTile(12.0f, 4.0f, 36.0f, 100.0f, 48.0f, 48.0f);
     app::logo_collapse::onBrandPress(60.0, 124.0);
     app::logo_collapse::onBrandPress(60.0, 124.0);  // 双击成立 → Collapse
@@ -246,6 +285,143 @@ int main(int argc, char* argv[]) {
         probe::FrameCapture capture(window);
         capture.capturePng(runtime, args.screenshotPath);
     }
+
+    // ---- W7：pump ticker 到 logo 稳态（240ms 动画）----
+    const std::string shotDir = evidenceDir();
+    const auto pumpFrames = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            core::ticker::pump(static_cast<std::int64_t>(std::time(nullptr)));
+            probe::pollOnce(window, runtime);
+            Sleep(16);
+        }
+    };
+    std::cout << "[W7] logo 稳态（pump 动画 240ms）\n";
+    pumpFrames(40);  // ≈640ms：240ms 动画 + 余量
+    check(app::logo_collapse::logoSteady(), "W7 pump 后 logoSteady=true");
+    int wx = 0, wy = 0;
+    core::window::getWindowPos(window, wx, wy);
+    const float dpiScale = core::window::windowScaleForPoint(
+        static_cast<float>(wx + 1), static_cast<float>(wy + 1));
+    const int expectTile = static_cast<int>(std::lround(72.0 * dpiScale));
+    GetClientRect(hwnd, &rc);
+    const int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
+    std::cout << "  W7 client=" << cw << "x" << ch << " 期望≈" << expectTile
+              << "（72×contentScale，" << dpiScale << "）\n";
+    check(std::abs(cw - expectTile) <= 4 && std::abs(ch - expectTile) <= 4,
+          "W7 logo 稳态 client≈72×contentScale（动画末帧）");
+    // 锁尺寸有效性：末帧 applyRect 本就把窗口定到 tile，只断上面一条无法区分
+    // enterLogoSteadyState 的 min=max 锁是否生效。稳态下强设 200x200，锁在则被
+    // WM_GETMINMAXINFO 钳回 tile；随后还原稳态位置，避免破坏 W8 起点。
+    core::window::setWindowRect(window, wx + 40, wy + 40, 200, 200);
+    probe::pollOnce(window, runtime);
+    GetClientRect(hwnd, &rc);
+    const int lw = rc.right - rc.left, lh = rc.bottom - rc.top;
+    std::cout << "  锁尺寸探测：强设 200x200 后 client=" << lw << "x" << lh
+              << "（锁生效应仍≈" << expectTile << "）\n";
+    check(std::abs(lw - expectTile) <= 4 && std::abs(lh - expectTile) <= 4,
+          "W7 min=max 锁生效：稳态强设 200x200 被钳回 tile");
+    core::window::setWindowRect(window, wx, wy, expectTile, expectTile);
+    probe::pollOnce(window, runtime);
+    // W6 的点击把指针停在 (240,160)，此时窗口已缩到 tile（72×scale）。hover 是
+    // update 期按**上一帧元素树**重算的：先 compose 换成 tile 板，再注入窗外
+    // motion + pollOnce 让 hover=false 落到新板上，最后 compose 读 alpha。
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    core::queuePointerMotion(window, 240.0, 160.0, core::PointerButtons{},
+                             core::KeyModifiers{});
+    probe::pollOnce(window, runtime);
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    const auto* steadyPlate = plateUi->find("app.logo.plate");
+    std::cout << "  W7 plate alpha="
+              << (steadyPlate != nullptr ? steadyPlate->color.a : -1.0f) << "\n";
+    check(steadyPlate != nullptr && steadyPlate->color.a < 0.01f,
+          "W7 稳态未 hover：plate 存在且 color.a==0");
+    // hover 分支（"hover 才显底色"）：指针移入板内 → alpha≈1；再移出复位，
+    // 否则 hover 底色会污染后续段的截图与断言口径。
+    core::queuePointerMotion(window, 20.0, 20.0, core::PointerButtons{},
+                             core::KeyModifiers{});
+    probe::pollOnce(window, runtime);
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    const auto* hoverPlate = plateUi->find("app.logo.plate");
+    std::cout << "  W7 hover plate alpha="
+              << (hoverPlate != nullptr ? hoverPlate->color.a : -1.0f) << "\n";
+    check(hoverPlate != nullptr && std::abs(hoverPlate->color.a - 1.0f) < 0.01f,
+          "W7 稳态 hover：plate color.a≈1（hover 才显底色）");
+    core::queuePointerMotion(window, 240.0, 160.0, core::PointerButtons{},
+                             core::KeyModifiers{});
+    probe::pollOnce(window, runtime);
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    {
+        probe::FrameCapture capture(window);
+        check(capture.capturePng(runtime, shotDir + "/w7-logo-steady.png"),
+              "W7 稳态截图落盘 w7-logo-steady.png");
+    }
+
+    // ---- W8：logo 稳态拖动移窗（probe 队列与真实 GLFW 同一入口）----
+    std::cout << "[W8] logo 稳态拖动移窗\n";
+    int x0 = 0, y0 = 0;
+    core::window::getWindowPos(window, x0, y0);
+    GetClientRect(hwnd, &rc);
+    const double pressX = (rc.right - rc.left) * 0.5;
+    const double pressY = (rc.bottom - rc.top) * 0.5;
+    probe::drag(window, runtime, pressX, pressY, pressX + 60.0, pressY + 40.0, 8);
+    int x1 = 0, y1 = 0;
+    core::window::getWindowPos(window, x1, y1);
+    const int dx = x1 - x0, dy = y1 - y0;
+    std::cout << "  窗位位移=(" << dx << "," << dy << ") 期望(60,40)：probe "
+                 "DragEvent.scale=1，Windows dragDeltaToWindowUnits=1\n";
+    check(std::abs(dx - 60) <= 3 && std::abs(dy - 40) <= 3,
+          "W8 拖动窗位位移≈(60,40)");
+
+    // ---- W9：拖动后双击仍展开（P0 回归钉：拖动不吞双击）----
+    std::cout << "[W9] 拖动后双击仍展开\n";
+    GetClientRect(hwnd, &rc);
+    const double cxLocal = (rc.right - rc.left) * 0.5;
+    const double cyLocal = (rc.bottom - rc.top) * 0.5;
+    probe::click(window, runtime, cxLocal, cyLocal);
+    Sleep(60);
+    probe::click(window, runtime, cxLocal, cyLocal);
+    pumpFrames(40);  // 展开 240ms + 余量
+    GetClientRect(hwnd, &rc);
+    const int ew = rc.right - rc.left, eh = rc.bottom - rc.top;
+    std::cout << "  logoSteady=" << app::logo_collapse::logoSteady()
+              << " client=" << ew << "x" << eh << " 期望≈480x320\n";
+    check(!app::logo_collapse::logoSteady() && std::abs(ew - 480) <= 8 &&
+              std::abs(eh - 320) <= 8,
+          "W9 拖动后双击仍展开（窗宽回 480）");
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    {
+        probe::FrameCapture capture(window);
+        check(capture.capturePng(runtime, shotDir + "/w9-after-expand.png"),
+              "W9 展开后截图落盘 w9-after-expand.png");
+    }
+
+    // ---- W10：右击菜单坐标（handler 由宿主注入，参数=物理屏幕坐标）----
+    std::cout << "[W10] logo 稳态右击菜单坐标\n";
+    app::logo_collapse::onBrandPress(60.0, 124.0);
+    app::logo_collapse::onBrandPress(60.0, 124.0);
+    pumpFrames(40);
+    check(app::logo_collapse::logoSteady(), "W10 再次坍缩到 logo 稳态");
+    int ctxCalls = 0, ctxX = 0, ctxY = 0;
+    app::logo_collapse::setContextMenuHandler([&](int x, int y) {
+        ++ctxCalls;
+        ctxX = x;
+        ctxY = y;
+        return true;
+    });
+    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    std::cout << "  W10 说明：probe pollOnce 固定 pointerScale=1，"
+                 "不覆盖 e.x*scale 的 DPI 换算\n";
+    probe::click(window, runtime, 30.0, 30.0, core::PointerButton::Right);
+    int px = 0, py = 0;
+    core::window::getWindowPos(window, px, py);
+    GetClientRect(hwnd, &rc);
+    const int cw2 = rc.right - rc.left, ch2 = rc.bottom - rc.top;
+    const bool inRange = ctxCalls == 1 && ctxX >= px - 4 && ctxX <= px + cw2 + 4 &&
+                         ctxY >= py - 4 && ctxY <= py + ch2 + 4;
+    std::cout << "  handler 调用=" << ctxCalls << " 坐标=(" << ctxX << "," << ctxY
+              << ") 窗位=(" << px << "," << py << ") client=" << cw2 << "x" << ch2
+              << "\n";
+    check(inRange, "W10 右击 handler 调用 1 次且坐标在窗内（物理屏幕坐标）");
 
     SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_prevProc));
     core::window::destroyWindow(window);

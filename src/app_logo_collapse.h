@@ -4,6 +4,7 @@
 // 账本记账），功能逻辑一律在本模块内。
 #pragma once
 
+#include <core/window/window_types.h>
 #include <eui/dsl_base.h>
 
 #include <functional>
@@ -23,6 +24,11 @@ bool bodyCollapsed();
 // 右击菜单 handler 注入（宿主侧托盘同款，参数=物理屏幕坐标）：未注入右击无操作
 //——probe/测试最小链接面没有托盘菜单 TU，不得 extern 直引其定义。
 void setContextMenuHandler(std::function<bool(int, int)> handler);
+
+// probe 专用：生产由首次主窗焦点回调回填 g_handle；probe 无 app 主循环，
+// 永不回填则动画不启动。同时清 g_styledHandle，否则同进程二次使用会被
+// 「g_styledHandle==g_handle 即已稳态」守卫静默跳过稳态副作用。生产代码不得调用。
+void setWindowHandleForTest(core::window::Handle handle);
 
 // 展开入口（宿主侧）。已接管返回 true。
 bool expand();
