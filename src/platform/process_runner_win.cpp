@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <thread>
@@ -55,13 +56,27 @@ void closeHandleSafe(HANDLE& h) {
 // 在 MSYS2 壳派生的原生进程里不可靠（本仓 exec_capture_win.cpp 有同款实证：裸名
 // "git" 直接喂必失败 ERROR_FILE_NOT_FOUND），显式解析后三平台「裸命令名可 spawn」
 // 语义一致。解析失败返回空串，调用方按启动失败报错。
+// 第一轮失败后按 MINGW_PREFIX 再试：MSYS2 壳下 PATH 可能是 POSIX 形态（/mingw64/bin），
+// SearchPathW 只认 Windows 形态条目；MINGW_PREFIX 是构建脚本导出的 Windows 形态工具链根
+// （C:/msys64/mingw64），据此拼出 <prefix>/bin 再查一次。仍失败才报错。
 std::wstring resolveOnPath(const std::wstring& name) {
     std::wstring probe = name;
     if (probe.find(L'.') == std::wstring::npos) probe += L".exe";
     wchar_t buf[MAX_PATH] = {};
     const DWORD len = SearchPathW(nullptr, probe.c_str(), nullptr, MAX_PATH, buf, nullptr);
-    if (len == 0 || len >= MAX_PATH) return std::wstring();
-    return std::wstring(buf, len);
+    if (len > 0 && len < MAX_PATH) return std::wstring(buf, len);
+
+    const wchar_t* prefix = _wgetenv(L"MINGW_PREFIX");
+    if (prefix != nullptr && *prefix != L'\0') {
+        std::wstring candidate(prefix);
+        if (candidate.back() == L'\\' || candidate.back() == L'/') candidate.pop_back();
+        candidate += L"\\bin\\" + probe;
+        const DWORD attr = GetFileAttributesW(candidate.c_str());
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            return candidate;
+        }
+    }
+    return std::wstring();
 }
 
 // 将命令行参数拼成 CreateProcess 的 lpCommandLine（MSVC CRT 式引号规则）

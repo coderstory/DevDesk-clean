@@ -90,6 +90,8 @@ jobs:
         with:
           msystem: MINGW64
           update: false
+          # need#561：git 管理器走系统 git CLI，发布形态运行时也需 git 在 PATH。
+          # 同 ci.yml：msys2 action 默认 path-type: minimal，不装包则 PATH 无 git。
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
@@ -98,6 +100,7 @@ jobs:
             mingw-w64-x86_64-sqlite3
             mingw-w64-x86_64-curl
             mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-git
 
       - name: ccache 缓存
         uses: actions/cache@v6
