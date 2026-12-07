@@ -4021,6 +4021,89 @@ REGISTER_TEST(agent_ui_page_no_llm_config_check,
     return true;
 })
 
+REGISTER_TEST(agent_ui_detail_run_delete_button,
+              "agent_ui: 执行记录行有「删除」钮，点击即删该条（need#546）", {
+    test_support::TestDb tdb("agentui", "rundel");
+    test_support::FakeProfileSource profile;
+    module::agent::AgentStore store(tdb.handle());
+    auto created = store.createTask("删执行记录任务", "g", "manual", "default", 10, false);
+    DOCTEST_REQUIRE(created.isOk());
+    for (int i = 0; i < 2; ++i) {
+        auto r = store.startRun(created.value());
+        DOCTEST_REQUIRE(r.isOk());
+        DOCTEST_REQUIRE(store.finishRun(r.value(), "failed", 1, int64_t(10),
+                                        int64_t(1), kNoProfileErr).isOk());
+    }
+    DOCTEST_CHECK_EQ(store.listRuns(created.value(), 20).value().size(), size_t(2));
+
+    std::atomic<bool> inHttp{false};
+    std::atomic<bool> releaseHttp{false};
+    module::agent::AgentModule::Deps deps;
+    deps.db = &tdb.handle();
+    deps.profileSource = &profile;
+    deps.http = [&](const platform::http::Request&) {
+        inHttp.store(true, std::memory_order_release);
+        // 上限 20s：本用例要在 http 阻塞期间完成一次 compose 断言「running 行无删除钮」，
+        // 阻塞窗口必须明显长于单次 compose 的 SQL 读（1s 档在慢机上可能提前放开）
+        for (int i = 0; i < 4000 && !releaseHttp.load(std::memory_order_acquire); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        platform::http::Response res;
+        res.statusCode = 200;
+        res.body = R"({"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"ok"}],)"
+                   R"("usage":{"input_tokens":1,"output_tokens":1}})";
+        return core::Result<platform::http::Response>::ok(res);
+    };
+    module::agent::AgentModule mod(deps);
+    mod.onStart();
+
+    eui::Ui ui;
+    composeTo(ui, mod, kScreen, "agent_ui_rundel1");
+    DOCTEST_REQUIRE(openDetailDialog(ui, mod, std::to_string(created.value())));
+    eui::Ui ui2;
+    composeTo(ui2, mod, kScreen, "agent_ui_rundel2");
+    const std::string delId = "agent.dialog.detail.runlist.1.del";
+    const auto* del = ui2.find(delId);
+    DOCTEST_REQUIRE_MESSAGE(del != nullptr, "执行记录行缺「删除」钮");
+    DOCTEST_CHECK_EQ(del->text, std::string("删除"));
+    DOCTEST_REQUIRE(del->onClick != nullptr);
+    del->onClick();
+
+    eui::Ui ui3;
+    composeTo(ui3, mod, kScreen, "agent_ui_rundel3");
+    DOCTEST_CHECK(ui3.find(delId) == nullptr);   // 只剩一条
+    DOCTEST_CHECK(ui3.find("agent.dialog.detail.runlist.0") != nullptr);
+    DOCTEST_CHECK_EQ(store.listRuns(created.value(), 20).value().size(), size_t(1));
+
+    // 在跑记录：running 行不渲染删除钮，模块层也拒绝删（guard 在 ActiveRun 判定）
+    DOCTEST_REQUIRE(clickId(ui3, "agent.task." + std::to_string(created.value()) + ".run.bg"));
+    for (int i = 0; i < 200 && !inHttp.load(std::memory_order_acquire); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_REQUIRE(inHttp.load(std::memory_order_acquire));
+    mod.markTasksDirtyForTest();
+    eui::Ui ui4;
+    composeTo(ui4, mod, kScreen, "agent_ui_rundel4");
+    const auto* runningStatus = ui4.find("agent.dialog.detail.runlist.0.status");
+    DOCTEST_REQUIRE(runningStatus != nullptr);
+    DOCTEST_CHECK(runningStatus->text.find("运行中") != std::string::npos);
+    DOCTEST_CHECK(ui4.find("agent.dialog.detail.runlist.0.del") == nullptr);
+    // 同一列表里已结束的记录仍有删除钮（只隐在跑行）
+    DOCTEST_CHECK(ui4.find("agent.dialog.detail.runlist.1.del") != nullptr);
+    auto runsNow = store.listRuns(created.value(), 20);
+    DOCTEST_REQUIRE(runsNow.isOk());
+    DOCTEST_REQUIRE(!runsNow.value().empty());
+    const int64_t runningRunId = runsNow.value().front().id;
+    DOCTEST_CHECK_FALSE(mod.deleteRunRecord(created.value(), runningRunId));
+    DOCTEST_CHECK_EQ(store.listRuns(created.value(), 20).value().size(), size_t(2));
+
+    releaseHttp.store(true, std::memory_order_release);
+    pollUntil(4000, 10, [&] { return !mod.isTaskRunActive(created.value()); });
+
+    mod.onStop();
+    return true;
+})
+
 REGISTER_TEST(agent_ui_page_error_no_hint_other_errors,
               "agent_ui: 页内错误行非「LLM 配置不可用」类（读库失败/普通 run 失败）不渲染引导", {
     test_support::TestDb tdb("agentui", "pagehintneg");

@@ -1025,7 +1025,10 @@ void AgentModule::composeRunCard(::eui::Ui& inner, float cardW, size_t index,
                          ui_kit::cachedTextWidth(timeText, fsTime, 400.0f) + 2.0f + 12.0f +
                          ui_kit::cachedTextWidth(durText, fsS, 600.0f) + 2.0f + 16.0f + 12.0f +
                          ui_kit::cachedTextWidth(idText, fsS, 400.0f) + 2.0f;
-    const float summaryAvailW = std::max(0.0f, innerW - fixedW);
+    // 「删除」文字钮（need#546）：在跑 run 没有删除面，不占位
+    const float kRunDeleteBtnW = core::theme::scaled(44.0f);
+    const float deleteW = run.status == "running" ? 0.0f : kRunDeleteBtnW;
+    const float summaryAvailW = std::max(0.0f, innerW - fixedW - deleteW);
 
     inner.stack(rowId).size(cardW, m.cardH).clip(true).content([&] {
         inner.rect(rowId + ".bg").size(cardW, m.cardH)
@@ -1069,6 +1072,19 @@ void AgentModule::composeRunCard(::eui::Ui& inner, float cardW, size_t index,
                             .hitTestMode(core::dsl::HitTestMode::None).build();
                         drawInlineText(inner, rowId + ".id", idText, fsS, 400,
                                        m.mainRowH, t.colors.textTertiary, true, 12.0f);
+                        if (deleteW > 0.0f) {
+                            inner.text(rowId + ".del")
+                                .size(deleteW, m.mainRowH)
+                                .text("删除")
+                                .fontSize(fsS)
+                                .lineHeight(m.mainRowH)
+                                .verticalAlign(eui::VerticalAlign::Center)
+                                .color(t.colors.textTertiary)
+                                .onClick([this, taskId = run.taskId, runId = run.id] {
+                                    deleteRunRecord(taskId, runId);
+                                })
+                                .build();
+                        }
                     }).build();
 
                 if (m.hasErr) {

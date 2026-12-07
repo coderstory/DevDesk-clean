@@ -349,6 +349,33 @@ Result<void> AgentStore::deleteTask(int64_t id) {
     });
 }
 
+Result<void> AgentStore::deleteRun(int64_t runId) {
+    std::lock_guard<std::recursive_mutex> lock(db_.mutex());
+    return db_.transaction([&]() -> Result<void> {
+        auto msgStmt = db_.prepare("DELETE FROM agent_messages WHERE run_id=?");
+        if (msgStmt.isFail()) return propagate<void>(msgStmt);
+        if (auto ok = bindAll(msgStmt.value(), runId); ok.isFail()) {
+            return propagate<void>(ok);
+        }
+        if (auto step = msgStmt.value().step(); step.isFail()) {
+            return propagate<void>(step);
+        }
+        auto runStmt = db_.prepare("DELETE FROM agent_runs WHERE id=?");
+        if (runStmt.isFail()) return propagate<void>(runStmt);
+        if (auto ok = bindAll(runStmt.value(), runId); ok.isFail()) {
+            return propagate<void>(ok);
+        }
+        if (auto step = runStmt.value().step(); step.isFail()) {
+            return propagate<void>(step);
+        }
+        if (sqlite3_changes(db_.handle()) == 0) {
+            return Result<void>::fail(ErrorCode::NotFound,
+                                      "执行记录不存在：id=" + std::to_string(runId));
+        }
+        return Result<void>::ok();
+    });
+}
+
 Result<void> AgentStore::finishRun(int64_t runId, const std::string& status,
                                    int iterations,
                                    std::optional<int64_t> inputTokens,

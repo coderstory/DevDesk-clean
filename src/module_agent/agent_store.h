@@ -99,6 +99,9 @@ public:
     // 删任务并清全部运行痕迹：单事务三条显式 DELETE（messages 按 runs 子查询 → runs →
     // tasks），不把级联押在 FK CASCADE 的 pragma 状态上；id 不存在 → NotFound 且三表零变化
     Result<void> deleteTask(int64_t id);
+    // 删一条执行记录及其消息（同 deleteTask 的显式 DELETE 口径）；id 不存在 → NotFound。
+    // 在跑 run 的拦截不在这里：调用方（AgentModule）按 ActiveRun 判定
+    Result<void> deleteRun(int64_t runId);
     Result<void> finishRun(int64_t runId, const std::string& status,
                            int iterations,
                            std::optional<int64_t> inputTokens,

@@ -190,6 +190,8 @@ public:
     // 迭代边界检查在 agent_loop，用户取消优先于超限判定）。无在跑 run 时仅 LOG 落空，
     // 不崩、不新建 run——幂等
     void requestStopRun(int64_t taskId);
+    // 删一条执行记录（need#546）：该任务有在跑 run 时拒绝；成功后详情回落到最近一次
+    bool deleteRunRecord(int64_t taskId, int64_t runId);
     // 任务是否有在跑 ActiveRun（未 done）：详情弹窗停止钮的渲染条件、列表删除禁用判据之一
     bool isTaskRunActive(int64_t taskId);
     // 在跑 run 是否已被请求停止：停止钮点击后的反馈态（「停止中」）断言面

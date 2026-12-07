@@ -125,6 +125,20 @@ void AgentModule::requestStopRun(int64_t taskId) {
              " 无在跑 run），忽略");
 }
 
+bool AgentModule::deleteRunRecord(int64_t taskId, int64_t runId) {
+    if (store_ == nullptr || isTaskRunActive(taskId)) return false;
+    auto res = store_->deleteRun(runId);
+    if (res.isFail()) {
+        LOG_WARN("Agent: 删除执行记录失败 — " + res.errorMessage());
+        return false;
+    }
+    if (selectedRunId_.has_value() && *selectedRunId_ == runId) {
+        selectedRunId_.reset();   // 回落默认（最近一次）
+    }
+    tasksDirty_ = true;
+    return true;
+}
+
 bool AgentModule::isTaskRunActive(int64_t taskId) {
     return hasActiveRun(taskId);
 }
