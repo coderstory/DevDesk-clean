@@ -674,6 +674,9 @@ GridLayout TerminalPage::compose(
                 // 本地选区仍在处理函数里只认左键，行为不变。
                 .acceptedButtons(eui::PointerButton::Left | eui::PointerButton::Middle |
                                  eui::PointerButton::Right)
+                // bug#601：Tab 是终端输入（编码 \t / Shift+Tab 编码 CSI Z），不是焦点
+                // 遍历键——tabStop(false) 让框架把裸 Tab 派发给本层 onKeyEvent
+                .tabStop(false)
                 // M2 Task 8②：指针离开网格 → 撤销链接 Hand 判据（光标回 IBeam）
                 .onHover([this](bool hovered) {
                     if (!hovered && linkHoverHand_) {
@@ -1316,10 +1319,20 @@ GridLayout TerminalPage::compose(
                                             // （TAB 惯例）。onClick 依赖「press/release 同目标 +
                                             // 未发生过位移」，手势链上任一环节抢走都不触发；按下
                                             // 路径不依赖 release，单击切换稳定。双击改名语义不变。
+                                            // need#602：中键 = 关闭（浏览器惯例）——按下即关，
+                                            // 不进单击/双击改名判定；关闭裁定与关闭钮同一条路
+                                            // （onCloseTab_：在跑程序弹确认卡，空提示符直关）。
+                                            .acceptedButtons(eui::PointerButton::Left |
+                                                             eui::PointerButton::Middle)
                                             .onPress([this, ctrl, i, scale = screen.scale,
                                                       uiPtr = &ui](
                                                          const eui::PointerEvent& ev,
                                                          const eui::Rect&) {
+                                                if (ev.button == eui::PointerButton::Middle) {
+                                                    if (onCloseTab_) onCloseTab_(i);
+                                                    else ctrl->closeSession(i);
+                                                    return;
+                                                }
                                                 tabDragStartX_ =
                                                     static_cast<float>(ev.x) /
                                                     (scale > 0.0f ? scale : 1.0f);

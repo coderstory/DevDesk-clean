@@ -16,6 +16,7 @@
 //     term.confirm.card 380×168、水平居中（左右边距差 ≤1px）、ok/cancel 等宽。
 //   R 标签改名失焦提交（池#516）：双击 / 右键菜单「重命名」两入口进入改名 →
 //     注入文本 → 点网格空白 → 改名框退出且会话标题已写入（失焦=提交）。
+//   W 中键点 TAB 关闭（need#602）：按下即关、不弹卡、不触发改名（浏览器惯例）。
 //
 // 退出码：0 全过 / 1 有失败 / 77 无显示环境（probe_harness 金丝雀直接 exit 77）。
 #include "probes/probe_harness.h"
@@ -490,6 +491,44 @@ int main(int argc, char* argv[]) {
         }
     } else {
         dumpIdsContaining(*uiPtr, "confirm");
+    }
+
+    // ── W. 中键点 TAB = 关闭（need#602；浏览器惯例，按下即关）──
+    // 本探针用裸 TerminalPage（未接 onCloseTab_）→ 走 else 直关分支；app 内同款
+    // 点击走 onCloseTab_ 裁定（在跑程序弹确认卡）。假会话 childPid 判不出后代
+    // 进程，两种路径到这里都是直关，断言即「会话数减一」。
+    {
+        // 前段遗留两枚浮层：M 段右键菜单（外点即收，会吞一次点击）+ C 段确认卡
+        //（scrim 纯视觉不挡命中，但取消钮得等菜单收掉才点得到）。一次点击只归
+        // 一个目标：先点页面左下空处收菜单，再点取消关卡，中键才能干净落到 tab。
+        probe::click(window, runtime, 8.0f, pageH - 8.0f);
+        composeFrame();
+        const auto* cancel = uiPtr->find("term.confirm.cancel");
+        if (cancel != nullptr) {
+            probe::click(window, runtime, cancel->frame.x + cancel->frame.width * 0.5f,
+                         cancel->frame.y + cancel->frame.height * 0.5f);
+            composeFrame();
+        }
+        check(uiPtr->find("term.ctx") == nullptr, "W0a M 段右键菜单已收（点空处）");
+        check(uiPtr->find("term.confirm.card") == nullptr, "W0b C 段确认卡已关（点取消）");
+        controller.startSession();
+        composeFrame();
+        const int before = controller.count();
+        const std::string victimId = "term.tab." + std::to_string(before - 1) + ".bg";
+        const auto* victim = uiPtr->find(victimId);
+        check(before >= 2 && victim != nullptr, "W0 末位 TAB 在位（" + victimId + "）");
+        if (victim != nullptr && before >= 2) {
+            const float wx = victim->frame.x + victim->frame.width * 0.5f;
+            const float wy = victim->frame.y + victim->frame.height * 0.5f;
+            probe::click(window, runtime, wx, wy, core::PointerButton::Middle);
+            check(controller.count() == before - 1,
+                  "W1 中键点 TAB → 会话直接关闭（守卫判不出后代进程，直关）");
+            composeFrame();
+            check(uiPtr->find("term.confirm.card") == nullptr,
+                  "W2 中键关闭不弹确认卡");
+            check(uiPtr->find("term.tab.rename") == nullptr,
+                  "W3 中键不触发改名（不进单击/双击判定）");
+        }
     }
 
     bool passed = g_failures == 0;

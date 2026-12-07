@@ -10,7 +10,8 @@
 // queueText 送达激活会话为「可输入」判据。
 //
 // 覆盖：
-//   K 切 tab：点 tab 底（仅 interactive → 清焦）→ 下一帧焦点回网格，文本送达新激活会话
+//   K 切 tab：点 tab 底（仅 interactive → 清焦）→ 下一帧焦点回网格，文本送达新激活会话；
+//     K6/K7 裸 Tab→\t、Shift+Tab→CSI Z 送达 PTY（bug#601：框架 Tab 循环不再吞键）
 //   T 工具栏钮：点搜索钮（onClick → 夺焦）→ 下一帧焦点回网格
 //   S 搜索框持焦不抢；关搜索条（输入框消失 = 陈旧焦点）→ 下一帧回网格
 //   R 改名框持焦不抢；Enter 提交（输入框消失）→ 下一帧回网格
@@ -192,6 +193,24 @@ int main(int argc, char* argv[]) {
         check(hOther->writes.size() == beforeOther + 2 &&
                   hOther->writes.back().first == "中",
               "K5 输入法提交所走的文本通道在网格聚焦时畅通（候选框本身需真 IME 实证）");
+
+        // bug#601：裸 Tab / Shift+Tab 曾被框架 Tab 焦点循环吞掉（moveFocus 后不派发），
+        // 到不了 keyencoder。tabStop(false) 后应恒编码送达 PTY 且焦点不漂移。
+        const auto beforeTab = hOther->writes.size();
+        probe::queueKey(window, runtime, GLFW_KEY_TAB, core::KeyAction::Press);
+        probe::queueKey(window, runtime, GLFW_KEY_TAB, core::KeyAction::Release);
+        composeFrame();
+        check(focused() && hOther->writes.size() == beforeTab + 1 &&
+                  hOther->writes.back().first == "\t",
+              "K6 裸 Tab 编码 \\t 送达 PTY，焦点不漂移（bug#601）");
+        probe::queueKey(window, runtime, GLFW_KEY_TAB, core::KeyAction::Press,
+                        GLFW_MOD_SHIFT);
+        probe::queueKey(window, runtime, GLFW_KEY_TAB, core::KeyAction::Release,
+                        GLFW_MOD_SHIFT);
+        composeFrame();
+        check(focused() && hOther->writes.size() == beforeTab + 2 &&
+                  hOther->writes.back().first == "\x1b[Z",
+              "K7 Shift+Tab 编码 CSI Z 送达 PTY（bug#601）");
     }
 
     // ── T. 工具栏钮夺焦 → 回网格；S. 搜索框持焦不抢、消失后回网格 ──
