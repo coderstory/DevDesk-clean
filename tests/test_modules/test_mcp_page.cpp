@@ -1795,7 +1795,7 @@ REGISTER_TEST(mcp_page_embed_task_grid_breakpoints,
 })
 
 REGISTER_TEST(mcp_page_task_tool_projection_card_and_click,
-              "mcp_page: task_* 工具投影卡首 chip 为任务 + 机器人图标 + 点击路由任务详情 + 注销即消失", {
+              "mcp_page: 用户 MCP 任务工具不上「注册的工具」区，内建工具照常展示（need#547）", {
     core::mcp::McpToolRegistry reg;
     auto taskTool = std::make_shared<FakeTool>(
         "task_7_daily_sync", "MCP 任务：Daily Sync——巡检待办",
@@ -1804,8 +1804,12 @@ REGISTER_TEST(mcp_page_task_tool_projection_card_and_click,
         "task_8_cleanup", "MCP 任务：Cleanup——清理缓存",
         R"({"type":"object","properties":{"input":{"type":"string"}},"required":[]})");
     destrTaskTool->destructive = true;
+    auto builtinTool = std::make_shared<FakeTool>(
+        "test_builtin_probe", "内建工具探测",
+        R"({"type":"object","properties":{}})");
     DOCTEST_REQUIRE(reg.registerTool(taskTool).isOk());
     DOCTEST_REQUIRE(reg.registerTool(destrTaskTool).isOk());
+    DOCTEST_REQUIRE(reg.registerTool(builtinTool).isOk());
 
     McpPageModule mod(reg);
     const eui::Screen screen = makeScreen();
@@ -1831,40 +1835,22 @@ REGISTER_TEST(mcp_page_task_tool_projection_card_and_click,
 
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_task_proj_1");
-    DOCTEST_REQUIRE_NE(ui.find("mcp.card.task_7_daily_sync"), nullptr);
-    const auto* taskChip = ui.find("mcp.card.task_7_daily_sync.tag.task");
-    DOCTEST_REQUIRE_NE(taskChip, nullptr);
-    DOCTEST_CHECK_EQ(taskChip->text, std::string("任务"));
-    DOCTEST_CHECK_EQ(ui.find("mcp.card.task_7_daily_sync.tag.builtin"), nullptr);
-    const auto* icon = ui.find("mcp.card.task_7_daily_sync.icon");
-    DOCTEST_REQUIRE_NE(icon, nullptr);
-    DOCTEST_CHECK_EQ(icon->text, eui::utf8(0xF544));
+    // need#547（老板令 2026-12-06）：用户创建的任务工具不上「注册的工具」区
+    DOCTEST_CHECK(ui.find("mcp.card.task_7_daily_sync") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.card.task_8_cleanup") == nullptr);
+    DOCTEST_CHECK_EQ(s_openedTaskId, 0);   // 无卡可点，不触发打开详情
+    // 内建工具展示不变（同一帧里仍在，带「内置」chip）
+    DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_builtin_probe"), nullptr);
+    DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_builtin_probe.tag.builtin"), nullptr);
 
-    const auto* destrChip = ui.find("mcp.card.task_8_cleanup.tag.destructive");
-    DOCTEST_REQUIRE_NE(destrChip, nullptr);
-    DOCTEST_CHECK_EQ(destrChip->text, std::string("破坏性"));
-
-    // 点击 task_* 投影卡走 openTaskDetail 桥缝，不开内置 mcp.dialog.detail
-    const auto* hit = ui.find("mcp.card.task_7_daily_sync.hit");
-    DOCTEST_REQUIRE_NE(hit, nullptr);
-    hit->onClick();
-    DOCTEST_CHECK_EQ(s_openedTaskId, 7);
+    // 组件化后弹窗节点恒在场（open 驱动 opacity 显隐）——关态断言 = panel opacity 0
     eui::Ui ui2;
     composeFrame(mod, ui2, screen, "mcp_task_proj_2");
-    // 组件化后弹窗节点恒在场（open 驱动 opacity 显隐）——关态断言 = panel opacity 0
     const auto* closedPanel = ui2.find("mcp.dialog.detail.panel");
     DOCTEST_REQUIRE(closedPanel != nullptr);
     DOCTEST_CHECK_EQ(closedPanel->opacity, 0.0f);
-
-    // 注销后投影卡立即消失
-    reg.unregisterTool("task_7_daily_sync");
-    eui::Ui ui3;
-    composeFrame(mod, ui3, screen, "mcp_task_proj_3");
-    DOCTEST_CHECK_EQ(ui3.find("mcp.card.task_7_daily_sync"), nullptr);
-    DOCTEST_REQUIRE_NE(ui3.find("mcp.card.task_8_cleanup"), nullptr);
     return true;
 })
-
 
 // need#533 B-2 回归钉（非空转版）：真 McpPageModule::compose 的 scrollView 回调
 // 无 contentKey、EUI 每帧进回调 2-3 次——measure（含 prepareTaskFrame 副作用）

@@ -301,7 +301,14 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     const auto& t = core::theme::current();
     const auto comp = core::theme::componentTokensWeChat(t);
     const float pad = t.sizes.spacingLarge * 2.0f;  // 32：页面外边距与他页同档
-    const auto tools = registry_->list();           // 每帧快照（单锁，量小）
+    auto tools = registry_->list();  // 每帧快照（单锁，量小）
+    // 用户创建的 MCP 任务工具不上「注册的工具」（老板令 2026-12-06）：任务只在
+    // 「MCP 任务」区可见。投影闸与 drawToolCard 同口径。
+    std::erase_if(tools, [](const std::shared_ptr<core::mcp::IMcpTool>& tool) {
+        const std::string& name = tool->name();
+        return app::agent_section::parseTaskToolId(name).has_value() &&
+               app::agent_section::isAgentTaskTool(name);
+    });
 
     // 服务状态行数据源：app::mcp 桥只读快照（本页不放模块启停开关——在设置页；
     // 页内工具权限（破坏性工具）开关在页头卡折叠区内。
