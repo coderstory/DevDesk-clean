@@ -219,7 +219,7 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
     ui.text("claude.field.takeover.value")
         .position(x0, toY).size(w, core::theme::scaled(16.0f))
         .text(ccManaged ? ("● Claude Code 已接管 " + ccPath)
-                        : std::string("○ Claude Code 未接管（启动代理后自动接管，停止时还原）"))
+                        : std::string("○ Claude Code 未接管（开启代理期间接管，关闭即还原）"))
         .fontSize(core::theme::scaled(11.0f)).lineHeight(core::theme::scaled(16.0f))
         .verticalAlign(eui::VerticalAlign::Center)
         .color(ccManaged ? t.colors.success : t.colors.textTertiary).build();

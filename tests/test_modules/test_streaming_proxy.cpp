@@ -23,14 +23,14 @@
 #include "core/database.h"
 #include "core/schema.h"
 #include "core/proxy_stats.h"
+#include "core/llm_upstream_url.h"
 #include "core/sqlite_db.h"
-#include "json_scan.h"
+#include "platform/llm_json_scan.h"
 #include "platform/http_client.h"
 #include "platform/http_server.h"
 #include "platform/json.h"
 #include "proxy_router.h"
 #include "streaming_proxy.h"
-#include "upstream_dialect.h"
 
 #include <httplib.h>
 
@@ -407,36 +407,35 @@ REGISTER_TEST(streaming_wants_stream_detection,
 REGISTER_TEST(streaming_path_and_url_join,
               "streaming: streamable path check + upstream url join", {
     using module::claude::isStreamablePath;
-    using module::claude::buildUpstreamUrl;
+    using core::joinLlmUpstreamUrl;
 
     DOCTEST_CHECK(isStreamablePath("/v1/messages"));
     DOCTEST_CHECK(isStreamablePath("/v1/messages?beta=1"));
     DOCTEST_CHECK_FALSE(isStreamablePath("/v1/models"));
     DOCTEST_CHECK_FALSE(isStreamablePath("/health"));
 
-    DOCTEST_CHECK_EQ(buildUpstreamUrl("https://api.anthropic.com", "/v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://api.anthropic.com", "/v1/messages"),
                      std::string("https://api.anthropic.com/v1/messages"));
-    DOCTEST_CHECK_EQ(buildUpstreamUrl("https://api.anthropic.com/", "/v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://api.anthropic.com/", "/v1/messages"),
                      std::string("https://api.anthropic.com/v1/messages"));
-    DOCTEST_CHECK_EQ(buildUpstreamUrl("https://api.anthropic.com/", "v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://api.anthropic.com/", "v1/messages"),
                      std::string("https://api.anthropic.com/v1/messages"));
-    DOCTEST_CHECK_EQ(buildUpstreamUrl("http://127.0.0.1:8888", ""),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("http://127.0.0.1:8888", ""),
                      std::string("http://127.0.0.1:8888/"));
 
-    DOCTEST_CHECK_EQ(buildUpstreamUrl("https://ignored.example",
-                                      "http://127.0.0.1:1234/v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://ignored.example",
+                                        "http://127.0.0.1:1234/v1/messages"),
                      std::string("http://127.0.0.1:1234/v1/messages"));
 
     // bug#544：base 自带 /v1（OpenCode Go）时不重复拼出 /v1/v1/messages
-    using module::claude::joinUpstreamUrl;
-    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://opencode.ai/zen/go/v1", "/v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://opencode.ai/zen/go/v1", "/v1/messages"),
                      std::string("https://opencode.ai/zen/go/v1/messages"));
-    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://opencode.ai/zen/go/v1/", "v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://opencode.ai/zen/go/v1/", "v1/messages"),
                      std::string("https://opencode.ai/zen/go/v1/messages"));
     // 非 /v1/ 开头的路径不动 base
-    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://opencode.ai/zen/go/v1", "/health"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://opencode.ai/zen/go/v1", "/health"),
                      std::string("https://opencode.ai/zen/go/v1/health"));
-    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://api.anthropic.com", "/v1/messages"),
+    DOCTEST_CHECK_EQ(joinLlmUpstreamUrl("https://api.anthropic.com", "/v1/messages"),
                      std::string("https://api.anthropic.com/v1/messages"));
     return true;
 })
@@ -1372,13 +1371,13 @@ REGISTER_TEST(streaming_sse_usage_parser_tokens,
     return true;
 })
 
-// 下面这套 legacy* 是两份旧扫描器（streaming 侧 findTopLevelField / dialect 侧
+// 下面这套 legacy* 是两份旧扫描器（streaming 侧 findTopLevelField / 上游协议层
 // findTopLevelStringSpan）的副本，作为对照 corpus：新扫描器 findTopLevelValueSpan 的
 // 结论必须与它们在同一批 body 上逐一相同（顶层 key / 嵌套同名 key / 非字符串值 /
 // 值含逗号 / 截断 body / 非对象）。它们看着像死代码——删掉就没有对照基线了。
 namespace {
 
-// helper 与 upstream_dialect 侧的同名实现逐字节相同，故只留一份
+// helper 与平台上游协议层 json_scan 的同名实现逐字节相同，故只留一份
 
 void legacySkipWs(const std::string& s, size_t& i) {
     while (i < s.size() &&
@@ -1550,7 +1549,7 @@ bool legacyFindTopLevelStringSpan(const std::string& s, const std::string& key,
 
 REGISTER_TEST(json_scan_top_level_span_equivalence,
               "streaming: json_scan 顶层值区间与旧实现逐字节等价", {
-    using module::claude::json_scan::findTopLevelValueSpan;
+    using platform::llm::json_scan::findTopLevelValueSpan;
 
     std::vector<std::string> bodies = {
         R"({"stream":true})",
@@ -1604,7 +1603,7 @@ REGISTER_TEST(json_scan_top_level_span_equivalence,
             }
 
             // 2) 与旧 dialect 侧等价：它额外要求「值必须是字符串」——生产侧
-            //    那层判定就是 upstream_dialect.cpp 的一行 s[begin] == '"'
+            //    那层判定就是 platform/llm_upstream.cpp 的一行 s[begin] == '"'
             size_t legacyBegin = 0;
             size_t legacyEnd = 0;
             const bool legacyStr =

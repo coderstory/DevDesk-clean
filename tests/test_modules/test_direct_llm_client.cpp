@@ -1,6 +1,7 @@
 // tests/test_modules/test_direct_llm_client.cpp
 // DirectLlmClient 契约：直连上游（不经本地代理）的请求组装、槽位解析、鉴权头三态、
-// 上游方言、错误分类，以及**与代理解耦**的硬证据。
+// 上游方言、错误分类，以及**与代理解耦**的硬证据；协议规则与代理转发同源
+// （platform/llm_upstream）的静态与动态证据。
 //
 // 跨文件前提：
 //   - model 形参是槽位**键名**，客户端内部自行解析成实际 model id——形参原文不进 body。
@@ -18,9 +19,15 @@
 #include "core/service_locator.h"
 #include "module_agent/direct_llm_client.h"
 #include "platform/http_client.h"
+#include "platform/llm_upstream.h"
 
+#include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <string>
+#include <system_error>
 #include <tuple>
 #include <vector>
 
@@ -60,6 +67,41 @@ std::string configErrorTextFor(
     auto r = client.send({{"user", "[]"}}, "[]", "", "default");
     *sentOut = cap.calls > 0;
     return r.isOk() ? std::string() : r.errorMessage();
+}
+
+// src/module_agent 下全部 .h/.cpp 原文（递归；无权限目录跳过）。只回数据，
+// 断言由调用方平铺——本函数不是用例体，不能用 DOCTEST_*。
+struct AgentSourceFile {
+    std::string name;
+    std::string text;
+};
+
+std::vector<AgentSourceFile> readAgentSources(const std::filesystem::path& srcDir) {
+    std::vector<AgentSourceFile> out;
+    std::error_code ec;
+    std::filesystem::recursive_directory_iterator it(
+        srcDir, std::filesystem::directory_options::skip_permission_denied, ec);
+    const std::filesystem::recursive_directory_iterator end;
+    while (!ec && it != end) {
+        std::error_code entryEc;
+        if (it->is_regular_file(entryEc)) {
+            const std::string name = it->path().filename().string();
+            const bool sourceLike =
+                (name.size() > 4 && name.substr(name.size() - 4) == ".cpp") ||
+                (name.size() > 2 && name.substr(name.size() - 2) == ".h");
+            if (sourceLike) {
+                std::ifstream in(it->path(), std::ios::binary);
+                if (in.good()) {
+                    out.push_back(
+                        {it->path().string(),
+                         std::string((std::istreambuf_iterator<char>(in)),
+                                     std::istreambuf_iterator<char>())});
+                }
+            }
+        }
+        it.increment(ec);
+    }
+    return out;
 }
 
 } // namespace
@@ -335,5 +377,168 @@ REGISTER_TEST(direct_llm_client_sends_without_any_proxy_service,
     DOCTEST_CHECK_EQ(cap.calls, 1);
     DOCTEST_CHECK_EQ(cap.req.url, std::string("https://api.anthropic.com/v1/messages"));
     DOCTEST_CHECK(cap.req.headers.count("x-api-key") == 1);
+    return true;
+})
+
+// F1-1 静态守卫：src/module_agent（递归，含子目录）不得再出现 LLM 协议实现（URL 拼接 /
+// 方言 / 标记剥离 / 会话头 / UA）与 Claude 接管面符号。协议唯一实现在 platform/llm_upstream，
+// 智能体侧只许调用；接管归 claude_proxy 模块。
+REGISTER_TEST(direct_llm_client_no_protocol_code_in_agent_module,
+              "direct_llm_client: module_agent 零协议字面量/接管符号（F1-1 静态守卫）", {
+    const std::filesystem::path srcDir =
+        std::filesystem::path(DEVDESK_SOURCE_DIR) / "src" / "module_agent";
+    std::error_code ec;
+    DOCTEST_REQUIRE_MESSAGE(std::filesystem::is_directory(srcDir, ec),
+                            "找不到 src/module_agent：" + srcDir.string());
+    // 精确符号/字面量：会误伤无关代码的形态（find('[') / "[1M]" 等）刻意不在此列
+    const char* const banned[] = {
+        "joinLlmUpstreamUrl", "/v1/messages", "opencode.ai",
+        "x-opencode-session", "claude-cli/2.1.0", "stripOneMSuffix",
+        "isOpencodeHost", "isOpencodeZen",
+        // 接管面：智能体不得触碰 Claude Code 配置接管（F2-1 静态面）
+        "settings_sync", "takeOver", "syncTakeOver", "setSettingsSyncPaths",
+    };
+    const std::vector<AgentSourceFile> files = readAgentSources(srcDir);
+    int filesCovered = 0;
+    for (const auto& f : files) {
+        ++filesCovered;
+        for (const char* pat : banned) {
+            DOCTEST_CHECK_MESSAGE(f.text.find(pat) == std::string::npos,
+                                  f.name + " 仍含禁用符号「" + pat + "」");
+        }
+    }
+    DOCTEST_CHECK_MESSAGE(filesCovered > 10,
+                          "扫描文件数过少（" + std::to_string(filesCovered) + "），守卫可能失效");
+    return true;
+})
+
+// F1-2 协议函数入参形态同源：代理三处传给平台协议层的 URL 入参形态（探测常量 / 缓冲
+// 客户端 path / 流式外层 trim）与智能体真实产出，经同一平台函数得到逐字相同的上游 URL；
+// base 自带 /v1 时不出现 /v1/v1/（bug#544 回归）。本用例钉的是「入参形态同源」；
+// 探测 / 缓冲 / 流式三处真入口的接线同源由 test_claude_service / test_proxy_router 承接。
+REGISTER_TEST(direct_llm_client_same_upstream_url_across_channels,
+              "direct_llm_client: 各通道 URL 入参形态经同一协议函数产出同一上游 URL（F1-2）", {
+    // 智能体侧真实产出
+    test_support::FakeProfileSource profile;
+    profile.profile.baseUrl = "https://opencode.ai/zen/go/v1";
+    Capture cap;
+    module::agent::DirectLlmClient client(profile, cap.fn());
+    DOCTEST_REQUIRE(client.send({{"user", "[]"}}, "[]", "", "default").isOk());
+
+    // 代理三处的输入形态：探测传 /v1/messages 常量；缓冲传客户端 path；流式同名 path。
+    // 注意本框架断言失败展开为 return false——不能进 lambda（只退出 lambda），
+    // 所以 lambda 只回数据，断言平铺在外面。
+    struct UrlProbe {
+        bool ok = false;
+        std::string url;
+    };
+    const auto runProxyShape = [&](const std::string& pathOrUrl) {
+        platform::http::Request req;
+        req.method = "POST";
+        req.url = pathOrUrl;
+        req.body = R"({"model":"m","max_tokens":1})";
+        auto applied = platform::llm::applyUpstreamProtocol(
+            req, profile.profile.baseUrl, profile.profile.apiKeyPlain,
+            platform::llm::AuthField::Both, "0123456789abcdef0123456789abcdef");
+        UrlProbe out;
+        out.ok = applied.isOk();
+        out.url = req.url;
+        return out;
+    };
+    const UrlProbe probeUrl = runProxyShape(platform::llm::kMessagesPath);
+    const UrlProbe bufferUrl = runProxyShape("/v1/messages");
+    const UrlProbe streamUrl = runProxyShape("  /v1/messages  ");   // 流式路径外层 trim
+
+    DOCTEST_REQUIRE(probeUrl.ok);
+    DOCTEST_REQUIRE(bufferUrl.ok);
+    DOCTEST_REQUIRE(streamUrl.ok);
+    DOCTEST_CHECK_EQ(cap.req.url, probeUrl.url);
+    DOCTEST_CHECK_EQ(cap.req.url, bufferUrl.url);
+    DOCTEST_CHECK_EQ(cap.req.url, streamUrl.url);
+    DOCTEST_CHECK_EQ(cap.req.url,
+                     std::string("https://opencode.ai/zen/go/v1/messages"));
+    DOCTEST_CHECK(cap.req.url.find("/v1/v1/") == std::string::npos);
+    // 鉴权头现场与代理侧同源函数一致（provider 侧注入的键集合）
+    DOCTEST_CHECK_EQ(cap.req.headers.count("x-api-key"), size_t(1));
+    DOCTEST_CHECK_EQ(cap.req.headers.count("Authorization"), size_t(1));
+    DOCTEST_CHECK_EQ(cap.req.headers["anthropic-version"],
+                     std::string("2023-06-01"));
+    return true;
+})
+
+// F2-1 代理关：智能体可跑，且接管替身文件一字节不动、mtime 不变。审查要求「非恒真」：
+// 进程内放一个能解析到接管路径的真实 ClaudeService（代理不启动），先断言前提成立，
+// 再分别以任务形态与草稿形态各发一次——若客户端任一环节碰了接管文件，断言即红。
+REGISTER_TEST(direct_llm_client_runs_with_proxy_off_without_touching_settings_file,
+              "direct_llm_client: 代理关时智能体可跑且 settings 替身零改动（F2-1）", {
+    test_support::TempDir dir("agent_proxy_off");
+    const std::filesystem::path settingsFile = dir.file("settings.json");
+    const std::string original = R"({"env":{"FOO":"bar"}})";
+    dir.write(settingsFile, original);
+    const auto mtimeBefore = std::filesystem::last_write_time(settingsFile);
+
+    // 真实服务对象 + 接管路径注入（不 startProxy：接管触发点不参与本用例）
+    test_support::TestDb tdb("devdesk_test_agent_", "proxyoff");
+    ::module::claude::ClaudeService svc(tdb.handle());
+    ::module::claude::settings_sync::Paths paths;
+    paths.settingsFile = settingsFile;
+    paths.db = &tdb.handle();
+    svc.setSettingsSyncPaths(paths);
+    // test_main 每用例后把单例拉回 nullptr，故此处直接登记即可（不引入新守卫类型）
+    ::module::claude::ClaudeService::setGlobal(&svc);
+
+    // 前提：服务在（单例可达）且其同步路径确为该临时文件
+    DOCTEST_REQUIRE(::module::claude::ClaudeService::global() == &svc);
+    DOCTEST_REQUIRE(svc.settingsSyncPaths().settingsFile == settingsFile);
+
+    test_support::FakeProfileSource profile;
+    Capture cap;
+    module::agent::DirectLlmClient client(profile, cap.fn());
+    // 任务形态（带 tools + system prompt）
+    auto taskR = client.send({{"user", R"([{"type":"text","text":"q"}])"}},
+                             R"([{"name":"t.a"}])", "sys", "default");
+    DOCTEST_REQUIRE_MESSAGE(taskR.isOk(), "任务形态请求失败: " + taskR.errorMessage());
+    // 草稿形态（无 tools 的纯文本补全）
+    auto draftR = client.send({{"user", R"([{"type":"text","text":"d"}])"}}, "", "sys",
+                              "default");
+    DOCTEST_REQUIRE_MESSAGE(draftR.isOk(), "草稿形态请求失败: " + draftR.errorMessage());
+    DOCTEST_CHECK_EQ(cap.calls, 2);
+
+    DOCTEST_CHECK_EQ(dir.read(settingsFile), original);
+    DOCTEST_CHECK(std::filesystem::last_write_time(settingsFile) == mtimeBefore);
+    return true;
+})
+
+// F3-2 解耦守卫（本用例名按审查结论改为「不依赖代理运行面」）：DirectLlmClient 全文不读
+// IClaudeProxyService，故「代理关」与「适配器登记进定位器」两态请求必然逐项相同——这本身
+// 就是客户端与代理运行面解耦的证据，而非「两态各走一条路」。适配器绑的是 global() 空单例，
+// 客户端即便误读也只会拿到 fail/no-op，仍不改变产出。
+REGISTER_TEST(direct_llm_client_request_identical_proxy_on_and_off,
+              "direct_llm_client: 客户端不依赖代理运行面——定位器登记前后请求逐项相同（F3-2 解耦守卫）", {
+    test_support::FakeProfileSource profile;
+    profile.profile.baseUrl = "https://zen.opencode.ai";
+
+    Capture offCap;
+    module::agent::DirectLlmClient offClient(profile, offCap.fn());
+    DOCTEST_REQUIRE(offClient.send({{"user", "[]"}}, "[]", "sys", "default").isOk());
+
+    ::core::GlobalClaudeProxyService<::module::claude::ClaudeService> adapter;
+    ::core::ScopedService<::core::IClaudeProxyService> registered{&adapter};
+    Capture onCap;
+    module::agent::DirectLlmClient onClient(profile, onCap.fn());
+    DOCTEST_REQUIRE(onClient.send({{"user", "[]"}}, "[]", "sys", "default").isOk());
+
+    DOCTEST_CHECK_EQ(offCap.req.url, onCap.req.url);
+    DOCTEST_CHECK_EQ(offCap.req.method, onCap.req.method);
+    DOCTEST_CHECK_EQ(offCap.req.body, onCap.req.body);
+    DOCTEST_CHECK_EQ(offCap.req.timeoutMs, onCap.req.timeoutMs);
+    DOCTEST_CHECK_EQ(offCap.req.verifyTls, onCap.req.verifyTls);
+    // 头集逐项相同（会话 id 在智能体侧是进程级稳定一份，两态同值）
+    DOCTEST_CHECK_EQ(offCap.req.headers.size(), onCap.req.headers.size());
+    for (const auto& kv : offCap.req.headers) {
+        DOCTEST_CHECK_MESSAGE(onCap.req.headers.count(kv.first) == 1,
+                             "代理开后缺头 " + kv.first);
+        DOCTEST_CHECK_EQ(onCap.req.headers.at(kv.first), kv.second);
+    }
     return true;
 })

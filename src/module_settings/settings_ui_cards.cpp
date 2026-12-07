@@ -861,7 +861,7 @@ void drawProxyCard(const CardDrawArgs& args) {
                            ? ("接管文件：" +
                               (svc ? svc->settingsFilePath() : std::string()))
                            : std::string(
-                                 "启动代理后自动接管 Claude Code，停止时还原原配置"))
+                                 "开启代理期间接管 Claude Code，关闭即还原原配置"))
                 .anchor(runX + runW + kPillGap + takeW * 0.5f,
                         pillY + pillH * 0.5f)
                 .bounds(w, h)

@@ -1,14 +1,14 @@
-// src/module_claude_proxy/json_scan.h
+// src/platform/llm_json_scan.h
 // 顶层 JSON 字段原始字节区间扫描：只定位「顶层 key → 值的字节区间」，不做类型
-// 判定、不做全量反序列化。消费方：streaming_proxy::wantsStream、upstream_dialect
-// 的 [1M] 定点替换。全 inline：多 TU。
+// 判定、不做全量反序列化。消费方：streaming_proxy::wantsStream、上游协议层的
+// 模型名标记定点替换。全 inline：多 TU。
 #pragma once
 
 #include <cctype>
 #include <cstddef>
 #include <string>
 
-namespace module::claude::json_scan {
+namespace platform::llm::json_scan {
 
 // 跳过 JSON 空白
 inline void skipWs(const std::string& s, size_t& i) {
@@ -141,4 +141,4 @@ inline std::string trim(const std::string& s) {
     return s.substr(b, e - b);
 }
 
-} // namespace module::claude::json_scan
+} // namespace platform::llm::json_scan

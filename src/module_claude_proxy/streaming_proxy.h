@@ -80,17 +80,13 @@ bool wantsStream(const std::string& body);
 // 判断上游路径是否需要流式处理（POST /v1/messages 等）
 bool isStreamablePath(const std::string& path);
 
-// 把 upstream 请求补全成完整 URL（已是绝对 URL → 原样；否则 baseUrl + "/" + path）
-std::string buildUpstreamUrl(const std::string& baseUrl,
-                             const std::string& pathOrUrl);
-
 // 合成上游断流时的 event: error SSE 帧（让客户端可感知截断而非当正常结束）。
 // upstreamError 中引号/换行被转义，data 行合法。
 std::string buildUpstreamErrorFrame(const std::string& upstreamError);
 
 // 构造转发到 Claude 上游的流式请求并启动 libcurl 线程：克隆 req、相对路径
-// 补全为 profile.baseUrl + url、按上游方言归一请求头与模型名（差异集中在
-// upstream_dialect.h/.cpp）。返回的 StreamingResponse 由调用方持有：
+// 补全为 profile.baseUrl + url、按上游协议归一请求头与模型名（唯一实现在
+// platform/llm_upstream.h）。返回的 StreamingResponse 由调用方持有：
 // readChunk() 逐个取 chunk（阻塞）、cancel() 立即中止上游（客户端断开时调用）。
 core::Result<std::unique_ptr<platform::http::StreamingResponse>>
     sendStreamingClaude(const platform::http::Request& req,

@@ -18,7 +18,7 @@ DevDesk 是一个**本地优先**的开发者桌面工具集（C++ 原生应用�
 | **Git** | 本地仓库**只读查看器**：文件树、工作区变更与 unified diff、全仓内容搜索；无 stage/commit/分支操作、无网络功能 |
 | **待办** | 固定四列看板（待办 / 进行中 / 已完成 / 已归档）：拖拽与键盘移动、优先级、截止日期、标签、搜索、逾期提示、归档 |
 | **定时** | 定时规则（一次性 / 间隔 / 周期 / cron 表达式 / 事件 / 常驻六类）+ 运行历史与失败重试 |
-| **Claude 配置** | 多套 Claude API 配置（Profile）+ 本地鉴权流式代理（默认不启动；启动即自动接管 Claude Code settings.json，停止还原） |
+| **Claude 配置** | 多套 Claude API 配置（Profile）+ 本地鉴权流式代理（默认不启动；开启代理期间接管 Claude Code settings.json，关闭即还原） |
 | **壁纸** | 桌面动态壁纸（默认关闭）：视频 + 图片混合轮换、系统事件自动让路暂停（锁屏 / 熄屏 / 睡眠 / 全屏窗口 / 用电池）、断点续播；macOS 一键「从花見导入」 |
 | **MCP** | 本机 MCP hub 服务：把内置工具（`md.*` / `todo.*` / `web_fetch_markdown` 等）与用户新建的启用任务（自动暴露为 `task_<id>_<slug>` + `agent_task_status` 查询工具）以标准 MCP 协议开放给 Claude Code / ZCode 等客户端；页顶「MCP 任务」区管理任务的新建、启停、手动运行与运行记录 |
 | **终端** | 多标签内嵌终端：字体配色可调、全屏模式、会话结束 / 失败覆盖卡 |
@@ -139,7 +139,7 @@ DevDesk 是一个**本地优先**的开发者桌面工具集（C++ 原生应用�
 
 ### 3.6 Claude 配置切换器
 
-**能做什么**：管理多套 Claude API 配置（Profile），本地跑一个带鉴权的流式代理，让 Claude Code 经代理调用 API；启动代理即自动接管 Claude Code 的 settings.json，停止即按快照还原。
+**能做什么**：管理多套 Claude API 配置（Profile），本地跑一个带鉴权的流式代理，让 Claude Code 经代理调用 API；开启代理期间接管 Claude Code 的 settings.json，关闭代理即按快照还原；不开启代理时智能体照常运行，不改动该文件。
 
 **怎么操作**：
 

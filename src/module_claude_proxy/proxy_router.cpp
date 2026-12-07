@@ -5,8 +5,9 @@
 
 #include "core/logging.h"
 #include "platform/http_client.h"
+#include "platform/llm_upstream.h"
+#include "provider_config.h"
 #include "streaming_proxy.h"
-#include "upstream_dialect.h"
 
 #include <algorithm>
 #include <chrono>
@@ -229,27 +230,36 @@ void ProxyRouter::handleRequest(
     }
     Profile profile = std::move(profileR).value();
 
-    // 2/3. 构造上游 + 转发
-    const auto buildUpstream = [&](const Profile& p) {
-        platform::http::Request up;
-        up.method = method;
-        up.url = joinUpstreamUrl(p.baseUrl, path);
-        up.body = body;
-        up.timeoutMs = 120000;     // 2 分钟
-        up.verifyTls = true;
+    // 2/3. 构造上游（客户端头裁剪 + 平台协议层）并转发
+    platform::http::Request up;
+    up.method = method;
+    up.url = path;
+    up.body = body;
+    up.timeoutMs = platform::llm::kUpstreamTimeoutMs;
+    up.verifyTls = true;
+    up.headers = copyHeaders(headers);
 
-        auto fwd = copyHeaders(headers);
-        const UpstreamDialect dialect = UpstreamDialect::forBaseUrl(p.baseUrl);
-        dialect.applyHeaders(fwd, p.apiKeyPlain, authFieldFromText(p.authField));
-        up.headers = std::move(fwd);
-        if (dialect.normalizeBody(up.body)) {
-            LOG_INFO("代理：按上游方言剥掉模型名 [1M] 标记（" + p.baseUrl + "）");
-        }
-        return up;
-    };
+    auto applied = platform::llm::applyUpstreamProtocol(
+        up, profile.baseUrl, profile.apiKeyPlain,
+        authFieldFromText(profile.authField), claudeUpstreamSessionId());
+    if (applied.isFail()) {
+        // 协议层唯一失败源 = baseUrl 为空：恢复合并前 / 流式路径的等价表现（502 不可达 +
+        // 调用日志），不降级成取 profile 失败的 503 no_active_profile。
+        LOG_WARN("代理：上游请求失败: " + applied.errorMessage());
+        writeErrorJson(out, 502, "upstream_unreachable", applied.errorMessage());
+        insertCallLogRow(profile, method, path, 0,
+                         std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - startTime).count(),
+                         static_cast<int64_t>(body.size()), 0, applied.errorMessage());
+        service_.recordProxyEvent(0);
+        return;
+    }
+    if (applied.value().modelStripped) {
+        LOG_INFO("代理：按上游方言剥掉模型名标记（" + profile.baseUrl + "）");
+    }
 
     core::Result<platform::http::Response> respR =
-        platform::http::send(buildUpstream(profile));
+        platform::http::send(up);
     auto endTime = std::chrono::steady_clock::now();
     const int64_t latencyMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count();

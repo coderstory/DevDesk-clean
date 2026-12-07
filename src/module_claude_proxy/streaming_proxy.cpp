@@ -4,9 +4,10 @@
 
 #include "core/logging.h"
 #include "core/proxy_stats.h"
-#include "json_scan.h"
+#include "platform/llm_json_scan.h"
 #include "platform/json.h"
-#include "upstream_dialect.h"
+#include "platform/llm_upstream.h"
+#include "provider_config.h"
 
 #include <algorithm>
 #include <atomic>
@@ -75,7 +76,7 @@ int64_t parseUsageFromEvent(const std::string& event, StreamUsage& out) {
         std::string line = event.substr(lineStart, end - lineStart);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.compare(0, 5, "data:") == 0) {
-            std::string payload = json_scan::trim(line.substr(5));
+            std::string payload = platform::llm::json_scan::trim(line.substr(5));
             if (payload == "[DONE]" || payload.empty()) return -1;
             do { // 单次 do：用 break 模拟 goto skip
                 auto r = platform::json::parse(payload);
@@ -159,7 +160,7 @@ bool wantsStream(const std::string& body) {
     if (body.empty()) return false;
     size_t begin = 0;
     size_t end = 0;
-    if (!json_scan::findTopLevelValueSpan(body, "stream", begin, end)) {
+    if (!platform::llm::json_scan::findTopLevelValueSpan(body, "stream", begin, end)) {
         return false;
     }
     // 值区间前 4 字节是 "true" 即为真
@@ -169,11 +170,6 @@ bool wantsStream(const std::string& body) {
 bool isStreamablePath(const std::string& path) {
     // Claude Code 只对 messages 走 SSE；其他路径（如 /v1/models）保持缓冲
     return path == "/v1/messages" || path.find("/v1/messages") != std::string::npos;
-}
-
-std::string buildUpstreamUrl(const std::string& baseUrl,
-                             const std::string& pathOrUrl) {
-    return module::claude::joinUpstreamUrl(baseUrl, json_scan::trim(pathOrUrl));
 }
 
 std::string buildUpstreamErrorFrame(const std::string& upstreamError) {
@@ -204,23 +200,20 @@ sendStreamingClaude(const platform::http::Request& req,
                     const Profile& profile) {
     platform::http::Request upstream = req;
 
-    // 1. URL 补全：req.url 是相对 path 时拼到 profile.baseUrl 上
-    upstream.url = buildUpstreamUrl(profile.baseUrl, req.url);
-    if (upstream.url.empty()) {
+    // 1/2. URL 补全 + 上游方言归一（鉴权头 / UA / 会话头 / 模型名标记）：与缓冲转发 /
+    //     连通性探测 / 智能体同源一次调用。上游 URL 为空即 fail。
+    auto applied = platform::llm::applyUpstreamProtocol(
+        upstream, profile.baseUrl, profile.apiKeyPlain,
+        authFieldFromText(profile.authField), claudeUpstreamSessionId());
+    if (applied.isFail()) {
         return core::Result<std::unique_ptr<platform::http::StreamingResponse>>::fail(
-            core::ErrorCode::ValidationError, "上游 URL 为空（profile.baseUrl 未配置）");
+            applied.errorCode(), applied.errorMessage());
+    }
+    if (applied.value().modelStripped) {
+        LOG_INFO("流式代理：按上游方言剥掉模型名标记（" + profile.baseUrl + "）");
     }
 
-    // 2. 按上游方言归一（鉴权头 / UA / 会话头 / 模型名标记）——各网关差异
-    //    收敛在 UpstreamDialect；方言按 host 推断，与缓冲转发 / 连通性探测同源
-    const UpstreamDialect dialect = UpstreamDialect::forBaseUrl(profile.baseUrl);
-    dialect.applyHeaders(upstream.headers, profile.apiKeyPlain,
-                         authFieldFromText(profile.authField));
-    if (dialect.normalizeBody(upstream.body)) {
-        LOG_INFO("流式代理：按上游方言剥掉模型名 [1M] 标记（" + profile.baseUrl + "）");
-    }
-
-    // 3. SSE 场景下上游不应做压缩（避免 chunk 边界被改变）
+    // 3. SSE 场景下上游不应做压缩（避免 chunk 边界被改变）——必须在 apply 之后
     upstream.headers["Accept-Encoding"] = "identity";
 
     // 成功不记：代理流量大，每请求一条 INFO 会刷屏；失败路径各有独立日志

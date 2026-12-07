@@ -8,12 +8,12 @@
 #include "test_support.h"
 
 #include "claude_service.h"
-#include "upstream_dialect.h"
 #include "core/database.h"
 #include "core/paths.h"
 #include "core/sqlite_db.h"
 #include "platform/http_server.h"
 #include "platform/json.h"
+#include "platform/llm_upstream.h"
 #include "platform/credential_protection.h"
 #include "provider_config.h"
 #include "settings_sync.h"
@@ -815,7 +815,7 @@ REGISTER_TEST(claude_service_probe_strips_one_m_marker,
     return true;
 })
 
-// 探测请求必须走 UpstreamDialect，不能自己拼 x-api-key / anthropic-version：
+// 探测请求必须走平台上游协议层，不能自己拼 x-api-key / anthropic-version：
 // 对要求 x-opencode-session、且 Cloudflare 按 UA 拦截的网关（opencode.ai/zen）自拼会误报失败，而真实转发是通的。
 REGISTER_TEST(claude_service_test_connection_uses_dialect,
               "claude_service: testConnection 经上游方言（UA/鉴权/opencode 会话头）", {
@@ -851,7 +851,7 @@ REGISTER_TEST(claude_service_test_connection_uses_dialect,
     DOCTEST_CHECK_EQ(hitCount, 1);
     // 统一 UA：opencode.ai 前置 Cloudflare 按 UA 指纹拦截，客户端签名不能泄漏
     DOCTEST_CHECK_EQ(headerCI(seen, "user-agent"),
-                     std::string(module::claude::kProxyUserAgent));
+                     std::string(platform::llm::kUserAgent));
     DOCTEST_CHECK_EQ(countCI(seen, "user-agent"), 1);
     // 鉴权经方言层双发：x-api-key + Authorization: Bearer
     DOCTEST_CHECK_EQ(headerCI(seen, "x-api-key"),
@@ -878,7 +878,7 @@ REGISTER_TEST(claude_service_test_connection_uses_dialect,
                      module::claude::claudeUpstreamSessionId());
     DOCTEST_CHECK_EQ(countCI(seen, "x-opencode-session"), 1);
     DOCTEST_CHECK_EQ(headerCI(seen, "user-agent"),
-                     std::string(module::claude::kProxyUserAgent));
+                     std::string(platform::llm::kUserAgent));
     DOCTEST_CHECK_EQ(headerCI(seen, "x-api-key"),
                      std::string("sk-ant-conn-dialect-9999"));
 

@@ -1412,6 +1412,8 @@ REGISTER_TEST(claude_module_takeover_warn_visible,
         const auto* st = ui.find("claude.field.takeover.value");
         DOCTEST_REQUIRE(st != nullptr);
         DOCTEST_CHECK(st->text.find("未接管") != std::string::npos);
+        // need545 新文案短语随「未接管」引导句落盘，单独钉住（文案回退即红）
+        DOCTEST_CHECK(st->text.find("开启代理期间接管") != std::string::npos);
     }
 
     mod->onStop();

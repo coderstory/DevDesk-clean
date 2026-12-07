@@ -372,12 +372,6 @@ core::Result<ImportedConfig> parseImportedEnv(const std::string& text) {
     return core::Result<ImportedConfig>::ok(std::move(out));
 }
 
-AuthField authFieldFromText(const std::string& text) {
-    if (text == "bearer") return AuthField::Bearer;
-    if (text == "api_key") return AuthField::ApiKey;
-    return AuthField::Both;   // 'both' / 未知 / 空串
-}
-
 const char* authFieldToText(AuthField field) {
     switch (field) {
         case AuthField::Bearer: return "bearer";

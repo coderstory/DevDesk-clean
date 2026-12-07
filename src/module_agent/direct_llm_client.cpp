@@ -1,32 +1,25 @@
-// DirectLlmClient 实现：取 profile → 解析槽位 → 组 Anthropic 请求体 → 注入鉴权头
-// → 发送 → 检查状态码 → 解析响应。不抛异常全程 Result。
-// messages 数组逐元素 stringify 拼接后 parse 自检，拼装出错降级成 send 失败，不 abort。
+// DirectLlmClient 实现：取 profile → 解析槽位 → 组 Anthropic 请求体 → 上游协议层
+// （platform/llm_upstream，与代理转发同源）补 URL/鉴权/方言头/模型名 → 发送 → 判码 → 解析响应。
+// 不抛异常全程 Result。messages 数组逐元素 stringify 拼接后 parse 自检，拼装出错降级成
+// send 失败，不 abort。与代理解耦：只依赖 core::LlmProfileSource（配置数据），代理未启动 /
+// 未装配一律不影响。
 #include "module_agent/direct_llm_client.h"
 
-#include <cctype>
+#include <cstddef>
 #include <cstdint>
-#include <iomanip>
 #include <optional>
-#include <random>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "core/llm_upstream_url.h"
 #include "model_slots.h"
 #include "platform/json.h"
+#include "platform/llm_upstream.h"
 
 namespace module::agent {
 namespace {
 
 constexpr int64_t kLlmMaxTokens = 4096;
-// 上游直连总超时：与代理转发同量级（proxy_router 的 up.timeoutMs），大上下文长生成不早断
-constexpr long kLlmTimeoutMs = 120000;
-constexpr const char* kAnthropicVersion = "2023-06-01";
-// 代理对外 UA（上游方言契约，见 module_claude_proxy 的 upstream_dialect.h）：
-// opencode.ai 前置 Cloudflare 按 UA 指纹拦请求，统一用 Claude Code 签名
-constexpr const char* kClaudeCliUserAgent = "claude-cli/2.1.0 (external, cli)";
 // 配置类错误统一前缀：agent 页据此渲染「去 Claude 页」引导（needsClaudePageHint 钉死本前缀）
 constexpr const char* kConfigErrorPrefix = "LLM 配置不可用：";
 
@@ -63,16 +56,7 @@ int64_t usageInt(const platform::json::JsonObject& usage, const char* key) {
     return v.isNumber() ? v.asInt() : -1;
 }
 
-std::string toLowerAscii(const std::string& s) {
-    std::string out = s;
-    for (char& c : out) {
-        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    }
-    return out;
-}
-
-// 槽位键名 → 实际 model id。语义与代理侧（module_claude_proxy 的 claude_service）
-// 曾用的 resolveModelSlot 同口径："def"/"default" 等价；default 槽在 models_config
+// 槽位键名 → 实际 model id。"def"/"default" 等价；default 槽在 models_config
 // 缺该槽时回落 profile.model；其余槽位未配置 / 未知槽位键 / models_config 非法 → nullopt
 std::optional<std::string> resolveSlotModel(const core::LlmDirectProfile& profile,
                                             const std::string& slot) {
@@ -104,75 +88,17 @@ std::optional<std::string> resolveSlotModel(const core::LlmDirectProfile& profil
     return std::nullopt;
 }
 
-// URL host（小写，去 scheme / userinfo / port / path）；解析不出返回空串
-std::string hostOf(const std::string& url) {
-    size_t begin = 0;
-    const size_t scheme = url.find("://");
-    if (scheme != std::string::npos) begin = scheme + 3;
-    size_t end = url.find_first_of("/?#", begin);
-    if (end == std::string::npos) end = url.size();
-
-    std::string authority = url.substr(begin, end - begin);
-    const size_t at = authority.find('@');
-    if (at != std::string::npos) authority.erase(0, at + 1);
-    const size_t colon = authority.find(':');
-    if (colon != std::string::npos) authority.erase(colon);
-    return toLowerAscii(authority);
-}
-
-// opencode.ai 本身或其子域（zen.opencode.ai）；notopencode.ai 不算
-bool isOpencodeHost(const std::string& host) {
-    const std::string suffix = "opencode.ai";
-    if (host == suffix) return true;
-    if (host.size() <= suffix.size() + 1) return false;
-    return host.compare(host.size() - suffix.size() - 1, suffix.size() + 1,
-                        "." + suffix) == 0;
-}
-
-// 上游方言：当前只有 opencode zen 一家有差异（要 x-opencode-session + 不认 [1M] 模型标记）。
-// 方言判定的唯一真相源是 module_claude_proxy 的 upstream_dialect.h（模块隔离下不可
-// include，此处按同一规则最小复刻）；新增方言时两处都要改，漏改表现为「该网关下
-// agent 直连失败」。
-bool isOpencodeZen(const core::LlmDirectProfile& profile) {
-    return isOpencodeHost(hostOf(profile.baseUrl));
-}
-
-// 模型名剥上下文标记：「[」及其后全截断（[1M]/[200K]/[1m] 等 cc-switch 客户端侧
-// 标记家族一网打尽），再 trim 尾部空白。网关一律不认这类后缀——漏剥表现为
-// model null / yyjson_read 失败（星锐/百炼/方舟实测）。无「[」→ 仅 trim 尾空白原样返回。
-// 2026-10-19 的旧实现只匹配「尾部恰为 [1M]」四字符，[200K] / 标记后还挂尾巴 /
-// 双标记等变体全部漏网（用户真机报「AI 草稿 yyjson_read 失败」）——按标记家族
-// 语义改为首个「[」处截断：真实模型 id 不含「[」，标记家族是唯一来源。
-std::string stripOneMSuffix(const std::string& model) {
-    const auto trimEnd = [](const std::string& s) {
-        size_t e = s.size();
-        while (e > 0 && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
-        return s.substr(0, e);
-    };
-    const size_t cut = model.find('[');
-    if (cut == std::string::npos) return trimEnd(model);
-    return trimEnd(model.substr(0, cut));
-}
-
-// opencode 网关要求 x-opencode-session（缺失回 400 MissingSessionID）；
-// 进程内稳定一份，保证上游路由 / 缓存亲和
-const std::string& upstreamSessionId() {
-    static const std::string id = [] {
-        std::random_device rd;
-        std::uint32_t words[4];
-        for (auto& w : words) w = rd();
-        std::ostringstream oss;
-        for (const auto w : words) {
-            oss << std::hex << std::setw(8) << std::setfill('0') << w;
-        }
-        return oss.str();
-    }();
-    return id;
-}
-
 core::Result<core::LlmResponse> configFail(const std::string& detail) {
     return core::Result<core::LlmResponse>::fail(
         core::ErrorCode::ValidationError, std::string(kConfigErrorPrefix) + detail);
+}
+
+// opencode 网关要求会话头（缺失回 400 MissingSessionID）；
+// 智能体侧进程内稳定一份（与代理侧各一份、互不相同），保证上游路由/缓存亲和。
+// 生成器复用平台的，本文件不持任何协议知识。
+const std::string& upstreamSessionId() {
+    static const std::string id = platform::llm::newUpstreamSessionId();
+    return id;
 }
 
 } // namespace
@@ -204,11 +130,8 @@ core::Result<core::LlmResponse> DirectLlmClient::send(
         return configFail("无法解析模型槽位「" + model +
                           "」（该槽位未配置模型，请在 Claude 页补全）");
     }
-    std::string modelId = id.value();
-    // 上下文标记（[1M] 等）是客户端侧记号，网关一律不认——漏剥即 model null /
-    // yyjson_read 失败（星锐/百炼实测）；「[」及之后全截断，见 stripOneMSuffix 注释
-    modelId = stripOneMSuffix(modelId);
-    const bool opencode = isOpencodeZen(profile);
+    // 上下文标记（[1M]/[200K] 等）是客户端侧记号，网关一律不认；规则与代理转发同源
+    const std::string modelId = platform::llm::stripModelMarker(id.value());
 
     // 3. 组请求体：每条 contentJson parse 成数组再套 role，逐条 stringify 拼数组
     std::vector<std::string> messageTexts;
@@ -261,26 +184,21 @@ core::Result<core::LlmResponse> DirectLlmClient::send(
             "序列化请求体失败：" + bodyText.errorMessage());
     }
 
-    // 4. 请求：直发上游（不经 127.0.0.1 代理），鉴权头由本处按 authField 注入
+    // 4. 请求：直发上游（不经 127.0.0.1 代理），URL/鉴权/方言头/模型名由平台协议层补齐
     platform::http::Request req;
     req.method = "POST";
-    req.url = core::joinLlmUpstreamUrl(profile.baseUrl, "/v1/messages");
+    req.url = platform::llm::kMessagesPath;
     req.headers["content-type"] = "application/json";
-    req.headers["anthropic-version"] = kAnthropicVersion;
-    req.headers["User-Agent"] = kClaudeCliUserAgent;
-    const std::string authField = toLowerAscii(profile.authField);
-    if (authField != "bearer") {
-        req.headers["x-api-key"] = profile.apiKeyPlain;
-    }
-    if (authField != "api_key") {
-        req.headers["Authorization"] = "Bearer " + profile.apiKeyPlain;
-    }
-    if (opencode) {
-        req.headers["x-opencode-session"] = upstreamSessionId();
-    }
     req.body = bodyText.value();
-    req.timeoutMs = kLlmTimeoutMs;
+    req.timeoutMs = platform::llm::kUpstreamTimeoutMs;
     req.verifyTls = true;
+    auto applied = platform::llm::applyUpstreamProtocol(
+        req, profile.baseUrl, profile.apiKeyPlain,
+        platform::llm::parseAuthField(profile.authField), upstreamSessionId());
+    if (applied.isFail()) {
+        return core::Result<core::LlmResponse>::fail(
+            applied.errorCode(), applied.errorMessage());
+    }
 
     // 5. 发送：测试经 HttpFn 注入，生产走 platform::http::send
     auto resp = http_ ? http_(req) : platform::http::send(req);

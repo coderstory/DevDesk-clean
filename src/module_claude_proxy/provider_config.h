@@ -10,6 +10,7 @@
 
 #include "core/result.h"
 #include "platform/json.h"
+#include "platform/llm_upstream.h"
 
 namespace module::claude {
 
@@ -95,10 +96,13 @@ core::Result<std::map<std::string, std::string>> parseExtraEnv(
     const std::string& json);
 
 // 认证字段（鉴权头三态）：both=双发 x-api-key+Authorization Bearer（默认）；bearer=只发 Bearer；api_key=只发 x-api-key
-enum class AuthField { Both, Bearer, ApiKey };
+// 单一实现 = platform::llm::AuthField（上游协议层）；此处别名保持既有调用点零改。
+using AuthField = ::platform::llm::AuthField;
 
 // 文本 → 枚举：'bearer'/'api_key'/其余（含 'both'、未知、空串）→ Both（读侧兜底）
-AuthField authFieldFromText(const std::string& text);
+inline AuthField authFieldFromText(const std::string& text) {
+    return ::platform::llm::parseAuthField(text);
+}
 
 // 枚举 → 文本：规范值（写侧规范化用，库中只有三个规范值之一）
 const char* authFieldToText(AuthField field);

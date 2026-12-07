@@ -130,7 +130,7 @@ public:
     bool isDestructive() const override { return true; }
 
     std::string schemaJson() const override {
-        return R"({"name":"claude.switch_profile","description":"切换当前激活的 Claude API Profile（破坏性：会改写本地代理的接管配置，代理运行中立即影响 Claude Code 的上游）","input_schema":{"type":"object","properties":{"id":{"type":"integer","description":"目标 Profile 的 id（必填，正整数，可用 claude.list_profiles 查）"}},"required":["id"]}})";
+        return R"({"name":"claude.switch_profile","description":"切换当前激活的 Claude API Profile（破坏性：代理运行中会改写本地接管配置并立即影响 Claude Code 的上游；代理未运行时不写任何文件）","input_schema":{"type":"object","properties":{"id":{"type":"integer","description":"目标 Profile 的 id（必填，正整数，可用 claude.list_profiles 查）"}},"required":["id"]}})";
     }
 
     Result<ToolResult> execute(const ToolArgs& args) override {

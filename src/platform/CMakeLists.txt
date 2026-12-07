@@ -6,6 +6,7 @@ add_library(devdesk_platform STATIC
     http_client.cpp
     http_server.cpp
     json.cpp
+    llm_upstream.cpp                    # 上游协议唯一实现（URL/方言/鉴权/会话头/模型名标记）
     tool_kit.cpp                        # LLM 工具执行器五件套公共脚手架（need:380 批C）
     github_api.cpp                      # GitHub Contents API 客户端（libcurl，不依赖外部 git）
     utf8.cpp                            # UTF-8 良构校验/清洗（M2 审计 F1：跨模块纯函数）

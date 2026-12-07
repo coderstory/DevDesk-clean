@@ -13,9 +13,9 @@
 #include "platform/http_client.h"
 #include "platform/http_server.h"
 #include "platform/json.h"
+#include "platform/llm_upstream.h"
 #include "proxy_router.h"
 #include "test_support.h"
-#include "upstream_dialect.h"
 
 #include <cctype>
 #include <atomic>
@@ -542,7 +542,7 @@ REGISTER_TEST(proxy_router_applies_upstream_dialect,
 
     // UA 被无条件覆盖（客户端签名不泄漏给上游），且没有大小写变体重复头
     DOCTEST_CHECK_EQ(headerCI(seen, "user-agent"),
-                     std::string(module::claude::kProxyUserAgent));
+                     std::string(platform::llm::kUserAgent));
     DOCTEST_CHECK_EQ(countCI(seen, "user-agent"), 1);
     // 鉴权头换成 profile 的 key（客户端那份作废）
     DOCTEST_CHECK_EQ(headerCI(seen, "x-api-key"),
@@ -758,5 +758,48 @@ REGISTER_TEST(proxy_router_writes_call_log_row,
     DOCTEST_CHECK_EQ(rows.value()[0].getString("m").value(), std::string("POST"));
 
     upstream.stop();
+    return true;
+})
+
+// need545 ④：baseUrl 为空时缓冲路径的失败表现 = 与合并前 / 流式路径等价的
+// 502 upstream_unreachable（不是取 profile 失败的 503 no_active_profile），且照写调用
+// 日志（status 落 NULL，error 记原因）。用 provider 注入造出「profile 在但 baseUrl 空」
+// ——createProfile 会拦空 baseUrl，正常 DB 路径造不出来。
+REGISTER_TEST(proxy_router_empty_base_url_is_upstream_unreachable,
+              "proxy_router: 空 baseUrl 缓冲路径 502 upstream_unreachable + 写调用日志", {
+    test_support::TestDb tdb(kDbPrefix, "nobase");
+    module::claude::ClaudeService svc(tdb.handle());
+    auto created = svc.createProfile("NoBase", "http://127.0.0.1:1",
+                                     "sk-ant-nobase-0001", "m");
+    DOCTEST_REQUIRE(created.isOk());
+
+    platform::http::Server proxyServer("127.0.0.1", 0);
+    module::claude::ProxyRouter router(svc, proxyServer);
+    router.registerRoutes();
+    router.setProfileProvider([created]() {
+        module::claude::Profile p = created.value();
+        p.baseUrl.clear();
+        p.apiKeyPlain = "sk-ant-nobase-0001";
+        return core::Result<module::claude::Profile>::ok(std::move(p));
+    });
+
+    auto r = directCall(router, "POST", "/v1/messages", R"({"model":"m","messages":[]})");
+    DOCTEST_CHECK_EQ(r.status, 502);
+    DOCTEST_CHECK(r.body.find("upstream_unreachable") != std::string::npos);
+    DOCTEST_CHECK(r.body.find("上游 URL 为空") != std::string::npos);
+
+    // 调用日志必须落一行：status_code 为 NULL（上游不可达），error 非空
+    auto prep = tdb.handle().prepare(
+        "SELECT COUNT(*) AS n, SUM(status_code IS NULL) AS nullsc, "
+        "COALESCE(MAX(error), '') AS e FROM claude_call_logs");
+    DOCTEST_REQUIRE(prep.isOk());
+    auto rows = prep.value().fetchAll();
+    DOCTEST_REQUIRE(rows.isOk());
+    DOCTEST_REQUIRE(!rows.value().empty());
+    DOCTEST_CHECK_EQ(rows.value()[0].getInt64("n").value(), static_cast<int64_t>(1));
+    DOCTEST_CHECK_EQ(rows.value()[0].getInt64("nullsc").value(),
+                     static_cast<int64_t>(1));
+    DOCTEST_CHECK(rows.value()[0].getString("e").value().find("上游 URL 为空") !=
+                  std::string::npos);
     return true;
 })

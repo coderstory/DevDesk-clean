@@ -9,10 +9,10 @@
 #include "core/time.h"
 #include "platform/credential_protection.h"
 #include "platform/json.h"
+#include "platform/llm_upstream.h"
 #include "platform/terminal_launch_common.h"
 #include "provider_config.h"
 #include "settings_takeover.h"
-#include "upstream_dialect.h"
 
 #include <algorithm>
 #include <cctype>
@@ -218,7 +218,7 @@ ClaudeService::probeProfile(const Profile& profile, int timeoutMs,
     // base+path）。GET /v1/models 是 OpenAI 惯例，Anthropic-compatible 网关常不实现
     // ——实测 bailian 网关带有效 key 也 404，旧探测把好配置误报成「连通异常」。
     req.method = "POST";
-    req.url = joinUpstreamUrl(profile.baseUrl, "/v1/messages");
+    req.url = platform::llm::kMessagesPath;
     // 1-token ping；模型取该 profile 实际会用的（models_config 的 default 槽回落
     // profile.model），都没有则发占位名——上游 4xx 仍可区分「可达+鉴权已过」与
     // 「密钥/网络问题」（无 key 请求会被鉴权中间件 401 挡在路由之前）。
@@ -234,11 +234,16 @@ ClaudeService::probeProfile(const Profile& profile, int timeoutMs,
     req.body = "{\"model\":\"" + probeModel +
                "\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}";
     req.headers["content-type"] = "application/json";   // 转发时由客户端头带来，探测需自备
-    // 探测请求经上游方言层装配头部，与真实转发同源（否则转得通而探测误报失败）。
-    const UpstreamDialect dialect = UpstreamDialect::forBaseUrl(profile.baseUrl);
-    dialect.applyHeaders(req.headers, key, authFieldFromText(profile.authField));
-    if (dialect.normalizeBody(req.body)) {
-        LOG_INFO("probe: 按上游方言剥掉模型名 [1M] 标记");
+    // 探测请求经上游协议层装配头部与模型名，与真实转发同源（否则转得通而探测误报失败）。
+    auto applied = platform::llm::applyUpstreamProtocol(
+        req, profile.baseUrl, key, authFieldFromText(profile.authField),
+        claudeUpstreamSessionId());
+    if (applied.isFail()) {
+        return core::Result<platform::http::Response>::fail(
+            applied.errorCode(), applied.errorMessage());
+    }
+    if (applied.value().modelStripped) {
+        LOG_INFO("probe: 按上游方言剥掉模型名标记");
     }
     req.timeoutMs = timeoutMs;
 

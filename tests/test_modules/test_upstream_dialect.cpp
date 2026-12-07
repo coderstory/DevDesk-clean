@@ -1,20 +1,18 @@
 // tests/test_modules/test_upstream_dialect.cpp
-// 上游方言（UpstreamDialect）单元测试：[1M] 后缀剥离 / baseUrl 分派 / 请求头方言化 /
-// 请求体改写 / 流式路径端到端。
+// 上游协议层（platform::llm）单元测试：模型名标记剥离 / baseUrl 方言分派 /
+// 请求头方言化 / 请求体改写 / 流式路径端到端。
 // 跨文件前提：
-//   - 方言来自 baseUrl 的 host 推断；
-//     未知或空值一律回落 host 推断，不静默换方言。
-//   - applyHeaders 只做「覆写 + 清除大小写变体」，非方言所有的头原样透传。
+//   - 方言来自 baseUrl 的 host 推断；未知或空值回落 AnthropicDefault，不静默换方言。
+//   - applyUpstreamProtocol 只做「覆写 + 清除大小写变体」，非方言所有的头原样透传。
 #include "doctest.h"
 
 #include "claude_service.h"
 #include "platform/http_client.h"
 #include "platform/http_server.h"
+#include "platform/llm_upstream.h"
 #include "streaming_proxy.h"
 #include "test_support.h"
-#include "upstream_dialect.h"
 
-#include <cctype>
 #include <chrono>
 #include <map>
 #include <string>
@@ -22,7 +20,8 @@
 
 namespace {
 
-using module::claude::UpstreamDialect;
+using platform::llm::applyUpstreamProtocol;
+using platform::llm::Dialect;
 using test_support::countCI;
 using test_support::headerCI;
 using test_support::HeaderMap;
@@ -42,275 +41,359 @@ bool hasCI(const HeaderMap& h, const std::string& lowerKey) {
     return countCI(h, lowerKey) > 0;
 }
 
+// 组一个最小上游请求并跑一次协议层；返回结果供断言。
+// 会话 id 由调用方给（本层只决定何时需要）；测试固定一个可断言的值。
+constexpr const char* kTestSessionId = "0123456789abcdef0123456789abcdef";
+
+core::Result<platform::llm::AppliedUpstream> applyOnce(
+    platform::http::Request& req, const std::string& baseUrl,
+    const std::string& apiKey = "sk-profile-key",
+    platform::llm::AuthField field = platform::llm::AuthField::Both) {
+    return applyUpstreamProtocol(req, baseUrl, apiKey, field, kTestSessionId);
+}
+
 } // namespace
 
 REGISTER_TEST(dialect_strip_one_m_suffix,
-              "upstream_dialect: stripOneMSuffix 大小写/空白/未命中", {
-    using module::claude::stripOneMSuffix;
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash[1M]"),
+              "llm_upstream: stripModelMarker 首个 [ 截断 / 尾部空白", {
+    using platform::llm::stripModelMarker;
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash[1M]"),
                      std::string("deepseek-v4-flash"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash[1m]"),
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash[1m]"),
                      std::string("deepseek-v4-flash"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash [1m]"),
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash [1m]"),
                      std::string("deepseek-v4-flash"));
-    // 标记前带空格（上游配置里常见）
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash [1M]"),
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash [1M]"),
                      std::string("deepseek-v4-flash"));
-    // 尾部空白
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash[1M]   "),
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash[1M]   "),
                      std::string("deepseek-v4-flash"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash [1M]\t"),
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash [1M]\t"),
                      std::string("deepseek-v4-flash"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("deepseek-v4-flash"),
+    DOCTEST_CHECK_EQ(stripModelMarker("deepseek-v4-flash"),
                      std::string("deepseek-v4-flash"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("claude-opus-4-5[2M]"),
-                     std::string("claude-opus-4-5[2M]"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("bailian/glm-5.2"),
+    // 标记家族一网打尽（旧「尾部恰 [1M]」规则会漏）
+    DOCTEST_CHECK_EQ(stripModelMarker("claude-opus-4-5[2M]"),
+                     std::string("claude-opus-4-5"));
+    DOCTEST_CHECK_EQ(stripModelMarker("glm-5.3[200K]"), std::string("glm-5.3"));
+    DOCTEST_CHECK_EQ(stripModelMarker("glm-5.3[1M]-preview"), std::string("glm-5.3"));
+    DOCTEST_CHECK_EQ(stripModelMarker("a[1M]b"), std::string("a"));
+    DOCTEST_CHECK_EQ(stripModelMarker("bailian/glm-5.2"),
                      std::string("bailian/glm-5.2"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("a[1M]b"), std::string("a[1M]b"));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("[1M]"), std::string(""));
-    DOCTEST_CHECK_EQ(stripOneMSuffix(""), std::string(""));
-    DOCTEST_CHECK_EQ(stripOneMSuffix("[1M"), std::string("[1M"));
+    DOCTEST_CHECK_EQ(stripModelMarker("glm-5.3  "), std::string("glm-5.3"));
+    DOCTEST_CHECK_EQ(stripModelMarker("[1M]"), std::string(""));
+    DOCTEST_CHECK_EQ(stripModelMarker("[1M"), std::string(""));
+    DOCTEST_CHECK_EQ(stripModelMarker(""), std::string(""));
+    return true;
+})
+
+REGISTER_TEST(dialect_parse_auth_field_canonical,
+              "llm_upstream: parseAuthField 规范值精确映射 / 未知回落 Both", {
+    using platform::llm::AuthField;
+    using platform::llm::parseAuthField;
+    // 库中只有三个规范值（写侧 authFieldToText 只落这三者）
+    DOCTEST_CHECK(parseAuthField("both") == AuthField::Both);
+    DOCTEST_CHECK(parseAuthField("bearer") == AuthField::Bearer);
+    DOCTEST_CHECK(parseAuthField("api_key") == AuthField::ApiKey);
+    // 未知 / 空串 → Both（读侧兜底）
+    DOCTEST_CHECK(parseAuthField("") == AuthField::Both);
+    DOCTEST_CHECK(parseAuthField("bogus") == AuthField::Both);
+    // 大小写变体不是规范值 → 与合并前读侧一致，按未知回落 Both
+    DOCTEST_CHECK(parseAuthField("Bearer") == AuthField::Both);
+    DOCTEST_CHECK(parseAuthField("API_KEY") == AuthField::Both);
     return true;
 })
 
 REGISTER_TEST(dialect_for_base_url,
-              "upstream_dialect: forBaseUrl host 分派", {
-    using module::claude::UpstreamDialect;
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("https://opencode.ai/zen/go").kind ==
-                  UpstreamDialect::Kind::OpencodeZen);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("https://zen.opencode.ai/v1").kind ==
-                  UpstreamDialect::Kind::OpencodeZen);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("HTTPS://OPENCODE.AI/zen/go").kind ==
-                  UpstreamDialect::Kind::OpencodeZen);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("http://opencode.ai:8080/zen").kind ==
-                  UpstreamDialect::Kind::OpencodeZen);
-    // host 标签边界：形似但不同域不算
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("https://notopencode.ai/x").kind ==
-                  UpstreamDialect::Kind::AnthropicDefault);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("https://opencode.ai.evil.com/x").kind ==
-                  UpstreamDialect::Kind::AnthropicDefault);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("https://api.anthropic.com").kind ==
-                  UpstreamDialect::Kind::AnthropicDefault);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl(
-                      "https://codingxrui.geely-test.com/bailian/anthropic").kind ==
-                  UpstreamDialect::Kind::AnthropicDefault);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("http://127.0.0.1:1234").kind ==
-                  UpstreamDialect::Kind::AnthropicDefault);
-    DOCTEST_CHECK(UpstreamDialect::forBaseUrl("").kind ==
-                  UpstreamDialect::Kind::AnthropicDefault);
-    // 两种方言都剥（bug212 实证：[1M] 是 DevDesk 本地 1M 标记，bailian 系网关
-    // 带标记回 400 InvalidParameter「model null」，剥掉即 200；探测/转发须同源）
-    DOCTEST_CHECK_TRUE(UpstreamDialect::anthropicDefault().stripModelSuffix());
-    DOCTEST_CHECK_TRUE(UpstreamDialect::opencodeZen().stripModelSuffix());
+              "llm_upstream: dialectForBaseUrl host 分派", {
+    using platform::llm::dialectForBaseUrl;
+    DOCTEST_CHECK(dialectForBaseUrl("https://opencode.ai/zen/go") ==
+                  Dialect::OpencodeZen);
+    DOCTEST_CHECK(dialectForBaseUrl("https://zen.opencode.ai/v1") ==
+                  Dialect::OpencodeZen);
+    DOCTEST_CHECK(dialectForBaseUrl("HTTPS://OPENCODE.AI/zen/go") ==
+                  Dialect::OpencodeZen);
+    DOCTEST_CHECK(dialectForBaseUrl("http://opencode.ai:8080/zen") ==
+                  Dialect::OpencodeZen);
+    DOCTEST_CHECK(dialectForBaseUrl("https://notopencode.ai/x") ==
+                  Dialect::AnthropicDefault);
+    DOCTEST_CHECK(dialectForBaseUrl("https://opencode.ai.evil.com/x") ==
+                  Dialect::AnthropicDefault);
+    DOCTEST_CHECK(dialectForBaseUrl("https://api.anthropic.com") ==
+                  Dialect::AnthropicDefault);
+    DOCTEST_CHECK(dialectForBaseUrl("http://127.0.0.1:1234") ==
+                  Dialect::AnthropicDefault);
+    // 宿主反例：路径段里出现 anthropic 不等于 opencode 方言（bailian 网关）
+    DOCTEST_CHECK(dialectForBaseUrl("https://codingxrui.geely-test.com/bailian/anthropic") ==
+                  Dialect::AnthropicDefault);
+    DOCTEST_CHECK(dialectForBaseUrl("") == Dialect::AnthropicDefault);
     return true;
 })
 
 REGISTER_TEST(dialect_apply_headers_default,
-              "upstream_dialect: 默认方言覆盖 UA + 鉴权头（无重复头）", {
-    HeaderMap h = clientHeaders();
-    UpstreamDialect::anthropicDefault().applyHeaders(h, "sk-profile-key", module::claude::AuthField::Both);
+              "llm_upstream: 默认方言覆盖 UA + 鉴权头（无重复头）", {
+    platform::http::Request req;
+    req.headers = clientHeaders();
+    req.url = "/v1/messages";
+    DOCTEST_REQUIRE(applyOnce(req, "https://api.anthropic.com").isOk());
 
     // UA 无条件覆盖：客户端是 python-urllib（会被 Cloudflare 403 封）也不能泄漏
-    DOCTEST_CHECK_EQ(headerCI(h, "user-agent"),
-                     std::string(module::claude::kProxyUserAgent));
-    DOCTEST_CHECK_EQ(countCI(h, "user-agent"), 1);
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "user-agent"),
+                     std::string(platform::llm::kUserAgent));
+    DOCTEST_CHECK_EQ(countCI(req.headers, "user-agent"), 1);
 
-    DOCTEST_CHECK_EQ(headerCI(h, "x-api-key"), std::string("sk-profile-key"));
-    DOCTEST_CHECK_EQ(countCI(h, "x-api-key"), 1);
-    DOCTEST_CHECK_EQ(headerCI(h, "authorization"), std::string("Bearer sk-profile-key"));
-    DOCTEST_CHECK_EQ(countCI(h, "authorization"), 1);
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "x-api-key"), std::string("sk-profile-key"));
+    DOCTEST_CHECK_EQ(countCI(req.headers, "x-api-key"), 1);
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "authorization"),
+                     std::string("Bearer sk-profile-key"));
+    DOCTEST_CHECK_EQ(countCI(req.headers, "authorization"), 1);
 
-    DOCTEST_CHECK_EQ(headerCI(h, "anthropic-version"), std::string("2023-06-01"));
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "anthropic-version"),
+                     std::string("2023-06-01"));
 
-    DOCTEST_CHECK_FALSE(hasCI(h, "x-opencode-session"));
+    DOCTEST_CHECK_FALSE(hasCI(req.headers, "x-opencode-session"));
 
-    DOCTEST_CHECK_EQ(headerCI(h, "content-type"), std::string("application/json"));
-    DOCTEST_CHECK_EQ(headerCI(h, "accept"), std::string("text/event-stream"));
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "content-type"),
+                     std::string("application/json"));
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "accept"), std::string("text/event-stream"));
     return true;
 })
 
 REGISTER_TEST(dialect_apply_headers_client_variants,
-              "upstream_dialect: 客户端头大小写变体被清干净 + 不覆盖显式版本", {
-    HeaderMap h = {
+              "llm_upstream: 客户端头大小写变体被清干净 + 不覆盖显式版本", {
+    platform::http::Request req;
+    req.url = "/v1/messages";
+    req.headers = {
         {"User-Agent", "curl/8.22.0"},
         {"X-Api-Key", "sk-client"},
         {"Authorization", "Bearer sk-client"},
         {"Anthropic-Version", "2024-06-01"},
     };
-    UpstreamDialect::anthropicDefault().applyHeaders(h, "sk-profile-key", module::claude::AuthField::Both);
+    DOCTEST_REQUIRE(applyOnce(req, "https://api.anthropic.com").isOk());
 
-    DOCTEST_CHECK_EQ(countCI(h, "user-agent"), 1);
-    DOCTEST_CHECK_EQ(headerCI(h, "user-agent"),
-                     std::string(module::claude::kProxyUserAgent));
-    DOCTEST_CHECK_EQ(countCI(h, "x-api-key"), 1);
-    DOCTEST_CHECK_EQ(countCI(h, "authorization"), 1);
-    DOCTEST_CHECK_EQ(headerCI(h, "x-api-key"), std::string("sk-profile-key"));
-    // 客户端显式给的版本优先于代理默认值
-    DOCTEST_CHECK_EQ(headerCI(h, "anthropic-version"), std::string("2024-06-01"));
-    DOCTEST_CHECK_EQ(countCI(h, "anthropic-version"), 1);
+    DOCTEST_CHECK_EQ(countCI(req.headers, "user-agent"), 1);
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "user-agent"),
+                     std::string(platform::llm::kUserAgent));
+    DOCTEST_CHECK_EQ(countCI(req.headers, "x-api-key"), 1);
+    DOCTEST_CHECK_EQ(countCI(req.headers, "authorization"), 1);
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "x-api-key"), std::string("sk-profile-key"));
+    // 客户端显式给的版本优先于默认值
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "anthropic-version"),
+                     std::string("2024-06-01"));
+    DOCTEST_CHECK_EQ(countCI(req.headers, "anthropic-version"), 1);
 
     // 空 key：客户端带来的鉴权头也一并清掉，不能留着裸奔上游
-    HeaderMap h2 = clientHeaders();
-    UpstreamDialect::anthropicDefault().applyHeaders(h2, "", module::claude::AuthField::Both);
-    DOCTEST_CHECK_EQ(countCI(h2, "x-api-key"), 0);
-    DOCTEST_CHECK_EQ(countCI(h2, "authorization"), 0);
+    platform::http::Request req2;
+    req2.url = "/v1/messages";
+    req2.headers = clientHeaders();
+    DOCTEST_REQUIRE(applyOnce(req2, "https://api.anthropic.com", "").isOk());
+    DOCTEST_CHECK_EQ(countCI(req2.headers, "x-api-key"), 0);
+    DOCTEST_CHECK_EQ(countCI(req2.headers, "authorization"), 0);
     return true;
 })
 
 REGISTER_TEST(dialect_apply_headers_opencode_session,
-              "upstream_dialect: opencodeZen 注入会话头但不覆盖客户端已有值", {
-    // 客户端没带 → 注入代理实例级 id（进程内稳定值，靠它保上游缓存亲和）
-    HeaderMap h = clientHeaders();
-    UpstreamDialect::opencodeZen().applyHeaders(h, "sk-profile-key", module::claude::AuthField::Both);
-    DOCTEST_CHECK_EQ(headerCI(h, "x-opencode-session"),
-                     module::claude::claudeUpstreamSessionId());
-    DOCTEST_CHECK_EQ(countCI(h, "x-opencode-session"), 1);
+              "llm_upstream: opencodeZen 注入会话头但不覆盖客户端已有值", {
+    // 客户端没带 → 注入调用方给的 id（本层只决定何时需要，不生成）
+    platform::http::Request req;
+    req.url = "/v1/messages";
+    req.headers = clientHeaders();
+    auto applied = applyOnce(req, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(applied.isOk());
+    DOCTEST_CHECK(applied.value().dialect == Dialect::OpencodeZen);
+    DOCTEST_CHECK_EQ(countCI(req.headers, "x-opencode-session"), 1);
+    DOCTEST_CHECK_EQ(headerCI(req.headers, "x-opencode-session"),
+                     std::string(kTestSessionId));
 
     // 客户端带了 → 原样保留（尊重其会话亲和意图）
-    HeaderMap h2 = clientHeaders();
-    h2["x-opencode-session"] = "client-session-42";
-    UpstreamDialect::opencodeZen().applyHeaders(h2, "sk-profile-key", module::claude::AuthField::Both);
-    DOCTEST_CHECK_EQ(headerCI(h2, "x-opencode-session"),
+    platform::http::Request req2;
+    req2.url = "/v1/messages";
+    req2.headers = clientHeaders();
+    req2.headers["x-opencode-session"] = "client-session-42";
+    DOCTEST_REQUIRE(applyOnce(req2, "https://zen.opencode.ai").isOk());
+    DOCTEST_CHECK_EQ(headerCI(req2.headers, "x-opencode-session"),
                      std::string("client-session-42"));
-    DOCTEST_CHECK_EQ(countCI(h2, "x-opencode-session"), 1);
+    DOCTEST_CHECK_EQ(countCI(req2.headers, "x-opencode-session"), 1);
 
-    // 大写变体也算"客户端已带"
-    HeaderMap h3 = clientHeaders();
-    h3["X-Opencode-Session"] = "client-session-43";
-    UpstreamDialect::opencodeZen().applyHeaders(h3, "sk-profile-key", module::claude::AuthField::Both);
-    DOCTEST_CHECK_EQ(headerCI(h3, "x-opencode-session"),
+    // 大写变体也算「客户端已带」
+    platform::http::Request req3;
+    req3.url = "/v1/messages";
+    req3.headers = clientHeaders();
+    req3.headers["X-Opencode-Session"] = "client-session-43";
+    DOCTEST_REQUIRE(applyOnce(req3, "https://zen.opencode.ai").isOk());
+    DOCTEST_CHECK_EQ(headerCI(req3.headers, "x-opencode-session"),
                      std::string("client-session-43"));
-    DOCTEST_CHECK_EQ(countCI(h3, "x-opencode-session"), 1);
+    DOCTEST_CHECK_EQ(countCI(req3.headers, "x-opencode-session"), 1);
     return true;
 })
 
 // 认证字段三态
 
 REGISTER_TEST(dialect_apply_headers_auth_field_three_states,
-              "upstream_dialect: 认证字段三态（both/bearer/api_key × 有 key/空 key）", {
+              "llm_upstream: 认证字段三态（both/bearer/api_key × 有 key/空 key）", {
     const std::string key = "sk-test";
-    HeaderMap both;
-    HeaderMap bearer;
-    HeaderMap apiKeyOnly;
-    HeaderMap emptyKey;
-    const auto dialect = UpstreamDialect::anthropicDefault();
-    dialect.applyHeaders(both, key, module::claude::AuthField::Both);
-    dialect.applyHeaders(bearer, key, module::claude::AuthField::Bearer);
-    dialect.applyHeaders(apiKeyOnly, key, module::claude::AuthField::ApiKey);
-    dialect.applyHeaders(emptyKey, "", module::claude::AuthField::Both);
-    DOCTEST_CHECK_EQ(countCI(both, "x-api-key"), 1);
-    DOCTEST_CHECK_EQ(countCI(both, "authorization"), 1);
+    platform::http::Request both;
+    both.url = "/v1/messages";
+    DOCTEST_REQUIRE(applyOnce(both, "https://a.test", key,
+                              platform::llm::AuthField::Both).isOk());
+    platform::http::Request bearer;
+    bearer.url = "/v1/messages";
+    DOCTEST_REQUIRE(applyOnce(bearer, "https://a.test", key,
+                              platform::llm::AuthField::Bearer).isOk());
+    platform::http::Request apiKeyOnly;
+    apiKeyOnly.url = "/v1/messages";
+    DOCTEST_REQUIRE(applyOnce(apiKeyOnly, "https://a.test", key,
+                              platform::llm::AuthField::ApiKey).isOk());
+    platform::http::Request emptyKey;
+    emptyKey.url = "/v1/messages";
+    DOCTEST_REQUIRE(applyOnce(emptyKey, "https://a.test", "",
+                              platform::llm::AuthField::Both).isOk());
+
+    DOCTEST_CHECK_EQ(countCI(both.headers, "x-api-key"), 1);
+    DOCTEST_CHECK_EQ(countCI(both.headers, "authorization"), 1);
     // bearer：只有 Authorization（负断言是核心）
-    DOCTEST_CHECK_EQ(countCI(bearer, "x-api-key"), 0);
-    DOCTEST_CHECK_EQ(countCI(bearer, "authorization"), 1);
-    DOCTEST_CHECK_EQ(countCI(apiKeyOnly, "x-api-key"), 1);
-    DOCTEST_CHECK_EQ(countCI(apiKeyOnly, "authorization"), 0);
+    DOCTEST_CHECK_EQ(countCI(bearer.headers, "x-api-key"), 0);
+    DOCTEST_CHECK_EQ(countCI(bearer.headers, "authorization"), 1);
+    DOCTEST_CHECK_EQ(countCI(apiKeyOnly.headers, "x-api-key"), 1);
+    DOCTEST_CHECK_EQ(countCI(apiKeyOnly.headers, "authorization"), 0);
     // 空 key：两个都不注入
-    DOCTEST_CHECK_EQ(countCI(emptyKey, "x-api-key"), 0);
-    DOCTEST_CHECK_EQ(countCI(emptyKey, "authorization"), 0);
-    DOCTEST_CHECK_EQ(countCI(bearer, "user-agent"), 1);
-    DOCTEST_CHECK_EQ(countCI(bearer, "anthropic-version"), 1);
+    DOCTEST_CHECK_EQ(countCI(emptyKey.headers, "x-api-key"), 0);
+    DOCTEST_CHECK_EQ(countCI(emptyKey.headers, "authorization"), 0);
+    DOCTEST_CHECK_EQ(countCI(bearer.headers, "user-agent"), 1);
+    DOCTEST_CHECK_EQ(countCI(bearer.headers, "anthropic-version"), 1);
     return true;
 })
 
 REGISTER_TEST(dialect_apply_headers_auth_field_clears_client_creds,
-              "upstream_dialect: 三态都清客户端凭据（大小写变体）", {
-    const auto dialect = UpstreamDialect::anthropicDefault();
-    HeaderMap hb = {
+              "llm_upstream: 三态都清客户端凭据（大小写变体）", {
+    platform::http::Request hb;
+    hb.url = "/v1/messages";
+    hb.headers = {
         {"x-api-key", "sk-client-bogus"},
         {"X-Api-Key", "sk-client-bogus-2"},
         {"authorization", "Bearer sk-client-bogus"},
     };
-    dialect.applyHeaders(hb, "sk-profile-key", module::claude::AuthField::Bearer);
-    DOCTEST_CHECK_EQ(countCI(hb, "x-api-key"), 0);
-    DOCTEST_CHECK_EQ(countCI(hb, "authorization"), 1);
-    DOCTEST_CHECK_EQ(headerCI(hb, "authorization"),
+    DOCTEST_REQUIRE(applyOnce(hb, "https://a.test", "sk-profile-key",
+                              platform::llm::AuthField::Bearer).isOk());
+    DOCTEST_CHECK_EQ(countCI(hb.headers, "x-api-key"), 0);
+    DOCTEST_CHECK_EQ(countCI(hb.headers, "authorization"), 1);
+    DOCTEST_CHECK_EQ(headerCI(hb.headers, "authorization"),
                      std::string("Bearer sk-profile-key"));
-    HeaderMap ha = {
+
+    platform::http::Request ha;
+    ha.url = "/v1/messages";
+    ha.headers = {
         {"Authorization", "Bearer sk-client-bogus"},
         {"X-Api-Key", "sk-client-bogus"},
     };
-    dialect.applyHeaders(ha, "sk-profile-key", module::claude::AuthField::ApiKey);
-    DOCTEST_CHECK_EQ(countCI(ha, "authorization"), 0);
-    DOCTEST_CHECK_EQ(countCI(ha, "x-api-key"), 1);
-    DOCTEST_CHECK_EQ(headerCI(ha, "x-api-key"), std::string("sk-profile-key"));
-    HeaderMap hboth = clientHeaders();
-    dialect.applyHeaders(hboth, "sk-profile-key", module::claude::AuthField::Both);
-    DOCTEST_CHECK_EQ(countCI(hboth, "x-api-key"), 1);
-    DOCTEST_CHECK_EQ(countCI(hboth, "authorization"), 1);
-    DOCTEST_CHECK_EQ(headerCI(hboth, "x-api-key"), std::string("sk-profile-key"));
-    DOCTEST_CHECK_EQ(headerCI(hboth, "authorization"),
+    DOCTEST_REQUIRE(applyOnce(ha, "https://a.test", "sk-profile-key",
+                              platform::llm::AuthField::ApiKey).isOk());
+    DOCTEST_CHECK_EQ(countCI(ha.headers, "authorization"), 0);
+    DOCTEST_CHECK_EQ(countCI(ha.headers, "x-api-key"), 1);
+    DOCTEST_CHECK_EQ(headerCI(ha.headers, "x-api-key"),
+                     std::string("sk-profile-key"));
+
+    platform::http::Request hboth;
+    hboth.url = "/v1/messages";
+    hboth.headers = clientHeaders();
+    DOCTEST_REQUIRE(applyOnce(hboth, "https://a.test", "sk-profile-key",
+                              platform::llm::AuthField::Both).isOk());
+    DOCTEST_CHECK_EQ(countCI(hboth.headers, "x-api-key"), 1);
+    DOCTEST_CHECK_EQ(countCI(hboth.headers, "authorization"), 1);
+    DOCTEST_CHECK_EQ(headerCI(hboth.headers, "x-api-key"),
+                     std::string("sk-profile-key"));
+    DOCTEST_CHECK_EQ(headerCI(hboth.headers, "authorization"),
                      std::string("Bearer sk-profile-key"));
     return true;
 })
 
 REGISTER_TEST(dialect_normalize_body_strips_model,
-              "upstream_dialect: normalizeBody 剥顶层 model，其余字节不动", {
+              "llm_upstream: 请求体顶层 model 剥标记，其余字节不动", {
     const std::string body =
         R"({"model":"deepseek-v4-flash[1M]","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]})";
     const std::string expected =
         R"({"model":"deepseek-v4-flash","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hi"}]})";
 
-    std::string b = body;
-    DOCTEST_CHECK_TRUE(UpstreamDialect::opencodeZen().normalizeBody(b));
-    DOCTEST_CHECK_EQ(b, expected);
+    platform::http::Request zen;
+    zen.url = "/v1/messages";
+    zen.body = body;
+    auto z = applyOnce(zen, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(z.isOk());
+    DOCTEST_CHECK_TRUE(z.value().modelStripped);
+    DOCTEST_CHECK_EQ(zen.body, expected);
 
     // 默认方言同剥（bug212 实证：bailian 系网关带 [1M] 400，剥掉 200）
-    std::string b2 = body;
-    DOCTEST_CHECK_TRUE(UpstreamDialect::anthropicDefault().normalizeBody(b2));
-    DOCTEST_CHECK_EQ(b2, expected);
+    platform::http::Request def;
+    def.url = "/v1/messages";
+    def.body = body;
+    auto d = applyOnce(def, "https://api.anthropic.com");
+    DOCTEST_REQUIRE(d.isOk());
+    DOCTEST_CHECK_TRUE(d.value().modelStripped);
+    DOCTEST_CHECK_EQ(def.body, expected);
     return true;
 })
 
 REGISTER_TEST(dialect_normalize_body_edge_cases,
-              "upstream_dialect: normalizeBody 只认顶层 model / 不改坏 body", {
-    const UpstreamDialect d = UpstreamDialect::opencodeZen();
-
+              "llm_upstream: 只认顶层 model / 不改坏 body", {
     // 嵌套 model（tool schema 里的同名键）不动，只动顶层
-    std::string nested =
+    platform::http::Request nested;
+    nested.url = "/v1/messages";
+    nested.body =
         R"({"model":"m[1M]","tools":[{"input_schema":{"properties":{"model":{"type":"string"}}}}]})";
-    DOCTEST_CHECK_TRUE(d.normalizeBody(nested));
-    DOCTEST_CHECK_EQ(nested,
+    auto n = applyOnce(nested, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(n.isOk());
+    DOCTEST_CHECK_TRUE(n.value().modelStripped);
+    DOCTEST_CHECK_EQ(nested.body,
                      std::string(R"({"model":"m","tools":[{"input_schema":{"properties":{"model":{"type":"string"}}}}]})"));
 
     // 字符串值里出现的 "model": "x[1M]" 不能误伤
-    std::string inString =
+    platform::http::Request inString;
+    inString.url = "/v1/messages";
+    inString.body =
         R"({"system":"write \"model\": \"z[1M]\" here","model":"m[1M]"})";
-    DOCTEST_CHECK_TRUE(d.normalizeBody(inString));
-    DOCTEST_CHECK_EQ(inString,
+    auto s = applyOnce(inString, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(s.isOk());
+    DOCTEST_CHECK_TRUE(s.value().modelStripped);
+    DOCTEST_CHECK_EQ(inString.body,
                      std::string(R"({"system":"write \"model\": \"z[1M]\" here","model":"m"})"));
 
     // 无标记 → 一个字节都不动
-    const std::string plain = R"({"model":"deepseek-v4-flash","stream":false})";
-    std::string p1 = plain;
-    DOCTEST_CHECK_FALSE(d.normalizeBody(p1));
-    DOCTEST_CHECK_EQ(p1, plain);
+    platform::http::Request plain;
+    plain.url = "/v1/messages";
+    plain.body = R"({"model":"deepseek-v4-flash","stream":false})";
+    auto p1 = applyOnce(plain, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(p1.isOk());
+    DOCTEST_CHECK_FALSE(p1.value().modelStripped);
+    DOCTEST_CHECK_EQ(plain.body, std::string(R"({"model":"deepseek-v4-flash","stream":false})"));
 
     // 无 model 字段 / model 非字符串 / body 非 JSON → 一个字节都不动
-    const std::string noModel = R"({"max_tokens":1,"stream":true})";
-    std::string p2 = noModel;
-    DOCTEST_CHECK_FALSE(d.normalizeBody(p2));
-    DOCTEST_CHECK_EQ(p2, noModel);
+    platform::http::Request noModel;
+    noModel.url = "/v1/messages";
+    noModel.body = R"({"max_tokens":1,"stream":true})";
+    auto p2 = applyOnce(noModel, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(p2.isOk());
+    DOCTEST_CHECK_FALSE(p2.value().modelStripped);
+    DOCTEST_CHECK_EQ(noModel.body, std::string(R"({"max_tokens":1,"stream":true})"));
 
-    const std::string numModel = R"({"model":123})";
-    std::string p3 = numModel;
-    DOCTEST_CHECK_FALSE(d.normalizeBody(p3));
-    DOCTEST_CHECK_EQ(p3, numModel);
+    platform::http::Request numModel;
+    numModel.url = "/v1/messages";
+    numModel.body = R"({"model":123})";
+    auto p3 = applyOnce(numModel, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(p3.isOk());
+    DOCTEST_CHECK_FALSE(p3.value().modelStripped);
+    DOCTEST_CHECK_EQ(numModel.body, std::string(R"({"model":123})"));
 
-    const std::string notJson = "not a json body [1M]";
-    std::string p4 = notJson;
-    DOCTEST_CHECK_FALSE(d.normalizeBody(p4));
-    DOCTEST_CHECK_EQ(p4, notJson);
-
-    std::string empty;
-    DOCTEST_CHECK_FALSE(d.normalizeBody(empty));
-    DOCTEST_CHECK_EQ(empty, std::string(""));
+    platform::http::Request notJson;
+    notJson.url = "/v1/messages";
+    notJson.body = "not a json body [1M]";
+    auto p4 = applyOnce(notJson, "https://zen.opencode.ai");
+    DOCTEST_REQUIRE(p4.isOk());
+    DOCTEST_CHECK_FALSE(p4.value().modelStripped);
+    DOCTEST_CHECK_EQ(notJson.body, std::string("not a json body [1M]"));
     return true;
 })
 
 REGISTER_TEST(dialect_streaming_path_applies_dialect,
-              "upstream_dialect: sendStreamingClaude 覆盖 UA / 注入 key", {
+              "llm_upstream: sendStreamingClaude 覆盖 UA / 注入 key", {
     platform::http::Server upstream("127.0.0.1", 0);
     HeaderMap seen;  // mock 上游实际收到的头
     upstream.route("POST", R"(/(.*))",
@@ -346,9 +429,9 @@ REGISTER_TEST(dialect_streaming_path_applies_dialect,
     DOCTEST_CHECK_EQ(sr->statusCode(), 200);
     sr->cancel();
 
-    // 上游看到的是代理的 UA，不是客户端的 python-urllib
+    // 上游看到的是统一 UA，不是客户端的 python-urllib
     DOCTEST_CHECK_EQ(headerCI(seen, "user-agent"),
-                     std::string(module::claude::kProxyUserAgent));
+                     std::string(platform::llm::kUserAgent));
     DOCTEST_CHECK_EQ(countCI(seen, "user-agent"), 1);
     // 鉴权头换成 profile 的 key（客户端那份不算数）
     DOCTEST_CHECK_EQ(headerCI(seen, "x-api-key"), std::string("sk-profile-key"));

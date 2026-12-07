@@ -6,14 +6,12 @@
 #include "claude_service.h"
 #include "core/logging.h"
 #include "platform/http_server.h"
+#include "platform/llm_upstream.h"
 #include "proxy_router.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <ctime>
-#include <iomanip>
-#include <random>
-#include <sstream>
 #include <utility>
 
 namespace module::claude {
@@ -31,17 +29,9 @@ ProxyRuntime::~ProxyRuntime() {
 // 代理 server 生命周期
 
 const std::string& claudeUpstreamSessionId() {
-    // 32 hex（同 auth token 的生成方式）；magic static 保证线程安全与进程内唯一
-    static const std::string id = [] {
-        std::random_device rd;
-        std::uint32_t words[4];
-        for (auto& w : words) w = rd();
-        std::ostringstream oss;
-        for (const auto w : words) {
-            oss << std::hex << std::setw(8) << std::setfill('0') << w;
-        }
-        return oss.str();
-    }();
+    // 进程级缓存不变（代理侧整进程一份，保证上游路由/缓存亲和）；
+    // 生成器本身在平台层，与智能体侧同源。
+    static const std::string id = platform::llm::newUpstreamSessionId();
     return id;
 }
 
