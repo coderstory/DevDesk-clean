@@ -98,3 +98,25 @@ REGISTER_TEST(frameIndexed256,
     DOCTEST_CHECK(colorNear(a, b.r, b.g, b.b));
     return true;
 })
+
+REGISTER_TEST(rowBlankBceBgIsContent,
+              "terminal row blank: BCE 擦除格(cp=0+非默认底色)不算空白行——bug#603 回归钉", {
+    // 真空白（未写过的默认格 + 宽字 spacer）→ 跳过（#598 性能收益保住）
+    std::vector<platform::TerminalCell> blank(6);
+    blank[3].width = 0; // spacer 格同样无字符无底色
+    DOCTEST_CHECK(terminal::rowAllBlank(blank.data(), 6));
+    DOCTEST_CHECK(terminal::rowAllBlank(blank.data(), 0));
+    // BCE：libvterm erase_internal 对擦除格 chars[0]=0 但保留 SGR bg——
+    // TUI 背景块/边框间距行整行如此，误判空白即整行消失+后续行上移
+    std::vector<platform::TerminalCell> bce(6);
+    bce[2].bg = (1u << 24) | 23u; // indexed kind + 23 号底色
+    DOCTEST_CHECK(!terminal::rowAllBlank(bce.data(), 6));
+    std::vector<platform::TerminalCell> bceRgb(6);
+    bceRgb[5].bg = (2u << 24) | 0x303030u; // rgb kind 底色
+    DOCTEST_CHECK(!terminal::rowAllBlank(bceRgb.data(), 6));
+    // 有字符的行显然不是空白
+    std::vector<platform::TerminalCell> text(6);
+    text[0] = cell('a', 0);
+    DOCTEST_CHECK(!terminal::rowAllBlank(text.data(), 6));
+    return true;
+})

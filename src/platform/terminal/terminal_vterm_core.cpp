@@ -56,8 +56,8 @@ std::string sanitiseClipboardText(const std::string& in) {
     return out;
 }
 
-// Corta Color.rawValue kind（Color.swift：kind 高 8 位 + payload 低 24 位）
-constexpr uint32_t kColorKindDefault = 0u << 24;
+// Corta Color.rawValue kind（Color.swift：kind 高 8 位 + payload 低 24 位）。
+// kColorKindDefault 提至 terminal_backend.h（跨层比对契约，bug#603）。
 constexpr uint32_t kColorKindIndexed = 1u << 24;
 constexpr uint32_t kColorKindRgb = 2u << 24;
 

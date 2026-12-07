@@ -282,6 +282,16 @@ CellColor decodeCellColor(uint32_t raw, bool darkTheme, bool isForeground) {
     return {rgbaOf(ansiIndexedColor(7, darkTheme)), true};
 }
 
+bool rowAllBlank(const platform::TerminalCell* row, int cols) {
+    for (int c = 0; c < cols; c++) {
+        if (row[c].cp != 0) return false;
+        // bug#603：BCE 擦除格 cp=0 但带 SGR 背景色（libvterm erase_internal 只清 chars
+        // 不清 pen）——非默认底色行是内容（TUI 背景块/边框间距），跳过=整行消失+后续行上移。
+        if (row[c].bg != platform::kColorKindDefault) return false;
+    }
+    return true;
+}
+
 std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool darkTheme) {
     std::vector<RowRun> runs;
     constexpr uint32_t kKindShift = 24;
@@ -407,13 +417,6 @@ float cachedSegmentWidth(const std::string& text, const std::string& fontFamily,
     if (c.cur.size() >= kSegmentWidthCacheCap) c.prev = std::move(c.cur);
     c.cur.emplace(text, w);
     return w;
-}
-
-bool rowAllBlank(const platform::TerminalCell* row, int cols) {
-    for (int c = 0; c < cols; c++) {
-        if (row[c].cp != 0) return false;
-    }
-    return true;
 }
 } // namespace
 

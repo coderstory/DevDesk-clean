@@ -25,6 +25,12 @@ struct RowRun {
 };
 std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool darkTheme);
 
+// 可复用纯函数（doctest 直测，bug#603）：行是否「真空白」——全部格无字符（cp=0）且无
+// 可见底色（bg=默认）。libvterm 的 BCE 擦除格 cp=0 但保留 SGR 背景色（erase_internal
+// 只清 chars 不清 pen），TUI 的背景块/边框/间距行全靠它——判空漏 bg 维度即整行误杀、
+// 行容器缺位后内容整体上移（Claude Code 界面错乱根因）。
+bool rowAllBlank(const platform::TerminalCell* row, int cols);
+
 // 可复用纯函数（doctest 直测）：行内一段 cell 区间拼 UTF-8（run 文本组装）。
 std::string rowSliceText(const platform::TerminalCell* row, int cols, int colBegin, int colEnd);
 

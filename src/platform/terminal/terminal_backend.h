@@ -42,6 +42,10 @@ struct TerminalCell {
     uint8_t width = 1;
 };
 
+// fg/bg 的默认色 kind（Corta Color.rawValue：kind 高 8 位 + payload 低 24 位，0=默认）。
+// vterm_core 编码与 module 层「真空白行」比对共用同一常量（bug#603），复制魔数即漂移。
+constexpr uint32_t kColorKindDefault = 0u << 24;
+
 // poll() 的产物：可视网格平铺快照。exited=true 时 cells 无效（终端内容仍在，最后一帧已返回过）。
 struct TerminalFrame {
     int rows = 0;
