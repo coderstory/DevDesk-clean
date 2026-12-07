@@ -2,7 +2,7 @@
 #include "git_content_model.h"
 
 #include "core/logging.h"
-#include "platform/git/git_libgit2.h"  // pathToUtf8（日志锚打印 UTF-8 路径）
+#include "platform/git/git_paths.h"  // pathToUtf8（日志锚打印 UTF-8 路径）
 
 #include <algorithm>
 #include <fstream>

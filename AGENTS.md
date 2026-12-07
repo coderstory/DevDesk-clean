@@ -19,7 +19,7 @@ DevDesk 开发主仓库的 AI agent 入口：先读这份，再按需进子文�
 
 ```sh
 git fetch --all --prune && git pull --ff-only    # DevDesk ← origin/dev（EUI-NEO 随主仓同批更新）
-git submodule update --init                       # 仅 third_party/{Corta,libvterm,libgit2} 三个 submodule
+git submodule update --init                       # 仅 third_party/{Corta,libvterm} 两个 submodule
 ```
 
 用户口径：**以远端为准**；确要丢弃本地改动前，先把 `git diff` 备份成 patch 放到仓库外。同步就是同步，发现的问题只报告不动手。

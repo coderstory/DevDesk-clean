@@ -1,14 +1,14 @@
 // tests/test_platform/test_git_paths.cpp
 // 中文/非 ASCII + 空格路径全链 POC（need:8 批次一 POC-②；方案 §8 风险 2）：
 // 临时目录本身带中文+空格 → git init → 中文/空格文件名 commit → open/status/diff/
-// isIgnored 全链 UTF-8 语义实证（Windows 侧 libgit2 内部宽字符行为实测点）。
-// 夹具：git_fixture.h libgit2 API 本地建仓（离线）。
+// isIgnored 全链 UTF-8 语义实证（Windows 侧 git CLI 路径编码实测点）。
+// 夹具：git_fixture.h 系统 git CLI 本地建仓（离线）。
 // 清理纪律同 test_git_raii.cpp（repo 句柄析构后才删目录）。
 #include "doctest.h"
 #include "test_support.h"
 
 #include "git_fixture.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
 #include <filesystem>
@@ -18,7 +18,6 @@
 
 namespace fs = std::filesystem;
 using platform::git::DiffBasis;
-using platform::git::Libgit2Scope;
 using platform::git::Repo;
 using platform::git::StatusKind;
 using test_support::writeTextFile;
@@ -39,7 +38,6 @@ fs::path makeChineseRepo(const std::string& tag) {
 } // namespace
 
 REGISTER_TEST(gitPathsOpenWorkdirRoundtrip, "中文+空格仓：init→commit→open→workdir 回读一致", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeChineseRepo("open");
@@ -53,7 +51,6 @@ REGISTER_TEST(gitPathsOpenWorkdirRoundtrip, "中文+空格仓：init→commit→
 })
 
 REGISTER_TEST(gitPathsStatusUtf8Faithful, "中文+空格仓：status 路径 UTF-8 保真 + 中文新文件 Untracked", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeChineseRepo("status");
@@ -78,7 +75,6 @@ REGISTER_TEST(gitPathsStatusUtf8Faithful, "中文+空格仓：status 路径 UTF-
 })
 
 REGISTER_TEST(gitPathsDiffChineseLineContent, "中文+空格仓：diff 行内容与行号（修改中文文件）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeChineseRepo("diff");
@@ -113,7 +109,6 @@ REGISTER_TEST(gitPathsDiffChineseLineContent, "中文+空格仓：diff 行内容
 })
 
 REGISTER_TEST(gitPathsIgnoreJudgement, "中文+空格仓：isIgnored 判定 + ignored 不进 status", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeChineseRepo("ignore");

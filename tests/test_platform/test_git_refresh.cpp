@@ -18,7 +18,7 @@
 #include "module_git/git_repo_store.h"
 #include "module_git/git_worker.h"
 #include "platform/folder_picker.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 
 #include "git_fixture.h"
 
@@ -104,7 +104,6 @@ REGISTER_TEST(gitWatchFilterWorktreeAndMeta, "watcher 过滤表：工作树/索�
 // ---- ② 1s 节流窗 + ③ 过期条 + ④ N10（同一控制器会话内走完）----
 
 REGISTER_TEST(gitWatchThrottleAndStaleBar, "刷新联动：watcher 脏→1s 窗至多一次 status；元数据置过期条；reloadStale 清除；命中打开文件置条", {
-    const platform::git::Libgit2Scope libgit2;  // fixture 直调 git2 API，先全局 init
     const auto root = test_support::makeTempDir("devdesk_git_refresh_", "root");
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
                                            platform::git::pathToUtf8(root).c_str());
@@ -182,7 +181,6 @@ REGISTER_TEST(gitWatchThrottleAndStaleBar, "刷新联动：watcher 脏→1s 窗�
 })
 
 REGISTER_TEST(gitN10SessionRestore, "N10：切换仓库后重选同仓恢复 视图形态+右栏打开文件+视图类型；异仓全新会话", {
-    const platform::git::Libgit2Scope libgit2;
     const auto root = test_support::makeTempDir("devdesk_git_n10_", "root");
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
                                            platform::git::pathToUtf8(root).c_str());
@@ -238,7 +236,6 @@ REGISTER_TEST(gitN10SessionRestore, "N10：切换仓库后重选同仓恢复 视
 // ---- ⑤ submodule 降级 status（F-12③）----
 
 REGISTER_TEST(gitSubmoduleStatusNotReported, "F-12③：gitlink submodule 内部改动不误报外层 status 条目", {
-    const platform::git::Libgit2Scope libgit2;
     const auto root = test_support::makeTempDir("devdesk_git_sub_", "root");
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
                                            platform::git::pathToUtf8(root).c_str());
@@ -254,26 +251,17 @@ REGISTER_TEST(gitSubmoduleStatusNotReported, "F-12③：gitlink submodule 内部
                                    {"readme.txt", "外层\n"}});
     { std::ofstream(sub / "内部.txt", std::ios::binary) << "内部改动\n"; }
 
-    git_repository* repo = nullptr;
-    DOCTEST_REQUIRE(git_repository_open_ext(&repo,
-                                            platform::git::pathToUtf8(outer).c_str(),
-                                            GIT_REPOSITORY_OPEN_NO_SEARCH,
-                                            nullptr) >= 0);
-    git_index* index = nullptr;
-    DOCTEST_REQUIRE(git_repository_index(&index, repo) >= 0);
-    git_oid fakeOid;
-    DOCTEST_REQUIRE(git_oid_fromstr(&fakeOid,
-                                    "0123456789abcdef0123456789abcdef01234567") >= 0);
-    git_index_entry entry{};
-    entry.path = "子模块";
-    entry.mode = 0160000;  // GIT_FILEMODE_COMMIT（gitlink）
-    entry.id = fakeOid;
-    DOCTEST_REQUIRE(git_index_add(index, &entry) >= 0);
-    DOCTEST_REQUIRE(git_index_write(index) >= 0);
-    git_index_free(index);
-    git_repository_free(repo);
+    // gitlink 条目真的落到 index（ls-files -s：<mode 160000> <oid> <stage>\t<path>）
+    git_fixture::addGitlinkEntry(outer, "子模块");
+    const std::string gitlinkLine =
+        git_fixture::detail::trimTrailing(git_fixture::runGit(outer, {"ls-files", "-s", "--", "子模块"}));
+    DOCTEST_REQUIRE(gitlinkLine.rfind("160000 ", 0) == 0);
+    DOCTEST_CHECK(gitlinkLine.find(" 0\t") != std::string::npos);  // stage 0（已暂存干净）
+    DOCTEST_CHECK(gitlinkLine.find("0123456789abcdef0123456789abcdef01234567") !=
+                  std::string::npos);  // 假 oid 原样入库
+    DOCTEST_CHECK(gitlinkLine.find("子模块") != std::string::npos);  // 条目路径正确
+    DOCTEST_CHECK(std::filesystem::exists(sub / "内部.txt"));  // 子目录内确有改动文件
 
-    platform::git::Libgit2Scope nested;  // refcount 嵌套安全（用例头已 init）
     auto opened = platform::git::Repo::open(outer);
     DOCTEST_REQUIRE(opened.isOk());
     auto status = opened.value().status();
@@ -310,7 +298,6 @@ REGISTER_TEST(gitOversizePlaceholderNoRead, "F-11③：超 1 MiB 占位短路—
 // ---- ⑥ F-09（need:291）：刷新重建行序列，列表 UI 状态位保持 ----
 
 REGISTER_TEST(gitRefreshKeepsListUiState, "F-09：刷新重建行序列保 选中/目录展开位图/组折叠位图（need:291）", {
-    const platform::git::Libgit2Scope libgit2;
     const auto root = test_support::makeTempDir("devdesk_git_listui_", "root");
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
                                            platform::git::pathToUtf8(root).c_str());
@@ -386,7 +373,6 @@ REGISTER_TEST(gitRefreshKeepsListUiState, "F-09：刷新重建行序列保 选�
 // 不递归：lazy 子文件必然无；顶层靠 pathspec 命中）→ 零匹配落「文件已无变更，列表
 // 将刷新」误报。契约：U 行点击一律合成全增 diff，禁误报文案。
 REGISTER_TEST(gitUntrackedClickFullAddDiff, "bug296：点 U 行出全增 diff（顶层+lazy 子文件），禁「文件已无变更」误报", {
-    const platform::git::Libgit2Scope libgit2;
     const auto root = test_support::makeTempDir("devdesk_git_refresh_", "bug296");
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
                                            platform::git::pathToUtf8(root).c_str());
@@ -474,7 +460,6 @@ REGISTER_TEST(gitUntrackedClickFullAddDiff, "bug296：点 U 行出全增 diff（
 // ---- ⑧ need:299：最近仓历史 LRU + 切仓清过滤 + 当前仓下拉点击幂等 ----
 
 REGISTER_TEST(gitRecentRepoLruAndFilterReset, "need:299：开仓记录最近仓 LRU（≤8 去重新→旧，git_manager.json 持久化）；切仓清过滤词；当前仓下拉点击=收起不重载", {
-    const platform::git::Libgit2Scope libgit2;
     const auto root = test_support::makeTempDir("devdesk_git_lru_", "root");
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
                                            platform::git::pathToUtf8(root).c_str());
@@ -543,7 +528,6 @@ REGISTER_TEST(gitUntrackedClickRealRepo,
     const std::filesystem::path realRepo = platform::git::utf8ToPath(envRepo);
     const bool isRepo = std::filesystem::exists(realRepo / ".git");
     DOCTEST_CHECK_MESSAGE(isRepo, std::string("不是 git 仓: ") + envRepo);
-    const platform::git::Libgit2Scope libgit2;
     const auto root = test_support::makeTempDir("devdesk_git_realrepo_", "bug296");
     // 数据根隔离：开仓记录/git_manager.json 写临时目录，不碰真实 %USERPROFILE%\DevDesk
     const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",

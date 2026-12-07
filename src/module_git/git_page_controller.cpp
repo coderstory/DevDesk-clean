@@ -5,7 +5,7 @@
 #include "core/theme.h"
 #include "git_repo_store.h"
 #include "platform/folder_picker.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "ui_kit/text_highlight/code_lexers.h"
 #include "ui_kit/text_highlight/md_highlight.h"
 

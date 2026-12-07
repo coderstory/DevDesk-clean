@@ -9,15 +9,15 @@
 //     test_git_change_list_model.cpp（新模型测试文件）
 //   - ChangesOnly status 平铺（含 untracked 目录尾斜杠 U 行特殊化）→
 //     GitChangeListModel rebuild 分桶 / U 特殊化断言：test_git_change_list_model.cpp
-// 夹具：git_fixture.h libgit2 API 本地建仓（离线）。
-// 清理纪律（Windows）：libgit2 打开 repo 期间 .git 句柄被占——断言体进 lambda，
+// 夹具：git_fixture.h 系统 git CLI 本地建仓（离线）。
+// 清理纪律（Windows）：git 子进程句柄/只读位延迟释放——断言体进 lambda，
 // cleanupRepoDir 在 repo 析构之后跑（test_git_raii 同款壳）。
 #include "doctest.h"
 #include "test_support.h"
 
 #include "git_fixture.h"
 #include "module_git/git_fs_walk.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
 #include <filesystem>
@@ -29,7 +29,6 @@ using module::git::fs_walk::EntryKind;
 using module::git::fs_walk::FsEntry;
 using module::git::fs_walk::WalkResult;
 using module::git::fs_walk::walkChildren;
-using platform::git::Libgit2Scope;
 using platform::git::Repo;
 using test_support::writeTextFile;
 
@@ -60,7 +59,6 @@ const FsEntry* findRow(const std::vector<FsEntry>& rows, const std::string& rel)
 } // namespace
 
 REGISTER_TEST(gitTreeWalkEnumeratesAndFilters, "walkChildren: 枚举+ignore 过滤+.git 隐藏+中文目录（F-10）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeWalkRepo("walk");
@@ -92,7 +90,6 @@ REGISTER_TEST(gitTreeWalkEnumeratesAndFilters, "walkChildren: 枚举+ignore 过�
 })
 
 REGISTER_TEST(gitTreeWalkSubrepoDegraded, "walkChildren: 子目录含 .git → Subrepo 降级（F-12①）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeWalkRepo("sub");

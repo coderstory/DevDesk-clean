@@ -52,6 +52,19 @@ void closeHandleSafe(HANDLE& h) {
     }
 }
 
+// 裸命令名（不含路径分隔符）按 PATH 解析成全路径：CreateProcessW 的模块名解析
+// 在 MSYS2 壳派生的原生进程里不可靠（本仓 exec_capture_win.cpp 有同款实证：裸名
+// "git" 直接喂必失败 ERROR_FILE_NOT_FOUND），显式解析后三平台「裸命令名可 spawn」
+// 语义一致。解析失败返回空串，调用方按启动失败报错。
+std::wstring resolveOnPath(const std::wstring& name) {
+    std::wstring probe = name;
+    if (probe.find(L'.') == std::wstring::npos) probe += L".exe";
+    wchar_t buf[MAX_PATH] = {};
+    const DWORD len = SearchPathW(nullptr, probe.c_str(), nullptr, MAX_PATH, buf, nullptr);
+    if (len == 0 || len >= MAX_PATH) return std::wstring();
+    return std::wstring(buf, len);
+}
+
 // 将命令行参数拼成 CreateProcess 的 lpCommandLine（MSVC CRT 式引号规则）
 std::wstring buildCommandLine(const std::vector<std::string>& argv) {
     std::wstring cmd;
@@ -188,8 +201,29 @@ ProcessRunner systemProcessRunner() {
         }
 
         PROCESS_INFORMATION pi = {};
+        // argv[0] 是裸名时显式解析成全路径再交给 lpApplicationName：
+        // lpApplicationName 非空时 CreateProcessW 既不搜 PATH 也不补 .exe，裸名
+        // 直喂必 ERROR_FILE_NOT_FOUND（exec_capture_win.cpp 2026-10-14 实证）。
+        // 含路径分隔符的原样传（相对/绝对路径语义不变）。
+        std::wstring exe = platform::detail::utf8ToWide(argv[0]);
+        const wchar_t* appName = nullptr;
+        if (exe.find(L'\\') == std::wstring::npos && exe.find(L'/') == std::wstring::npos) {
+            exe = resolveOnPath(exe);
+            if (exe.empty()) {
+                closeHandleSafe(stdinRead);
+                closeHandleSafe(stdoutRead);
+                closeHandleSafe(stderrRead);
+                closeHandleSafe(stdinWrite);
+                closeHandleSafe(stdoutWrite);
+                closeHandleSafe(stderrWrite);
+                return core::Result<ProcessResult>::fail(
+                    core::ErrorCode::NotFound,
+                    "进程执行器：PATH 上找不到可执行文件 " + argv[0]);
+            }
+        }
+        appName = exe.c_str();
         BOOL created = CreateProcessW(
-            nullptr,                     // lpApplicationName：从命令行解析
+            appName,                     // lpApplicationName：已解析的全路径
             cmdLine.data(),              // lpCommandLine（可写缓冲）
             nullptr, nullptr,            // 不继承进程属性
             TRUE,                        // 继承句柄（管道）

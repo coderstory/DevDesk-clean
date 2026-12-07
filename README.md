@@ -102,7 +102,7 @@ FTS5 全文搜索（中文可用）、目录树、标签、大纲面板；编辑
 ```bash
 git clone https://github.com/coderstory/DevDesk.git
 # 已有仓库：git pull --ff-only（EUI-NEO 随主仓同批更新）
-# third_party/{Corta,libvterm,libgit2} 三个 submodule 仍需：git submodule update --init
+# third_party/{Corta,libvterm} 两个 submodule 仍需：git submodule update --init
 ```
 
 ### 装依赖

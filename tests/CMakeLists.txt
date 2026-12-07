@@ -81,7 +81,7 @@ add_executable(devdesk_tests
     # test_file_watcher.cpp；符号解析靠下方 devdesk_terminal_bridge 链接）
     test_platform/test_terminal_workdir.cpp
     test_platform/test_file_watcher.cpp
-    # git 管理器只读 v1 批次一（need:8）：libgit2 RAII 层 POC 五项（方案 §4.2 步骤 8）
+    # git 管理器只读 v1 批次一（need:8）：Repo 契约 POC（方案 §4.2 步骤 8）
     test_platform/test_git_raii.cpp
     test_platform/test_git_paths.cpp
     test_platform/test_git_threads.cpp
@@ -482,9 +482,6 @@ target_include_directories(devdesk_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/module_claude_proxy
     ${CMAKE_SOURCE_DIR}/src/module_settings
     ${CMAKE_SOURCE_DIR}/src/module_mcp
-    # git_fixture.h 直接用 libgit2 C API 建离线夹具（need:8）；生产代码仍走
-    # platform::git 包装（platform 对 git2 PRIVATE，include 路径不外泄给消费者）
-    ${CMAKE_SOURCE_DIR}/third_party/libgit2/include
 )
 
 
@@ -729,14 +726,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
        _probe_name STREQUAL "mcp_e2e_probe" OR
        _probe_name STREQUAL "need581_align_audit_probe")
         target_link_libraries(${_probe_name} PRIVATE devdesk_module_mcp)
-    endif()
-    # git_page_probe（need:7 批次二）：fixture 仓用 git2 C API 直建（离线零 CLI）。
-    # git2 符号经 module_git→platform 的 PUBLIC 链（libgit2package）已可达，探针
-    # 只补 <git2.h> 的构建期 include 路径（platform 对该路径的导出口见
-    # src/platform/CMakeLists.txt 注释）。
-    if(_probe_name STREQUAL "git_page_probe")
-        target_include_directories(${_probe_name} PRIVATE
-            ${CMAKE_SOURCE_DIR}/third_party/libgit2/include)
     endif()
     # probe_harness.h 的帧捕获段（--screenshot）要 <png.h> 编码 PNG：libpng 由
     # EUI-NEO vendored（1.6.43，简化 API png_image_write_to_file 自带 deflate），

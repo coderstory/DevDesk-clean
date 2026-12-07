@@ -9,7 +9,6 @@
 #include "git_page_controller.h"
 #include "git_worker.h"
 #include "platform/file_watcher.h"
-#include "platform/git/git_libgit2.h"
 
 namespace module::git {
 
@@ -26,9 +25,9 @@ public:
 
     void compose(eui::Ui& ui, const eui::Screen& screen) override;
 
-    // onStart：Libgit2Scope（refcount init）+ worker 线程 + watcher 挂载 + 会话恢复
+    // onStart：worker 线程 + watcher 挂载 + 会话恢复（git CLI 后端无库级全局初始化）
     void onStart() override;
-    // onStop：watcher 停（join）→ worker join → scope 析构（shutdown -1）；顺序不可反
+    // onStop：watcher 停（join）→ worker join；顺序不可反
     void onStop() override;
 
     // 供 app 装配桥（git_open_bridge）跨模块请求打开目录
@@ -37,7 +36,6 @@ public:
 private:
     void mountWatcher();  // 以 controller 当前 watch 根挂 watcher（300ms debounce）
 
-    std::unique_ptr<::platform::git::Libgit2Scope> libgit2Scope_;
     std::unique_ptr<GitWorker> worker_;
     std::unique_ptr<GitPageController> controller_;
     // 声明在 controller_ 之后：先于 controller 析构（join 后台线程，回调不悬垂）

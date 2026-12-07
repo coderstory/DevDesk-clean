@@ -1,19 +1,19 @@
 // tests/test_platform/test_git_raii.cpp
-// platform::git RAII 层契约（need:8 批次一；方案 §5）：
-//   ① Libgit2Scope 配对 init/shutdown（嵌套/refcount）；
+// platform::git Repo 契约（need:8 批次一；方案 §5）：
+//   ① 多个 Repo 句柄并存/嵌套 open 安全（原 libgit2 scope refcount 语义的等价面）；
 //   ② open 错误三因映射（F-01①②）：非仓→ValidationError / 目录不存在→FileNotFound；
 //   ③ status kind 矩阵 + staged 双侧拆条（§2.1 口径）；
 //   ④ diff 三基准语义 + untracked/二进制/pathFilter + 空仓 unborn 基准；
 //   ⑤ blame 留接口 → NotImplemented；移动语义安全。
-// 夹具：git_fixture.h libgit2 API 本地建仓（离线）；夹具失败抛 runtime_error（test_support 同款）。
-// 清理纪律（Windows）：libgit2 打开 repo 期间 .git/objects 文件句柄被占，目录删除必须
-// 放在 repo 析构之后——断言体进 lambda（CHECK 的 return false 从 lambda 退出），lambda
-// 返回后再 remove_all。
+// 夹具：git_fixture.h 系统 git CLI 本地建仓（离线）；夹具失败抛 runtime_error（test_support 同款）。
+// 清理纪律（Windows）：git 子进程退出的 loose objects 只读位/句柄延迟释放，目录删除
+// 放在 repo 句柄析构之后——断言体进 lambda（CHECK 的 return false 从 lambda 退出），
+// lambda 返回后再 remove_all。
 #include "doctest.h"
 #include "test_support.h"
 
 #include "git_fixture.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
 #include <filesystem>
@@ -23,7 +23,6 @@
 
 namespace fs = std::filesystem;
 using platform::git::DiffBasis;
-using platform::git::Libgit2Scope;
 using platform::git::Repo;
 using platform::git::StatusKind;
 using test_support::writeTextFile;
@@ -51,20 +50,23 @@ bool hasEntry(const platform::git::StatusSnapshot& snap, const std::string& path
 
 } // namespace
 
-REGISTER_TEST(gitRaiiScopeNested, "Libgit2Scope 嵌套配对 init/shutdown（refcount 语义）", {
-    Libgit2Scope scope;
+REGISTER_TEST(gitRaiiScopeNested, "Repo 嵌套/并存句柄安全（原全局 init refcount 的等价面）", {
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeBasicRepo("scope");
-        auto r = Repo::open(dir);
-        DOCTEST_CHECK(r.isOk());  // 嵌套作用域析构后库仍可用（外层 refcount 在）
+        auto outer = Repo::open(dir);
+        DOCTEST_CHECK(outer.isOk());
+        // 嵌套第二句柄：并存期间外层仍可查询（无全局 init/shutdown 配对约束）
+        auto inner = Repo::open(dir);
+        DOCTEST_CHECK(inner.isOk());
+        auto s = outer.value().status();
+        DOCTEST_CHECK(s.isOk());
         return true;
     }();
     return git_fixture::cleanupRepoDir(dir, ok);
 })
 
 REGISTER_TEST(gitRaiiOpenNonGitDirValidationError, "open 非 git 目录 → ValidationError（F-01①）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = test_support::makeTempDir("devdesk_git_raii_", "norepo");
@@ -78,7 +80,6 @@ REGISTER_TEST(gitRaiiOpenNonGitDirValidationError, "open 非 git 目录 → Vali
 })
 
 REGISTER_TEST(gitRaiiOpenMissingDirFileNotFound, "open 目录不存在 → FileNotFound", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = test_support::makeTempDir("devdesk_git_raii_", "seed");
@@ -91,7 +92,6 @@ REGISTER_TEST(gitRaiiOpenMissingDirFileNotFound, "open 目录不存在 → FileN
 })
 
 REGISTER_TEST(gitRaiiOpenWorkdirAndMove, "open 成功：workdir 与所选目录一致 + 移动语义安全", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeBasicRepo("open");
@@ -109,7 +109,6 @@ REGISTER_TEST(gitRaiiOpenWorkdirAndMove, "open 成功：workdir 与所选目录�
 })
 
 REGISTER_TEST(gitRaiiStatusKindMatrix, "status kind 矩阵：修改/删除/新文件 + staged 双侧拆条", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeBasicRepo("status");
@@ -143,7 +142,6 @@ REGISTER_TEST(gitRaiiStatusKindMatrix, "status kind 矩阵：修改/删除/新�
 })
 
 REGISTER_TEST(gitRaiiDiffWorkdirToHead, "diff WorkdirToHead：增删行 + 行号 + untracked + pathFilter", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeBasicRepo("diff");
@@ -201,7 +199,6 @@ REGISTER_TEST(gitRaiiDiffWorkdirToHead, "diff WorkdirToHead：增删行 + 行号
 })
 
 REGISTER_TEST(gitRaiiDiffBasisSplit, "diff 三基准语义：TreeToIndex 只看已暂存 / IndexToWorkdir 只看未暂存", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeBasicRepo("basis");
@@ -231,7 +228,6 @@ REGISTER_TEST(gitRaiiDiffBasisSplit, "diff 三基准语义：TreeToIndex 只看�
 })
 
 REGISTER_TEST(gitRaiiDiffUnbornHeadEmptyRepo, "空仓（unborn HEAD）diff WorkdirToHead：空树基准不炸", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = test_support::makeTempDir("devdesk_git_raii_", "unborn");
@@ -249,7 +245,6 @@ REGISTER_TEST(gitRaiiDiffUnbornHeadEmptyRepo, "空仓（unborn HEAD）diff Workd
 })
 
 REGISTER_TEST(gitRaiiDiffBinaryFlag, "二进制文件 diff → patch.binary 标记（F-11 判据①）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = test_support::makeTempDir("devdesk_git_raii_", "bin");
@@ -269,7 +264,6 @@ REGISTER_TEST(gitRaiiDiffBinaryFlag, "二进制文件 diff → patch.binary 标�
 })
 
 REGISTER_TEST(gitRaiiBlameNotImplemented, "blame 留接口 → NotImplemented（PRD 非目标 2）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeBasicRepo("blame");

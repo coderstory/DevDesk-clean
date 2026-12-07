@@ -791,6 +791,15 @@ if [ "$RUN_TEST" = "1" ]; then
   if [ -z "${DEVDESK_TEST_TMPDIR:-}" ]; then
     export DEVDESK_TEST_TMPDIR="$BUILD_DIR_ABS/testtmp"
   fi
+  # Windows：上面取到的是 MSYS 形态（/d/a/...）。测试二进制是原生 Win32 进程，
+  # 拿 "/d/a/..." 会解析成当前盘符下的 \d\a\... ——仓内 git 夹具再用它 spawn
+  # git.exe 时指向一个不存在的目录，整批 git 用例 2~4ms 秒败（need#561 B3 CI 实证）。
+  # 交给原生进程的路径一律转 Windows 形态。
+  if [ "$DEVDESK_OS" = "windows" ]; then
+    _win_tmp="$(cygpath -w "$DEVDESK_TEST_TMPDIR" 2>/dev/null || true)"
+    [ -n "$_win_tmp" ] && export DEVDESK_TEST_TMPDIR="$_win_tmp"
+    unset _win_tmp
+  fi
   # 退出码优先（修假绿洞）：devdesk_tests 退出码 0=全绿 / 1=有失败 / 2=过滤词 0 命中
   # （test_main.cpp 对 0 命中显式打 [ERROR] 并退出 2 防假绿）。曾用 `|| true` 吞退出码 +
   # grep "Failed: 0" 判绿：0 命中时二进制已报错退出，这里仍打「✅ 测试全绿」——门禁
@@ -846,9 +855,16 @@ if [ "$RUN_TEST" = "1" ]; then
           while IFS= read -r line; do SHARD_FAILS+="片 $i：$line"$'\n'; done <<<"$shard_fail_lines"
           # 失败断言原文一并带回步输出（bug593）：CI 上分片 log 随 runner 消亡，不带回
           # 下一轮就得盲猜红因。doctest 细节 = "FAIL [file:line]" 块 + 后随 assert 行。
-          shard_fail_detail=$(grep -E -A6 "^FAIL \[" "$log" 2>/dev/null | head -80) || true
+          shard_fail_detail=$(grep -E -A6 "^(FAIL \[|\[FAIL\])" "$log" 2>/dev/null | head -80) || true
           if [ -n "$shard_fail_detail" ]; then
             SHARD_FAILS+="── 片 $i 断言明细（截前 80 行）："$'\n'"$shard_fail_detail"$'\n'
+          fi
+          # 异常型失败（用例体抛错，无 CHECK 原文）只有 "       exception: ..." 一行——
+          # 上面按 FAIL 块 grep 抓不到，必须单列（need#561 B3：26 条 git 用例秒败，
+          # CI 回传只剩 bodyOk 一行，真因被埋了两轮）。
+          shard_exc_detail=$(grep -E "^       (exception|assert): " "$log" 2>/dev/null | head -40) || true
+          if [ -n "$shard_exc_detail" ]; then
+            SHARD_FAILS+="── 片 $i 异常/断言摘要（截前 40 行）："$'\n'"$shard_exc_detail"$'\n'
           fi
         else
           SHARD_FAILS+="片 $i：退出码 $rc，无 [FAIL] 行（0 命中/崩溃/参数错；看 $log）"$'\n'

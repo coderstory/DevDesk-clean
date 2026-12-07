@@ -209,34 +209,6 @@ target_link_libraries(devdesk_terminal_vterm PUBLIC libvterm)
 
 add_subdirectory(${EUI_NEO_DIR} ${CMAKE_BINARY_DIR}/_eui_neo_build EXCLUDE_FROM_ALL)
 
-# ---- libgit2 vendored（git 管理器只读 v1，池 need:8 批次一；方案 2026-11-13-git-manager-readonly-tech §4）----
-# submodule 锁 tag v1.9.7（detached HEAD，gitlink 锁 commit；升级=显式动作，libvterm 先例）。
-# 只读本地仓零网络面：SSH/HTTPS 后端全关（Windows 否则默认拉 WinHTTP）、zlib bundled、
-# regex builtin（双平台确定性）、SHA1/SHA256 内置实现（SHA256 默认跟随 HTTPS，关后须显式）、
-# iconv 关（APPLE-only 选项）。选项为普通变量：本文件 cmake_minimum_required(3.14) →
-# CMP0077 NEW，option() 让位；USE_SSH 等 CACHE STRING 变量同被普通变量遮蔽。
-# 选项名以 v1.9.7 版 CMakeLists 实读为准（POC-0，2026-11-13）。
-# 位置约束：须在 add_subdirectory(src/platform) 之前（devdesk_platform PRIVATE 链接 git2）。
-set(BUILD_SHARED_LIBS OFF)          # STATIC git2——发布形态守卫：单 exe 零外部 DLL
-set(BUILD_TESTS OFF)
-# 普通变量对本子目录无效：libgit2 CMakeLists cmake_minimum_required(3.5.1) → 其 policy scope
-# CMP0077 为 OLD，option(BUILD_TESTS ON) 无视父级普通变量并写 cache=ON，于是 Windows 上会编
-# tests/headertest（-Werror 撞顶层 _WIN32_WINNT=0x0A00 与 libgit2 自带 0x0600 的重定义 → 必失败）。
-# 强制 cache=OFF（2026-11-13 本机装机实测；Mac 端无此冲突所以未暴露）。
-set(BUILD_TESTS OFF CACHE BOOL "libgit2 Clar 测试：Windows 编译必失败，恒 off" FORCE)
-set(BUILD_CLI OFF)
-set(USE_SSH OFF)
-set(USE_HTTPS OFF)
-# 只读本地仓零网络面：HTTPS 关后 NTLM 无可用加密后端（libgit2 v2 ntlmclient 会 FATAL_ERROR）。
-# v1.9.7 硬编码不触发该路径；当前 vendored 版本必须显式关 NTLM，否则 clean configure 直接失败。
-set(USE_AUTH_NTLM OFF)
-set(USE_SHA1 "CollisionDetection")  # bundled sha1dc，不依赖 HTTPS 后端栈
-set(USE_SHA256 "Builtin")
-set(USE_BUNDLED_ZLIB ON)
-set(REGEX_BACKEND "builtin")
-set(USE_ICONV OFF)
-add_subdirectory(third_party/libgit2)
-
 # Core + Platform 是 static lib
 add_subdirectory(src/core)
 add_subdirectory(src/platform)

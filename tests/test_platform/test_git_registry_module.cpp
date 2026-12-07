@@ -11,6 +11,7 @@
 #include "app_registry.h"
 #include "module_git/git_module.h"
 #include "module_git/git_repo_store.h"
+#include "platform/git/git_paths.h"
 #include "settings_config.h"
 
 #include <filesystem>

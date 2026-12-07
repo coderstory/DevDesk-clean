@@ -15,9 +15,8 @@
 #include "core/module_interface.h"
 #include "core/theme.h"
 #include "platform/folder_picker.h"
-#include "platform/git/git_libgit2.h"
-
-#include <git2.h>
+#include "platform/git/git_paths.h"
+#include "platform/process_runner.h"
 
 #include <chrono>
 #include <exception>
@@ -49,11 +48,32 @@ void stage(const std::string& what) {
     log << what << "\n";
 }
 
-// fixture 仓（git2 API 直建，离线零 CLI）：files 全量入库并 commit（单提交基线）
+// fixture 仓（系统 git CLI 直建，离线零网络）：files 全量入库并 commit（单提交基线）
 struct FixtureRepo {
     std::filesystem::path dir;
     bool ok = false;
 };
+
+// 跑一条 git 子命令；失败打印 stderr 返回 false。
+bool probeGit(const std::filesystem::path& dir, const std::vector<std::string>& args) {
+    std::vector<std::string> argv = {"git", "-c", "core.autocrlf=false", "-c",
+                                     "core.safecrlf=false", "-c", "core.quotepath=false",
+                                     "-c", "user.name=probe", "-c",
+                                     "user.email=probe@local", "-C",
+                                     platform::git::pathToUtf8(dir)};
+    for (const auto& a : args) argv.push_back(a);
+    auto r = platform::systemProcessRunner()(argv, "", "", 30000);
+    if (r.isFail()) {
+        std::cerr << "git_page_probe: git spawn failed: " << r.errorMessage() << "\n";
+        return false;
+    }
+    if (r.value().exitCode != 0) {
+        std::cerr << "git_page_probe: git " << (args.empty() ? "" : args[0])
+                  << " failed: " << r.value().stderrText << "\n";
+        return false;
+    }
+    return true;
+}
 
 FixtureRepo makeRepo(const std::filesystem::path& root,
                      const std::string& name,
@@ -61,50 +81,15 @@ FixtureRepo makeRepo(const std::filesystem::path& root,
     FixtureRepo out;
     out.dir = root / name;
     std::filesystem::create_directories(out.dir);
-    auto checkRc = [](int rc, const char* what) {
-        if (rc < 0) {
-            const git_error* e = git_error_last();
-            std::cerr << "git_page_probe: fixture " << what << ": "
-                      << (e != nullptr && e->message != nullptr ? e->message : "?")
-                      << "\n";
-        }
-        return rc >= 0;
-    };
-    git_repository* repo = nullptr;
-    if (!checkRc(git_repository_init(&repo, platform::git::pathToUtf8(out.dir).c_str(), 0),
-                 "init")) {
-        return out;
-    }
-    git_repository_free(repo);
+    if (!probeGit(out.dir, {"init", "-q"})) return out;
     for (const auto& f : files) {
         const auto p = out.dir / platform::git::utf8ToPath(f.first);
         std::filesystem::create_directories(p.parent_path());
         std::ofstream ofs(p, std::ios::binary);
         ofs << f.second;
     }
-    if (!checkRc(git_repository_open(&repo, platform::git::pathToUtf8(out.dir).c_str()),
-                 "reopen")) {
-        return out;
-    }
-    git_index* index = nullptr;
-    git_repository_index(&index, repo);
-    for (const auto& f : files) {
-        git_index_add_bypath(index, f.first.c_str());
-    }
-    git_oid treeOid{};
-    git_index_write_tree(&treeOid, index);
-    git_index_write(index);
-    git_index_free(index);
-    git_signature* sig = nullptr;
-    git_signature_now(&sig, "probe", "probe@local");
-    git_tree* tree = nullptr;
-    git_tree_lookup(&tree, repo, &treeOid);
-    git_oid commitOid{};
-    git_commit_create(&commitOid, repo, "HEAD", sig, sig, "utf-8", "probe init",
-                      tree, 0, nullptr);
-    git_tree_free(tree);
-    git_signature_free(sig);
-    git_repository_free(repo);
+    if (!probeGit(out.dir, {"add", "-A"})) return out;
+    if (!probeGit(out.dir, {"commit", "-q", "-m", "probe init"})) return out;
     out.ok = true;
     return out;
 }
@@ -152,18 +137,7 @@ bool applyWorkdirChanges(const FixtureRepo& repo) {
     // staged：接口文档改写「先落盘后入 index」（顺序颠倒会退化成 unstaged）
     write(repo.dir / platform::git::utf8ToPath("接口文档.md"),
           "# 接口 v2（已暂存）\n内容\n");
-    {
-        git_repository* r = nullptr;
-        if (git_repository_open(&r, platform::git::pathToUtf8(repo.dir).c_str()) < 0) {
-            return false;
-        }
-        git_index* index = nullptr;
-        git_repository_index(&index, r);
-        git_index_add_bypath(index, "接口文档.md");
-        git_index_write(index);
-        git_index_free(index);
-        git_repository_free(r);
-    }
+    if (!probeGit(repo.dir, {"add", "--", "接口文档.md"})) return false;
     // untracked：根文件 + 目录（首层文件自动枚举并入 + 嵌套子目录懒展开）。
     // 目录名「0_」前缀 = 字节序排最前 → 懒锚行在视口内可点（无需先折叠深链）
     write(repo.dir / platform::git::utf8ToPath("新增文件.txt"), "untracked\n");
@@ -196,9 +170,6 @@ int main(int argc, char* argv[]) {
         probe::terminateWindowBackend();
         return 2;
     }
-
-    // fixture 建仓先于模块 onStart：libgit2 全局 init 独立拿一份 refcount
-    const ::platform::git::Libgit2Scope fixtureScope;
 
     // 数据根隔离（git_manager.json 记忆仓写入不落真实用户目录）
     const auto dataRoot = test_support::makeTempDir("devdesk_git_probe_", "data");

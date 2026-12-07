@@ -4,13 +4,13 @@
 //   ② git_repository_open 单次成本实测（per-task open vs 缓存的判定输入，>1ms 倾向缓存）；
 //   ⑤ 连续 status 后 .git/index 不再写盘（watcher 循环事件收敛的等价断言——本批次
 //      无 watcher 依赖项，方案 §2.2 自触发收敛机制）。
-// 夹具：git_fixture.h libgit2 API 本地建仓（离线）。清理纪律同 test_git_raii.cpp
+// 夹具：git_fixture.h 系统 git CLI 本地建仓（离线）。清理纪律同 test_git_raii.cpp
 //（repo 句柄析构后才删目录）。
 #include "doctest.h"
 #include "test_support.h"
 
 #include "git_fixture.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
 #include <atomic>
@@ -23,7 +23,6 @@
 
 namespace fs = std::filesystem;
 using platform::git::DiffBasis;
-using platform::git::Libgit2Scope;
 using platform::git::Repo;
 
 namespace {
@@ -42,7 +41,6 @@ fs::path makeThreadRepo(const std::string& tag) {
 } // namespace
 
 REGISTER_TEST(gitThreadsConcurrent2000Rounds, "双线程各自 handle 并发 open+status+diff 1000 轮无崩", {
-    Libgit2Scope scope;  // init 在主线程先于 worker（refcount ≥1 贯穿全程）
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeThreadRepo("concurrent");
@@ -79,8 +77,7 @@ REGISTER_TEST(gitThreadsConcurrent2000Rounds, "双线程各自 handle 并发 ope
     return git_fixture::cleanupRepoDir(dir, ok);
 })
 
-REGISTER_TEST(gitThreadsOpenCostMeasured, "git_repository_open 单次成本实测（per-task vs 缓存判定输入）", {
-    Libgit2Scope scope;
+REGISTER_TEST(gitThreadsOpenCostMeasured, "Repo::open 单次成本实测（per-task vs 缓存判定输入）", {
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeThreadRepo("opencost");
@@ -110,7 +107,6 @@ REGISTER_TEST(gitThreadsOpenCostMeasured, "git_repository_open 单次成本实�
 })
 
 REGISTER_TEST(gitThreadsStatusIndexConverges, "连续 100 次 status 后 .git/index 不再写盘（watcher 收敛等价断言）", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = makeThreadRepo("converge");
@@ -118,20 +114,13 @@ REGISTER_TEST(gitThreadsStatusIndexConverges, "连续 100 次 status 后 .git/in
         DOCTEST_CHECK(openR.isOk());
         Repo repo = std::move(openR.value());
 
-        // 最坏情况先造一次显式落盘：UPDATE_INDEX 强制 stat cache 回写（§2.2 唯一写事件源）
-        {
-            git_repository* raw = nullptr;
-            DOCTEST_CHECK(git_repository_open_ext(&raw, platform::git::pathToUtf8(dir).c_str(),
-                                                  GIT_REPOSITORY_OPEN_NO_SEARCH, nullptr) == 0);
-            git_status_options opts = GIT_STATUS_OPTIONS_INIT;
-            opts.flags = GIT_STATUS_OPT_UPDATE_INDEX;
-            git_status_list* list = nullptr;
-            DOCTEST_CHECK(git_status_list_new(&list, raw, &opts) == 0);
-            git_status_list_free(list);
-            git_repository_free(raw);
-        }
-
+        // 最坏情况先造一次显式落盘：裸 git status 会刷新 stat cache 回写 index
+        //（生产后端带 --no-optional-locks 不写，见 git_repo.cpp runGit 注释）
         const fs::path indexPath = dir / ".git" / "index";
+        DOCTEST_REQUIRE(fs::exists(indexPath));
+        git_fixture::runGit(dir, {"status"});
+        DOCTEST_CHECK(fs::exists(indexPath));  // 刷新后 index 仍在（非被删重写）
+
         std::error_code ec;
         const auto before = fs::last_write_time(indexPath, ec);
         DOCTEST_CHECK(!ec);

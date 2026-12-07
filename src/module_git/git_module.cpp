@@ -7,6 +7,7 @@
 
 #include "core/logging.h"
 #include "git_views.h"
+#include "platform/git/git_paths.h"
 
 #include <chrono>
 #include <utility>
@@ -50,10 +51,6 @@ void GitModule::mountWatcher() {
 }
 
 void GitModule::onStart() {
-    // 配对顺序（技术方案 §3）：先全局 init（scope），再起 worker——线程内 open
-    // 依赖 libgit2 已初始化。Libgit2Scope 构造失败只 LOG（git_libgit2.h 契约），
-    // 后续每次 open 走 Result 错误链上报。
-    libgit2Scope_ = std::make_unique<::platform::git::Libgit2Scope>();
     worker_->start();
     controller_->onStart();
     mountWatcher();
@@ -66,7 +63,6 @@ void GitModule::onStop() {
     }
     controller_->onStop();
     worker_->stop();  // join：保证闭包不触碰已析构的 controller
-    libgit2Scope_.reset();
 }
 
 void GitModule::compose(eui::Ui& ui, const eui::Screen& screen) {

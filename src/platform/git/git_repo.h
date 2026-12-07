@@ -1,7 +1,7 @@
 // src/platform/git/git_repo.h
-// libgit2 Repo RAII 包装（PIMPL）：open / status / diff / isIgnored / blame
+// git Repo 包装（PIMPL）：open / status / diff / isIgnored / blame（系统 git CLI 后端）
 // （git 管理器只读 v1，池 need:8 批次一；方案 §5 API 草案落地）。
-// 头文件零 git2 类型（Impl 前置声明），git2.h 只在 git_repo.cpp。
+// 头文件零进程/命令细节（Impl 前置声明），git 子命令只在 git_repo.cpp。
 #pragma once
 
 #include <filesystem>
@@ -62,10 +62,9 @@ struct DiffResult {
 
 class Repo {
 public:
-    // 严格按 dir 开仓（GIT_REPOSITORY_OPEN_NO_SEARCH，不向上发现）：非 git 仓 →
-    // fail(ValidationError)；目录不存在 → fail(FileNotFound)；无权限 →
-    // fail(FilePermissionDenied)。上层需「选了仓内子目录」语义时自行用
-    // git_repository_discover 预解析父仓再进本接口。
+    // 严格按 dir 开仓（不向上发现父仓）：非 git 仓 → fail(ValidationError)；
+    // 目录不存在 → fail(FileNotFound)；无权限 → fail(FilePermissionDenied)。
+    // 上层需「选了仓内子目录」语义时自行预解析父仓再进本接口。
     static core::Result<Repo> open(const std::filesystem::path& dir);
 
     ~Repo();
@@ -82,7 +81,7 @@ public:
     // basis 见 DiffBasis 注释；pathFilter 非空时按该 pathspec 过滤（相对 workdir）
     core::Result<DiffResult> diff(DiffBasis basis, const std::string& pathFilter = {});
 
-    // git2/ignore.h 路径判定（相对 workdir 的 POSIX 路径）
+    // 相对 workdir 的 POSIX 路径判定
     core::Result<bool> isIgnored(const std::string& path);
 
     // v1 留接口（PRD 非目标 2）

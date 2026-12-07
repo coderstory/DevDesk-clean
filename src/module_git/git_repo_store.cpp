@@ -3,7 +3,7 @@
 
 #include "core/logging.h"
 #include "core/paths.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "platform/json.h"
 
 #include <fstream>

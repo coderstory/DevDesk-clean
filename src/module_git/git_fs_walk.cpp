@@ -3,7 +3,7 @@
 // 仅 TreeRow/WalkResult → FsEntry/WalkResult 类型替换。
 #include "git_fs_walk.h"
 
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 
 #include <algorithm>
 #include <system_error>

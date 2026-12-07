@@ -12,7 +12,7 @@
 #include "git_fixture.h"
 #include "module_git/git_change_list_model.h"
 #include "module_git/git_colors.h"
-#include "platform/git/git_libgit2.h"
+#include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
 #include <filesystem>
@@ -26,7 +26,6 @@ using module::git::GitColors;
 using module::git::gitColors;
 using module::git::statusBadgeLetter;
 using module::git::ChangeViewMode;
-using platform::git::Libgit2Scope;
 using platform::git::Repo;
 using platform::git::StatusEntry;
 using platform::git::StatusKind;
@@ -204,7 +203,6 @@ REGISTER_TEST(gitStatusModelHeaderAndBadge, "组头行文案计数（已暂存/�
 })
 
 REGISTER_TEST(gitStatusModelRealRepoStatus, "真仓 status（platform 层回归，模型无关）：修改/新增/删除/重命名四态全链", {
-    Libgit2Scope scope;
     fs::path dir;
     const bool ok = [&]() -> bool {
         dir = test_support::makeTempDir("devdesk_git_status_", "real");
@@ -222,28 +220,9 @@ REGISTER_TEST(gitStatusModelRealRepoStatus, "真仓 status（platform 层回归�
         std::error_code ec;
         fs::remove(dir / "删除我.txt", ec);
         writeTextFile(dir / "新文件.txt", "new\n");
-        // staged rename：git2 API——index 删旧名加新名（内容同 → RENAMES 检出 R）
+        // staged rename：index 删旧名加新名（内容同 → rename 检出 R）
         {
-            git_repository* repo = nullptr;
-            git_fixture::checkRc(git_repository_open_ext(
-                &repo, platform::git::pathToUtf8(dir).c_str(),
-                GIT_REPOSITORY_OPEN_NO_SEARCH, nullptr), "open");
-            git_index* index = nullptr;
-            git_fixture::checkRc(git_repository_index(&index, repo), "index");
-            git_fixture::checkRc(git_index_remove_bypath(index, "旧名.txt"),
-                                 "remove");
-            // 写一条新路径同内容条目（改名：旧名删 + 新名加 → RENAMES 检出 R）
-            git_index_entry e{};
-            e.path = "新名.txt";
-            e.mode = GIT_FILEMODE_BLOB;
-            git_oid oid{};
-            git_fixture::checkRc(git_blob_create_from_buffer(
-                &oid, repo, "ren-1\n", 6), "blob");
-            e.id = oid;
-            git_fixture::checkRc(git_index_add(index, &e), "add");
-            git_fixture::checkRc(git_index_write(index), "write");
-            git_index_free(index);
-            git_repository_free(repo);
+            git_fixture::stageRename(dir, "旧名.txt", "新名.txt");
             // workdir 同步去掉旧名（git mv 语义）：否则 旧名.txt 以 untracked 残留，
             // 与同内容 index 删除侧再配成第二组 rename，淹没 sawDeleted
             fs::remove(dir / "旧名.txt", ec);
@@ -276,6 +255,97 @@ REGISTER_TEST(gitStatusModelRealRepoStatus, "真仓 status（platform 层回归�
         DOCTEST_CHECK(sawDeleted);
         DOCTEST_CHECK(sawUntracked);
         DOCTEST_CHECK(sawRenamed);  // F-06②：rename 检测旧→新全链
+        return true;
+    }();
+    return git_fixture::cleanupRepoDir(dir, ok);
+})
+
+// 工作区侧 rename（未暂存 mv）显示：git CLI 原生只出「D 旧名 + ?? 新名」，
+// libgit2 时代 status 会配对成单条 unstaged Renamed。生产侧 pairWorkdirRenames
+// 补回该行为 —— 这是 R3 的功能等价断言（need#561 B3 老板令「功能一个都不少」）。
+REGISTER_TEST(gitStatusWorkdirRenamePaired,
+              "工作区 mv（未暂存）：配对为单条 unstaged Renamed + oldPath，不再残留 D/?? 两条", {
+    fs::path dir;
+    const bool ok = [&]() -> bool {
+        dir = test_support::makeTempDir("devdesk_git_status_", "wtrename");
+        git_fixture::initRepo(dir);
+        std::string body;
+        for (int i = 1; i <= 20; ++i) body += "行" + std::to_string(i) + "\n";
+        git_fixture::commitAll(dir, {{"旧名.txt", body}});
+        // 纯工作区重命名：不 add（保持 index→workdir 侧），内容几乎不变
+        std::error_code ec;
+        fs::rename(dir / "旧名.txt", dir / "新名.txt", ec);
+        DOCTEST_REQUIRE(!ec);
+
+        auto opened = Repo::open(dir);
+        DOCTEST_REQUIRE(opened.isOk());
+        if (opened.isFail()) return false;
+        auto snapshot = opened.value().status();
+        DOCTEST_REQUIRE(snapshot.isOk());
+        if (snapshot.isFail()) return false;
+
+        const auto& entries = snapshot.value().entries;
+        int renamed = 0, deleted = 0, untracked = 0;
+        for (const auto& e : entries) {
+            if (e.path == "旧名.txt" && e.kind == platform::git::StatusKind::Deleted &&
+                !e.staged) {
+                ++deleted;
+            }
+            if (e.path == "新名.txt" && e.kind == platform::git::StatusKind::Untracked) {
+                ++untracked;
+            }
+            if (e.path == "新名.txt" && e.kind == platform::git::StatusKind::Renamed &&
+                !e.staged) {
+                ++renamed;
+                DOCTEST_CHECK_EQ(e.oldPath, "旧名.txt");
+            }
+        }
+        DOCTEST_CHECK_EQ(renamed, 1);
+        DOCTEST_CHECK_EQ(deleted, 0);    // 已并入 R 行
+        DOCTEST_CHECK_EQ(untracked, 0);  // 已并入 R 行
+        return true;
+    }();
+    return git_fixture::cleanupRepoDir(dir, ok);
+})
+
+// 低相似度不得误配：内容差距 >50% 时保持 CLI 原生 D + ?? 两条（避免把
+// 「删一个 + 加一个无关文件」误显示成 rename）。
+REGISTER_TEST(gitStatusWorkdirRenameLowSimilarityKept,
+              "工作区 mv 低相似度（<50%）：不配对，保持 D + ?? 两条", {
+    fs::path dir;
+    const bool ok = [&]() -> bool {
+        dir = test_support::makeTempDir("devdesk_git_status_", "wtrenamelo");
+        git_fixture::initRepo(dir);
+        std::string body;
+        for (int i = 1; i <= 10; ++i) body += "orig" + std::to_string(i) + "\n";
+        git_fixture::commitAll(dir, {{"旧.txt", body}});
+        std::error_code ec;
+        fs::rename(dir / "旧.txt", dir / "新.txt", ec);
+        DOCTEST_REQUIRE(!ec);
+        std::string unrelated;
+        for (int i = 1; i <= 10; ++i) unrelated += "diff" + std::to_string(i) + "\n";
+        test_support::writeTextFile(dir / "新.txt", unrelated);
+
+        auto opened = Repo::open(dir);
+        DOCTEST_REQUIRE(opened.isOk());
+        if (opened.isFail()) return false;
+        auto snapshot = opened.value().status();
+        DOCTEST_REQUIRE(snapshot.isOk());
+        if (snapshot.isFail()) return false;
+
+        bool sawDeleted = false, sawUntracked = false, sawRenamed = false;
+        for (const auto& e : snapshot.value().entries) {
+            if (e.path == "旧.txt" && e.kind == platform::git::StatusKind::Deleted) {
+                sawDeleted = true;
+            }
+            if (e.path == "新.txt" && e.kind == platform::git::StatusKind::Untracked) {
+                sawUntracked = true;
+            }
+            if (e.kind == platform::git::StatusKind::Renamed) sawRenamed = true;
+        }
+        DOCTEST_CHECK(sawDeleted);
+        DOCTEST_CHECK(sawUntracked);
+        DOCTEST_CHECK(!sawRenamed);
         return true;
     }();
     return git_fixture::cleanupRepoDir(dir, ok);
