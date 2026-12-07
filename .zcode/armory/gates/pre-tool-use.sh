@@ -247,8 +247,9 @@ $nscan "
     esac
     # 绑定硬门禁（2026-12-02 用户令「没 needid 不能执行开发」）：源码文件须先 task_bind 绑定池条目
     # （kind=need/bug；analysis 可改不可提交故放行改；无绑定=未开工即拦）。文档/配置/临时面不拦（提交门兜底）。
+    # bug#564：清单补 C/C++/ObjC/Swift——DevDesk 主语言；原模板只列 Java/前端扩展名，对本仓源码从未生效。
     case "$fp" in
-      *.java|*.py|*.vue|*.ts|*.js|*.sql|*.rs|*.go)
+      *.cpp|*.c|*.h|*.hpp|*.cc|*.mm|*.swift|*.java|*.py|*.vue|*.ts|*.js|*.sql|*.rs|*.go)
         case "$fp" in
           *node_modules/*|*/tmp/*|*.devflow/*|*.claude/*) ;;
           *)
