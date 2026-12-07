@@ -1580,6 +1580,13 @@ REGISTER_TEST(md_module_wechat_surfaces,
     // 批M：树区浅灰面板（hover 令牌）不动；池128：编辑/预览/实时列收敛单层玻璃壳
     // （glassFill），列底 background 与纸卡 surface 两层已删（live 列同走 chrome）
     DOCTEST_CHECK(colorEq(ui.find("md.tree.bg")->color, wc.hover));
+    // 目录树背景卡四角圆角（老板令 2026-12-06）
+    DOCTEST_CHECK_EQ(ui.find("md.tree.bg")->radius,
+                     core::theme::current().sizes.radius);
+    // tab 底板不全透明（老板令 2026-12-06）：统一 surfaceElevated 浅底
+    const auto* tabBg = ui.find("md.note.tab.0.bg");
+    DOCTEST_REQUIRE(tabBg != nullptr);
+    DOCTEST_CHECK(colorEq(tabBg->color, wc.surfaceElevated));
     DOCTEST_CHECK(colorEq(ui.find("md.search.hit")->color, wc.surface));
     const auto* edShell = ui.find("md.editor.shell");
     DOCTEST_REQUIRE(edShell != nullptr);
@@ -5400,9 +5407,11 @@ REGISTER_TEST(md_module_text_column_chrome_shared,
     // + 8 顶距 + 24 chip 行 + 8 间距。chip 栏含「添加标签」输入（md.tags.add 120×24，
     // §3.3.4）无标签也恒绘制——带高不随标签数收缩，仅顶距 16→8 收敛（对齐
     // kTextColumnInsetX 横向留白，W2 MD-02 留白最小化同源）。带高随全站 wtab 小档
-    //（kWtabSmallHeight，池167 放大后自动跟随）、带下浮空缝已删（F4），不写死字面。
+    //（kWtabSmallHeight，池167 放大后自动跟随）；带下浮空缝 6 已加回
+    //（kNoteTabGap，老板令 2026-12-06、推翻池164 F4），一并计入 input y 偏移。
     DOCTEST_CHECK_EQ(edInput->frame.y - edCol->frame.y,
-                     ui_kit::kWtabSmallHeight + 40.0f);
+                     ui_kit::kWtabSmallHeight + module::markdown::kNoteTabGap +
+                         40.0f);
     const float edX = edInput->frame.x;
     const float edY = edInput->frame.y;
     const float edW = edInput->frame.width;
@@ -10378,7 +10387,8 @@ REGISTER_TEST(md_split_column_alignment,
     DOCTEST_CHECK(std::fabs(edShell->frame.y - pvShell->frame.y) < 0.01f);
     DOCTEST_CHECK(std::fabs(edShell->frame.height - pvShell->frame.height) < 0.01f);
     DOCTEST_CHECK(std::fabs(edShell->frame.y -
-                            (tabs->frame.y + tabs->frame.height)) < 0.01f);
+                            (tabs->frame.y + tabs->frame.height) -
+                            module::markdown::kNoteTabGap) < 0.01f);
 
     const float edInsetL = edInput->frame.x - editor->frame.x;
     const float pvInsetL = pvScroll->frame.x - preview->frame.x;
@@ -10409,7 +10419,8 @@ REGISTER_TEST(md_split_column_alignment,
     DOCTEST_CHECK(std::fabs(tabsP->frame.x - previewP->frame.x) < 0.01f);
     DOCTEST_CHECK(std::fabs(tabsP->frame.width - previewP->frame.width) < 0.5f);
     DOCTEST_CHECK(std::fabs(pvShellP->frame.y -
-                            (tabsP->frame.y + tabsP->frame.height)) < 0.01f);
+                            (tabsP->frame.y + tabsP->frame.height) -
+                            module::markdown::kNoteTabGap) < 0.01f);
     DOCTEST_CHECK(std::fabs((pvScrollP->frame.x - previewP->frame.x) - edInsetL) <
                   0.01f);
 

@@ -292,6 +292,9 @@ constexpr size_t kPreviewMaterializeMaxBlocks = 16 * 1024;
 // 带下浮空缝删除（tab 底缘贴编辑区顶缘，浏览器 tab 惯例）。
 constexpr float kNoteTabBarH = ui_kit::kWtabSmallHeight;
 constexpr float kNoteTabBandH = kNoteTabBarH;
+// tab 带与下方编辑/预览壳之间的浮空缝（老板令 2026-12-06：tab 下面加一点空隙，
+// 推翻池164「带下浮空缝删除」）。
+constexpr float kNoteTabGap = 6.0f;
 
 // 池128：md 两列共用玻璃壳三件套（glassFill + radiusLarge + glassBorder + 冷阴影），
 // 取代原「列底 + 纸卡」两层；阴影几何与卡同款（panelShadow 24/8），色走 glassShadowColor。
@@ -577,8 +580,10 @@ private:
                         const core::theme::Tokens& t,
                         const components::theme::ThemeColorTokens& componentTheme) ;
 
-    // tab 带压顶量（kNoteTabBandH，无标签 = 0）；所有正文列（含 Split 预览列）同源下移。
-    float tabBandInset() const { return openNotes_.empty() ? 0.0f : kNoteTabBandH; }
+    // tab 带压顶量（kNoteTabBandH + kNoteTabGap，无标签 = 0）；所有正文列（含 Split 预览列）同源下移。
+    float tabBandInset() const {
+        return openNotes_.empty() ? 0.0f : kNoteTabBandH + kNoteTabGap;
+    }
 
     // 关闭一个标签页：从 openNotes_ 移除，若关闭的是当前活跃笔记则切换到最后剩余项
     void closeTab(const std::string& path) ;

@@ -103,7 +103,7 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                     const components::theme::ThemeColorTokens& componentTheme) {
     if (openNotes_.empty()) return;  // 无标签时不创建元素（池130：带高恒 kNoteTabBarH）
     // 常规 tab：tab 边贴边成条带，相邻 1px 分隔线；选中 = 底部 2px 指示条
-    // + 600 字重，底板与未选一致（无底色 / 描边 / 圆角）。
+    // + 600 字重，底板与未选一致（统一浅底，无描边 / 圆角）。
     constexpr float kTabMinW = 96.0f;      // need501 §3.4 tab 宽档
     constexpr float kTabMaxW = 160.0f;
     constexpr float kIndH = 2.0f;          // 底部指示条高（need501 §5）
@@ -136,10 +136,11 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                 ui.stack("md.note.tab." + std::to_string(i))
                     .size(tabW, kNoteTabBarH)
                     .content([&] {
-                        // 底板：选中与未选一致（透明 + hover 槽底），区分只靠指示条 + 字重
+                        // 底板不全透明（老板令 2026-12-06）：统一浅底 + hover 槽底，
+                        // 选中与未选同底，区分仍只靠指示条 + 字重
                         ui.rect("md.note.tab." + std::to_string(i) + ".bg")
                             .size(tabW, kNoteTabBarH)
-                            .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
+                            .color(t.colors.surfaceElevated)
                             .hoverColor(t.colors.hover)
                             .onClick([this, path] {
                                 if (path != currentPath_) openNote(path);
@@ -273,10 +274,11 @@ void MarkdownModule::drawTreeColumn(eui::Ui& ui,
         if (sideW <= kTreePanelSnapEps) return;
         // 批M（2026-10-25 用户拍板：树/编辑同底辨识度低）：树区改浅灰面板
         // （hover 令牌 #F3F4F6，暗色 #353231），编辑/预览为白纸卡——灰底托纸卡分层。
-        // 右侧 1px 分隔线保留。
+        // 右侧 1px 分隔线保留。四角圆角（老板令 2026-12-06）。
         ui.rect("md.tree.bg")
             .size(sideW, bodyH)
             .color(t.colors.hover)
+            .radius(t.sizes.radius)
             .build();
         ui.rect("md.tree.divider")
             .position(sideW - 1.0f, 0.0f)
