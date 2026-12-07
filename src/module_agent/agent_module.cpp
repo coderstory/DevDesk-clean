@@ -1061,50 +1061,7 @@ void AgentModule::composeTaskGridContent(::eui::Ui& inner, float cw,
                                               : "破坏性·外部已拒",
                                           t.colors.warningText);
                                 }
-                                // 启用任务的 MCP 暴露徽章（直读实际注册名，改名不漂移；停用不渲染）
-                                if (task.enabled && taskTools_ != nullptr) {
-                                    const std::string mcpName =
-                                        taskTools_->registeredName(task.id);
-                                    if (!mcpName.empty()) {
-                                        std::string badgeText = "MCP " + mcpName;
-                                        if (badgeText.size() > 26) {
-                                            badgeText = badgeText.substr(0, 25) + "…";
-                                        }
-                                        const float mcpFs = core::theme::scaled(11.0f);
-                                        const float padX = core::theme::scaled(6.0f);
-                                        const float maxBadgeW = std::max(
-                                            0.0f, std::min(core::theme::scaled(190.0f),
-                                                           cardW - cardPad - badgeX));
-                                        const float textW = std::min(
-                                            ui_kit::cachedTextWidth(badgeText, mcpFs, 400),
-                                            std::max(0.0f, maxBadgeW - padX * 2.0f));
-                                        const float pillW = textW + padX * 2.0f;
-                                        if (textW > 0.0f) {
-                                            inner.rect(id + ".mcp.bg")
-                                                .position(badgeX, statusRowY)
-                                                .size(pillW, stSmall.lineHeight)
-                                                .radius(4.0f)
-                                                .color(t.colors.primarySoftBg)
-                                                .border(1.0f,
-                                                        components::theme::withOpacity(
-                                                            t.colors.primary, 0.25f))
-                                                .build();
-                                            inner.text(id + ".mcp")
-                                                .position(badgeX + padX, statusRowY)
-                                                .size(textW, stSmall.lineHeight)
-                                                .text(badgeText)
-                                                .fontFamily("monospace")
-                                                .fontSize(mcpFs)
-                                                .lineHeight(stSmall.lineHeight)
-                                                .wrap(false)
-                                                .maxWidth(textW)
-                                                .overflow(core::TextOverflow::Ellipsis)
-                                                .color(t.colors.successText)
-                                                .build();
-                                            badgeX += pillW + core::theme::scaled(10.0f);
-                                        }
-                                    }
-                                }
+                                // 启用任务不渲染 MCP 暴露徽章（老板令 2026-12-06：卡片不带 MCP 任务标）
                                 if (hasProblem) {
                                     badge(".warn", "配置异常", t.colors.errorText);
                                 }

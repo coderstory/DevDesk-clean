@@ -7522,13 +7522,11 @@ REGISTER_TEST(agent_ui_mcp_exposure_badge_and_toggle_lifecycle,
     DOCTEST_CHECK(mcpReg.find(module::agent::kTaskStatusToolName).isOk());
     DOCTEST_CHECK_EQ(mcpReg.size(), 2u);  // task + agent_task_status
 
-    // 帧 1：启用任务显示绿色等宽 MCP 暴露徽章 + 页头开关关时显示「破坏性·外部已拒」；停用任务无徽章
+    // 帧 1：任务卡不带 MCP 暴露徽章（老板令 2026-12-06）+ 页头开关关时显示「破坏性·外部已拒」
     eui::Ui ui1;
     composeTo(ui1, mod, kScreen, "agent_mcp_badge_1");
-    const auto* mcpBadge = ui1.find("agent.task." + tidEn + ".mcp");
-    DOCTEST_REQUIRE(mcpBadge != nullptr);
-    DOCTEST_CHECK_EQ(mcpBadge->text, "MCP " + expectedName);
-    DOCTEST_CHECK_EQ(mcpBadge->fontFamily, std::string("monospace"));
+    DOCTEST_CHECK(ui1.find("agent.task." + tidEn + ".mcp") == nullptr);
+    DOCTEST_CHECK(ui1.find("agent.task." + tidEn + ".mcp.bg") == nullptr);
     DOCTEST_CHECK(ui1.find("agent.task." + tidOff + ".mcp") == nullptr);
     const auto* destr1 = ui1.find("agent.task." + tidEn + ".destructive");
     DOCTEST_REQUIRE(destr1 != nullptr);
@@ -7542,18 +7540,16 @@ REGISTER_TEST(agent_ui_mcp_exposure_badge_and_toggle_lifecycle,
     DOCTEST_REQUIRE(destr2 != nullptr);
     DOCTEST_CHECK_EQ(destr2->text, std::string("破坏性"));
 
-    // 停用 → 立即注销工具且徽章消失；再启用 → 立即恢复
+    // 停用 → 立即注销工具；再启用 → 立即恢复
     DOCTEST_REQUIRE(clickId(ui2, "agent.task." + tidEn + ".toggle"));
     DOCTEST_CHECK(mcpReg.find(expectedName).isFail());
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_mcp_badge_3");
-    DOCTEST_CHECK(ui3.find("agent.task." + tidEn + ".mcp") == nullptr);
 
     DOCTEST_REQUIRE(clickId(ui3, "agent.task." + tidEn + ".toggle"));
     DOCTEST_CHECK(mcpReg.find(expectedName).isOk());
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_mcp_badge_4");
-    DOCTEST_REQUIRE(ui4.find("agent.task." + tidEn + ".mcp") != nullptr);
 
     // 运行中任务删除：cancelAndDeleteTask 先取消并 join → 注销工具 → 删除行
     DOCTEST_REQUIRE(clickId(ui4, "agent.task." + tidEn + ".run.bg"));
