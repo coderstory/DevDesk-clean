@@ -260,9 +260,6 @@ constexpr float kTextX = 16.0f;        // §4.2 文本列单基线（卡内相�
 constexpr float kNameY = 16.0f;        // §4.2 名称行盒顶
 constexpr float kStatusY = 42.0f;      // §4.2 状态行盒顶
 constexpr float kDescY = 64.0f;        // §4.2 描述行盒顶
-constexpr float kRightTrackW = 56.0f;  // §4.4 右轨宽（卡右缘到右轨外缘）
-constexpr float kIconSize = 40.0f;     // §4.4 图标位
-constexpr float kArrowSize = 16.0f;    // §4.4 hover 箭头
 constexpr float kDotSize = 8.0f;       // §4.3 状态点
 constexpr float kGapDotWord = 6.0f;    // §4.3 点↔词间距
 constexpr float kGapWordChip = 12.0f;  // §4.3 词↔chip 间距
@@ -327,43 +324,31 @@ REGISTER_TEST(mcp_page_card_text_all_left,
     return true;
 })
 
-// 防：need343 P1/P2 右侧文本回潮——右轨只能有图标底/图标字形/hover 纯图标
-// 箭头；旧「查看详情」文字 CTA 节点必须消失，右侧不出现任何文字。
-REGISTER_TEST(mcp_page_card_right_track_icon_only,
-              "mcp_page: need343 右轨零文本——图标 40×40 在右上(卡宽−56,16)、hover 箭头纯图标右下(卡宽−32,64)、旧文字 CTA 消失", {
+// 防：右轨图标位 / hover 箭头回潮（2026-12-06 老板令两处删除，点卡本体开详情）。
+// 结构判据 = 卡内不再建 .icon / .icon.bg / .cta；名称/描述吃到两侧 16 内边距。
+REGISTER_TEST(mcp_page_card_no_right_track_or_arrow,
+              "mcp_page: 工具卡无右轨图标与 hover 箭头（.icon/.icon.bg/.cta 不建），文本列吃到两侧 16", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
     McpPageModule mod(reg);
     const eui::Screen screen = makeScreen();
     eui::Ui ui;
-    composeFrame(mod, ui, screen, "mcp_rtrack_1");
+    composeFrame(mod, ui, screen, "mcp_nortrack_1");
 
     const auto* card = ui.find("mcp.card.test_alpha_tool");
     DOCTEST_REQUIRE(card != nullptr);
-    const float cardW = card->width.value;
-    const auto* iconBg = ui.find("mcp.card.test_alpha_tool.icon.bg");
-    const auto* arrow = ui.find("mcp.card.test_alpha_tool.cta");
-    DOCTEST_REQUIRE(iconBg != nullptr);
-    DOCTEST_REQUIRE(arrow != nullptr);
-    // 图标：右上 (卡宽−56, 16) 40×40（§4.4）
-    DOCTEST_CHECK(std::fabs(iconBg->frame.x -
-                            (card->frame.x + cardW - mcpDesign::kRightTrackW)) <
-                  mcpDesign::kEps);
-    DOCTEST_CHECK(std::fabs(iconBg->frame.y - (card->frame.y + mcpDesign::kTextX)) <
-                  mcpDesign::kEps);
-    DOCTEST_CHECK(std::fabs(iconBg->frame.width - mcpDesign::kIconSize) <
-                  mcpDesign::kEps);
-    // hover 箭头：右下 (卡宽−32, 64) 16×16（§4.4）
-    DOCTEST_CHECK(std::fabs(arrow->frame.x -
-                            (card->frame.x + cardW - mcpDesign::kArrowSize -
-                             mcpDesign::kTextX)) < mcpDesign::kEps);
-    DOCTEST_CHECK(std::fabs(arrow->frame.y - (card->frame.y + mcpDesign::kDescY)) <
-                  mcpDesign::kEps);
-    DOCTEST_CHECK(std::fabs(arrow->frame.width - mcpDesign::kArrowSize) <
-                  mcpDesign::kEps);
-    // 旧文字 CTA（.cta.label「查看详情」）废除 = 右侧零文本的结构证据
-    DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.cta.label") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.icon") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.icon.bg") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.cta") == nullptr);
+    // 文本列：名称/描述宽 = 卡宽 − 2×16（右轨回收）
+    const float expectTextW = card->width.value - 2.0f * mcpDesign::kTextX;
+    const auto* nameEl = ui.find("mcp.card.test_alpha_tool.name");
+    const auto* desc = ui.find("mcp.card.test_alpha_tool.desc");
+    DOCTEST_REQUIRE(nameEl != nullptr);
+    DOCTEST_REQUIRE(desc != nullptr);
+    DOCTEST_CHECK(std::fabs(nameEl->frame.width - expectTextW) < mcpDesign::kEps);
+    DOCTEST_CHECK(std::fabs(desc->frame.width - expectTextW) < mcpDesign::kEps);
     return true;
 })
 
@@ -794,39 +779,6 @@ REGISTER_TEST(mcp_page_status_line,
         DOCTEST_CHECK(dot->color.g == t.colors.success.g);
         DOCTEST_CHECK(dot->color.b == t.colors.success.b);
     }
-    return true;
-})
-
-// 防：hover 箭头恒显或恒隐（need343：.cta 已从文字 CTA 收敛为纯图标箭头，
-// onHover 通道失效会退回恒显/恒隐）。
-REGISTER_TEST(mcp_page_hover_cta,
-              "mcp_page: 卡片 hover → 右下箭头浮现（opacity 1）；移出 → 隐藏（opacity 0）", {
-    core::mcp::McpToolRegistry reg;
-    std::shared_ptr<FakeTool> alpha, beta;
-    seedTwoTools(reg, alpha, beta);
-    McpPageModule mod(reg);
-    const eui::Screen screen = makeScreen();
-    eui::Ui ui;
-    composeFrame(mod, ui, screen, "mcp_hover_1");
-    const auto* cta = ui.find("mcp.card.test_alpha_tool.cta");
-    DOCTEST_REQUIRE(cta != nullptr);
-    DOCTEST_CHECK_EQ(cta->opacity, 0.0f);
-    {
-        // ⚠ 每帧重建树：回调指针只在本帧有效，跨 compose 必须重新 find
-        const auto* hit = ui.find("mcp.card.test_alpha_tool.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
-        DOCTEST_REQUIRE(hit->onHoverChanged != nullptr);
-        hit->onHoverChanged(true);
-    }
-    composeFrame(mod, ui, screen, "mcp_hover_2");
-    DOCTEST_CHECK_EQ(ui.find("mcp.card.test_alpha_tool.cta")->opacity, 1.0f);
-    {
-        const auto* hit = ui.find("mcp.card.test_alpha_tool.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
-        hit->onHoverChanged(false);
-    }
-    composeFrame(mod, ui, screen, "mcp_hover_3");
-    DOCTEST_CHECK_EQ(ui.find("mcp.card.test_alpha_tool.cta")->opacity, 0.0f);
     return true;
 })
 
@@ -1569,10 +1521,10 @@ REGISTER_TEST(mcp_page_dialog_no_install_rows,
     return true;
 })
 
-// need394 F-4：卡片图标族新增 todo_*/md_* 两族（设计 §4.1 具体 FA 码点）——
+// need394 F-4：详情弹窗 hero 图标族（卡面右轨图标位已删，2026-12-06）——
 // 名族匹配顺序 todo → md_ → fetch/web → server/info → cube 兜底
 REGISTER_TEST(mcp_page_tool_icon_family,
-              "mcp_page: need394 图标族——todo_*=list-check、md_*=file-lines、fetch/web=globe、server/info=server", {
+              "mcp_page: need394 详情 hero 图标族——todo_*=list-check、md_*=file-lines、fetch/web=globe、server/info=server", {
     core::mcp::McpToolRegistry reg;
     struct Entry {
         const char* name;
@@ -1598,11 +1550,11 @@ REGISTER_TEST(mcp_page_tool_icon_family,
     g_bridge.running = true;
     g_bridge.port = 8888;
     CcConfigGuard cfg(true);
-    eui::Ui ui;
-    composeFrame(mod, ui, screen, "mcp_icon_family");
     for (const auto& e : entries) {
-        const auto* icon =
-            ui.find(std::string("mcp.card.") + e.name + ".icon");
+        eui::Ui ui;
+        openDetailOf(mod, ui, screen, e.name,
+                     (std::string("mcp_icon_family_") + e.name).c_str());
+        const auto* icon = ui.find("mcp.dialog.detail.hero.icon");
         DOCTEST_REQUIRE_MESSAGE(icon != nullptr,
                                 std::string("缺图标: ") + e.name);
         DOCTEST_CHECK_MESSAGE(icon->text == eui::utf8(e.glyph),

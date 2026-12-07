@@ -172,11 +172,9 @@ constexpr float kDialogW = 600.0f;
 constexpr float kDialogH = 480.0f;
 
 // 卡内布局常量（need343 设计稿 docs/design/2026-11-18-mcp-card-redesign.md §4
-// 全数值）：单左文本列（名称/状态行/描述一条左缘 x=16）+ 单右图标轨（仅图形
-// 零文本）。旧「图标左上顶文本列到 x=68 + 状态右上 + CTA 右下」四簇构图废除。
+// 全数值，2026-12-06 老板令去掉右轨图标位与 hover 箭头，卡面只剩单左文本列）：
+// 名称/状态行/描述一条左缘 x=16。
 constexpr float kCardPad = 16.0f;        // 左基线 = 卡内边距（§4.2）
-constexpr float kCardIcon = 40.0f;       // 右轨图标位（§4.4）
-constexpr float kCardTextTrack = 84.0f;  // 文本列宽 = 卡宽−84（左 16 + 右轨 56 + 缝 12）
 constexpr float kNameRowH = 22.0f;       // §2.3 行盒：16+22+4+18+4+16+16 = 96
 constexpr float kStatusRowY = 42.0f;     // 状态行顶（点+词+chips 同行）
 constexpr float kStatusRowH = 18.0f;
@@ -184,7 +182,6 @@ constexpr float kDescRowY = 64.0f;       // 描述行顶（§4.2）
 constexpr float kDescRowH = 16.0f;
 constexpr float kChipW = 40.0f;          // 标签 chip 宽（§4.3）
 constexpr float kChipH = 18.0f;
-constexpr float kArrowSize = 16.0f;      // hover 箭头纯图标（§4.4）
 
 // 工具卡图标：按名字族派发 FA7 Free-Solid 码点（待办=list-check / 笔记=file-lines /
 // 记忆=brain / 抓取=globe / 服务信息=server / 其余=cube）；匹配顺序=表序
@@ -668,25 +665,21 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
     const std::string& name = tool->name();
     const std::string id = "mcp.card." + name;
     const auto taskToolId = app::agent_section::parseTaskToolId(name);
-    // 投影闸 = 名字形态 ∧ agent 侧已注册（外部 MCP 服务的 task_<n>_x 不是任务卡）
-    const bool isTaskTool =
-        taskToolId.has_value() && app::agent_section::isAgentTaskTool(name);
     const bool hovered = hoveredCards_.count(name) > 0;
     const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
 
     // need343「文本全左侧」构图（设计稿 §2.2/§4）：文本列 x=16 单基线四层
-    //（名称/状态行/描述，chips 挂状态行内），右轨仅 40×40 图标 + hover 纯图标
-    // 箭头，右侧零文本；全部由 cardWidth 推导。
+    //（名称/状态行/描述，chips 挂状态行内）。2026-12-06 老板令去掉右轨 40×40
+    // 图标位与 hover 箭头（点卡本体开详情），文本列吃到两侧 16 内边距。
     const std::string statusText = serviceRunning ? "可用" : "未启用";
     const float statusTextW = ui_kit::cachedTextWidth(
         statusText, core::theme::scaled(11.0f), 400);
-    const float textW = std::max(0.0f, cardWidth - kCardTextTrack);
+    const float textW = std::max(0.0f, cardWidth - kCardPad * 2.0f);
     // 状态行内部横排（§4.3）：点 8 + 点词距 6 + 词 + 词距 chip 12 + chip 40 +
-    // chip 距 6 + chip 40，定宽合计 ≤134 < 最小卡文本列 256。
+    // chip 距 6 + chip 40，定宽合计 ≤134 < 最小卡文本列 308（340−2×16）。
     const float statusTextX = kCardPad + 8.0f + 6.0f;
     const float builtinChipX = statusTextX + statusTextW + 12.0f;
     const float svcChipX = builtinChipX + kChipW + 6.0f;
-    const float iconX = cardWidth - kCardPad - kCardIcon;  // 右轨（§4.4）
 
     ui.stack(id)
         .size(cardWidth, kCardH)
@@ -704,23 +697,6 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                 .radius(t.sizes.radiusLarge)
                 .shadow(components::theme::shadow(comp, 3.0f, 1.0f, 0.04f, 0.02f))
                 .border(1.0f, t.colors.borderDefault)
-                .build();
-
-            // 右轨图标位（§4.4 右上 卡宽−56,16）：primarySoftBg 圆角底 + FA 码点
-            ui.rect(id + ".icon.bg")
-                .position(iconX, kCardPad)
-                .size(kCardIcon, kCardIcon)
-                .radius(t.sizes.radius)
-                .color(t.colors.primarySoftBg)
-                .build();
-            ui.text(id + ".icon")
-                .position(iconX, kCardPad)
-                .size(kCardIcon, kCardIcon)
-                .icon(eui::utf8(toolIconGlyph(name)))
-                .fontSize(core::theme::scaled(16.0f))
-                .color(t.colors.primary)
-                .horizontalAlign(eui::HorizontalAlign::Center)
-                .verticalAlign(eui::VerticalAlign::Center)
                 .build();
 
             // 名称（行盒 16..38，单行省略号 §4.2）+ 描述（行盒 64..80）——
@@ -768,42 +744,24 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                 .verticalAlign(eui::VerticalAlign::Center)
                 .build();
 
-            // 标签 chips（挂状态行内 y=42）：动态任务工具首枚为「任务」（warning 软底）+
-            // 「服务」+ 可选「破坏性」；内置工具为「内置」+「服务」。
-            if (isTaskTool) {
-                ui.rect(id + ".tag.task.bg")
-                    .position(builtinChipX, kStatusRowY)
-                    .size(kChipW, kChipH)
-                    .radius(t.sizes.radiusPill)
-                    .color(components::theme::withOpacity(t.colors.warning, 0.16f))
-                    .build();
-                ui.text(id + ".tag.task")
-                    .position(builtinChipX, kStatusRowY)
-                    .size(kChipW, kChipH)
-                    .text("任务")
-                    .fontSize(core::theme::scaled(11.0f))
-                    .fontWeight(600)
-                    .color(t.colors.warningText)
-                    .horizontalAlign(eui::HorizontalAlign::Center)
-                    .verticalAlign(eui::VerticalAlign::Center)
-                    .build();
-            } else {
-                ui.rect(id + ".tag.builtin.bg")
-                    .position(builtinChipX, kStatusRowY)
-                    .size(kChipW, kChipH)
-                    .radius(t.sizes.radiusPill)
-                    .color(t.colors.primarySoftBg)
-                    .build();
-                ui.text(id + ".tag.builtin")
-                    .position(builtinChipX, kStatusRowY)
-                    .size(kChipW, kChipH)
-                    .text("内置")
-                    .fontSize(core::theme::scaled(11.0f))
-                    .color(t.colors.primaryText)
-                    .horizontalAlign(eui::HorizontalAlign::Center)
-                    .verticalAlign(eui::VerticalAlign::Center)
-                    .build();
-            }
+            // 标签 chips（挂状态行内 y=42）：「内置」+「服务」。任务 chip 与破坏性
+            // chip 已删：任务工具在 compose 侧被 need#547 过滤，本函数收不到此类
+            // 工具，两分支不可达（2026-12-06 随两处冗余一并清理）。
+            ui.rect(id + ".tag.builtin.bg")
+                .position(builtinChipX, kStatusRowY)
+                .size(kChipW, kChipH)
+                .radius(t.sizes.radiusPill)
+                .color(t.colors.primarySoftBg)
+                .build();
+            ui.text(id + ".tag.builtin")
+                .position(builtinChipX, kStatusRowY)
+                .size(kChipW, kChipH)
+                .text("内置")
+                .fontSize(core::theme::scaled(11.0f))
+                .color(t.colors.primaryText)
+                .horizontalAlign(eui::HorizontalAlign::Center)
+                .verticalAlign(eui::VerticalAlign::Center)
+                .build();
             ui.rect(id + ".tag.svc.bg")
                 .position(svcChipX, kStatusRowY)
                 .size(kChipW, kChipH)
@@ -818,44 +776,6 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
                 .color(t.colors.primaryText)
                 .horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center)
-                .build();
-            if (isTaskTool && tool->isDestructive()) {
-                constexpr float kDestrChipW = 48.0f;
-                const float destrChipX = svcChipX + kChipW + 6.0f;
-                if (destrChipX + kDestrChipW <= kCardPad + textW) {
-                    ui.rect(id + ".tag.destructive.bg")
-                        .position(destrChipX, kStatusRowY)
-                        .size(kDestrChipW, kChipH)
-                        .radius(t.sizes.radiusPill)
-                        .color(components::theme::withOpacity(t.colors.error, 0.12f))
-                        .build();
-                    ui.text(id + ".tag.destructive")
-                        .position(destrChipX, kStatusRowY)
-                        .size(kDestrChipW, kChipH)
-                        .text("破坏性")
-                        .fontSize(core::theme::scaled(11.0f))
-                        .fontWeight(600)
-                        .color(t.colors.errorText)
-                        .horizontalAlign(eui::HorizontalAlign::Center)
-                        .verticalAlign(eui::VerticalAlign::Center)
-                        .build();
-                }
-            }
-
-            // hover 箭头（§4.4 右下 卡宽−32,64，纯图标零文字）：默认透明度 0，
-            // 卡 hover 浮现 120ms ease-out（schedule tint 同款通道）。替换原
-            // 120px「查看详情」文字 CTA——右侧不再出现任何文字。
-            ui.text(id + ".cta")
-                .position(cardWidth - kCardPad - kArrowSize, kDescRowY)
-                .size(kArrowSize, kArrowSize)
-                .icon(0xF061)  // fa-arrow-right
-                .fontSize(core::theme::scaled(11.0f))
-                .color(t.colors.primaryText)
-                .horizontalAlign(eui::HorizontalAlign::Center)
-                .verticalAlign(eui::VerticalAlign::Center)
-                .opacity(hovered ? 1.0f : 0.0f)
-                .transition(core::Transition::make(0.12f, core::Ease::OutCubic))
-                .animate(core::AnimProperty::Opacity)
                 .build();
 
             // 命中面：透明三态 + onHover/onClick（顶层，吃整卡点击）
