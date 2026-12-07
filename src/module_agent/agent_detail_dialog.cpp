@@ -70,6 +70,14 @@ float msgsHeaderHeight(const core::theme::Tokens& t) {
 float detailActionBtnHeight(const core::theme::Tokens& t) {
     return std::max(26.0f, std::ceil(t.sizes.fontSizeSmall * 2.1f));
 }
+// 错误卡「上下滚动查看全文」提示行高（概览估高与绘制共用）
+float errScrollHintLh() {
+    return std::ceil(core::theme::scaled(11.0f) * 1.4f);
+}
+// 执行消息行高（消息卡估高与绘制共用）
+float messageLineHeight(const core::theme::Tokens& t) {
+    return std::max(t.sizes.fontSizeSmall * 1.4f, 20.0f);
+}
 eui::Color cardSurface(const core::theme::Tokens& t) {
     return t.isDark ? t.colors.surfaceElevated : t.colors.background;
 }
@@ -519,7 +527,7 @@ RunDetailOverviewMetrics computeRunDetailOverviewMetrics(
         m.errBodyH = m.errScrollable ? errCapH : m.errRawH;
         m.errShowHint = needsClaudePageHint(*selRun.error);
         m.errCardH = 20.0f + 24.0f + 8.0f + m.errBodyH +
-                     (m.errScrollable ? (4.0f + std::ceil(fs11 * 1.4f)) : 0.0f) +
+                     (m.errScrollable ? (4.0f + errScrollHintLh()) : 0.0f) +
                      (m.errShowHint ? (8.0f + m.errHintBtnH) : 0.0f);
     }
 
@@ -548,7 +556,7 @@ float estimateRunDetailNaturalHeight(const AgentRunRow* selRun,
         computeRunDetailOverviewMetrics(*selRun, plan, contentW, t);
     float msgsCardH = msgsHeaderHeight(t);
     if (messagesOpen) {
-        const float msgLh = std::max(fsS * 1.4f, 20.0f);
+        const float msgLh = messageLineHeight(t);
         const float msgW = std::max(80.0f, contentW - 28.0f);
         float bodyH = msgs.empty() ? std::ceil(fsS * 1.5f) : 0.0f;
         const float pad = core::theme::scaled(12.0f);
@@ -1367,7 +1375,7 @@ void AgentModule::composeRunDetailTab(
                                                                 .fontSize(fs13).fontWeight(400).lineHeight(errLh)
                                                                 .wrap(true).color(t.colors.errorText).build();
                                                         }).build();
-                                                    const float hintLh = std::ceil(fs11 * 1.4f);
+                                                    const float hintLh = errScrollHintLh();
                                                     inner.text("agent.dialog.detail.detail.error.scrollhint")
                                                         .size(errInnerW, hintLh).text("上下滚动查看全文")
                                                         .fontSize(fs11).fontWeight(400).lineHeight(hintLh)
@@ -1393,7 +1401,7 @@ void AgentModule::composeRunDetailTab(
                     // 卡 2：执行消息卡（与卡 1 同材质，gap 12px 紧凑衔接）
                     const float msgsHeaderH = msgsHeaderHeight(t);
                     const float msgInnerW = std::max(80.0f, cw - 28.0f);
-                    const float msgLh = std::max(fsS * 1.4f, 20.0f);
+                    const float msgLh = messageLineHeight(t);
                     float msgsBodyH = 0.0f;
                     if (messagesOpen_) {
                         if (!detailMessagesError_.empty()) {
