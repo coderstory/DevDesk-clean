@@ -11,7 +11,6 @@
 #include "core/database.h"
 #include "core/router.h"
 #include "platform/reduced_motion.h"
-#include "platform/window_visibility.h"
 
 namespace home_anim {
 
@@ -60,12 +59,11 @@ double phaseSeconds() {
     return duration<double>(steady_clock::now() - epoch).count();
 }
 
-bool pumpWanted() {
+bool wantsPlay() {
     if (!enabled() || reducedMotion()) return false;
     ::core::Router* router = ::core::appRouter();
     if (router == nullptr) return false;
-    if (router->currentPage() != ::core::PageId::Home) return false;
-    return ::platform::window_visibility::mainWindowVisible();
+    return router->currentPage() == ::core::PageId::Home;
 }
 
 }  // namespace home_anim

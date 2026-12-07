@@ -18,9 +18,9 @@ void setEnabled(bool on);
 bool reducedMotion();
 void setReducedMotionOverride(std::optional<bool> on);
 
-// 泵门控：开 && 减动效关 && Router 当前页==Home && 主窗可见。
-// drawFluidBackground 每帧查询推泵（app::compose 每帧都跑 → 切页/不可见下一帧即停）。
-bool pumpWanted();
+// 播放意图（不含可见性）：门控在 compose 里与本体可见性合取；边沿日志据此区分
+// 「意图关闭」与「本体被藏」两种挂起原因。
+bool wantsPlay();
 
 // 留白动画层显示门槛（池553）：参数 = **未扣列 gap 的余高预算**
 //（extraH − statsGrowTotalH）。渲染高 = 预算 − column gap。
@@ -48,8 +48,8 @@ static_assert(std::is_same_v<decltype(&home_anim::reducedMotion), bool (*)()>,
 static_assert(std::is_same_v<decltype(&home_anim::setReducedMotionOverride),
                              void (*)(std::optional<bool>)>,
               "home_anim_bridge: setReducedMotionOverride 签名漂移");
-static_assert(std::is_same_v<decltype(&home_anim::pumpWanted), bool (*)()>,
-              "home_anim_bridge: pumpWanted 签名漂移");
+static_assert(std::is_same_v<decltype(&home_anim::wantsPlay), bool (*)()>,
+              "home_anim_bridge: wantsPlay 签名漂移");
 static_assert(std::is_same_v<decltype(&home_anim::phaseSeconds), double (*)()>,
               "home_anim_bridge: phaseSeconds 签名漂移");
 static_assert(std::is_same_v<decltype(&home_anim::resetForTests), void (*)()>,

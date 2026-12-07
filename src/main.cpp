@@ -1208,6 +1208,8 @@ const DslAppConfig& dslAppConfig() {
         app::logo_collapse::install();
         // logo 右击 = 托盘同款菜单（handler 注入：logo TU 不 extern 直引本 TU 定义）
         app::logo_collapse::setContextMenuHandler(&showTrayStyledMenu);
+        // 老板令 2026-12-06：窗体本体不可见（含 logo 坍缩/动画期）两个动画一律暂停
+        app::setAnimBodyHiddenProbe([] { return app::logo_collapse::bodyCollapsed(); });
         LOG_INFO("DevDesk 启动中...");
         LOG_INFO("应用数据目录: " + paths::appDataDir().string());
         // 数据根内置 .gitignore：挡 devdesk.db/-wal 被 `git add .` 误提交；写失败只 WARN 不阻断启动

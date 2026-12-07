@@ -234,6 +234,7 @@ void install() {
 }
 
 bool logoSteady() { return g_animator.state() == State::Logo; }
+bool bodyCollapsed() { return g_animator.state() != State::Expanded; }
 
 void setContextMenuHandler(std::function<bool(int, int)> handler) {
     g_contextMenu = std::move(handler);

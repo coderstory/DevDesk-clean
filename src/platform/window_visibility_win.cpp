@@ -104,4 +104,9 @@ bool mainWindowVisible() {
                                   /*systemHidden=*/windowCloaked(hwnd));
 }
 
+bool canQueryOffMainThread() {
+    // 只读 HWND 缓存与系统状态，无 GL 上下文依赖 → 任意线程可查。
+    return true;
+}
+
 } // namespace platform::window_visibility

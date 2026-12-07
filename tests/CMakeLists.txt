@@ -620,6 +620,7 @@ foreach(_probe_source ${_devdesk_probe_sources})
        _probe_name STREQUAL "module_toggle_sidebar_probe" OR
        _probe_name STREQUAL "wallpaper_probe" OR
        _probe_name STREQUAL "h13_fluid_background_probe" OR
+       _probe_name STREQUAL "need558_anim_pause_probe" OR
        _probe_name STREQUAL "uat62_page_shots_probe" OR
        _probe_name STREQUAL "bug148_167_sweep_probe" OR
        _probe_name STREQUAL "bug142_click_chain_probe" OR

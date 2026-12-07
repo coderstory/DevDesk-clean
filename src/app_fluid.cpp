@@ -7,11 +7,9 @@
 
 #include "core/database.h"
 #include "core/logging.h"
-#include "core/router.h"  // home_anim::pumpWanted：当前页==Home 判定
 #include "core/theme.h"
 #include "core/window_effect_state.h"  // bug274：晕层 alpha 按窗口效果档位
 #include "home_anim_bridge.h"          // need506：首页动画配置缝实现 TU
-#include "platform/reduced_motion.h"   // home_anim::reducedMotion 平台查询
 #include "platform/window_visibility.h"  // 主窗可见态（平台接口隔离，业务层零 Win32）
 #include "settings_config.h"
 
@@ -57,9 +55,8 @@ std::optional<int> g_fluidIntensity;
 // 窗可见态测试覆写（nullopt = 跟平台查询走）；生产路径恒 nullopt
 std::optional<bool> g_fluidVisibleMode;
 // 相位源（秒）：71ce7d4c 起走壁钟 elapsed（fluidPhaseSeconds() =
-// steady_clock::now() - g_fluidEpoch），不再由帧泵 onFrame 累加。旧 g_fluidPhase
-// 只写死状态已随 W3.5 审计 B（F4）移除。注意：壁钟模式下最小化/藏托盘期间相位
-// 照走、休眠恢复会跳变——原「隐藏冻结 + dt 钳 0.1s」语义待 elapsed helper 收口。
+// steady_clock::now() - g_fluidEpoch），不再由帧泵 onFrame 累加。相位与暂停无关：
+// 暂停期照走，恢复后按当前壁钟位置继续（不补帧、不回放）。
 static std::chrono::steady_clock::time_point g_fluidEpoch = std::chrono::steady_clock::now();
 
 // ── 20fps 限帧泵（bug#194，老板定值 note326）─────────────────────────────
@@ -70,51 +67,115 @@ static std::chrono::steady_clock::time_point g_fluidEpoch = std::chrono::steady_
 // 即推进；其余时间主循环回空闲等事件（SDL_WaitEventTimeout），零出帧零渲染。
 // 交互/其它动画不受限：它们各自驱动满帧率，流质只是搭车多画几帧。
 constexpr int kFluidPumpPeriodMs = 50;  // 20fps（老板定值）
+// 挂起期可见性自查节拍（仅 canQueryOffMainThread 的平台，即 Windows）：泵挂起本身
+// 零帧零重绘，只有查到可见性翻真才请求一帧；250ms 是 300ms 恢复目标下留一拍的
+// 上限（每拍一次系统状态查询，无渲染）。
+constexpr int kHiddenProbePeriodMs = 250;
 struct FluidPump {
     std::mutex m;
     std::condition_variable cv;
-    std::atomic<bool> active{false};      // compose 线程写、泵线程判读
-    std::atomic<bool> homeActive{false};  // need506：首页动画第二帧源（与流质共用同一泵线程）
+    // 门控镜像：compose 线程写、泵线程读，都在 m 内操作。发布方必须持锁写入、
+    // 出锁再 notify——否则「泵线程判空 → 进入等待」之间到达的通知会丢，泵永久睡死。
+    std::atomic<bool> active{false};
+    std::atomic<bool> homeActive{false};       // need506：首页动画第二帧源（与流质共用同一泵线程）
+    std::atomic<bool> wanted{false};           // 任一源播放意图（未过可见性门控）
+    std::atomic<bool> bodyHidden{false};       // 窗体本体不可见（logo 坍缩/动画期）
+    std::atomic<bool> visibilityForced{false}; // 测试强制可见性档位：不自行复活
     std::atomic<bool> stop{false};
     std::thread t;
     FluidPump() : t([this] { run(); }) {}
     ~FluidPump() {
-        stop.store(true);
+        { std::lock_guard<std::mutex> lk(m); stop.store(true); }  // 持锁置位防丢唤醒
         cv.notify_all();
         t.join();
+    }
+    // 是否应做挂起期可见性自查：有播放意图、本体没被藏、非测试强制档位、平台可后台查
+    bool selfProbeNow() const {
+        return wanted.load(std::memory_order_relaxed) &&
+               !bodyHidden.load(std::memory_order_relaxed) &&
+               !visibilityForced.load(std::memory_order_relaxed) &&
+               ::platform::window_visibility::canQueryOffMainThread();
+    }
+    // 等待谓词：退出条件与循环顶部判定一致，避免「判空后进入等待」之间丢通知
+    bool wakePending() const {
+        return stop.load(std::memory_order_relaxed) || anySource() || selfProbeNow();
     }
     void run() {
         std::unique_lock<std::mutex> lk(m);
         while (!stop.load(std::memory_order_relaxed)) {
             if (!anySource()) {
-                cv.wait(lk, [this] { return anySource() || stop.load(); });
+                // 无帧源即无帧请求：只有「窗口不可见但意图仍在、本体没被藏、且平台
+                // 可后台查」时才限时自查，查到可见才请求一帧（下一帧 compose 重估
+                // 门控并恢复两源）。其余情况无限等待，靠可见性边沿自带一帧
+                // （macOS 遮挡通知 / 托盘与最小化恢复 / logo 展开的过渡 ticker）。
+                if (!selfProbeNow()) {
+                    cv.wait(lk, [this] { return wakePending(); });
+                    continue;
+                }
+                cv.wait_for(lk, std::chrono::milliseconds(kHiddenProbePeriodMs),
+                            [this] { return stop.load() || anySource(); });
+                if (stop.load() || anySource() || !selfProbeNow()) continue;
+                lk.unlock();  // 平台查询不在锁内：避免阻塞发布方
+                const bool visible = ::platform::window_visibility::mainWindowVisible();
+                if (visible) ::core::platform::requestUiUpdate();
+                lk.lock();
                 continue;
             }
-            if (cv.wait_for(lk, std::chrono::milliseconds(kFluidPumpPeriodMs)) ==
-                std::cv_status::timeout) {
-                if (anySource() && !stop.load()) {
-                    // requestUiUpdate（claude 后台任务同款唤醒出口，生产验证过）：
-                    // 置 ui+frame 双请求旗标并 postEmptyEvent——单 requestFrame 的
-                    // 唤醒在本机 GLFW/Cocoa 上实测不生效（2026-11-07 bug#194）
-                    ::core::platform::requestUiUpdate();
-                }
+            if (!cv.wait_for(lk, std::chrono::milliseconds(kFluidPumpPeriodMs),
+                             [this] { return stop.load() || !anySource(); }) &&
+                anySource() && !stop.load()) {
+                // requestUiUpdate（claude 后台任务同款唤醒出口，生产验证过）：
+                // 置 ui+frame 双请求旗标并 postEmptyEvent——单 requestFrame 的
+                // 唤醒在本机 GLFW/Cocoa 上实测不生效（2026-11-07 bug#194）
+                ::core::platform::requestUiUpdate();
             }
         }
     }
     void setActive(bool a) {
-        if (active.exchange(a) == a && homeActive.load() == homeActive.load()) return;
-        ::core::platform::setFramePacerActive(anySource());  // EUI 主循环空闲限时等待的开关（见 glfw_app_main）
+        bool pacer = false;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (active.exchange(a) == a) return;
+            pacer = anySource();
+        }
+        ::core::platform::setFramePacerActive(pacer);  // EUI 主循环空闲限时等待的开关（见 glfw_app_main）
         cv.notify_all();
     }
-    // 首页档帧源旗标：compose 每帧经 drawFluidBackground 转推 home_anim::pumpWanted()
+    // 首页档帧源旗标：compose 每帧经 drawFluidBackground 转推本体可见性与意图的合取
     void setHomeActive(bool a) {
-        if (homeActive.exchange(a) == a) return;  // 值不变零 notify（热路径零成本）
-        ::core::platform::setFramePacerActive(anySource());
+        bool pacer = false;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (homeActive.exchange(a) == a) return;  // 值不变零 notify（热路径零成本）
+            pacer = anySource();
+        }
+        ::core::platform::setFramePacerActive(pacer);
         cv.notify_all();
     }
-    bool anySource() const { return active.load() || homeActive.load(); }
+    // 播放意图 / 本体可见性 / 测试档位：只在这三项真正变化时通知（值不变零唤醒）
+    void publishGate(bool wantPlay, bool bodyHiddenNow, bool forced) {
+        {
+            std::lock_guard<std::mutex> lk(m);
+            // 三个 exchange 都必须执行：短路会让后两项不落值
+            const bool wantChanged = wanted.exchange(wantPlay) != wantPlay;
+            const bool hiddenChanged = bodyHidden.exchange(bodyHiddenNow) != bodyHiddenNow;
+            const bool forcedChanged = visibilityForced.exchange(forced) != forced;
+            if (!wantChanged && !hiddenChanged && !forcedChanged) return;
+        }
+        cv.notify_all();
+    }
+    bool anySource() const {
+        return active.load(std::memory_order_relaxed) ||
+               homeActive.load(std::memory_order_relaxed);
+    }
     bool isActive() const { return active.load(std::memory_order_relaxed); }
     bool isHomeActive() const { return homeActive.load(std::memory_order_relaxed); }
+    // need#558：门控两态的读口（测试回厂断言用；泵线程只读系统状态，本读口
+    // 同为 relaxed 只读，不改语义）。
+    bool isBodyHidden() const { return bodyHidden.load(std::memory_order_relaxed); }
+    bool isVisibilityForced() const {
+        return visibilityForced.load(std::memory_order_relaxed);
+    }
 };
 FluidPump& fluidPump() {
     static FluidPump p;
@@ -154,9 +215,16 @@ namespace app {  // 重开：下方公共函数域
 // DevDesk 与 devdesk_tests 双 TU 编译 app_fluid.cpp 均无 unused 告警）
 bool fluidPumpHomeSourceForTests() { return fluidPump().isHomeActive(); }
 bool fluidPumpIdleForTests() { return !fluidPump().anySource(); }
+bool fluidPumpBodyHiddenForTests() { return fluidPump().isBodyHidden(); }
+bool fluidPumpVisibilityForcedForTests() {
+    return fluidPump().isVisibilityForced();
+}
 void resetFluidPumpSourcesForTests() {
     fluidPump().setActive(false);
     fluidPump().setHomeActive(false);
+    // need#558：三态一起回厂（含 bodyHidden / visibilityForced）——漏清会让
+    // 用过强制档位的用例把「强制可见 / 本体已藏」漏给后续用例。
+    fluidPump().publishGate(false, false, false);
 }
 
 
@@ -213,12 +281,23 @@ void setFluidWindowVisibleMode(std::optional<bool> mode) {
     g_fluidVisibleMode = std::move(mode);
 }
 
+// 窗体本体不可见探针（宿主注入：logo 坍缩态）；未注入 = 只看原生可见性，
+// 即 fail-open：判定不出不可见就不暂停。仅主线程 compose 调用。
+static std::function<bool()> g_bodyHiddenProbe;
+
+void setAnimBodyHiddenProbe(std::function<bool()> probe) {
+    g_bodyHiddenProbe = std::move(probe);
+}
+
 void resetFluidBackgroundForTests() {
     g_fluidEnabled.reset();
     g_fluidIntensity.reset();
     g_fluidVisibleMode.reset();
     g_fluidEpoch = std::chrono::steady_clock::now();
     fluidPump().setActive(false);  // 泵随门控回厂（bug#194）：用例间不残留激活态
+    // need#558：门控三态一并回厂——bodyHidden / visibilityForced 若残留，
+    // 后续用例的泵自查/挂起判定就建在上一用例的档位上（漏清即跨用例污染）。
+    fluidPump().publishGate(false, false, false);
 }
 
 // 测试缝：20fps 泵当前门控态（drawFluidBackground 每帧按「开关开 && 窗可见」写入，
@@ -230,21 +309,44 @@ bool fluidPumpActiveForTests() { return fluidPump().isActive(); }
 // 观感从「几大团」变「多小晕流动」。帧泵与门控同旧版。z 序最底，正文可读
 // 性零影响。B5 起 14 层、角速度 0.070~0.166 rad/s（提速 ×2），整圈 38~90s。
 void drawFluidBackground(eui::Ui& ui, const eui::Screen& screen) {
-    // 门控即泵联动（bug#194）：可见且开启才画元素并维持 20Hz 泵激活；否则零元素
-    // 且泵挂起——主循环回空闲等事件，零出帧零渲染（铁律语义不变）。
-    const bool pumpActive = fluidBackgroundEnabled() && fluidWindowVisible();
-    // 门控翻转边沿日志（#218 occlusion 证据面）：挂起/恢复各留一条痕，锁屏/遮挡
-    // 态的「泵已停」可直接从日志判读；值不变零输出，不刷屏。首评必留痕
-    //（optional：覆盖「首帧即遮挡」场景，static bool 初值会吞掉第一次挂起）。
-    static std::optional<bool> s_lastPumpGateLogged;
-    if (!s_lastPumpGateLogged.has_value() || *s_lastPumpGateLogged != pumpActive) {
-        s_lastPumpGateLogged = pumpActive;
-        LOG_INFO(pumpActive ? "流质帧泵恢复（开关开 + 窗可见）"
-                            : "流质帧泵挂起（开关关或窗不可见/最小化/遮挡）");
+    // 门控即泵联动（bug#194）：本体可见且开关开才画元素并维持 20Hz 泵激活。
+    // 本体判定两维：窗口可见性查询（遮屏 / 锁屏 / Space 切走，即 EUI 主循环仍会
+    // compose 的场景）与宿主注入的 logo 坍缩探针（窗还在、页面主干已收起）。
+    // 原生最小化 / 藏托盘不发走本门控：EUI 主循环对应分支根本不 compose，门控不
+    // 会被重估，泵维持自己的节拍但零出帧。
+    const bool bodyHidden = g_bodyHiddenProbe && g_bodyHiddenProbe();
+    const bool windowVisible = fluidWindowVisible();
+    const bool bodyVisible = windowVisible && !bodyHidden;
+    const bool fluidPlay = fluidBackgroundEnabled();
+    const bool homePlay = home_anim::wantsPlay();
+    const bool pumpActive = fluidPlay && bodyVisible;
+    const bool homeActive = homePlay && bodyVisible;
+    // 门控翻转边沿日志（#218 occlusion 证据面 + 老板「动画有时候会消失」排障面）：
+    // 两源各留挂起/恢复痕并带原因，值不变零输出不刷屏；首评必留痕（optional
+    // 覆盖「首帧即遮挡」，static bool 初值会吞掉第一次挂起）。
+    const auto offReason = [&](bool intent) -> const char* {
+        if (!intent) return "intent-off";
+        return bodyHidden ? "body-hidden" : "window-hidden";
+    };
+    static std::optional<bool> s_lastFluidLogged;
+    static std::optional<bool> s_lastHomeLogged;
+    if (!s_lastFluidLogged.has_value() || *s_lastFluidLogged != pumpActive) {
+        s_lastFluidLogged = pumpActive;
+        LOG_INFO(pumpActive ? std::string("流质帧泵恢复（本体可见 + 开关开）")
+                            : std::string("流质帧泵挂起（") + offReason(fluidPlay) + "）");
     }
+    if (!s_lastHomeLogged.has_value() || *s_lastHomeLogged != homeActive) {
+        s_lastHomeLogged = homeActive;
+        LOG_INFO(homeActive ? std::string("首页动画帧源恢复（本体可见 + 档位开 + 在首页）")
+                            : std::string("首页动画帧源挂起（") + offReason(homePlay) + "）");
+    }
+    // 挂起期自查所需的事实一次发布（值不变零唤醒）：意图、本体是否被藏、是否
+    // 处于测试强制可见性档位（那档下调用方自己驱动 compose，自查会引入噪声）。
+    fluidPump().publishGate(fluidPlay || homePlay, bodyHidden,
+                            g_fluidVisibleMode.has_value());
     // need506 泵合流：首页档第二帧源，每帧转推（值不变零 notify；切页/窗不可见/
     // 档位关/减动效下一帧即停，门控常新无跨帧陈旧旗标）
-    fluidPump().setHomeActive(home_anim::pumpWanted());
+    fluidPump().setHomeActive(homeActive);
     fluidPump().setActive(pumpActive);
     if (!pumpActive) return;
     const auto fpsT0 = std::chrono::steady_clock::now();  // bug#194 单帧耗时口径

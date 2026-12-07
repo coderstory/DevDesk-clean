@@ -7,6 +7,7 @@
 #include <eui/dsl_base.h>
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -71,8 +72,8 @@ void setFluidBackgroundEnabled(bool enabled);
 int fluidBackgroundIntensityPercent();
 void setFluidBackgroundIntensity(int percent);
 float fluidIntensityBoost();
-// 相位钟（秒）：只在帧泵 onFrame 里推进——最小化/藏托盘帧不回调即冻结，
-// 恢复可见从冻结相位继续（无跳变）。测试/调试读口。
+// 相位钟（秒）：壁钟 elapsed，不随泵暂停冻结——暂停期照走，恢复后按当前位置
+// 继续（不补帧、不回放）。测试/调试读口。
 float fluidPhaseSeconds();
 // 测试缝：探头直接调用流体背景绘制（不依赖完整 compose/appRouter 装配）。
 // 消费方需自行 eui::Ui::begin/end/layout，然后 ui.find("app.fluid.halo.N") 读帧位。
@@ -91,7 +92,14 @@ bool fluidPumpActiveForTests();
 // need506 首页动画（实现见 app_fluid.cpp）：泵首页档源旗标 / 双源全关查询 / 回厂
 bool fluidPumpHomeSourceForTests();
 bool fluidPumpIdleForTests();
+// need#558：泵门控里的两个原子态（本体被藏 / 测试强制可见性档位）读口——
+// 回厂用例据此断言 resetFluidBackgroundForTests 清干净，不留跨用例污染。
+bool fluidPumpBodyHiddenForTests();
+bool fluidPumpVisibilityForcedForTests();
 void resetFluidPumpSourcesForTests();
+
+// 窗体本体不可见探针（宿主注入 logo 坍缩态）：返回 true = 两个动画一律暂停。
+void setAnimBodyHiddenProbe(std::function<bool()> probe);
 
 // 当前侧边栏宽度 / 模块内容区宽度（compose 布局与单测共用同一真值）
 float sidebarWidth();

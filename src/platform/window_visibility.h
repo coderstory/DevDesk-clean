@@ -10,9 +10,13 @@ namespace platform::window_visibility {
 
 // 主窗口当前是否可见（既未最小化，也未被隐藏到托盘）。
 //
-// 线程：仅主线程调用（与 compose/渲染同一线程）。
-// 时机：compose 每帧顶层调用一次（app::drawFluidBackground 的可见态门控），
-//       不用于启动期/后台线程。
+// 线程：macOS 实现仅主线程可调（走 glfwGetCurrentContext() 取当前上下文）；
+//       Windows 实现任意线程可调（只读系统状态：缓存 HWND + IsIconic /
+//       IsWindowVisible / DwmGetWindowAttribute）。调用方是否可离开主线程，
+//       以后台线程的名义经 canQueryOffMainThread() 判定（need#558 起
+//       动态背景泵线程据此自查恢复）。
+// 时机：主线程 compose 每帧顶层调用一次（app::drawFluidBackground 的可见态
+//       门控）；Windows 后台泵线程在挂起期按节拍自查（仅放行后）。
 // 语义：true = 可安全渲染；false = 已确认主窗最小化或隐藏。
 //
 // 失败开放（fail-open）：任何无法判定的情况——平台无查询能力、窗口句柄
@@ -30,6 +34,12 @@ namespace platform::window_visibility {
 // （nullptr——glfwInit 前 / 无 GL 上下文 / SDL2 后端）按 true 降级；
 // 将来 EUI-NEO 若暴露主窗句柄，只需改 _macos.cpp 的取句柄一行。
 bool mainWindowVisible();
+
+// 窗口可见性能否在非主线程查询（后台线程据此决定是否可自查恢复）。
+// why：macOS 走 glfwGetCurrentContext()，只在主线程有当前上下文；Windows 只读
+// 系统状态（HWND 缓存 + IsIconic/IsWindowVisible/DwmGetWindowAttribute），任意
+// 线程可查。
+bool canQueryOffMainThread();
 
 // 原生事实 → 可见裁定（纯函数，无平台依赖，全平台可无头单测）。
 // 三个入参都是**已解析好的布尔**，本函数只做合取，不碰任何系统 API：

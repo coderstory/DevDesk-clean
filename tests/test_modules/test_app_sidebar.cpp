@@ -11,6 +11,7 @@
 
 #include "app_sidebar.h"
 #include "app_sidebar_internal.h"  // captionHitDecision 纯决策缝（logo 稳态让位客户区）
+#include "home_anim_bridge.h"      // 本体可见性门控用例隔离首页源
 #include "terminal_fullscreen_bridge.h"  // 全屏 0 宽用例：桥 handler 注入（形态同生产装配）
 #include "settings_config.h"
 
@@ -326,6 +327,76 @@ REGISTER_TEST(fluid_background_gate_zero_cost,
     DOCTEST_CHECK(!app::fluidPumpActiveForTests());  // bug#194：开关关泵挂起
 
     app::resetFluidBackgroundForTests();
+    return true;
+})
+
+REGISTER_TEST(fluid_background_body_hidden_gate,
+              "fluid: 本体被藏（logo 坍缩/过渡期）→ 双源全关；可见后按意图恢复", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "fluidbody", true);
+    app::resetFluidBackgroundForTests();
+    app::resetFluidPumpSourcesForTests();
+    home_anim::resetForTests();
+    home_anim::setEnabled(false);  // 隔离首页源，只观察本体可见性这一维
+    app::setFluidWindowVisibleMode(true);  // 原生可见，只有本体被藏这一项翻转
+    app::setFluidBackgroundEnabled(true);
+    app::setAnimBodyHiddenProbe([] { return true; });
+
+    FluidComposeFixture fx;
+    fx.frame();
+    // 原生窗口可见但本体被藏：两源都不挂，且零元素
+    DOCTEST_CHECK(fx.ui.find("app.fluid.halo.0") == nullptr);
+    DOCTEST_CHECK(app::fluidPumpIdleForTests());
+    DOCTEST_CHECK_FALSE(app::fluidPumpActiveForTests());
+    DOCTEST_CHECK_FALSE(app::fluidPumpHomeSourceForTests());
+
+    // 本体可见：按恢复时刻的播放意图重估（流质开关开 → 泵回归）
+    app::setAnimBodyHiddenProbe([] { return false; });
+    fx.frame();
+    DOCTEST_CHECK(fx.ui.find("app.fluid.halo.0") != nullptr);
+    DOCTEST_CHECK(app::fluidPumpActiveForTests());
+
+    // 本体可见但意图关：不挂泵（意图与可见性两维独立）
+    app::setFluidBackgroundEnabled(false);
+    fx.frame();
+    DOCTEST_CHECK_FALSE(app::fluidPumpActiveForTests());
+    DOCTEST_CHECK(app::fluidPumpIdleForTests());
+
+    app::setAnimBodyHiddenProbe({});
+    app::resetFluidPumpSourcesForTests();
+    app::resetFluidBackgroundForTests();
+    home_anim::resetForTests();
+    return true;
+})
+
+// need#558：回厂漏清泵门控两原子态（bodyHidden / visibilityForced）会把上一
+// 用例的档位漏给后续用例。本用例先让真帧写入两态，再断言回厂清干净。
+REGISTER_TEST(fluid_background_reset_clears_pump_gates,
+              "fluid: resetFluidBackgroundForTests 回厂泵门控两态（不留跨用例）", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "fluidreset", true);
+    app::resetFluidBackgroundForTests();
+    app::resetFluidPumpSourcesForTests();
+    home_anim::resetForTests();
+    home_anim::setEnabled(false);                 // 隔离首页源
+    app::setFluidWindowVisibleMode(true);         // 测试强制可见性档位
+    app::setFluidBackgroundEnabled(true);
+    app::setAnimBodyHiddenProbe([] { return true; });  // 本体被藏
+
+    FluidComposeFixture fx;
+    fx.frame();
+    // 前提成立：两态确已被真帧写入（断言非空转）
+    DOCTEST_CHECK_TRUE(app::fluidPumpBodyHiddenForTests());
+    DOCTEST_CHECK_TRUE(app::fluidPumpVisibilityForcedForTests());
+
+    // 回厂必须清干净——漏清即跨用例污染
+    app::resetFluidBackgroundForTests();
+    DOCTEST_CHECK_FALSE(app::fluidPumpBodyHiddenForTests());
+    DOCTEST_CHECK_FALSE(app::fluidPumpVisibilityForcedForTests());
+    DOCTEST_CHECK(app::fluidPumpIdleForTests());
+
+    app::setAnimBodyHiddenProbe({});
+    app::resetFluidPumpSourcesForTests();
+    app::resetFluidBackgroundForTests();
+    home_anim::resetForTests();
     return true;
 })
 

@@ -17,6 +17,9 @@ void install();
 //（双击展开改由 plate onPress 承接，HTCAPTION 拖拽模态循环会吞快速第二击）。
 bool logoSteady();
 
+// 窗体本体未展开（logo 稳态或收起/展开动画期）：流质与首页动画据此一律暂停。
+bool bodyCollapsed();
+
 // 右击菜单 handler 注入（宿主侧托盘同款，参数=物理屏幕坐标）：未注入右击无操作
 //——probe/测试最小链接面没有托盘菜单 TU，不得 extern 直引其定义。
 void setContextMenuHandler(std::function<bool(int, int)> handler);

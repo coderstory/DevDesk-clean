@@ -62,4 +62,10 @@ bool mainWindowVisible() {
 #endif
 }
 
+bool canQueryOffMainThread() {
+    // 查询取 glfwGetCurrentContext()：GL 上下文只在主线程 makeCurrent，
+    // 后台线程拿不到 → 必须在主线程查。
+    return false;
+}
+
 } // namespace platform::window_visibility

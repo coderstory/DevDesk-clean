@@ -22,7 +22,7 @@
 
 namespace {
 
-// 桩 Router：Home 当前页（pumpWanted 门控真路径需要 appRouter 就位）
+// 桩 Router：Home 当前页（wantsPlay 意图判定需要 appRouter 就位）
 struct HomeRouterFixture {
     class Stub : public ::core::Module {
     public:
@@ -43,9 +43,9 @@ bool floatEq(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
 }  // namespace
 
-// ── 桥缝：开关默认/持久化读回/门控（定稿 §5 泵纪律）──
+// ── 桥缝：开关默认/持久化读回/意图门控（定稿 §5 泵纪律）──
 REGISTER_TEST(home_anim_bridge_gate,
-              "home_anim: 默认开；库值读回；pumpWanted 随开关/页/减动效翻转", {
+              "home_anim: 默认开；库值读回；wantsPlay 随开关/页/减动效翻转", {
     test_support::TestEnv cfgDbEnv(kCfgPrefix, "gate", true);
     HomeRouterFixture routerFx;
     home_anim::resetForTests();
@@ -60,16 +60,16 @@ REGISTER_TEST(home_anim_bridge_gate,
     DOCTEST_CHECK_FALSE(home_anim::enabled());  // 库值关 → 读回 false
 
     home_anim::setEnabled(true);
-    DOCTEST_CHECK(::home_anim::pumpWanted());  // 开 + Home 当前 + 窗可见
+    DOCTEST_CHECK(::home_anim::wantsPlay());  // 开 + Home 当前
 
     home_anim::setEnabled(false);
-    DOCTEST_CHECK_FALSE(::home_anim::pumpWanted());  // 关 → 门控 false
+    DOCTEST_CHECK_FALSE(::home_anim::wantsPlay());  // 关 → 意图 false
     home_anim::setEnabled(true);
-    DOCTEST_CHECK(::home_anim::pumpWanted());
+    DOCTEST_CHECK(::home_anim::wantsPlay());
 
     home_anim::setReducedMotionOverride(true);
     DOCTEST_CHECK(home_anim::reducedMotion());
-    DOCTEST_CHECK_FALSE(::home_anim::pumpWanted());  // 减动效 → 停帧源（§5 降级）
+    DOCTEST_CHECK_FALSE(::home_anim::wantsPlay());  // 减动效 → 停帧源（§5 降级）
     home_anim::resetForTests();           // home_anim 侧镜像复位
     ::platform::reduced_motion::clearReducedMotionOverride();  // platform 全局单例必须显式复位
     return true;
@@ -279,5 +279,57 @@ REGISTER_TEST(home_anim_dot_resize_sequence,
         prev = n;
     }
     home_anim::resetForTests();
+    return true;
+})
+
+// ── 本体被藏不影响播放意图：意图原子量在可见性之外，恢复按恢复时刻的意图 ──
+// need#558：暂停不改意图（R4）；本体可见性只合取到泵门控，不写回意图。
+REGISTER_TEST(home_anim_body_hidden_keeps_intent,
+              "home_anim: 本体被藏 → 泵停而 wantsPlay 仍真；恢复后按意图重挂", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "bodyhidden", true);
+    HomeRouterFixture routerFx;
+    app::resetFluidBackgroundForTests();
+    app::resetFluidPumpSourcesForTests();
+    home_anim::resetForTests();
+    ::platform::reduced_motion::setReducedMotionOverride(false);
+    app::setFluidWindowVisibleMode(true);
+    app::setFluidBackgroundEnabled(false);  // 只观察首页源
+    home_anim::setEnabled(true);
+
+    app::setAnimBodyHiddenProbe([] { return true; });
+    eui::Ui ui;
+    {
+        eui::Screen screen{1600.0f, 1000.0f, 1.0f};
+        ui.begin("homebodyhidden");
+        app::drawFluidBackground(ui, screen);
+        ui.end();
+    }
+    DOCTEST_CHECK(::home_anim::wantsPlay());        // 意图为真（与可见性无关）
+    DOCTEST_CHECK(app::fluidPumpIdleForTests());    // 但泵全停（本体不可见）
+
+    app::setAnimBodyHiddenProbe([] { return false; });
+    {
+        eui::Screen screen{1600.0f, 1000.0f, 1.0f};
+        ui.begin("homebodyvisible");
+        app::drawFluidBackground(ui, screen);
+        ui.end();
+    }
+    DOCTEST_CHECK(app::fluidPumpHomeSourceForTests());  // 恢复 = 首页源唯一活源
+
+    // 意图关（档位关）时本体可见也不挂（两维独立）
+    home_anim::setEnabled(false);
+    {
+        eui::Screen screen{1600.0f, 1000.0f, 1.0f};
+        ui.begin("homeintentoff");
+        app::drawFluidBackground(ui, screen);
+        ui.end();
+    }
+    DOCTEST_CHECK(app::fluidPumpIdleForTests());
+
+    app::setAnimBodyHiddenProbe({});
+    app::resetFluidPumpSourcesForTests();
+    app::resetFluidBackgroundForTests();
+    home_anim::resetForTests();
+    ::platform::reduced_motion::clearReducedMotionOverride();
     return true;
 })
