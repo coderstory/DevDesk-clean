@@ -24,7 +24,7 @@ struct RestoreSnapshot {
 
 double ease(double t);  // 1−(1−t)³，输入钳 [0,1]
 double lerp(double from, double to, double t);
-Rect lerpRect(const Rect& from, const Rect& to, double e);  // 四边共用一条 e（I1/I2 前提）
+Rect lerpRect(const Rect& from, const Rect& to, double e);  // 四边共用一条 e（I1 前提）
 bool contains(const Rect& r, const Point& p);
 Rect squareAround(const Point& center, double side);        // C → 边长 side 的居中 R1
 // 坍缩锚点 = 活窗位置 + 瓦中心×scale。不得取快照 rect：最大化快照是工作区，
@@ -34,6 +34,13 @@ Point collapseAnchor(const Point& liveWindowPos, const Rect& tile, double scale)
 // 免窗随光标移动后相对坐标反馈漂移）
 Point dragTarget(const Point& windowPosAtPress, const Point& totalDelta);
 Rect clampInto(const Rect& r, const core::window_layout::WorkArea& area);
+// 过渡 logo 矩形（返回逻辑坐标，边长恒 kLogoTile、与动画进度无关）：中心钉在收起态
+// 窗（logoWindow）的屏幕中心，随当前窗逐帧换算——窗矩形每帧在变，取窗心会让 logo
+// 漂移。currentWindow / logoWindow 同「窗口单位」；unitsPerLogical = 窗口单位/逻辑
+// 单位（macOS 恒 1 点、Windows 为 DPI 比），**必须 > 0**，函数不做防御。logoWindow
+// 为空（未收起过）回退现窗心。
+Rect transitionLogoRect(const Rect& currentWindow, const Rect& logoWindow,
+                        double unitsPerLogical);
 // 内容层不透明度：坍缩前 120ms 1→0、展开后 120ms 0→1
 double contentOpacity(State state, double elapsedMs);
 // 每帧记账：坍缩态取冻结尺寸，展开态取当帧实况

@@ -1,7 +1,7 @@
 // tests/test_core/test_logo_collapse_state.cpp
 // need#541 logo 坍缩态纯逻辑契约：触发×状态矩阵（含 D7 更正「反向请求挂起一条、
-// 同向忽略」）、I1/I2 几何不变量、双击阈值与超时、激活归类、R1 clamp、退出账本取
-// 冻结尺寸。删掉任一分支或写坏边界时以下用例必红。
+// 同向忽略」）、I1 几何不变量、过渡 logo 恒定尺寸/钉位、双击阈值与超时、激活归类、
+// R1 clamp、退出账本取冻结尺寸。删掉任一分支或写坏边界时以下用例必红。
 #include "doctest.h"
 #include "core/logo_collapse_anim.h"
 
@@ -132,16 +132,50 @@ REGISTER_TEST(logo_i1_center_always_inside, "I1：任意 t 下 logo 中心都在
     return true;
 })
 
-REGISTER_TEST(logo_i2_margin_always_positive, "I2：logo 边长与窗口同用一条 e，边距恒正", {
-    for (int i = 0; i <= 40; ++i) {
-        const double e = i / 40.0;
-        const double w = core::logo_collapse::lerp(1000.0, core::logo_collapse::kLogoWindow, e);
-        const double h = core::logo_collapse::lerp(640.0, core::logo_collapse::kLogoWindow, e);
-        const double s = core::logo_collapse::lerp(92.4, core::logo_collapse::kLogoTile, e);
-        DOCTEST_CHECK((w - s) / 2.0 > 0.0);
-        DOCTEST_CHECK((h - s) / 2.0 > 0.0);
+REGISTER_TEST(logo_transition_size_constant, "过渡 logo：边长恒 48，与动画进度/窗矩形无关", {
+    const Rect logo{500.0, 400.0, 72.0, 72.0};
+    const Rect start{120.0, 80.0, 1000.0, 640.0};
+    for (int i = 0; i <= 4; ++i) {
+        const Rect cur = core::logo_collapse::lerpRect(start, logo, i / 4.0);
+        const Rect r = core::logo_collapse::transitionLogoRect(cur, logo, 1.0);
+        DOCTEST_CHECK(near(r.w, core::logo_collapse::kLogoTile));
+        DOCTEST_CHECK(near(r.h, core::logo_collapse::kLogoTile));
     }
-    return near((core::logo_collapse::kLogoWindow - core::logo_collapse::kLogoTile) / 2.0, 12.0);
+    return true;
+})
+
+REGISTER_TEST(logo_transition_center_pinned, "过渡 logo：中心钉在收起态窗中心，展开各进度点不漂移", {
+    // logo 态窗 (500,400) 72×72 → 中心 (536,436)
+    const Rect logo{500.0, 400.0, 72.0, 72.0};
+    const Rect start{120.0, 80.0, 1000.0, 640.0};
+    for (int i = 0; i <= 4; ++i) {
+        const Rect cur = core::logo_collapse::lerpRect(start, logo, i / 4.0);
+        const Rect r = core::logo_collapse::transitionLogoRect(cur, logo, 1.0);
+        DOCTEST_CHECK(near(cur.x + r.x + r.w * 0.5, 536.0));
+        DOCTEST_CHECK(near(cur.y + r.y + r.h * 0.5, 436.0));
+    }
+    // 收起态与 72 窗窗心重合：48 居中 = 12 留白，完整落在窗内（展开起步帧）
+    const Rect s0 = core::logo_collapse::transitionLogoRect(logo, logo, 1.0);
+    DOCTEST_CHECK(near(s0.x, 12.0));
+    DOCTEST_CHECK(near(s0.y, 12.0));
+    DOCTEST_CHECK(s0.x + s0.w <= 72.0 && s0.y + s0.h <= 72.0);
+    return true;
+})
+
+REGISTER_TEST(logo_transition_units_scale, "过渡 logo：单位比 u=2 时窗内偏移折回逻辑", {
+    const Rect win2{100.0, 50.0, 2048.0, 1280.0};
+    const Rect logo2{300.0, 200.0, 144.0, 144.0};  // 中心 (372,272)
+    const Rect r2 = core::logo_collapse::transitionLogoRect(win2, logo2, 2.0);
+    DOCTEST_CHECK(near(r2.x, (372.0 - 100.0) / 2.0 - core::logo_collapse::kLogoTile * 0.5));
+    DOCTEST_CHECK(near(r2.y, (272.0 - 50.0) / 2.0 - core::logo_collapse::kLogoTile * 0.5));
+    return near(r2.w, core::logo_collapse::kLogoTile);
+})
+
+REGISTER_TEST(logo_transition_no_anchor_fallback, "过渡 logo：未收起过（无锚）回退现窗心", {
+    const Rect start{120.0, 80.0, 1000.0, 640.0};
+    const Rect r = core::logo_collapse::transitionLogoRect(start, {}, 1.0);
+    DOCTEST_CHECK(near(start.x + r.x + r.w * 0.5, start.x + start.w * 0.5));
+    return near(start.y + r.y + r.h * 0.5, start.y + start.h * 0.5);
 })
 
 REGISTER_TEST(logo_clamp_into_workarea, "clamp：越界整体平移入工作区，未越界不动", {

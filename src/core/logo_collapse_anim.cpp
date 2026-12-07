@@ -57,6 +57,19 @@ Rect clampInto(const Rect& r, const core::window_layout::WorkArea& a) {
     out.y = maxY < a.y ? a.y : std::clamp(r.y, static_cast<double>(a.y), maxY);
     return out;
 }
+// 过渡 logo：中心钉死在收起态窗中心（logoWindow 的屏幕中心），按当前窗矩形换回
+// 逻辑坐标后居中摆放；边长恒定、与动画进度无关。契约（含义/前提）见头文件声明。
+Rect transitionLogoRect(const Rect& currentWindow, const Rect& logoWindow,
+                        double unitsPerLogical) {
+    // logoWindow 为空 = 尚未收起过（无锚点）：退回现窗心
+    const Point center =
+        logoWindow.w > 0.0 && logoWindow.h > 0.0
+            ? Point{logoWindow.x + logoWindow.w * 0.5, logoWindow.y + logoWindow.h * 0.5}
+            : Point{currentWindow.x + currentWindow.w * 0.5, currentWindow.y + currentWindow.h * 0.5};
+    const double lx = (center.x - currentWindow.x) / unitsPerLogical;
+    const double ly = (center.y - currentWindow.y) / unitsPerLogical;
+    return Rect{lx - kLogoTile * 0.5, ly - kLogoTile * 0.5, kLogoTile, kLogoTile};
+}
 double contentOpacity(State s, double ms) {
     if (s == State::Logo) return 0.0;
     if (s == State::Collapsing) return 1.0 - clamp01(ms / kFadeMs);

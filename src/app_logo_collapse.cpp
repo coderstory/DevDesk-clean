@@ -62,10 +62,13 @@ core::window_layout::WorkArea workAreaAt(const Point& p) {
     return {};
 }
 // 最大化时 getWindowPos / compose 尺寸均为还原矩形或铺满值：窗口矩形按工作区算（D3）
+// 几何用窗口单位比，见 transitionLogoRect 头文件契约（g_scale 是 contentScale，只供
+// 指针物理坐标换算，不当窗口单位比）。
 Rect windowRect(bool maximized) {
     int x = 0, y = 0;
     core::window::getWindowPos(g_handle, x, y);
-    const Rect live{double(x), double(y), g_logicalW * g_scale, g_logicalH * g_scale};
+    const double u = unitScale();
+    const Rect live{double(x), double(y), g_logicalW * u, g_logicalH * u};
     if (!maximized) return live;
     const auto a = workAreaAt(Point{live.x + 1.0, live.y + 1.0});
     return a.width > 0 && a.height > 0 ? Rect{double(a.x), double(a.y), double(a.width), double(a.height)} : live;
@@ -118,7 +121,8 @@ void tick(core::ticker::Now, void*) {
 void startAnimation() {
     if (g_handle == nullptr) return LOG_WARN("logo 坍缩：主窗句柄未就绪，本次忽略");
     const bool collapsing = g_animator.state() == State::Collapsing;
-    g_scale = unitScale();
+    const double u = unitScale();  // 窗口单位/逻辑比：几何一律用它（mac 恒 1、win DPI 比）
+    g_scale = u;
     if (collapsing) {
         RestoreSnapshot snap;
         snap.maximized = g_maximized;
@@ -134,11 +138,11 @@ void startAnimation() {
         // 左上角；活位置在最大化时为还原矩形，落原 logo 位是用户接受口径
         int wx = 0, wy = 0;
         core::window::getWindowPos(g_handle, wx, wy);
-        const Point c = collapseAnchor(Point{double(wx), double(wy)}, g_tileAbsolute, g_scale);
-        g_logoRect = clampInto(squareAround(c, kLogoWindow * g_scale), workAreaAt(c));
+        const Point c = collapseAnchor(Point{double(wx), double(wy)}, g_tileAbsolute, u);
+        g_logoRect = clampInto(squareAround(c, kLogoWindow * u), workAreaAt(c));
         // 只降下限：max=tile 会连逐帧 SetWindowPos 一起钳到 72（Windows
         // WM_GETMINMAXINFO 对程序化改尺寸同样生效），动画无从展开
-        const int tile = units(kLogoWindow * g_scale);
+        const int tile = units(kLogoWindow * u);
         core::window::setWindowSizeLimits(g_handle, tile, tile, 0, 0);
     } else {
         // 展开前放开 min=max：锁定态下每帧目标尺寸都会被钳回 logo 尺寸
@@ -159,7 +163,7 @@ void enterLogoSteadyState() {
     if (g_styledHandle == g_handle) return;
     g_styledHandle = g_handle;
     g_plateClick.cancel();  // 清上一 logo 期残留半程，免与本期首击凑成双击
-    const int tile = units(kLogoWindow * g_scale);
+    const int tile = units(kLogoWindow * unitScale());  // 窗口单位：Retina 上仍是 72 点
     core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);  // 稳态锁死
     // 悬浮置顶（老板令 2026-12-04）：logo 态是桌面悬浮件，压不住别的窗口就没法
     // 当快速入口用；展开终帧在 finishExpand 对称还原。
@@ -360,11 +364,17 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
                           wy + static_cast<int>(std::lround(e.y * s)));
         })
         .build();
-    const double side = lerp(g_tileAbsolute.w > 0.0 ? g_tileAbsolute.w : kLogoTile, kLogoTile, p);
-    const float sx = static_cast<float>(screen.width * 0.5 - side * 0.5);
-    const float sy = static_cast<float>(screen.height * 0.5 - side * 0.5);
-    ui_kit::drawDevDeskLogo(ui, "app.logo.layer", sx, sy, static_cast<float>(side),
-                            t.colors.primary, t.colors.surface);
+    // 过渡 logo：缩放只给窗体，logo 恒 48 且钉在 logo 屏幕位置；几何口径见
+    // transitionLogoRect 头文件契约，不透明度与主界面淡入/淡出互补。
+    const double u = unitScale();
+    const Rect current = windowRect(false);
+    const Rect anchor = state == State::Logo ? current : g_logoRect;
+    const Rect lr = transitionLogoRect(current, anchor, u);
+    const float logoOpacity =
+        1.0f - static_cast<float>(contentOpacity(state, g_animator.elapsedMs()));
+    ui_kit::drawDevDeskLogo(ui, "app.logo.layer", static_cast<float>(lr.x),
+                            static_cast<float>(lr.y), static_cast<float>(lr.w),
+                            t.colors.primary, t.colors.surface, logoOpacity);
 }
 
 void noteGeometryFrame(float liveW, float liveH) {
