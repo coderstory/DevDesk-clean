@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_service.h
 // Claude API Profile 服务层 + 本地 HTTP 代理（全局单例）。
 // 凭据不变量：存 claude_profiles.api_key_encrypted（分平台保护）；api_key_hint =
 // 脱敏形态，api_key_check = 全量 SHA256（变更判据）；Profile.apiKeyPlain 仅
@@ -83,10 +82,6 @@ public:
 
     core::Result<Profile> getActiveProfile();
     core::Result<void> setActiveProfile(int64_t id);
-
-    // 用当前激活 profile 重写 settings.json；通道未注入/开关关 →
-    // no-op 成功。本入口不做前置校验，调用方必须先过 validateProxyPreconditions。
-    core::Result<void> reapplyTakeOver() { return syncTakeOver(); }
 
     // 连通性测试
 

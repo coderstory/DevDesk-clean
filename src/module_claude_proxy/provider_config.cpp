@@ -1,4 +1,3 @@
-// src/module_claude_proxy/provider_config.cpp
 // 供应商完整配置纯函数实现（platform::json）
 #include "core/str_util.h"
 #include "provider_config.h"

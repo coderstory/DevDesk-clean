@@ -1,4 +1,3 @@
-// tests/test_modules/test_app_assembly.cpp
 // 应用装配层单测：门控后的注册顺序与 onStart 时序、preStart 早于一切 onStart、退出接线、
 // 文件/托盘分发、argv 接缝、空态占位注入、活门控 dispatchModuleToggle、claude 的会话内
 // 惰性装配。用桩模块 + 临时目录无头驱动真实 app_assembly 函数（不是复刻逻辑）。
@@ -34,17 +33,10 @@
 #include "platform/notification.h" // M1 接线用例（initialize spy）
 #include "platform/wallpaper_capability.h"  // wallpaper 行空工厂的唯一合法条件
 
-#include <eui/dsl_base.h>
 #include <eui/app.h>  // consumeWindowRequests：查看器分支向进程级窗口请求队列入队，用例尾清仓
 
 #include <algorithm>
-#include <chrono>
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace {
 

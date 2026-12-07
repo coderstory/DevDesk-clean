@@ -4,13 +4,7 @@
 #include "platform/http_client_ca.h"
 #include "platform/http_server.h"
 
-#include <chrono>
-#include <cstdio>
-#include <filesystem>
 #include <fstream>
-#include <cstdlib>
-#include <string>
-#include <thread>
 
 REGISTER_TEST(http_build_request, "http: build Request", {
     platform::http::Request req;

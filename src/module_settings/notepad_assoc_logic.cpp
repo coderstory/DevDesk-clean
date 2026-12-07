@@ -1,4 +1,3 @@
-// src/module_settings/notepad_assoc_logic.cpp
 // 「记事本文件关联」纯逻辑实现（契约见 notepad_assoc_logic.h）。
 #include "notepad_assoc_logic.h"
 

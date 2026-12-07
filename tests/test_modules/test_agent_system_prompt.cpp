@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_system_prompt.cpp
 // 系统提示词默认生成用例：git 分支检测（三态）+ 默认值四项齐全 + OS/架构编译期宏。
 //
 // 场景与防事故映射：
@@ -12,10 +11,7 @@
 // 测试结束自动清理临时目录。
 #include "doctest.h"
 #include "module_agent/agent_system_prompt.h"
-#include <cstdio>
-#include <filesystem>
 #include <fstream>
-#include <string>
 
 namespace {
 

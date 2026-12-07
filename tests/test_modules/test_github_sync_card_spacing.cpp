@@ -1,4 +1,3 @@
-// tests/test_modules/test_github_sync_card_spacing.cpp
 // H28（2026-10-28 两全拍板）双档护栏：
 //   ① 关键行间距 ≥ 设计系统 v1.0 间距令牌（4 超小 / 8 小 / 12 中间 / 16 常规）；
 //   ② 最小窗 1000×640@100% 档零滚动（UAT6 用户铁律延续）。
@@ -29,8 +28,6 @@
 #include <eui/dsl_base.h>
 
 #include <cmath>
-#include <string>
-#include <vector>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/platform/terminal_launch.h
 // 平台无关接口：在系统终端里打开一个程序。Windows: wt.exe 优先，缺失退化传统控制台；macOS: 写
 // .command 脚本 → /usr/bin/open；其他: NotImplemented。启动是**分离式**的：不等待被启动进程退出
 //（不持有会话句柄，停代理/退出时只能提示，不能阻止）。

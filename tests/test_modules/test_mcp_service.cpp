@@ -1,4 +1,3 @@
-// tests/test_modules/test_mcp_service.cpp
 // McpService 生命周期 + 真实 HTTP 行为（port 0 / 幂等 / 占用 / Host·Origin / 在途 stop）。
 // 纪律：测试一律 port 0（OS 分临时端口），「端口占用」用例的被占端口来自排他
 // holder bind(0) 后 getsockname 的实际端口——全文件零固定端口，防并发跑测试时
@@ -23,11 +22,7 @@
 #include "core/mcp_tool.h"
 #include "platform/http_client.h"
 
-#include <chrono>
 #include <cstdint>
-#include <memory>
-#include <string>
-#include <thread>
 #include <atomic>
 
 namespace {

@@ -1,4 +1,3 @@
-// src/platform/http_headers.h
 // HTTP 头名大小写处理：httplib::Headers 大小写不敏感，降级成 std::map（敏感）会漏命中；
 // 统一收口为「键一律小写」+ 大小写不敏感查找。
 #pragma once

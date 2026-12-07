@@ -1,4 +1,3 @@
-// src/core/platform_info_win.cpp
 #include "platform_info.h"
 
 #define WIN32_LEAN_AND_MEAN

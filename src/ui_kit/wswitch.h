@@ -1,4 +1,3 @@
-// src/ui_kit/wswitch.h
 // presentation 能力层：微信风格开关 helper（spec §4.4）。
 // 本层被 module_* 与 app 层链接，core / platform 不得反向依赖；被各页面共用。
 //

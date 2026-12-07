@@ -1,4 +1,3 @@
-// src/module_schedule/channels/fullscreen_channel.cpp
 // 全屏提醒渠道（内置渠道 "fullscreen"）。
 //
 // 契约（与 release_reminder 同源，独立最小实现）：

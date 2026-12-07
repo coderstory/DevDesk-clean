@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_links.h
 // M2 Task 7：终端行内链接识别（URL / 绝对路径）。纯函数，可 doctest 直测。
 // 列口径与 terminal_text_util 一致（ASCII 1 列、CJK/emoji 2 列）；目标为原文字节串。
 #pragma once

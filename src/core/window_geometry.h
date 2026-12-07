@@ -1,4 +1,3 @@
-// src/core/window_geometry.h
 // 窗体记忆的进程级几何账本（UAT6「记住窗体大小」）：app::compose 每帧把主窗客户区
 // 逻辑尺寸 + 最大化态记进来，退出时拍快照落盘（settings_config app_config 表）。
 // 与 window_layout（纯决策）分工：本文件只管「记录与快照」，不做屏适配——恢复侧的

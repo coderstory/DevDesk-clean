@@ -1,4 +1,3 @@
-// src/ui_kit/slider.h
 // presentation 能力层：横向滑杆 helper（UAT6.2 字号无级调节 80-130%）。
 // 本层被 module_* 与 app 层链接，core / platform 不得反向依赖；被各页面共用。
 // 色值全走 core::theme::Tokens 令牌，禁裸 hex。

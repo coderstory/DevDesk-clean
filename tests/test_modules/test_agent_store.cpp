@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_store.cpp
 // AgentStore 落库层用例：任务 → run → 消息 的回写读出、sweep 收悬挂 run、listTasks 列映射、
 // startRunExclusive 原子互斥起跑、updateTask/setTaskEnabled/getTask 往返、taskFromRow 行映射、
 // listRuns 同秒并列的 tie-break，以及 trigger_config 编解码唯一真源。
@@ -19,8 +18,6 @@
 #include "core/tool.h"
 #include "platform/json.h"
 #include <atomic>
-#include <ctime>
-#include <string>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/core/window_effect_state.h
 // 当前窗口效果档位的进程内单值 + 整面铺色 alpha 映射（header-only，无新增 .cpp）。
 // 为什么放 core：写者 = module_settings::applyWindowVisuals（settings_config.cpp），
 // 读者 = app 层 sidebar（app_sidebar.cpp）与 module_about（about_module.cpp）的

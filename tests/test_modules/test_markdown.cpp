@@ -1,4 +1,3 @@
-// tests/test_modules/test_markdown.cpp
 // md_line_scanner / md_tree 纯函数 + MarkdownModule 无头 compose / layout 冒烟。
 // 跨文件前提：
 //   - 视图状态与配置存 app_config 表（不是文件），经 core::appDatabase() 取连接。
@@ -45,22 +44,9 @@ using module::markdown::kEditorInputId;
 #include <ui_kit/density.h>  // 页内边距/页头高平台密度档（Windows 紧凑）
 #include <eui/types.h>   // 合成指针事件（块点击的 press→release 直驱）
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
-#include <iostream>
-#include <map>
-#include <memory>
-#include <string>
-#include <string_view>
 #include <system_error>
-#include <thread>
-#include <vector>
 
 extern "C" ::core::Module* create_markdown_module();
 
@@ -128,12 +114,9 @@ REGISTER_TEST(md_note_tab_close_activation_migration,
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "b.md", "# 乙\n"));
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "c.md", "# 丙\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -144,8 +127,7 @@ REGISTER_TEST(md_note_tab_close_activation_migration,
     // 真实链路开三篇：树行点击（node.0 = 根目录组行，文件 = node.1..3）
     frame("f0");
     for (int i = 1; i <= 3; ++i) {
-        const auto* row = ui.find("md.tree.node." + std::to_string(i) + ".row");
-        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node." + std::to_string(i) + ".row"));
         DOCTEST_REQUIRE(row->onClick != nullptr);
         row->onClick();
         frame("fopen");
@@ -154,8 +136,7 @@ REGISTER_TEST(md_note_tab_close_activation_migration,
     DOCTEST_CHECK(ui.find("md.note.tab.2.ind") != nullptr);  // 激活 = 最后点开
 
     // 关右缘激活 c：回退左邻 b（同式 min(idx, size-1)）
-    const auto* closeC = ui.find("md.note.tab.2.close.bg");
-    DOCTEST_REQUIRE(closeC != nullptr);
+    DOCTEST_REQUIRE_FIND(closeC, ui.find("md.note.tab.2.close.bg"));
     DOCTEST_REQUIRE(closeC->onClick != nullptr);
     closeC->onClick();
     frame("f_edge");
@@ -163,20 +144,17 @@ REGISTER_TEST(md_note_tab_close_activation_migration,
     DOCTEST_CHECK(ui.find("md.note.tab.1.ind") != nullptr);  // 激活 = b
 
     // 重开 c 并把激活移到中间 b：同下标 = 原右邻 c 接棒
-    const auto* rowC = ui.find("md.tree.node.3.row");
-    DOCTEST_REQUIRE(rowC != nullptr);
+    DOCTEST_REQUIRE_FIND(rowC, ui.find("md.tree.node.3.row"));
     DOCTEST_REQUIRE(rowC->onClick != nullptr);
     rowC->onClick();
     frame("f_reopen");
-    const auto* cardB = ui.find("md.note.tab.1.bg");
-    DOCTEST_REQUIRE(cardB != nullptr);
+    DOCTEST_REQUIRE_FIND(cardB, ui.find("md.note.tab.1.bg"));
     DOCTEST_REQUIRE(cardB->onClick != nullptr);
     cardB->onClick();
     frame("f_mid");
     DOCTEST_CHECK(ui.find("md.note.tab.1.ind") != nullptr);  // 激活 = b（中间）
 
-    const auto* closeB = ui.find("md.note.tab.1.close.bg");
-    DOCTEST_REQUIRE(closeB != nullptr);
+    DOCTEST_REQUIRE_FIND(closeB, ui.find("md.note.tab.1.close.bg"));
     DOCTEST_REQUIRE(closeB->onClick != nullptr);
     closeB->onClick();
     frame("f_right");
@@ -185,16 +163,14 @@ REGISTER_TEST(md_note_tab_close_activation_migration,
     DOCTEST_CHECK(ui.find("md.note.tab.0.ind") == nullptr);
 
     // 关非激活 a：激活 c 不动
-    const auto* closeA = ui.find("md.note.tab.0.close.bg");
-    DOCTEST_REQUIRE(closeA != nullptr);
+    DOCTEST_REQUIRE_FIND(closeA, ui.find("md.note.tab.0.close.bg"));
     DOCTEST_REQUIRE(closeA->onClick != nullptr);
     closeA->onClick();
     frame("f_inactive");
     DOCTEST_CHECK(ui.find("md.note.tab.0.ind") != nullptr);  // c 重排到 0 仍激活
 
     // 关最后一个（激活）tab：tab 条与编辑器一并消失
-    const auto* closeLast = ui.find("md.note.tab.0.close.bg");
-    DOCTEST_REQUIRE(closeLast != nullptr);
+    DOCTEST_REQUIRE_FIND(closeLast, ui.find("md.note.tab.0.close.bg"));
     DOCTEST_REQUIRE(closeLast->onClick != nullptr);
     closeLast->onClick();
     frame("f_last");
@@ -211,12 +187,9 @@ REGISTER_TEST(md_note_tab_indicator_bottom_regular_tab,
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "a.md", "# 甲\n"));
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "b.md", "# 乙\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -229,14 +202,12 @@ REGISTER_TEST(md_note_tab_indicator_bottom_regular_tab,
     // 开两篇（后开的激活），再点 tab.0 底板把激活移回首个
     frame("t0");
     for (int i = 1; i <= 2; ++i) {
-        const auto* row = ui.find("md.tree.node." + std::to_string(i) + ".row");
-        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node." + std::to_string(i) + ".row"));
         DOCTEST_REQUIRE(row->onClick != nullptr);
         row->onClick();
         frame("topen");
     }
-    const auto* bg0 = ui.find("md.note.tab.0.bg");
-    DOCTEST_REQUIRE(bg0 != nullptr);
+    DOCTEST_REQUIRE_FIND(bg0, ui.find("md.note.tab.0.bg"));
     DOCTEST_REQUIRE(bg0->onClick != nullptr);
     bg0->onClick();
     frame("t_active0");
@@ -615,9 +586,7 @@ REGISTER_TEST(md_module_compose_no_service, "markdown_module: 无服务 compose 
     std::unique_ptr<::core::Module> mod(create_markdown_module());
     mod->onStart();   // appDatabase 为 null → 跳过服务初始化
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("md_null");
     mod->compose(ui, screen);
@@ -647,14 +616,9 @@ REGISTER_TEST(md_help_button_spec,
     std::unique_ptr<::core::Module> mod(create_markdown_module());
     mod->onStart();  // appDatabase 为 null → 跳过服务初始化，页头照常渲染
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("md_help_btn");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "md_help_btn");
 
     // ① 结构：stack + .bg + .icon 三节点（旧实现是裸 text 节点占位；旧 id 现被
     //    stack 占用，.bg 子节点存在即新版结构）
@@ -675,17 +639,14 @@ REGISTER_TEST(md_help_button_spec,
     DOCTEST_CHECK(icon->text == eui::utf8(0xF059));
     // ④ flat（UAT6 阴影统一）：帮助钮与同排「+ 新建笔记」主按钮一律无阴影
     DOCTEST_CHECK(!bg->shadow.enabled);
-    const auto* newBtnBg = ui.find("md.btn.new.bg");
-    DOCTEST_REQUIRE(newBtnBg != nullptr);
+    DOCTEST_REQUIRE_FIND(newBtnBg, ui.find("md.btn.new.bg"));
     DOCTEST_CHECK(!newBtnBg->shadow.enabled);
     // ⑤ tooltip 绑定：节点在 + source 指向帮助钮 bg + 快捷键一句话说明
     //   （hover 弹回「问号钮看着可点却无解释」的回归锁）
-    const auto* tip = ui.find("md.help.icon.tooltip");
-    DOCTEST_REQUIRE(tip != nullptr);
+    DOCTEST_REQUIRE_FIND(tip, ui.find("md.help.icon.tooltip"));
     DOCTEST_CHECK(tip->hoverOpacitySourceId.find("md.help.icon.bg") !=
                   std::string::npos);
-    const auto* tipText = ui.find("md.help.icon.tooltip.text");
-    DOCTEST_REQUIRE(tipText != nullptr);
+    DOCTEST_REQUIRE_FIND(tipText, ui.find("md.help.icon.tooltip.text"));
     // 修饰键显示名平台化（core::platform_info::shortcutModifierLabel）：macOS ⌘ / Win Ctrl
     DOCTEST_CHECK(tipText->text ==
                   "快捷键：" + core::platform_info::shortcutModifierLabel() +
@@ -709,8 +670,7 @@ REGISTER_TEST(md_module_db_import_reloads_list,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     eui::Screen screen{1600.0f, 1000.0f};
     eui::Ui ui;
@@ -767,8 +727,7 @@ REGISTER_TEST(md_module_poll_seam_is_live,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
     eui::Screen screen{1600.0f, 1000.0f};
     eui::Ui ui;
     auto frame = [&](const char* page) {
@@ -828,12 +787,9 @@ REGISTER_TEST(md_module_compose_phase1, "markdown_module: Phase 1 三态/大纲/
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -844,11 +800,9 @@ REGISTER_TEST(md_module_compose_phase1, "markdown_module: Phase 1 三态/大纲/
     // 帧1：二级目录树（单根文件 → [0]=「根目录」文件夹行，[1]=note.md）
     // 点击文件行打开笔记（真实 onClick 链路）
     frame("f1");
-    const auto* folderRow = ui.find("md.tree.node.0.row");
-    DOCTEST_REQUIRE(folderRow != nullptr);
+    DOCTEST_REQUIRE_FIND(folderRow, ui.find("md.tree.node.0.row"));
     DOCTEST_REQUIRE(folderRow->onClick != nullptr);
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     // 2026-10-25 批H：未选行弃白卡 chip 改无底色（侧栏同款，用户拍板树样式收口）
     DOCTEST_CHECK(fileRow->color.a == 0.0f);
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
@@ -859,17 +813,14 @@ REGISTER_TEST(md_module_compose_phase1, "markdown_module: Phase 1 三态/大纲/
     frame("f2");
     DOCTEST_CHECK(ui.find(kEditorInputId) != nullptr);
     DOCTEST_CHECK(ui.find("md.preview.scroll") == nullptr);
-    const auto* save = ui.find("md.status.save");
-    DOCTEST_REQUIRE(save != nullptr);
+    DOCTEST_REQUIRE_FIND(save, ui.find("md.status.save"));
     DOCTEST_CHECK(save->text.find("note.md") != std::string::npos);
     DOCTEST_CHECK(save->text.find("已保存") != std::string::npos);
-    const auto* edDefault = ui.find(kEditorInputId);
-    DOCTEST_REQUIRE(edDefault != nullptr);
+    DOCTEST_REQUIRE_FIND(edDefault, ui.find(kEditorInputId));
     DOCTEST_CHECK_EQ(edDefault->x, 8.0f);   // 列内左留白 = kTextColumnInsetX
 
     // 帧3：顶栏大纲开关 → 浮动面板出现，两个标题条目
-    const auto* toggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(toggle->onClick != nullptr);
     toggle->onClick();
     frame("f3");
@@ -883,8 +834,7 @@ REGISTER_TEST(md_module_compose_phase1, "markdown_module: Phase 1 三态/大纲/
     DOCTEST_CHECK_EQ(h2->text, std::string("标题二"));
 
     // 大纲跳转：点第二个标题 → InputState.cursor 写到该标题行首（byteOffset）
-    const auto* out2 = ui.find("md.outline.item.1.row");
-    DOCTEST_REQUIRE(out2 != nullptr);
+    DOCTEST_REQUIRE_FIND(out2, ui.find("md.outline.item.1.row"));
     DOCTEST_REQUIRE(out2->onClick != nullptr);
     out2->onClick();
     const auto& st = ui.state<components::input_detail::InputModel::InputState>(kEditorInputId);
@@ -893,8 +843,7 @@ REGISTER_TEST(md_module_compose_phase1, "markdown_module: Phase 1 三态/大纲/
     DOCTEST_CHECK_EQ(st.cursor, static_cast<int>(headings[1].byteOffset));
 
     // 面板可关闭（button 组件把 onClick 挂在 .bg 子元素上）
-    const auto* closeBtn = ui.find("md.outline.panel.close.bg");
-    DOCTEST_REQUIRE(closeBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(closeBtn, ui.find("md.outline.panel.close.bg"));
     DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
     closeBtn->onClick();
     frame("f3b");
@@ -932,12 +881,9 @@ REGISTER_TEST(md_find_bar_shortcuts,
     test_support::MdHeadlessEnv env(kDirPrefix, "findbar", kDbName);
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "alpha beta\nalpha\n"));
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -945,8 +891,7 @@ REGISTER_TEST(md_find_bar_shortcuts,
         ui.end();
     };
     frame("fb1");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("fb2");
@@ -979,12 +924,9 @@ REGISTER_TEST(md_module_compose_tree, "markdown_module: W8 目录树展开收起
     DOCTEST_REQUIRE(writeTextFile(env.dir / "work" / "week.md", "# week\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "solo.md", "# solo\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -1016,8 +958,7 @@ REGISTER_TEST(md_module_compose_tree, "markdown_module: W8 目录树展开收起
 
     // 帧2：点**箭头命中区**收起 inbox → inbox 的文件行消失（文件夹行保留，箭头变 ▸）
     //。「行体点击 = 选中目录」「箭头点击 = 收起/展开」是两个命中区，行体不再收起
-    const auto* folder = ui.find("md.tree.node.2.toggle");
-    DOCTEST_REQUIRE(folder != nullptr);
+    DOCTEST_REQUIRE_FIND(folder, ui.find("md.tree.node.2.toggle"));
     DOCTEST_REQUIRE(folder->onClick != nullptr);
     folder->onClick();
     frame("t2");
@@ -1032,15 +973,13 @@ REGISTER_TEST(md_module_compose_tree, "markdown_module: W8 目录树展开收起
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.4.name")->text, std::string("week.md"));
 
     // 帧3：再点箭头展开 → 文件行回来
-    const auto* folder2 = ui.find("md.tree.node.2.toggle");
-    DOCTEST_REQUIRE(folder2 != nullptr);
+    DOCTEST_REQUIRE_FIND(folder2, ui.find("md.tree.node.2.toggle"));
     folder2->onClick();
     frame("t3");
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.3.name")->text, std::string("idea.md"));
 
     // 帧4：点文件行 → 打开笔记（真实链路）
-    const auto* fileRow = ui.find("md.tree.node.3.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.3.row"));
     fileRow->onClick();
     frame("t4");
     DOCTEST_CHECK(ui.find(kEditorInputId) != nullptr);
@@ -1067,17 +1006,11 @@ REGISTER_TEST(md_tree_row_geometry,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周会" / "纪要.md", "# 纪要\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("treegeom");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "treegeom");
 
     // 行序（根组置顶 + 组内文件在前/子夹在后）：
     //   [0] 根目录(夹,d0) [1] solo.md(文件,d1) [2] 工作(夹,d1)
@@ -1155,11 +1088,9 @@ REGISTER_TEST(md_tree_row_geometry,
     DOCTEST_CHECK_EQ(arrowFontSize, ui.find("md.tree.node.4.arrow")->fontSize);
     // 折叠态（▸）与展开态（▾）同一字号口径：点根组行的**箭头命中区**收起 →
     // 箭头文本变 ▸、字号不变。行体点击 = 选中后，收起只剩箭头命中区这一个入口。
-    const auto* rootRow = ui.find("md.tree.node.0.row");
-    DOCTEST_REQUIRE(rootRow != nullptr);
+    DOCTEST_REQUIRE_FIND(rootRow, ui.find("md.tree.node.0.row"));
     DOCTEST_REQUIRE(rootRow->onClick != nullptr);
-    const auto* rootToggle = ui.find("md.tree.node.0.toggle");
-    DOCTEST_REQUIRE(rootToggle != nullptr);
+    DOCTEST_REQUIRE_FIND(rootToggle, ui.find("md.tree.node.0.toggle"));
     DOCTEST_REQUIRE(rootToggle->onClick != nullptr);
     // 箭头命中区落在行体之上（命中测试取最后声明的匹配兄弟 → 点箭头不会选中）
     DOCTEST_CHECK(rootToggle->frame.x < rootRow->frame.x + rootRow->frame.width);
@@ -1169,18 +1100,13 @@ REGISTER_TEST(md_tree_row_geometry,
     DOCTEST_CHECK_EQ(rootToggle->frame.width, 44.0f);
     const eui::Color rowColorBefore = rootRow->color;
     rootToggle->onClick();
-    ui.begin("treegeom2");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
-    const auto* collapsedArrow = ui.find("md.tree.node.0.arrow");
-    DOCTEST_REQUIRE(collapsedArrow != nullptr);
+    test_support::composePage(mod, ui, screen, "treegeom2");
+    DOCTEST_REQUIRE_FIND(collapsedArrow, ui.find("md.tree.node.0.arrow"));
     DOCTEST_CHECK_EQ(collapsedArrow->fontFamily, std::string("Icon"));
     DOCTEST_CHECK_EQ(collapsedArrow->text, ::eui::utf8(0xF054u));  // chevron-right = 折叠
     DOCTEST_CHECK_EQ(collapsedArrow->fontSize, arrowFontSize);
     // 点箭头只收起、不改选中：根组行底色与收起前一致
-    const auto* rootRowAfter = ui.find("md.tree.node.0.row");
-    DOCTEST_REQUIRE(rootRowAfter != nullptr);
+    DOCTEST_REQUIRE_FIND(rootRowAfter, ui.find("md.tree.node.0.row"));
     DOCTEST_CHECK(colorEq(rootRowAfter->color, rowColorBefore));
 
     mod->onStop();
@@ -1203,12 +1129,9 @@ REGISTER_TEST(md_tree_panel_collapse,
         &env.db->db(), module::markdown::kMarkdownViewStateModule,
         "{\"mode\": 0, \"collapsedDirs\": [], \"treePanelCollapsed\": true}"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     int n = 0;
     auto frame = [&]() {
@@ -1225,14 +1148,12 @@ REGISTER_TEST(md_tree_panel_collapse,
     // 帧1：loadViewState 读回折叠态 → 启动即钉 0（无起播动画）；树列 0 宽占位、
     // bg/内容全不画，边界把手在场（收起态：在编辑左缘）
     frame();
-    const auto* treeSlot = ui.find("md.tree");
-    DOCTEST_REQUIRE(treeSlot != nullptr);
+    DOCTEST_REQUIRE_FIND(treeSlot, ui.find("md.tree"));
     DOCTEST_CHECK_EQ(treeSlot->frame.width, 0.0f);
     DOCTEST_CHECK(ui.find("md.tree.bg") == nullptr);
     DOCTEST_CHECK(ui.find("md.search") == nullptr);
     DOCTEST_CHECK(ui.find("md.tree.node.0.name") == nullptr);
-    const auto* handle = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handle != nullptr);
+    DOCTEST_REQUIRE_FIND(handle, ui.find("md.tree.handle.bg"));
     DOCTEST_REQUIRE(handle->onClick != nullptr);
 
     // 展开：点把手 → 中间帧 0 < w < 224（lerp 起步帧），内容未到门槛（<220）不画；
@@ -1249,8 +1170,7 @@ REGISTER_TEST(md_tree_panel_collapse,
     settle();
     DOCTEST_CHECK_EQ(ui.find("md.tree.bg")->frame.width, 224.0f);
     DOCTEST_CHECK(ui.find("md.search") != nullptr);
-    const auto* handleAfter = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handleAfter != nullptr);
+    DOCTEST_REQUIRE_FIND(handleAfter, ui.find("md.tree.handle.bg"));
     DOCTEST_REQUIRE(handleAfter->onClick != nullptr);
 
     // 收起：点把手 → 中间帧宽度已收缩且内容即隐；
@@ -1266,11 +1186,9 @@ REGISTER_TEST(md_tree_panel_collapse,
         true);
     settle();
     DOCTEST_CHECK(ui.find("md.tree.bg") == nullptr);
-    const auto* handleBack = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handleBack != nullptr);
+    DOCTEST_REQUIRE_FIND(handleBack, ui.find("md.tree.handle.bg"));
     DOCTEST_REQUIRE(handleBack->onClick != nullptr);
-    const auto* ed = ui.find("md.editor");
-    DOCTEST_REQUIRE(ed != nullptr);
+    DOCTEST_REQUIRE_FIND(ed, ui.find("md.editor"));
     const float pad = ui_kit::density::pageInsetV();
     DOCTEST_CHECK_EQ(ed->frame.x, pad + 16.0f);   // pad + gap（树 0 宽占位仍留一道 gap）
     DOCTEST_CHECK_EQ(ed->frame.width, (1600.0f - pad * 2.0f) - 16.0f);
@@ -1291,12 +1209,9 @@ REGISTER_TEST(md_tree_expand_fab_clears_editor,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     int n = 0;
     auto frame = [&]() {
@@ -1311,14 +1226,12 @@ REGISTER_TEST(md_tree_expand_fab_clears_editor,
 
     // 展开态：打开笔记（输入框在场）→ 把手在树右缘
     settle();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     settle();
     DOCTEST_REQUIRE(ui.find(kEditorInputId) != nullptr);
-    const auto* handleExp = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handleExp != nullptr);  // 把手两态常驻
+    DOCTEST_REQUIRE_FIND(handleExp, ui.find("md.tree.handle.bg")); // 把手两态常驻
 
     // 收起态：把手移到编辑左缘，与编辑列壳/灰底/输入框零重叠
     DOCTEST_REQUIRE(handleExp->onClick != nullptr);
@@ -1359,12 +1272,9 @@ REGISTER_TEST(md_tree_panel_anim_frame_pump,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     int n = 0;
     auto frame = [&]() {
@@ -1378,8 +1288,7 @@ REGISTER_TEST(md_tree_panel_anim_frame_pump,
     // 起点：展开态钉 224（UAT6：onFrame 收敛泵已卸）
     frame();
     DOCTEST_CHECK_EQ(treeW(), 224.0f);
-    const auto* handle = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handle != nullptr);
+    DOCTEST_REQUIRE_FIND(handle, ui.find("md.tree.handle.bg"));
     DOCTEST_REQUIRE(handle->onClick != nullptr);
 
     // 真实序列：点把手 → 单帧宽度已向目标移动（不得原地）
@@ -1399,8 +1308,7 @@ REGISTER_TEST(md_tree_panel_anim_frame_pump,
         prev = w;
     }
     DOCTEST_CHECK_EQ(treeW(), 0.0f);
-    const auto* handleCol = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handleCol != nullptr);
+    DOCTEST_REQUIRE_FIND(handleCol, ui.find("md.tree.handle.bg"));
     DOCTEST_REQUIRE(handleCol->onClick != nullptr);
 
     // 反向真实序列：点把手 → 单帧已起步 → 逐帧单调收敛 224、把手仍在场
@@ -1422,20 +1330,17 @@ REGISTER_TEST(md_tree_panel_anim_frame_pump,
 
     // 零漂移锁：收敛态反复开关大纲若干轮——每轮 1 帧（真机每次输入恰供一帧），
     // 树宽钉 224 不爬、编辑列 x/宽与首轮逐位相等（真机「逐轮漂移」的反向锁）
-    const auto* otoggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(otoggle != nullptr);
+    DOCTEST_REQUIRE_FIND(otoggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(otoggle->onClick != nullptr);
     otoggle->onClick();  // 开（首轮基准）
     frame();
     DOCTEST_CHECK(ui.find("md.outline.panel.bg") != nullptr);
     DOCTEST_CHECK_EQ(treeW(), 224.0f);
-    const auto* ed = ui.find("md.editor");
-    DOCTEST_REQUIRE(ed != nullptr);
+    DOCTEST_REQUIRE_FIND(ed, ui.find("md.editor"));
     const float edX = ed->frame.x;
     const float edW = ed->frame.width;
     DOCTEST_CHECK_EQ(edX, ui_kit::density::pageInsetV() + 224.0f + 16.0f);  // pad + 树宽 + gap
-    const auto* otoggle2 = ui.find("md.outline.toggle.hit");   // 前一帧已重建树，重取
-    DOCTEST_REQUIRE(otoggle2 != nullptr);
+    DOCTEST_REQUIRE_FIND(otoggle2, ui.find("md.outline.toggle.hit")); // 前一帧已重建树，重取
     DOCTEST_REQUIRE(otoggle2->onClick != nullptr);
     otoggle2->onClick();  // 关
     frame();
@@ -1445,8 +1350,7 @@ REGISTER_TEST(md_tree_panel_anim_frame_pump,
     for (int round = 0; round < 3; ++round) {
         // 元素每帧重建、跨帧指针悬垂——每轮必须当前帧重取再点（旧 otoggle
         // 悬垂调用 = bad_function_call，onFrame 泵元素改变堆布局时必现）
-        const auto* rt = ui.find("md.outline.toggle.hit");
-        DOCTEST_REQUIRE(rt != nullptr);
+        DOCTEST_REQUIRE_FIND(rt, ui.find("md.outline.toggle.hit"));
         DOCTEST_REQUIRE(rt->onClick != nullptr);
         rt->onClick();
         frame();
@@ -1478,12 +1382,9 @@ REGISTER_TEST(md_tree_rows_model_reuse,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "d" / "x.md", "# X\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     int n = 0;
     auto frame = [&]() {
@@ -1550,12 +1451,9 @@ REGISTER_TEST(md_module_wechat_surfaces,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n\n## B\n\n正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     int n = 0;
     auto frame = [&]() {
@@ -1569,8 +1467,7 @@ REGISTER_TEST(md_module_wechat_surfaces,
 
     // 打开 note.md（树 [0]=根目录 [1]=note.md）→ 编辑态锁定面
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame();
@@ -1588,49 +1485,40 @@ REGISTER_TEST(md_module_wechat_surfaces,
     DOCTEST_REQUIRE(tabBg != nullptr);
     DOCTEST_CHECK(colorEq(tabBg->color, wc.surfaceElevated));
     DOCTEST_CHECK(colorEq(ui.find("md.search.hit")->color, wc.surface));
-    const auto* edShell = ui.find("md.editor.shell");
-    DOCTEST_REQUIRE(edShell != nullptr);
+    DOCTEST_REQUIRE_FIND(edShell, ui.find("md.editor.shell"));
     DOCTEST_CHECK(colorEq(edShell->color,
                           ui_kit::glassFill(core::theme::current())));
-    const auto* edHit = ui.find("md.editor.input.hit");
-    DOCTEST_REQUIRE(edHit != nullptr);
+    DOCTEST_REQUIRE_FIND(edHit, ui.find("md.editor.input.hit"));
     DOCTEST_CHECK(colorEq(edHit->color, eui::Color{0.0f, 0.0f, 0.0f, 0.0f}));   // input 全透明依附壳（池128）
-    const auto* statusDivider = ui.find("md.status.divider");
-    DOCTEST_REQUIRE(statusDivider != nullptr);
+    DOCTEST_REQUIRE_FIND(statusDivider, ui.find("md.status.divider"));
     DOCTEST_CHECK(colorEq(statusDivider->color, wc.borderDefault));
 
     // 实时态：live 列同款单层玻璃壳（池128；旧 md.live.bg 列底已删）
     DOCTEST_REQUIRE(cycle());   // 编辑 → 实时
     frame();
-    const auto* liveShell = ui.find("md.live.shell");
-    DOCTEST_REQUIRE(liveShell != nullptr);
+    DOCTEST_REQUIRE_FIND(liveShell, ui.find("md.live.shell"));
     DOCTEST_CHECK(colorEq(liveShell->color,
                           ui_kit::glassFill(core::theme::current())));
-    const auto* liveHit = ui.find("md.live.input.hit");
-    DOCTEST_REQUIRE(liveHit != nullptr);
+    DOCTEST_REQUIRE_FIND(liveHit, ui.find("md.live.input.hit"));
     DOCTEST_CHECK(colorEq(liveHit->color, wc.surface));
 
     // 双栏：两列同为单层玻璃壳（池128）
     DOCTEST_REQUIRE(cycle());   // 实时 → 双栏
     frame();
-    const auto* edShell2 = ui.find("md.editor.shell");
-    DOCTEST_REQUIRE(edShell2 != nullptr);
+    DOCTEST_REQUIRE_FIND(edShell2, ui.find("md.editor.shell"));
     DOCTEST_CHECK(colorEq(edShell2->color,
                           ui_kit::glassFill(core::theme::current())));
-    const auto* pvShell = ui.find("md.preview.shell");
-    DOCTEST_REQUIRE(pvShell != nullptr);
+    DOCTEST_REQUIRE_FIND(pvShell, ui.find("md.preview.shell"));
     DOCTEST_CHECK(colorEq(pvShell->color,
                           ui_kit::glassFill(core::theme::current())));
 
     // 大纲浮面板：底 = 白卡（曾 = surfaceElevated，米黄根源之一）；
     // 行选中浅灰 / 未选白卡。反向锁：不许回退暖橙 surfaceElevated。
-    const auto* outlineToggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(outlineToggle != nullptr);
+    DOCTEST_REQUIRE_FIND(outlineToggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(outlineToggle->onClick != nullptr);
     outlineToggle->onClick();
     frame();
-    const auto* outlineBg = ui.find("md.outline.panel.bg");
-    DOCTEST_REQUIRE(outlineBg != nullptr);
+    DOCTEST_REQUIRE_FIND(outlineBg, ui.find("md.outline.panel.bg"));
     DOCTEST_CHECK(colorEq(outlineBg->color, cardBg));
     // B2 描边存在性（H10 门禁）：大纲浮面板白卡须有 1px 描边
     DOCTEST_CHECK(outlineBg->border.width >= 1.0f);
@@ -1654,38 +1542,30 @@ REGISTER_TEST(md_module_empty_tree, "markdown_module: W9 空目录根组标题+�
     test_support::MdHeadlessEnv env(kDirPrefix, "empty", kDbName);
     DOCTEST_REQUIRE(env.db != nullptr);  // 不写任何笔记 → 空目录
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("e1");
     mod->compose(ui, screen);
     ui.end();
 
     // 空目录：根组标题行 + 空态提示同显（📁 用 fa-folder icon 元素）
-    const auto* rootHeader = ui.find("md.tree.node.0.name");
-    DOCTEST_REQUIRE(rootHeader != nullptr);
+    DOCTEST_REQUIRE_FIND(rootHeader, ui.find("md.tree.node.0.name"));
     DOCTEST_CHECK_EQ(rootHeader->text, std::string("根目录"));
-    const auto* rootIcon = ui.find("md.tree.node.0.ficon");
-    DOCTEST_REQUIRE(rootIcon != nullptr);
+    DOCTEST_REQUIRE_FIND(rootIcon, ui.find("md.tree.node.0.ficon"));
     DOCTEST_CHECK_EQ(rootIcon->fontFamily, std::string("Icon"));  // FA 路由
     DOCTEST_CHECK_EQ(rootIcon->text, eui::utf8(0xF07B));          // fa-folder
-    const auto* hint = ui.find("md.tree.empty");
-    DOCTEST_REQUIRE(hint != nullptr);
+    DOCTEST_REQUIRE_FIND(hint, ui.find("md.tree.empty"));
     DOCTEST_CHECK(hint->text.find("还没有笔记") != std::string::npos);
 
     // 搜索框 placeholder：空输入 + 未聚焦时也渲染（EUI-NEO input 只要 text 为空
     // 就画 placeholder，与焦点无关）。🔍 用 FA 浮层 icon（fa-magnifying-glass）
-    const auto* search = ui.find("md.search.text");
-    DOCTEST_REQUIRE(search != nullptr);
+    DOCTEST_REQUIRE_FIND(search, ui.find("md.search.text"));
     // 2026-11-01：占位文案收敛为「搜索」——固定宽度的输入框里，字号放大后
     // 4 个汉字会溢出被裁，语义改由放大镜图标承载。
     DOCTEST_CHECK_EQ(search->text, std::string("搜索"));
-    const auto* searchIcon = ui.find("md.search.icon");
-    DOCTEST_REQUIRE(searchIcon != nullptr);
+    DOCTEST_REQUIRE_FIND(searchIcon, ui.find("md.search.icon"));
     DOCTEST_CHECK_EQ(searchIcon->fontFamily, std::string("Icon"));
     DOCTEST_CHECK_EQ(searchIcon->text, eui::utf8(0xF002));
 
@@ -1700,12 +1580,9 @@ REGISTER_TEST(md_module_new_folder, "markdown_module: W9 新建文件夹入口�
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "solo.md", "# solo\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -1716,16 +1593,14 @@ REGISTER_TEST(md_module_new_folder, "markdown_module: W9 新建文件夹入口�
     // 帧1：左栏有「+ 文件夹」按钮；点开弹窗
     frame("nf1");
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.0.name")->text, std::string("根目录"));
-    const auto* folderBtn = ui.find("md.tree.newfolder.bg");
-    DOCTEST_REQUIRE(folderBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(folderBtn, ui.find("md.tree.newfolder.bg"));
     DOCTEST_REQUIRE(folderBtn->onClick != nullptr);
     folderBtn->onClick();
     frame("nf2");
     DOCTEST_CHECK(ui.find("md.dialog.newfolder.input") != nullptr);
 
     // 输入文件夹名（真实 onTextInput 链路 → onChange → newFolderName_）
-    const auto* input = ui.find("md.dialog.newfolder.input.hit");
-    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE_FIND(input, ui.find("md.dialog.newfolder.input.hit"));
     DOCTEST_REQUIRE(input->onTextInput != nullptr);
     core::TextInputEvent tie;
     tie.text = "工作";
@@ -1733,14 +1608,12 @@ REGISTER_TEST(md_module_new_folder, "markdown_module: W9 新建文件夹入口�
     frame("nf3");
 
     // 点「创建」→ 磁盘建目录 + 树里出现空文件夹行（node.2，无子行）
-    const auto* confirm = ui.find("md.dialog.newfolder.confirm.bg");
-    DOCTEST_REQUIRE(confirm != nullptr);
+    DOCTEST_REQUIRE_FIND(confirm, ui.find("md.dialog.newfolder.confirm.bg"));
     DOCTEST_REQUIRE(confirm->onClick != nullptr);
     confirm->onClick();
     frame("nf4");
     // 弹窗已关（dialog 节点常驻，靠 opacity 显隐）
-    const auto* dialogPanel = ui.find("md.dialog.newfolder.panel");
-    DOCTEST_REQUIRE(dialogPanel != nullptr);
+    DOCTEST_REQUIRE_FIND(dialogPanel, ui.find("md.dialog.newfolder.panel"));
     DOCTEST_CHECK_EQ(dialogPanel->opacity, 0.0f);
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.0.name")->text, std::string("根目录"));
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.1.name")->text, std::string("solo.md"));
@@ -1756,14 +1629,12 @@ REGISTER_TEST(md_module_new_folder, "markdown_module: W9 新建文件夹入口�
     // 注意：新建文件夹会把**选中目录**挪到刚建的那个夹（与 selectDir 口径一致）。
     // 这里先点根目录行把选中态放回根，再验证「名字带
     // 子路径」这条语义——顺带覆盖「点根目录行 = 选中根」。
-    const auto* rootRowSel = ui.find("md.tree.node.0.row");
-    DOCTEST_REQUIRE(rootRowSel != nullptr);
+    DOCTEST_REQUIRE_FIND(rootRowSel, ui.find("md.tree.node.0.row"));
     DOCTEST_REQUIRE(rootRowSel->onClick != nullptr);
     rootRowSel->onClick();
     frame("nf4b");
     // 选中根目录后，新建笔记弹窗提示行必须写明落点 = 根目录（不是子夹）
-    const auto* nfHint = ui.find("md.dialog.new.hint");
-    DOCTEST_REQUIRE(nfHint != nullptr);
+    DOCTEST_REQUIRE_FIND(nfHint, ui.find("md.dialog.new.hint"));
     DOCTEST_CHECK(nfHint->text.find("根目录") != std::string::npos);
     // H29：文件夹行一律无选中视觉（选中/未选中同观感：透明底 + 无绿竖线）；
     // 选中态只做「新建落点」状态锚，已由上方提示行断言
@@ -1775,18 +1646,15 @@ REGISTER_TEST(md_module_new_folder, "markdown_module: W9 新建文件夹入口�
     DOCTEST_CHECK(workRowNow->color.a == 0.0f);
     DOCTEST_CHECK(ui.find("md.tree.node.0.accent") == nullptr);
     DOCTEST_CHECK(ui.find("md.tree.node.2.accent") == nullptr);
-    const auto* noteBtn = ui.find("md.tree.new.bg");
-    DOCTEST_REQUIRE(noteBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(noteBtn, ui.find("md.tree.new.bg"));
     noteBtn->onClick();
     frame("nf5");
-    const auto* noteInput = ui.find("md.dialog.new.input.hit");
-    DOCTEST_REQUIRE(noteInput != nullptr);
+    DOCTEST_REQUIRE_FIND(noteInput, ui.find("md.dialog.new.input.hit"));
     core::TextInputEvent tie2;
     tie2.text = "工作/周会";
     noteInput->onTextInput(tie2);
     frame("nf6");
-    const auto* noteConfirm = ui.find("md.dialog.new.confirm.bg");
-    DOCTEST_REQUIRE(noteConfirm != nullptr);
+    DOCTEST_REQUIRE_FIND(noteConfirm, ui.find("md.dialog.new.confirm.bg"));
     noteConfirm->onClick();
     frame("nf7");
     // 文件真实落盘在子目录，树里 工作 组下出现 周会.md
@@ -1812,12 +1680,9 @@ REGISTER_TEST(md_module_new_folder_parent,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -1830,22 +1695,18 @@ REGISTER_TEST(md_module_new_folder_parent,
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.0.name")->text, std::string("根目录"));
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.1.name")->text, std::string("工作"));
     DOCTEST_CHECK_EQ(ui.find("md.tree.node.2.name")->text, std::string("周报.md"));
-    const auto* folderBtn = ui.find("md.tree.newfolder.bg");
-    DOCTEST_REQUIRE(folderBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(folderBtn, ui.find("md.tree.newfolder.bg"));
     folderBtn->onClick();
     frame("np2");
 
     // 父目录下拉默认第 0 项（根目录）；点开选「工作」
-    const auto* ddLabel = ui.find("md.dialog.newfolder.parent.dd.label");
-    DOCTEST_REQUIRE(ddLabel != nullptr);
+    DOCTEST_REQUIRE_FIND(ddLabel, ui.find("md.dialog.newfolder.parent.dd.label"));
     DOCTEST_CHECK_EQ(ddLabel->text, std::string("根目录"));
-    const auto* ddField = ui.find("md.dialog.newfolder.parent.dd.field");
-    DOCTEST_REQUIRE(ddField != nullptr);
+    DOCTEST_REQUIRE_FIND(ddField, ui.find("md.dialog.newfolder.parent.dd.field"));
     DOCTEST_REQUIRE(ddField->onClick != nullptr);
     ddField->onClick();
     frame("np3");
-    const auto* parentItem1 = ui.find("md.dialog.newfolder.parent.dd.item.1");
-    DOCTEST_REQUIRE(parentItem1 != nullptr);
+    DOCTEST_REQUIRE_FIND(parentItem1, ui.find("md.dialog.newfolder.parent.dd.item.1"));
     DOCTEST_REQUIRE(parentItem1->onClick != nullptr);
     parentItem1->onClick();
     frame("np4");
@@ -1853,15 +1714,13 @@ REGISTER_TEST(md_module_new_folder_parent,
                      std::string("工作"));
 
     // 输入子夹名 + 创建 → 父目录 工作 ⇒ 工作/周会（磁盘真实建出）
-    const auto* input = ui.find("md.dialog.newfolder.input.hit");
-    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE_FIND(input, ui.find("md.dialog.newfolder.input.hit"));
     DOCTEST_REQUIRE(input->onTextInput != nullptr);
     core::TextInputEvent tie;
     tie.text = "周会";
     input->onTextInput(tie);
     frame("np5");
-    const auto* confirm = ui.find("md.dialog.newfolder.confirm.bg");
-    DOCTEST_REQUIRE(confirm != nullptr);
+    DOCTEST_REQUIRE_FIND(confirm, ui.find("md.dialog.newfolder.confirm.bg"));
     DOCTEST_REQUIRE(confirm->onClick != nullptr);
     confirm->onClick();
     frame("np6");
@@ -1915,14 +1774,12 @@ REGISTER_TEST(md_module_new_folder_parent,
 
     // 弹窗默认上级 = **当前选中目录**（刚建好的 工作/周会），不是硬编码的根目录，
     // 也不是「一级夹拿不到就只能给根」——二级目录同样能当上级
-    const auto* folderBtn2 = ui.find("md.tree.newfolder.bg");
-    DOCTEST_REQUIRE(folderBtn2 != nullptr);
+    DOCTEST_REQUIRE_FIND(folderBtn2, ui.find("md.tree.newfolder.bg"));
     folderBtn2->onClick();
     frame("np7");
     DOCTEST_CHECK_EQ(ui.find("md.dialog.newfolder.parent.dd.label")->text,
                      std::string("工作/周会"));
-    const auto* ddField2 = ui.find("md.dialog.newfolder.parent.dd.field");
-    DOCTEST_REQUIRE(ddField2 != nullptr);
+    DOCTEST_REQUIRE_FIND(ddField2, ui.find("md.dialog.newfolder.parent.dd.field"));
     DOCTEST_REQUIRE(ddField2->onClick != nullptr);
     ddField2->onClick();  // 展开下拉（真实 onClick 链路）
     frame("np8");
@@ -1946,14 +1803,12 @@ REGISTER_TEST(md_module_new_folder_parent,
         std::this_thread::sleep_for(std::chrono::milliseconds(5200));
         frame("np10");  // 本帧 pollDiskChangesIfDue 消费 indexDirty → refreshList（候选列表变了）
     }
-    const auto* input2 = ui.find("md.dialog.newfolder.input.hit");
-    DOCTEST_REQUIRE(input2 != nullptr);
+    DOCTEST_REQUIRE_FIND(input2, ui.find("md.dialog.newfolder.input.hit"));
     core::TextInputEvent tie2;
     tie2.text = "漂移夹";
     input2->onTextInput(tie2);
     frame("np11");
-    const auto* confirm2 = ui.find("md.dialog.newfolder.confirm.bg");
-    DOCTEST_REQUIRE(confirm2 != nullptr);
+    DOCTEST_REQUIRE_FIND(confirm2, ui.find("md.dialog.newfolder.confirm.bg"));
     confirm2->onClick();
     frame("np12");
     DOCTEST_CHECK(fs::is_directory(env.dir / "工作" / "漂移夹"));   // 落在用户选的目录
@@ -1961,12 +1816,10 @@ REGISTER_TEST(md_module_new_folder_parent,
     DOCTEST_CHECK(folderRowShown("漂移夹"));
 
     // 上级显式选「根目录」→ 必须建在根目录
-    const auto* folderBtn3 = ui.find("md.tree.newfolder.bg");
-    DOCTEST_REQUIRE(folderBtn3 != nullptr);
+    DOCTEST_REQUIRE_FIND(folderBtn3, ui.find("md.tree.newfolder.bg"));
     folderBtn3->onClick();
     frame("np13");
-    const auto* ddField3 = ui.find("md.dialog.newfolder.parent.dd.field");
-    DOCTEST_REQUIRE(ddField3 != nullptr);
+    DOCTEST_REQUIRE_FIND(ddField3, ui.find("md.dialog.newfolder.parent.dd.field"));
     DOCTEST_REQUIRE(ddField3->onClick != nullptr);
     ddField3->onClick();  // 展开下拉（真实 onClick 链路）
     frame("np14");
@@ -1974,26 +1827,22 @@ REGISTER_TEST(md_module_new_folder_parent,
     frame("np15");
     DOCTEST_CHECK_EQ(ui.find("md.dialog.newfolder.parent.dd.label")->text,
                      std::string("根目录"));
-    const auto* input3 = ui.find("md.dialog.newfolder.input.hit");
-    DOCTEST_REQUIRE(input3 != nullptr);
+    DOCTEST_REQUIRE_FIND(input3, ui.find("md.dialog.newfolder.input.hit"));
     core::TextInputEvent tie3;
     tie3.text = "顶层甲";
     input3->onTextInput(tie3);
     frame("np16");
-    const auto* confirm3 = ui.find("md.dialog.newfolder.confirm.bg");
-    DOCTEST_REQUIRE(confirm3 != nullptr);
+    DOCTEST_REQUIRE_FIND(confirm3, ui.find("md.dialog.newfolder.confirm.bg"));
     confirm3->onClick();
     frame("np17");
     DOCTEST_CHECK(fs::is_directory(env.dir / "顶层甲"));            // 根目录下
     DOCTEST_CHECK(!fs::exists(env.dir / "工作" / "顶层甲"));        // 不是选中目录下
 
     // 上级选**二级目录**→ 建在二级目录下（层级不设上限）
-    const auto* folderBtn4 = ui.find("md.tree.newfolder.bg");
-    DOCTEST_REQUIRE(folderBtn4 != nullptr);
+    DOCTEST_REQUIRE_FIND(folderBtn4, ui.find("md.tree.newfolder.bg"));
     folderBtn4->onClick();
     frame("np18");
-    const auto* ddField4 = ui.find("md.dialog.newfolder.parent.dd.field");
-    DOCTEST_REQUIRE(ddField4 != nullptr);
+    DOCTEST_REQUIRE_FIND(ddField4, ui.find("md.dialog.newfolder.parent.dd.field"));
     DOCTEST_REQUIRE(ddField4->onClick != nullptr);
     ddField4->onClick();  // 展开下拉（真实 onClick 链路）
     frame("np19");
@@ -2001,14 +1850,12 @@ REGISTER_TEST(md_module_new_folder_parent,
     frame("np20");
     DOCTEST_CHECK_EQ(ui.find("md.dialog.newfolder.parent.dd.label")->text,
                      std::string("工作/周会"));
-    const auto* input4 = ui.find("md.dialog.newfolder.input.hit");
-    DOCTEST_REQUIRE(input4 != nullptr);
+    DOCTEST_REQUIRE_FIND(input4, ui.find("md.dialog.newfolder.input.hit"));
     core::TextInputEvent tie4;
     tie4.text = "月会";
     input4->onTextInput(tie4);
     frame("np21");
-    const auto* confirm4 = ui.find("md.dialog.newfolder.confirm.bg");
-    DOCTEST_REQUIRE(confirm4 != nullptr);
+    DOCTEST_REQUIRE_FIND(confirm4, ui.find("md.dialog.newfolder.confirm.bg"));
     confirm4->onClick();
     frame("np22");
     DOCTEST_CHECK(fs::is_directory(env.dir / "工作" / "周会" / "月会"));  // 三级夹
@@ -2039,11 +1886,8 @@ REGISTER_TEST(md_module_tree_select_dir_new_note,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周会" / "纪要.md", "# 纪要\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2177,12 +2021,9 @@ REGISTER_TEST(md_module_root_row_new_folder_inside,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "solo.md", "# solo\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2299,11 +2140,8 @@ REGISTER_TEST(md_module_note_filename_and_rename_md,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "根笔记.md", "# 根笔记\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2337,11 +2175,9 @@ REGISTER_TEST(md_module_note_filename_and_rename_md,
     DOCTEST_CHECK_EQ(treeRowIndex(ui, "根笔记.md", false), 1);
     DOCTEST_CHECK_EQ(treeRowIndex(ui, "工作", true), 2);
     DOCTEST_CHECK_EQ(treeRowIndex(ui, "周报.md", false), 3);
-    const auto* folderName = ui.find("md.tree.node.2.name");
-    DOCTEST_REQUIRE(folderName != nullptr);
+    DOCTEST_REQUIRE_FIND(folderName, ui.find("md.tree.node.2.name"));
     DOCTEST_CHECK_EQ(folderName->text, std::string("工作"));           // 文件夹不加 .md
-    const auto* fileName = ui.find("md.tree.node.3.name");
-    DOCTEST_REQUIRE(fileName != nullptr);
+    DOCTEST_REQUIRE_FIND(fileName, ui.find("md.tree.node.3.name"));
     DOCTEST_CHECK_EQ(fileName->text, std::string("周报.md"));           // 文件带 .md
 
     // ② 重命名弹窗预填 = 完整相对路径（含 .md）
@@ -2349,15 +2185,13 @@ REGISTER_TEST(md_module_note_filename_and_rename_md,
     eui::PointerEvent pe;
     pe.x = 120.0;
     pe.y = 210.0;
-    const auto* rowEl = ui.find("md.tree.node." + std::to_string(weekReport) + ".row");
-    DOCTEST_REQUIRE(rowEl != nullptr);
+    DOCTEST_REQUIRE_FIND(rowEl, ui.find("md.tree.node." + std::to_string(weekReport) + ".row"));
     DOCTEST_REQUIRE(rowEl->onContextMenu != nullptr);
     rowEl->onContextMenu(pe, eui::Rect{});
     frame("md2");
     DOCTEST_REQUIRE(clickId("md.ctx.level.0.item.0"));  // 右键菜单 → 重命名
     frame("md3");
-    const auto* prefill = ui.find("md.dialog.rename.input.text");
-    DOCTEST_REQUIRE(prefill != nullptr);
+    DOCTEST_REQUIRE_FIND(prefill, ui.find("md.dialog.rename.input.text"));
     DOCTEST_CHECK_EQ(prefill->text, std::string("工作/周报.md"));
 
     // ③ 输入**不含 .md** 的名字提交 → 落盘文件名仍以 .md 结尾（关键档）
@@ -2376,8 +2210,7 @@ REGISTER_TEST(md_module_note_filename_and_rename_md,
     // ③' 换成别的扩展名 + 写回子目录 → 按「追加不替换」规则：仍以 .md 结尾、仍在树里
     const int renamed = treeRowIndex(ui, "周报改名.md", false);
     DOCTEST_REQUIRE(renamed >= 0);
-    const auto* row2 = ui.find("md.tree.node." + std::to_string(renamed) + ".row");
-    DOCTEST_REQUIRE(row2 != nullptr);
+    DOCTEST_REQUIRE_FIND(row2, ui.find("md.tree.node." + std::to_string(renamed) + ".row"));
     DOCTEST_REQUIRE(row2->onContextMenu != nullptr);
     row2->onContextMenu(pe, eui::Rect{});
     frame("md6");
@@ -2409,12 +2242,9 @@ REGISTER_TEST(md_module_tree_empty_folders_only,
     fs::create_directories(env.dir / "工作" / "周会", ec);
     DOCTEST_REQUIRE(!ec);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("e1");
     mod->compose(ui, screen);
@@ -2441,12 +2271,9 @@ REGISTER_TEST(md_module_dialog_form_error,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "solo.md", "# solo\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2457,25 +2284,20 @@ REGISTER_TEST(md_module_dialog_form_error,
     // 1) 新建文件夹空名提交 → 弹窗内红字「文件夹名不能为空」，弹窗保持打开
     //    （旧行为：showToast 隔到弹窗外；toast 单例还常被冲突提示复用）
     frame("fe1");
-    const auto* folderBtn = ui.find("md.tree.newfolder.bg");
-    DOCTEST_REQUIRE(folderBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(folderBtn, ui.find("md.tree.newfolder.bg"));
     folderBtn->onClick();
     frame("fe2");
-    const auto* folderConfirm = ui.find("md.dialog.newfolder.confirm.bg");
-    DOCTEST_REQUIRE(folderConfirm != nullptr);
+    DOCTEST_REQUIRE_FIND(folderConfirm, ui.find("md.dialog.newfolder.confirm.bg"));
     DOCTEST_REQUIRE(folderConfirm->onClick != nullptr);
     folderConfirm->onClick();
     frame("fe3");
-    const auto* folderError = ui.find("md.dialog.newfolder.error");
-    DOCTEST_REQUIRE(folderError != nullptr);   // 错误行只随错误态存在
+    DOCTEST_REQUIRE_FIND(folderError, ui.find("md.dialog.newfolder.error")); // 错误行只随错误态存在
     DOCTEST_CHECK_EQ(folderError->text, std::string("文件夹名不能为空"));
-    const auto* folderPanel = ui.find("md.dialog.newfolder.panel");
-    DOCTEST_REQUIRE(folderPanel != nullptr);
+    DOCTEST_REQUIRE_FIND(folderPanel, ui.find("md.dialog.newfolder.panel"));
     DOCTEST_CHECK(folderPanel->opacity > 0.0f);  // 弹窗不关（错误就地可见）
 
     // 2) 下一次输入（onTextInput → onChange）→ 错误行消失
-    const auto* folderInput = ui.find("md.dialog.newfolder.input.hit");
-    DOCTEST_REQUIRE(folderInput != nullptr);
+    DOCTEST_REQUIRE_FIND(folderInput, ui.find("md.dialog.newfolder.input.hit"));
     DOCTEST_REQUIRE(folderInput->onTextInput != nullptr);
     core::TextInputEvent tie;
     tie.text = "工作";
@@ -2484,33 +2306,27 @@ REGISTER_TEST(md_module_dialog_form_error,
     DOCTEST_CHECK(ui.find("md.dialog.newfolder.error") == nullptr);
 
     // 3) 新建笔记非法路径名提交 → 内嵌红字（须与其他校验路径同口径）
-    const auto* noteBtn = ui.find("md.tree.new.bg");
-    DOCTEST_REQUIRE(noteBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(noteBtn, ui.find("md.tree.new.bg"));
     noteBtn->onClick();
     frame("fe5");
-    const auto* noteInput = ui.find("md.dialog.new.input.hit");
-    DOCTEST_REQUIRE(noteInput != nullptr);
+    DOCTEST_REQUIRE_FIND(noteInput, ui.find("md.dialog.new.input.hit"));
     core::TextInputEvent tie2;
     tie2.text = "C:/bad";
     noteInput->onTextInput(tie2);
     frame("fe6");
-    const auto* noteConfirm = ui.find("md.dialog.new.confirm.bg");
-    DOCTEST_REQUIRE(noteConfirm != nullptr);
+    DOCTEST_REQUIRE_FIND(noteConfirm, ui.find("md.dialog.new.confirm.bg"));
     noteConfirm->onClick();
     frame("fe7");
-    const auto* noteError = ui.find("md.dialog.new.error");
-    DOCTEST_REQUIRE(noteError != nullptr);
+    DOCTEST_REQUIRE_FIND(noteError, ui.find("md.dialog.new.error"));
     DOCTEST_CHECK(noteError->text.find("不合法") != std::string::npos);
-    const auto* notePanel = ui.find("md.dialog.new.panel");
-    DOCTEST_REQUIRE(notePanel != nullptr);
+    DOCTEST_REQUIRE_FIND(notePanel, ui.find("md.dialog.new.panel"));
     DOCTEST_CHECK(notePanel->opacity > 0.0f);  // 弹窗不关
     // （不额外断言磁盘无「C:」残留：Windows 下含盘符串的 path::exists 语义
     // 不可靠；未落盘由 isSafeNewNotePath 分支 + 弹窗保持打开共同保证）
 
     // 4) 重新输入 → 错误行清除（与文件夹弹窗同模式）
     //    注意：ui.begin() 每帧重建元素树，noteInput 来自 fe5 帧已失效——重 find
-    const auto* noteInput2 = ui.find("md.dialog.new.input.hit");
-    DOCTEST_REQUIRE(noteInput2 != nullptr);
+    DOCTEST_REQUIRE_FIND(noteInput2, ui.find("md.dialog.new.input.hit"));
     DOCTEST_REQUIRE(noteInput2->onTextInput != nullptr);
     core::TextInputEvent tie3;
     tie3.text = "ok";
@@ -2529,12 +2345,9 @@ REGISTER_TEST(md_module_split_layout, "markdown_module: W9 双栏三列铺满 co
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2544,8 +2357,7 @@ REGISTER_TEST(md_module_split_layout, "markdown_module: W9 双栏三列铺满 co
 
     // 打开笔记（单根文件 → 树行 [根目录, note.md]）
     frame("sp_open");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
 
@@ -2594,24 +2406,19 @@ REGISTER_TEST(md_module_sidebar224_split_dualres,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     eui::Screen screen;
     eui::Ui ui;
     auto frame = [&](void) {
-        ui.begin("sb");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "sb");
     };
 
     // 进双栏态：开笔记 + Shift+P 循环至 Split（编辑/预览同列宽 midW）
     screen.width = 1000.0f;
     screen.height = 640.0f;
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -2669,17 +2476,11 @@ REGISTER_TEST(md_tree_column_layout_semantics,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\nx\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("tl");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "tl");
 
     const float pad = ui_kit::density::pageInsetV();        // S4.2 弹性内边距（spacingLarge×2，H3 40→32）
     const float sideW = 224.0f;     // 左栏树宽（S4.4：224，收窄最小 200）
@@ -2699,25 +2500,21 @@ REGISTER_TEST(md_tree_column_layout_semantics,
 
     // 绝对定位内容 = 相对 stack 内容区坐标（UAT3 D-R3-3：面板头「目录」+ 右缘折叠钮
     // 占 y 8..40，搜索框 .position(16,48)——头行下移 +32）
-    const auto* search = ui.find("md.search");
-    DOCTEST_REQUIRE(search != nullptr);
+    DOCTEST_REQUIRE_FIND(search, ui.find("md.search"));
     DOCTEST_CHECK_EQ(search->frame.x, tree->frame.x + 16.0f);
     DOCTEST_CHECK_EQ(search->frame.y, tree->frame.y + 48.0f);
     // 方案 A：面板头只有标题（折叠钮已由边界把手接管），头行 y 8..40
     // 把手是页面级元素（不在树列内），在树右缘（pad + sideW - handleW）垂直居中
-    const auto* head = ui.find("md.tree.head.title");
-    DOCTEST_REQUIRE(head != nullptr);
+    DOCTEST_REQUIRE_FIND(head, ui.find("md.tree.head.title"));
     DOCTEST_CHECK_EQ(head->frame.y, tree->frame.y + 8.0f);
     // 面板头无折叠钮（方案 A 把手接手）
     DOCTEST_CHECK(ui.find("md.tree.collapse.bg") == nullptr);
     // 边界把手页面级常驻
-    const auto* handle = ui.find("md.tree.handle.bg");
-    DOCTEST_REQUIRE(handle != nullptr);
+    DOCTEST_REQUIRE_FIND(handle, ui.find("md.tree.handle.bg"));
 
         // 编辑态（默认）：编辑器列只占一个流式槽位
     // 占位 → 整列右移一个 sideW、右缘溢出）。右缘必须精确贴 contentW 右边界
-    const auto* editor = ui.find("md.editor");
-    DOCTEST_REQUIRE(editor != nullptr);
+    DOCTEST_REQUIRE_FIND(editor, ui.find("md.editor"));
     DOCTEST_CHECK_EQ(editor->frame.x, tree->frame.x + sideW + gap);
     DOCTEST_CHECK_EQ(editor->frame.width, contentW - sideW - gap);
     DOCTEST_CHECK_EQ(editor->frame.x + editor->frame.width, pad + contentW);
@@ -2734,12 +2531,9 @@ REGISTER_TEST(md_module_compose_outline_float, "markdown_module: W8 大纲浮动
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n\n## B\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2749,15 +2543,13 @@ REGISTER_TEST(md_module_compose_outline_float, "markdown_module: W8 大纲浮动
 
     frame("o1");
     ui.find("md.tree.node.1.row")->onClick();  // 打开 note.md
-    const auto* toggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(toggle->onClick != nullptr);
     toggle->onClick();
     frame("o2");
 
     // 面板存在且 zIndex 提升浮层
-    const auto* panel = ui.find("md.outline.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui.find("md.outline.panel"));
     DOCTEST_CHECK(panel->zIndex > 0);
     // 面板浮在右侧（编辑/预览区之上）：x 靠近右缘
     ui.layout(screen.width, screen.height);
@@ -2765,8 +2557,7 @@ REGISTER_TEST(md_module_compose_outline_float, "markdown_module: W8 大纲浮动
     DOCTEST_CHECK(panel->frame.x + panel->frame.width <= screen.width);
 
     // 不挤压编辑区：开面板前后编辑器宽度一致（同一屏宽）
-    const auto* ed = ui.find(kEditorInputId);
-    DOCTEST_REQUIRE(ed != nullptr);
+    DOCTEST_REQUIRE_FIND(ed, ui.find(kEditorInputId));
     DOCTEST_CHECK(ed->width.value > 400.0f);   // 默认编辑态编辑列全宽（W9）
 
     mod->onStop();
@@ -2781,12 +2572,9 @@ REGISTER_TEST(md_module_compose_w7, "markdown_module: W7 pagebg/toast compose（
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2804,8 +2592,7 @@ REGISTER_TEST(md_module_compose_w7, "markdown_module: W7 pagebg/toast compose（
     DOCTEST_CHECK(ui.find("md.btn.rescan") == nullptr);
 
     // 打开笔记走一遍真实保存链路（onStop 落盘不崩）
-    const auto* row = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(row != nullptr);
+    DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(row->onClick != nullptr);
     row->onClick();
     frame("w7_f2");
@@ -2821,12 +2608,9 @@ REGISTER_TEST(md_module_tags_ui, "markdown_module: 标签 chip 行 + 左栏标�
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "other.md", "# B\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2861,8 +2645,7 @@ REGISTER_TEST(md_module_tags_ui, "markdown_module: 标签 chip 行 + 左栏标�
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("tg2");
-    const auto* addInput = ui.find("md.tags.add.hit");
-    DOCTEST_REQUIRE(addInput != nullptr);
+    DOCTEST_REQUIRE_FIND(addInput, ui.find("md.tags.add.hit"));
     DOCTEST_REQUIRE(addInput->onTextInput != nullptr);
 
     // 输入标签名 → 点「＋」提交（真实 onTextInput + onClick 链路）
@@ -2875,18 +2658,15 @@ REGISTER_TEST(md_module_tags_ui, "markdown_module: 标签 chip 行 + 左栏标�
     frame("tg4");
 
     // 编辑器 chip 出现；左栏筛选区出现同名 chip（带笔记数）
-    const auto* chipName = ui.find("md.tags.chip.0.name");
-    DOCTEST_REQUIRE(chipName != nullptr);
+    DOCTEST_REQUIRE_FIND(chipName, ui.find("md.tags.chip.0.name"));
     DOCTEST_CHECK_EQ(chipName->text, std::string("工作"));
     DOCTEST_CHECK(ui.find("md.tags.title") != nullptr);
-    const auto* filterName = ui.find("md.tags.filter.0.name");
-    DOCTEST_REQUIRE(filterName != nullptr);
+    DOCTEST_REQUIRE_FIND(filterName, ui.find("md.tags.filter.0.name"));
     DOCTEST_CHECK(filterName->text.find("工作") != std::string::npos);
     DOCTEST_CHECK(filterName->text.find("1") != std::string::npos);
 
     // 点筛选 chip → 树只显示含该标签的笔记（other.md 隐藏，note.md 保留）
-    const auto* filterBg = ui.find("md.tags.filter.0.bg");
-    DOCTEST_REQUIRE(filterBg != nullptr);
+    DOCTEST_REQUIRE_FIND(filterBg, ui.find("md.tags.filter.0.bg"));
     DOCTEST_REQUIRE(filterBg->onClick != nullptr);
     filterBg->onClick();
     frame("tg5");
@@ -2900,8 +2680,7 @@ REGISTER_TEST(md_module_tags_ui, "markdown_module: 标签 chip 行 + 左栏标�
     DOCTEST_CHECK(treeHasNote("note.md"));
 
     // chip 的 × → 删除标签：chip 消失，标签无引用后左栏筛选区也消失
-    const auto* del = ui.find("md.tags.chip.0.del");
-    DOCTEST_REQUIRE(del != nullptr);
+    DOCTEST_REQUIRE_FIND(del, ui.find("md.tags.chip.0.del"));
     DOCTEST_REQUIRE(del->onClick != nullptr);
     del->onClick();
     frame("tg7");
@@ -2925,12 +2704,9 @@ REGISTER_TEST(md_chip_and_outline_text_centered,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -2980,8 +2756,7 @@ REGISTER_TEST(md_chip_and_outline_text_centered,
 
     // 帧2：编辑器标签行出现 → 输入「工作」并点「＋」提交
     frame("cc2");
-    const auto* addHit = ui.find("md.tags.add.hit");
-    DOCTEST_REQUIRE(addHit != nullptr);
+    DOCTEST_REQUIRE_FIND(addHit, ui.find("md.tags.add.hit"));
     DOCTEST_REQUIRE(addHit->onTextInput != nullptr);
     core::TextInputEvent tie;
     tie.text = "工作";
@@ -3007,8 +2782,7 @@ REGISTER_TEST(md_chip_and_outline_text_centered,
     collect("md.tags.filter.0.name", "md.tags.filter.0.bg");
 
     // 帧5：顶栏大纲开关 → 浮动面板 + 大纲行（底 = 行 rect，含 hover/选中高亮）
-    const auto* toggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(toggle->onClick != nullptr);
     toggle->onClick();
     frame("cc5");
@@ -3037,17 +2811,14 @@ REGISTER_TEST(md_module_delete_note_ui, "markdown_module: 右键→删除→确�
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n正文A\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "# B\n正文B\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     // 删笔记是 GitHub Sync 的 dirty 触发源之一：只有确认删除成功才发 md.deleted
     int gotDeleted = 0;
     auto delSub = core::event::bus().subscribe(
         core::event::kMdDeleted, [&](const std::string&) { ++gotDeleted; });
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -3088,8 +2859,7 @@ REGISTER_TEST(md_module_delete_note_ui, "markdown_module: 右键→删除→确�
     DOCTEST_REQUIRE(row2 != nullptr);
     row2->onContextMenu(pe, eui::Rect{});
     frame("d3");
-    const auto* delLabel = ui.find("md.ctx.level.0.label.1");
-    DOCTEST_REQUIRE(delLabel != nullptr);
+    DOCTEST_REQUIRE_FIND(delLabel, ui.find("md.ctx.level.0.label.1"));
     DOCTEST_CHECK_EQ(delLabel->text, std::string("删除笔记"));
 
     // 取消路径：删除项 → 确认弹窗（「不可恢复」文案）→ 取消 → 文件不动
@@ -3097,8 +2867,7 @@ REGISTER_TEST(md_module_delete_note_ui, "markdown_module: 右键→删除→确�
     DOCTEST_REQUIRE(delItem != nullptr && delItem->onClick != nullptr);
     delItem->onClick();
     frame("d4");
-    const auto* body = ui.find("md.dialog.del.body");
-    DOCTEST_REQUIRE(body != nullptr);
+    DOCTEST_REQUIRE_FIND(body, ui.find("md.dialog.del.body"));
     DOCTEST_CHECK(body->text.find("a.md") != std::string::npos);
     DOCTEST_CHECK(body->text.find("不可恢复") != std::string::npos);
     auto* cancelBtn = ui.find("md.dialog.del.cancel.bg");
@@ -3150,8 +2919,7 @@ REGISTER_TEST(md_ctx_menu_page_origin, "markdown_module: 右键菜单坐标扣�
     router.setPageOriginX(208.0f);  // 侧边栏展开态
     test_support::ScopedAppRouter routerGuard(&router);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     eui::Screen screen;
     screen.width = 1392.0f;  // 页面区宽 = 窗口 1600 - 侧边栏 208
@@ -3187,8 +2955,7 @@ REGISTER_TEST(md_ctx_menu_page_origin, "markdown_module: 右键菜单坐标扣�
     DOCTEST_REQUIRE(row1->onContextMenu != nullptr);
     row1->onContextMenu(pe, eui::Rect{});
     frame("co2");
-    const auto* level = ui.find("md.ctx.level.0");
-    DOCTEST_REQUIRE(level != nullptr);
+    DOCTEST_REQUIRE_FIND(level, ui.find("md.ctx.level.0"));
     DOCTEST_CHECK(std::fabs(level->x - 192.0f) < 0.01f);
     DOCTEST_CHECK(std::fabs(level->y - 230.0f) < 0.01f);
 
@@ -3222,12 +2989,9 @@ REGISTER_TEST(md_module_rename_note_ui, "markdown_module: 右键→重命名→�
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "old.md", "# Old\n正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -3270,8 +3034,7 @@ REGISTER_TEST(md_module_rename_note_ui, "markdown_module: 右键→重命名→�
     frame("r4");
 
     // 弹窗输入框预填原相对路径
-    const auto* prefill = ui.find("md.dialog.rename.input.text");
-    DOCTEST_REQUIRE(prefill != nullptr);
+    DOCTEST_REQUIRE_FIND(prefill, ui.find("md.dialog.rename.input.text"));
     DOCTEST_CHECK_EQ(prefill->text, std::string("old.md"));
 
     // 全选 + 真实 onTextInput（insertAtCursor 选区替换 → onChange → renameInput_）
@@ -3296,8 +3059,7 @@ REGISTER_TEST(md_module_rename_note_ui, "markdown_module: 右键→重命名→�
     DOCTEST_CHECK(ui.find("md.editor.hint") == nullptr);
     const auto& est = ui.state<InputState>(kEditorInputId);
     DOCTEST_CHECK_EQ(est.text, std::string("# Old\n正文\n"));
-    const auto* status = ui.find("md.status.save");
-    DOCTEST_REQUIRE(status != nullptr);
+    DOCTEST_REQUIRE_FIND(status, ui.find("md.status.save"));
     DOCTEST_CHECK(status->text.find("新名.md") != std::string::npos);
 
     mod->onStop();
@@ -3310,12 +3072,9 @@ REGISTER_TEST(md_module_default_name_create, "markdown_module: 空名提交=「�
     test_support::MdHeadlessEnv env(kDirPrefix, "defname", kDbName);
     DOCTEST_REQUIRE(env.db != nullptr);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -3362,12 +3121,9 @@ REGISTER_TEST(md_module_esc_cancel_dialogs,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "old2.md", "# Old2\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -3375,8 +3131,7 @@ REGISTER_TEST(md_module_esc_cancel_dialogs,
         ui.end();
     };
     auto pressEsc = [](eui::Ui& u, const std::string& inputId) -> bool {
-        auto* hit = u.find(inputId + ".hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(hit, u.find(inputId + ".hit"));
         DOCTEST_REQUIRE(hit->onKeyEvent != nullptr);
         eui::KeyEvent esc;
         esc.key = eui::InputKey::Escape;
@@ -3484,12 +3239,9 @@ REGISTER_TEST(md_module_ctrl_n_new_note,
     test_support::MdHeadlessEnv env(kDirPrefix, "ctrln", kDbName);
     DOCTEST_REQUIRE(env.db != nullptr);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -3504,8 +3256,7 @@ REGISTER_TEST(md_module_ctrl_n_new_note,
     test_support::setShortcutModifier(cn.modifiers);
     DOCTEST_CHECK(mod->onKeyEvent(cn));
     frame("cn2");
-    const auto* panel = ui.find("md.dialog.new.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui.find("md.dialog.new.panel"));
     DOCTEST_CHECK(panel->opacity > 0.0f);
     DOCTEST_CHECK(ui.find("md.dialog.new.input") != nullptr);
 
@@ -3557,12 +3308,9 @@ REGISTER_TEST(md_module_rename_form_error,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "# B\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -3632,8 +3380,7 @@ REGISTER_TEST(md_module_rename_form_error,
     DOCTEST_REQUIRE(confirm != nullptr && confirm->onClick != nullptr);
     confirm->onClick();
     frame("rf4");
-    const auto* err = ui.find("md.dialog.rename.error");
-    DOCTEST_REQUIRE(err != nullptr);
+    DOCTEST_REQUIRE_FIND(err, ui.find("md.dialog.rename.error"));
     DOCTEST_CHECK_EQ(err->text, std::string("新名字不能为空"));
     DOCTEST_CHECK(ui.find("md.dialog.rename.panel")->opacity > 0.0f);
 
@@ -3687,11 +3434,8 @@ REGISTER_TEST(md_module_status_bar_cache_equivalence,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     // 全程同一 page 名：Ui 的 state store 以 pageId 为前缀，换名会让
     // InputState（cursor/verticalScroll）每帧重建成新对象，跳光标/滚动全丢
     eui::Ui ui;
@@ -3729,8 +3473,7 @@ REGISTER_TEST(md_module_status_bar_cache_equivalence,
     };
 
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
 
@@ -3741,13 +3484,11 @@ REGISTER_TEST(md_module_status_bar_cache_equivalence,
     DOCTEST_CHECK_EQ(statusPos(), s2);
 
     // 仅光标移动：大纲跳转「标题二」（onChange 不触发，修订号不变）
-    const auto* toggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(toggle->onClick != nullptr);
     toggle->onClick();
     frame();
-    const auto* h2 = ui.find("md.outline.item.1.row");
-    DOCTEST_REQUIRE(h2 != nullptr);
+    DOCTEST_REQUIRE_FIND(h2, ui.find("md.outline.item.1.row"));
     DOCTEST_REQUIRE(h2->onClick != nullptr);
     h2->onClick();
     frame();
@@ -3758,8 +3499,7 @@ REGISTER_TEST(md_module_status_bar_cache_equivalence,
     DOCTEST_CHECK_EQ(statusPos(), s5);
 
     // 文本编辑：光标处插一个 CJK 码点（字数 +1，行列随 UTF-8 语义变化）
-    const auto* hit = ui.find("md.editor.input.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
     DOCTEST_REQUIRE(hit->onTextInput != nullptr);
     const size_t charsBefore = module::markdown::utf8Length(
         ui.state<IS>(kEditorInputId).text);
@@ -3801,11 +3541,8 @@ REGISTER_TEST(md_module_split_scroll_cache_equivalence,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "long.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     // 全程同一 page 名（state store 按 pageId 分键，换名 = 编辑器状态每帧清零）
     eui::Ui ui;
     auto frame = [&](void) {
@@ -3816,8 +3553,7 @@ REGISTER_TEST(md_module_split_scroll_cache_equivalence,
 
     // 打开笔记 → Ctrl+Shift+P 进 Split（两帧：首帧建宽度、次帧同步滚动稳定）
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -3826,13 +3562,11 @@ REGISTER_TEST(md_module_split_scroll_cache_equivalence,
     frame();
     frame();
     DOCTEST_CHECK(ui.find(kEditorInputId) != nullptr);
-    const auto* pvScroll = ui.find("md.preview.scroll");
-    DOCTEST_REQUIRE(pvScroll != nullptr);
+    DOCTEST_REQUIRE_FIND(pvScroll, ui.find("md.preview.scroll"));
     DOCTEST_CHECK(pvScroll->scrollMaxOffset > 0.0f);   // 内容高于视口才可滚
 
     // 大纲面板常驻打开：跳转顶锚点 / 深锚点驱动 computeSyncOffset 换锚
-    const auto* toggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(toggle->onClick != nullptr);
     toggle->onClick();
     frame();
@@ -3879,8 +3613,7 @@ REGISTER_TEST(md_module_split_scroll_cache_equivalence,
     // [15]：编辑加长内容 → contentKey（缓存 hash）变化 → 预览重测高度，
     // maxOffset 增大；未编辑帧（命中）读数稳定
     const float maxBefore = ui.find("md.preview.scroll")->scrollMaxOffset;
-    const auto* hit = ui.find("md.editor.input.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
     DOCTEST_REQUIRE(hit->onTextInput != nullptr);
     std::string big = "\n";
     for (int i = 0; i < 60; ++i) {
@@ -3919,11 +3652,8 @@ REGISTER_TEST(md_module_split_preview_manual_scroll,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "long.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
         ui.begin("pv");
@@ -3932,8 +3662,7 @@ REGISTER_TEST(md_module_split_preview_manual_scroll,
     };
 
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -3942,8 +3671,7 @@ REGISTER_TEST(md_module_split_preview_manual_scroll,
     frame();
     frame();
 
-    const auto* pvTop = ui.find("md.preview.scroll");
-    DOCTEST_REQUIRE(pvTop != nullptr);
+    DOCTEST_REQUIRE_FIND(pvTop, ui.find("md.preview.scroll"));
     // 滚动范围几何①：内容超视口才可滚，且可到底（maxOffset = 总高 − 视口）
     DOCTEST_CHECK(pvTop->scrollMaxOffset > 100.0f);
     const float maxOff = pvTop->scrollMaxOffset;
@@ -3959,13 +3687,11 @@ REGISTER_TEST(md_module_split_preview_manual_scroll,
 
     // 编辑区滚动（大纲跳深锚点 → 编辑视口跟随）→ 恢复跟随：
     // 声明值回到 computeSyncOffset（≠ 手滚值）
-    const auto* toggle = ui.find("md.outline.toggle.hit");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("md.outline.toggle.hit"));
     DOCTEST_REQUIRE(toggle->onClick != nullptr);
     toggle->onClick();
     frame();
-    const auto* row5 = ui.find("md.outline.item.5.row");
-    DOCTEST_REQUIRE(row5 != nullptr);
+    DOCTEST_REQUIRE_FIND(row5, ui.find("md.outline.item.5.row"));
     DOCTEST_REQUIRE(row5->onClick != nullptr);
     row5->onClick();
     frame();
@@ -3987,11 +3713,8 @@ REGISTER_TEST(md_preview_copy_seam_and_short_no_scroll,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "short.md", "# 短\n一行内容\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
         ui.begin("pv");
@@ -4000,8 +3723,7 @@ REGISTER_TEST(md_preview_copy_seam_and_short_no_scroll,
     };
 
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -4010,8 +3732,7 @@ REGISTER_TEST(md_preview_copy_seam_and_short_no_scroll,
     frame();
     frame();
 
-    const auto* pvScroll = ui.find("md.preview.scroll");
-    DOCTEST_REQUIRE(pvScroll != nullptr);
+    DOCTEST_REQUIRE_FIND(pvScroll, ui.find("md.preview.scroll"));
     // 滚动范围几何②：矮内容无滚动
     DOCTEST_CHECK_EQ(pvScroll->scrollMaxOffset, 0.0f);
 
@@ -4051,11 +3772,8 @@ REGISTER_TEST(md_preview_drag_select_highlight,
         "第二行继续写一些内容，确保块高大于一行。\n";
     DOCTEST_REQUIRE(writeTextFile(env.dir / "dragsel.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
         ui.begin("pv");
@@ -4063,8 +3781,7 @@ REGISTER_TEST(md_preview_drag_select_highlight,
         ui.end();
     };
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -4073,8 +3790,7 @@ REGISTER_TEST(md_preview_drag_select_highlight,
     frame();
     frame();
 
-    const auto* hit = ui.find("md.preview.blk.0.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("md.preview.blk.0.hit"));
     DOCTEST_REQUIRE(hit->onPress != nullptr);
     DOCTEST_REQUIRE(hit->onDrag != nullptr);
     DOCTEST_REQUIRE(hit->onRelease != nullptr);
@@ -4090,8 +3806,7 @@ REGISTER_TEST(md_preview_drag_select_highlight,
     DOCTEST_CHECK(ui.find("md.preview.blk.0.hit.sel.0") == nullptr);
 
     // ui.begin() 每帧重建元素树：回调前后一律重取，禁持旧帧 Element*
-    const auto* hitDrag = ui.find("md.preview.blk.0.hit");
-    DOCTEST_REQUIRE(hitDrag != nullptr);
+    DOCTEST_REQUIRE_FIND(hitDrag, ui.find("md.preview.blk.0.hit"));
     DOCTEST_REQUIRE(hitDrag->onDrag != nullptr);
     core::dsl::DragEvent dev;
     dev.x = 90.0;
@@ -4104,8 +3819,7 @@ REGISTER_TEST(md_preview_drag_select_highlight,
     up.action = eui::PointerAction::Release;
     up.x = 90.0;
     up.y = 50.0;
-    const auto* hitUp = ui.find("md.preview.blk.0.hit");
-    DOCTEST_REQUIRE(hitUp != nullptr);
+    DOCTEST_REQUIRE_FIND(hitUp, ui.find("md.preview.blk.0.hit"));
     DOCTEST_REQUIRE(hitUp->onRelease != nullptr);
     hitUp->onRelease(up, bounds);
     frame();
@@ -4144,11 +3858,8 @@ REGISTER_TEST(md_module_split_block_anchor_precision,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "anchors.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
         ui.begin("pv");
@@ -4156,8 +3867,7 @@ REGISTER_TEST(md_module_split_block_anchor_precision,
         ui.end();
     };
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -4165,8 +3875,7 @@ REGISTER_TEST(md_module_split_block_anchor_precision,
     DOCTEST_CHECK(mod->onKeyEvent(p));   // → 双栏
     frame();
     frame();  // 首帧建宽度、次帧同步滚动稳定（同缓存等价用例）
-    const auto* pvScroll = ui.find("md.preview.scroll");
-    DOCTEST_REQUIRE(pvScroll != nullptr);
+    DOCTEST_REQUIRE_FIND(pvScroll, ui.find("md.preview.scroll"));
     DOCTEST_CHECK(pvScroll->scrollMaxOffset > 0.0f);
 
     // 块首行表（分块纯函数独立重建，与模块块模型同源）
@@ -4275,8 +3984,7 @@ REGISTER_TEST(md_module_split_block_anchor_precision,
         st.selectionStart = 0;
         st.selectionEnd = 0;
     }
-    const auto* hit = ui.find("md.editor.input.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
     DOCTEST_REQUIRE(hit->onTextInput != nullptr);
     core::TextInputEvent ev;
     ev.text = aSrc;  // "para rX A one\n…\npara rX A four\n"（ATX 标题必打断段落）
@@ -4327,11 +4035,8 @@ REGISTER_TEST(md_module_split_block_click_hover,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "inter.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
         ui.begin("pv");
@@ -4339,8 +4044,7 @@ REGISTER_TEST(md_module_split_block_click_hover,
         ui.end();
     };
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
@@ -4422,8 +4126,7 @@ REGISTER_TEST(md_module_split_block_click_hover,
     findHit(kh)->onHoverChanged(true);
     frame();
     {
-        const auto* hl = ui.find(hlHead);
-        DOCTEST_REQUIRE(hl != nullptr);
+        DOCTEST_REQUIRE_FIND(hl, ui.find(hlHead));
         DOCTEST_CHECK(std::fabs(hl->color.r - hoverTint.r) < 1e-6f);
         DOCTEST_CHECK(std::fabs(hl->color.g - hoverTint.g) < 1e-6f);
         DOCTEST_CHECK(std::fabs(hl->color.b - hoverTint.b) < 1e-6f);
@@ -4463,12 +4166,9 @@ REGISTER_TEST(md_esc_closes_topmost_dialog,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n正文A\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -4516,8 +4216,7 @@ REGISTER_TEST(md_esc_closes_topmost_dialog,
     DOCTEST_REQUIRE(row2->onContextMenu != nullptr);
     row2->onContextMenu(pe, eui::Rect{});
     frame("esc4");
-    const auto* delItem = ui.find("md.ctx.level.0.item.1");  // 1=删除笔记
-    DOCTEST_REQUIRE(delItem != nullptr);
+    DOCTEST_REQUIRE_FIND(delItem, ui.find("md.ctx.level.0.item.1")); // 1=删除笔记
     DOCTEST_REQUIRE(delItem->onClick != nullptr);
     delItem->onClick();
     frame("esc5");
@@ -4545,12 +4244,9 @@ REGISTER_TEST(md_editor_focus_target_is_hit,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "focus.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame env2("mdfocus");
     auto frame = [&] { env2.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -4616,12 +4312,9 @@ REGISTER_TEST(md_module_live_mode_skeleton,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "live.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
         ui.begin("lv");
@@ -4629,8 +4322,7 @@ REGISTER_TEST(md_module_live_mode_skeleton,
         ui.end();
     };
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame();
@@ -4690,8 +4382,7 @@ REGISTER_TEST(md_module_live_mode_skeleton,
     DOCTEST_CHECK(ui.find("md.preview.scroll") == nullptr);
 
     // WTab 点击走逆映射（不是 static_cast）：第 2 段 = 实时，不是双栏
-    const auto* segLive = ui.find("md.mode.1.hit");
-    DOCTEST_REQUIRE(segLive != nullptr);
+    DOCTEST_REQUIRE_FIND(segLive, ui.find("md.mode.1.hit"));
     DOCTEST_REQUIRE(segLive->onClick != nullptr);
     segLive->onClick();
     frame();
@@ -4845,12 +4536,9 @@ REGISTER_TEST(md_module_live_active_input,
                     model.blocks()[k].end - model.blocks()[k].start);
     DOCTEST_CHECK(k == 1);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -4939,11 +4627,8 @@ REGISTER_TEST(md_module_live_input_roundtrip,
     std::vector<int> liveBlocks;
     {
         DOCTEST_REQUIRE(writeTextFile(env.dir / "rt.md", text));
-        std::unique_ptr<::core::Module> mod(create_markdown_module());
-        mod->onStart();
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        auto mod = test_support::startModule(create_markdown_module);
+        eui::Screen screen = test_support::screen1600();
         test_support::HeadlessFrame e("mdlive");
         auto frame = [&](void) {
             e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -4992,11 +4677,8 @@ REGISTER_TEST(md_module_live_input_roundtrip,
                             *::core::appDatabase(),
                             module::markdown::kMarkdownViewStateModule)
                             .isOk());
-        std::unique_ptr<::core::Module> mod(create_markdown_module());
-        mod->onStart();
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        auto mod = test_support::startModule(create_markdown_module);
+        eui::Screen screen = test_support::screen1600();
         test_support::HeadlessFrame e("mdlive");
         auto frame = [&](void) {
             e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -5060,11 +4742,8 @@ bool liveSplitAnchorScenario(const char* tag,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "split.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) {
         e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -5220,11 +4899,8 @@ REGISTER_TEST(md_module_live_state_reset_note_switch,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", docA));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", docB));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) {
         e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -5272,11 +4948,8 @@ REGISTER_TEST(md_module_live_state_reset_on_enter,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", tallNoteDoc("E", 60)));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) {
         e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -5330,11 +5003,8 @@ REGISTER_TEST(md_module_live_state_reset_on_restore,
             "{\"lastPath\": \"a.md\", \"mode\": 3, \"collapsedDirs\": []}"));
     }
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) {
         e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -5362,17 +5032,11 @@ REGISTER_TEST(md_module_text_column_chrome_shared,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n\nbody\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](void) {
-        ui.begin("tc");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "tc");
     };
     const float pad = ui_kit::density::pageInsetV();  // S4.2 弹性内边距（spacingLarge×2，H3 40→32）
     const float sideW = 224.0f;  // S4.4：224（收窄最小 200）
@@ -5420,8 +5084,7 @@ REGISTER_TEST(md_module_text_column_chrome_shared,
     // (3) 切实时态：同屏宽下几何逐项相同（同一列壳；列槽位也不变）
     DOCTEST_REQUIRE(cycleMode(mod.get()));   // 编辑 → 实时
     frame();
-    const auto* live = ui.find("md.live.scroll");
-    DOCTEST_REQUIRE(live != nullptr);
+    DOCTEST_REQUIRE_FIND(live, ui.find("md.live.scroll"));
     DOCTEST_CHECK_EQ(live->frame.x, edX);
     DOCTEST_CHECK_EQ(live->frame.y, edY);
     DOCTEST_CHECK_EQ(live->frame.width, edW);
@@ -5434,11 +5097,9 @@ REGISTER_TEST(md_module_text_column_chrome_shared,
     screen.width = 2400.0f;
     DOCTEST_REQUIRE(cycleMode(mod.get()));   // 实时 → 双栏
     frame();
-    const auto* edSplit = ui.find(kEditorInputId);
-    DOCTEST_REQUIRE(edSplit != nullptr);
+    DOCTEST_REQUIRE_FIND(edSplit, ui.find(kEditorInputId));
     DOCTEST_REQUIRE(ui.find("md.preview.scroll") != nullptr);
-    const auto* edColSplit = ui.find("md.editor");
-    DOCTEST_REQUIRE(edColSplit != nullptr);
+    DOCTEST_REQUIRE_FIND(edColSplit, ui.find("md.editor"));
     const float midWide = (screen.width - pad * 2.0f - sideW - gap * 2.0f) * 0.5f;
     DOCTEST_CHECK_EQ(edSplit->frame.x - edColSplit->frame.x, 8.0f);
     DOCTEST_CHECK_EQ(edSplit->frame.width, midWide - 8.0f * 2.0f);
@@ -5488,11 +5149,8 @@ REGISTER_TEST(md_module_blockflow_hook_contrast,
     const std::string activeText =
         text.substr(bs[kA].start, bs[kA].end - bs[kA].start);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) {
         e.frame([&](eui::Ui& u) { mod->compose(u, screen); });
@@ -6279,11 +5937,8 @@ REGISTER_TEST(md_module_live_click_switch_20x,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "click.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6398,11 +6053,8 @@ REGISTER_TEST(md_module_live_ime_freeze,
         text.substr(model.blocks()[2].start,
                     model.blocks()[2].end - model.blocks()[2].start);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6476,11 +6128,8 @@ REGISTER_TEST(md_module_live_blur_commit,
     const std::string prefix = text.substr(0, last.start);
     const std::string blockText = text.substr(last.start, last.end - last.start);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6557,11 +6206,8 @@ REGISTER_TEST(md_module_live_state_release_note_switch,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", docA));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", docB));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6677,11 +6323,8 @@ REGISTER_TEST(md_module_live_boundary_backspace,
     DOCTEST_REQUIRE_EQ(bs.size(), static_cast<size_t>(3));
     DOCTEST_REQUIRE_EQ(bs[1].start, static_cast<size_t>(8));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6758,11 +6401,8 @@ REGISTER_TEST(md_module_live_boundary_delete,
     DOCTEST_REQUIRE_EQ(bs[1].start, static_cast<size_t>(4));   // == 块 0 块尾
     DOCTEST_REQUIRE(bs[1].end == text.size());
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6845,11 +6485,8 @@ REGISTER_TEST(md_module_live_vertical_block_move,
     const auto& bs = model.blocks();
     DOCTEST_REQUIRE_EQ(bs.size(), static_cast<size_t>(3));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6936,11 +6573,8 @@ REGISTER_TEST(md_module_live_inblock_keys,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "kb.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -6998,11 +6632,8 @@ REGISTER_TEST(md_module_live_undo_redo,
     DOCTEST_REQUIRE_EQ(bs.size(), static_cast<size_t>(2));
     DOCTEST_REQUIRE_EQ(bs[1].start, static_cast<size_t>(6));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7114,11 +6745,8 @@ REGISTER_TEST(md_module_live_undo_mode_roundtrip,
     model.update(text);
     DOCTEST_REQUIRE_EQ(model.blocks().size(), static_cast<size_t>(1));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7196,11 +6824,8 @@ REGISTER_TEST(md_module_live_boundary_undo,
     DOCTEST_REQUIRE_EQ(bs.size(), static_cast<size_t>(2));
     DOCTEST_REQUIRE_EQ(bs[1].start, static_cast<size_t>(4));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7304,11 +6929,8 @@ REGISTER_TEST(md_module_live_scroll_follow_pull,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "follow.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7405,11 +7027,8 @@ REGISTER_TEST(md_module_live_scroll_follow_wheel_disarms,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "wheel.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7511,11 +7130,8 @@ REGISTER_TEST(md_module_live_scroll_follow_wrapped_caret,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "wrap.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7618,11 +7234,8 @@ REGISTER_TEST(md_module_live_scroll_id_stable,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "stable.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7704,12 +7317,9 @@ REGISTER_TEST(md_module_live_highlight,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "hl.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7821,12 +7431,9 @@ REGISTER_TEST(md_module_live_active_frame,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "frame.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -7887,12 +7494,9 @@ REGISTER_TEST(md_module_live_preview_parity,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "parity.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8091,11 +7695,8 @@ REGISTER_TEST(md_module_md01_reload_prepend,
     const size_t cursorByte = replica.blocks()[1].start + 3;   // 活动块 = bravo
     const MdBlock oldActive = replica.blocks()[1];
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8152,11 +7753,8 @@ REGISTER_TEST(md_module_md01_reload_double_edit,
     const MdBlock oldActive = replica.blocks()[1];
     const size_t cursorByte = oldActive.start + 3;
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8216,11 +7814,8 @@ REGISTER_TEST(md_module_md01_reload_block_deleted,
     const size_t cursorByte = replica.blocks()[1].start + 2;   // 活动块 = bravo
     const MdBlock oldActive = replica.blocks()[1];
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8273,11 +7868,8 @@ REGISTER_TEST(md_module_md01_reload_to_empty,
     DOCTEST_REQUIRE(model.blocks().size() == 3);
     const size_t cursorByte = model.blocks()[1].start + 2;
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8319,11 +7911,8 @@ REGISTER_TEST(md_module_md01_reload_duplicate_fences,
     const MdBlock oldActive = model.blocks()[1];   // 活动块 = 第二个实例
     const size_t cursorByte = oldActive.start + 2;
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8388,11 +7977,8 @@ REGISTER_TEST(md_module_md01_reload_conflict_toast,
     const size_t bravoStart = replica.blocks()[1].start;   // 6
     const size_t cursorByte = bravoStart + 3;
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8463,11 +8049,8 @@ REGISTER_TEST(md_module_conflict_ctrl_s_resolves_keep_local,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", oldDoc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdctrls");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8527,11 +8110,8 @@ REGISTER_TEST(md_module_db_import_harvests_current_note,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", doc0));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdimportharv");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8596,11 +8176,8 @@ REGISTER_TEST(md_module_md01_reload_capture_race,
     DOCTEST_REQUIRE(model.blocks().size() == 3);
     const size_t cursorByte = model.blocks()[2].start + 2;   // 活动块 = 块 2
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8681,11 +8258,8 @@ REGISTER_TEST(md_module_md01_reload_non_live_modes,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", oldDoc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8746,11 +8320,8 @@ REGISTER_TEST(md_module_live_outline_jump,
         text.substr(model.blocks()[1].start,
                     model.blocks()[1].end - model.blocks()[1].start);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -8805,11 +8376,8 @@ REGISTER_TEST(md_module_live_status_bar,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "s.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
     auto statusPos = [&](void) -> std::string {
@@ -8858,11 +8426,8 @@ REGISTER_TEST(md_module_live_tag_bar,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# 标题\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "other.md", "# 别篇\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
     auto findFileRow = [&](const std::string& name) {
@@ -8943,11 +8508,8 @@ REGISTER_TEST(md_module_live_ctrl_s_save,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "s.md", v1));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
     auto statusSave = [&](void) -> std::string {
@@ -9012,11 +8574,8 @@ REGISTER_TEST(md_module_live_search_filter,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "apple title\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "banana note\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
     auto findFileRow = [&](const std::string& name) {
@@ -9101,12 +8660,9 @@ REGISTER_TEST(md_module_live_cross_module_nav,
     ::core::Router router;
     test_support::ScopedAppRouter routerGuard(&router);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
     router.registerModule(mod.get());   // 跳转目标页必须先注册（否则回退 Home）
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
     auto findFileRow = [&](const std::string& name) {
@@ -9173,11 +8729,8 @@ REGISTER_TEST(md_module_live_block_cap_5000_fence,
     DOCTEST_REQUIRE(model.blocks().size() >= 2);
     const size_t fenceByte = model.blocks()[1].start;   // 围栏块首
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -9256,11 +8809,8 @@ REGISTER_TEST(md_module_live_scroll_click_keeps_offset,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "clickscroll.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&](void) { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -9372,11 +8922,8 @@ REGISTER_TEST(md_module_live_perf_records_200kb,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "mid.md", mid));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -9408,11 +8955,8 @@ REGISTER_TEST(md_module_event_wiring,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "s.md", v1));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame e("mdlive");
     auto frame = [&] { e.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -9463,8 +9007,7 @@ REGISTER_TEST(md_module_create_rename_event_wiring,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "旧笔记.md", "# 旧\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     int gotCreated = 0, gotRenamed = 0;
     auto cSub = core::event::bus().subscribe(
@@ -9472,9 +9015,7 @@ REGISTER_TEST(md_module_create_rename_event_wiring,
     auto rSub = core::event::bus().subscribe(
         core::event::kMdRenamed, [&](const std::string&) { ++gotRenamed; });
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -9536,8 +9077,7 @@ REGISTER_TEST(md_module_create_rename_event_wiring,
     pe.y = 230.0;
     row->onContextMenu(pe, eui::Rect{});
     frame("cr9");
-    const auto* rnLabel = ui.find("md.ctx.level.0.label.0");
-    DOCTEST_REQUIRE(rnLabel != nullptr);
+    DOCTEST_REQUIRE_FIND(rnLabel, ui.find("md.ctx.level.0.label.0"));
     DOCTEST_CHECK_EQ(rnLabel->text, std::string("重命名"));
     DOCTEST_REQUIRE(clickId("md.ctx.level.0.item.0"));
     frame("cr10");
@@ -9547,8 +9087,7 @@ REGISTER_TEST(md_module_create_rename_event_wiring,
             "md.dialog.rename.input");
         st.cursor = st.selectionStart = 0;
         st.selectionEnd = static_cast<int>(st.text.size());
-        const auto* hit = ui.find("md.dialog.rename.input.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND(hit, ui.find("md.dialog.rename.input.hit"));
         DOCTEST_REQUIRE(hit->onTextInput != nullptr);
         core::TextInputEvent ev;
         ev.text = "改名后";
@@ -9574,16 +9113,13 @@ REGISTER_TEST(md_module_tag_change_event_wiring,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     int gotTags = 0;
     auto sub = core::event::bus().subscribe(
         core::event::kMdTagsChanged, [&](const std::string&) { ++gotTags; });
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -9608,8 +9144,7 @@ REGISTER_TEST(md_module_tag_change_event_wiring,
     frame("te2");
 
     // 对照：只在输入框打字（未提交）= 没碰 DB → 不发
-    const auto* addInput = ui.find("md.tags.add.hit");
-    DOCTEST_REQUIRE(addInput != nullptr);
+    DOCTEST_REQUIRE_FIND(addInput, ui.find("md.tags.add.hit"));
     DOCTEST_REQUIRE(addInput->onTextInput != nullptr);
     core::TextInputEvent tie;
     tie.text = "工作";
@@ -9624,8 +9159,7 @@ REGISTER_TEST(md_module_tag_change_event_wiring,
     DOCTEST_CHECK(ui.find("md.tags.chip.0.name") != nullptr);
 
     // ② chip × 删除 → 再恰一次（累计 2；删除也是写路径，漏发同样会漏同步）
-    const auto* del = ui.find("md.tags.chip.0.del");
-    DOCTEST_REQUIRE(del != nullptr);
+    DOCTEST_REQUIRE_FIND(del, ui.find("md.tags.chip.0.del"));
     DOCTEST_REQUIRE(del->onClick != nullptr);
     del->onClick();
     frame("te5");
@@ -9646,21 +9180,14 @@ REGISTER_TEST(md_module_tree_list_error,
     // 空库直接 DROP（无子表引用行，FK 不拦）：onStart 首次 refreshList 即置 listError_
     DOCTEST_REQUIRE(env.db->db().exec("DROP TABLE markdown_index").isOk());
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("listerr");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "listerr");
 
     // 失败态可见信号：错误行在场 + 自动重试承诺 + 错误色 + 布局不塌
-    const auto* err = ui.find("md.tree.error");
-    DOCTEST_REQUIRE(err != nullptr);
+    DOCTEST_REQUIRE_FIND(err, ui.find("md.tree.error"));
     DOCTEST_CHECK(err->text.find("列表加载失败") != std::string::npos);
     DOCTEST_CHECK(err->text.find("每 5 秒自动重试") != std::string::npos);
     // 文本元素：TextBuilder::color() 落在 textColor（element->color 是底色字段）
@@ -9698,12 +9225,9 @@ REGISTER_TEST(md_module_statusbar_save_error,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", doc));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -9716,8 +9240,7 @@ REGISTER_TEST(md_module_statusbar_save_error,
     DOCTEST_REQUIRE(openFirstNote(ui));
     frame("se2");
     DOCTEST_REQUIRE(ui.find(kEditorInputId) != nullptr);
-    const auto* base = ui.find("md.status.save");
-    DOCTEST_REQUIRE(base != nullptr);
+    DOCTEST_REQUIRE_FIND(base, ui.find("md.status.save"));
     DOCTEST_CHECK(base->text.find("note.md") != std::string::npos);
     DOCTEST_CHECK(base->text.find("保存失败") == std::string::npos);
 
@@ -9744,8 +9267,7 @@ REGISTER_TEST(md_module_statusbar_save_error,
     DOCTEST_CHECK_EQ(onDisk, doc);
 
     // 失败态可见信号：✕ + 自动重试承诺 + 错误色 + 不塌；且盖过未保存/已保存两态
-    const auto* save = ui.find("md.status.save");
-    DOCTEST_REQUIRE(save != nullptr);
+    DOCTEST_REQUIRE_FIND(save, ui.find("md.status.save"));
     DOCTEST_CHECK(save->text.find("✕ 保存失败，自动重试中") != std::string::npos);
     DOCTEST_CHECK(save->text.find("note.md") != std::string::npos);
     DOCTEST_CHECK(save->text.find("未保存") == std::string::npos);
@@ -9776,11 +9298,8 @@ REGISTER_TEST(md_folder_row_h29_h27,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周会" / "纪要.md", "# 纪要\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -9813,16 +9332,13 @@ REGISTER_TEST(md_folder_row_h29_h27,
     DOCTEST_CHECK(ui.find("md.tree.node." + std::to_string(workIdx) + ".accent") ==
                   nullptr);
     // 状态锚仍在：新建笔记弹窗「保存到」= 工作（H29 只去视觉不去状态）
-    const auto* newBtn = ui.find("md.tree.new.bg");
-    DOCTEST_REQUIRE(newBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(newBtn, ui.find("md.tree.new.bg"));
     DOCTEST_REQUIRE(newBtn->onClick != nullptr);
     newBtn->onClick();
     frame("h2a");
-    const auto* hint = ui.find("md.dialog.new.hint");
-    DOCTEST_REQUIRE(hint != nullptr);
+    DOCTEST_REQUIRE_FIND(hint, ui.find("md.dialog.new.hint"));
     DOCTEST_CHECK(hint->text.find("保存到：工作") != std::string::npos);
-    const auto* cancel = ui.find("md.dialog.new.cancel.bg");
-    DOCTEST_REQUIRE(cancel != nullptr);
+    DOCTEST_REQUIRE_FIND(cancel, ui.find("md.dialog.new.cancel.bg"));
     DOCTEST_REQUIRE(cancel->onClick != nullptr);
     cancel->onClick();
 
@@ -9873,18 +9389,14 @@ REGISTER_TEST(md_folder_row_h29_h27,
     }
     // 新建子目录：弹窗出现且落点预置为右键的文件夹「工作」
     {
-        const auto* item = ui.find("md.dir.ctx.level.0.item.0");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND(item, ui.find("md.dir.ctx.level.0.item.0"));
         DOCTEST_REQUIRE(item->onClick != nullptr);
         item->onClick();
         frame("h7");
-        const auto* dlg = ui.find("md.dialog.newfolder");
-        DOCTEST_REQUIRE(dlg != nullptr);
-        const auto* hint2 = ui.find("md.dialog.newfolder.hint");
-        DOCTEST_REQUIRE(hint2 != nullptr);
+        DOCTEST_REQUIRE_FIND(dlg, ui.find("md.dialog.newfolder"));
+        DOCTEST_REQUIRE_FIND(hint2, ui.find("md.dialog.newfolder.hint"));
         DOCTEST_CHECK(hint2->text.find("工作") != std::string::npos);
-        const auto* cancel2 = ui.find("md.dialog.newfolder.cancel.bg");
-        DOCTEST_REQUIRE(cancel2 != nullptr);
+        DOCTEST_REQUIRE_FIND(cancel2, ui.find("md.dialog.newfolder.cancel.bg"));
         DOCTEST_REQUIRE(cancel2->onClick != nullptr);
         cancel2->onClick();
     }
@@ -9898,14 +9410,12 @@ REGISTER_TEST(md_folder_row_h29_h27,
         DOCTEST_REQUIRE(row3->onContextMenu != nullptr);
         row3->onContextMenu(ev, rect);
         frame("h9");
-        const auto* item = ui.find("md.dir.ctx.level.0.item.1");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND(item, ui.find("md.dir.ctx.level.0.item.1"));
         DOCTEST_REQUIRE(item->onClick != nullptr);
         item->onClick();
         frame("h10");
         DOCTEST_CHECK(ui.find("md.dialog.new") != nullptr);
-        const auto* nh = ui.find("md.dialog.new.hint");
-        DOCTEST_REQUIRE(nh != nullptr);
+        DOCTEST_REQUIRE_FIND(nh, ui.find("md.dialog.new.hint"));
         DOCTEST_CHECK(nh->text.find("保存到：工作") != std::string::npos);
     }
 
@@ -9934,12 +9444,9 @@ REGISTER_TEST(md_root_group_context_menu,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "根下笔记.md", "# x\n"));
     DOCTEST_REQUIRE(fs::create_directories(env.dir / "甲夹"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     test_support::HeadlessFrame hf("mdfocus");
     auto frame = [&] { hf.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
 
@@ -9978,12 +9485,9 @@ REGISTER_TEST(md_close_last_tab_saves_dirty_editor,
     test_support::MdHeadlessEnv env("devdesk_md_ui_", "closelast", "ui_test.db");
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "only.md", "# 唯一\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -9992,8 +9496,7 @@ REGISTER_TEST(md_close_last_tab_saves_dirty_editor,
     };
 
     frame("c0");
-    const auto* row = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(row != nullptr);
+    DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(row->onClick != nullptr);
     row->onClick();
     frame("c1");
@@ -10004,23 +9507,20 @@ REGISTER_TEST(md_close_last_tab_saves_dirty_editor,
     ev.text = "脏";
     {
         // 每帧取一次节点：recompose 会换树，跨帧持有旧指针 = UAF/空回调
-        const auto* hit = ui.find("md.editor.input.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
         DOCTEST_REQUIRE(hit->onTextInput != nullptr);
         hit->onTextInput(ev);
     }
     frame("c2");
     {
-        const auto* hit = ui.find("md.editor.input.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
         DOCTEST_REQUIRE(hit->onTextInput != nullptr);
         hit->onTextInput(ev);
     }
     frame("c3");
 
     // 关最后一个标签：修好后应先落盘再关（文件里有脏字），最差也不丢
-    const auto* closeBtn = ui.find("md.note.tab.0.close.bg");
-    DOCTEST_REQUIRE(closeBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(closeBtn, ui.find("md.note.tab.0.close.bg"));
     DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
     closeBtn->onClick();
     frame("c4");
@@ -10041,13 +9541,11 @@ REGISTER_TEST(md_close_last_tab_saves_dirty_editor,
     return true;
 })
 
-// ─────────────────────────────────────────────────────────────────────
 // bug514（P1，内存专项实测）：≥7MB 笔记打开预览后 RSS 冲到 244MB 平台期，vmmap
 // 显示 Malloc Large (empty) 85–98MB 是「已释放未归还 OS」的大块——不是堆泄漏，
 // 是整篇 MarkdownDocument 展开体反复 malloc/free。修法：预览单次物化设字节/块数
 // 上限（超阈值折叠），编辑区仍持全文。判据用结构量（物化字节/块数），不写绝对
 // RSS 阈值（CI 波动必红）。
-// ─────────────────────────────────────────────────────────────────────
 
 namespace {
 // 造一篇 ≥targetBytes 的合法 markdown（段落/标题/列表/围栏混合，块数丰富）。
@@ -10090,11 +9588,8 @@ REGISTER_TEST(md_module_preview_materialize_cap_big_doc,
     DOCTEST_REQUIRE(fullBlocks.size() > 500);
     const int lastFullStableId = fullBlocks.back().stableId;
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -10160,11 +9655,8 @@ REGISTER_TEST(md_module_preview_materialize_small_noop,
     const auto& fullBlocks = fullModel.blocks();
     DOCTEST_REQUIRE(fullBlocks.size() >= 3);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -10330,12 +9822,9 @@ REGISTER_TEST(md_split_column_alignment,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n\nhello\n"));
     DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "# B\n\nworld\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&]() {
         ui.begin("sp_align");
@@ -10346,8 +9835,7 @@ REGISTER_TEST(md_split_column_alignment,
 
     frame();
     for (int i = 1; i <= 2; ++i) {
-        const auto* row = ui.find("md.tree.node." + std::to_string(i) + ".row");
-        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node." + std::to_string(i) + ".row"));
         DOCTEST_REQUIRE(row->onClick != nullptr);
         row->onClick();
         frame();

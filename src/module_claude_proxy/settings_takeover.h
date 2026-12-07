@@ -1,4 +1,3 @@
-// src/module_claude_proxy/settings_takeover.h
 // settings.json 接管/还原的协议侧：键级还原；接管失败不阻断上层操作（错误并入
 // warnings_，门面经 lastSyncWarnings() 透传 UI）。
 // 线程口径：warnings_ 由 UI 线程与 agent 工作线程跨线程读写，mu_ 护、读侧值返回；

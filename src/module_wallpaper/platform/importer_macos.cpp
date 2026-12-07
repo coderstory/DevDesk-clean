@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/importer_macos.cpp
 // 「从花見导入」的 macOS 实现（纯 C/C++，不引 ObjC——文件枚举与哈希都不需要）。
 //
 // 照搬参考实现已验证的语义，逐条对应：

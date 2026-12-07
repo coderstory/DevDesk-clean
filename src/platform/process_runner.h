@@ -1,4 +1,3 @@
-// src/platform/process_runner.h
 // 进程执行器平台抽象（UAT6 智能体内置工具 batch）：头文件平台无关——
 // 接口缝 + 纯逻辑全部 inline 在头里，实现按 *_win / *_macos / *_posix 拆（与
 // autostart / file_open 同一模式，业务代码零平台宏）。

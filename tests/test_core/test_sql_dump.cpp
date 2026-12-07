@@ -1,4 +1,3 @@
-// tests/test_core/test_sql_dump.cpp
 // core::sql_dump：索引/触发器导出、skip 表与 FTS 影子表/自动索引排除、
 // 回环（dump → 重建 → 再 dump → 比对）、同一份 dump 幂等重导入、任一句失败整体回滚。
 // 夹具 schema 特意摆出三条会真炸的形态：FK 子表（agent_runs）按表名字典序先于父表
@@ -10,11 +9,6 @@
 #include "core/sql_dump.h"
 #include "core/sqlite_db.h"
 
-#include <cstdint>
-#include <sstream>
-#include <string>
-#include <variant>
-#include <vector>
 
 namespace {
 

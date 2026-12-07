@@ -46,8 +46,6 @@ public:
     // 段二：执行 DB 写；失败 → 尽力回写旧值后返回该错误。
     core::Result<void> writeDb(const std::function<core::Result<void>()>& dbWrite);
 
-    // 捕获到的旧明文（供调用方做「密钥是否已回到旧值」的诊断比较）
-    const std::string& oldKeyPlain() const { return oldPlain_; }
 
 private:
     // 三列已改且尚未回到旧值 → 回写旧值（失败只记 ERROR，结果由调用方从列的实际状态判断）

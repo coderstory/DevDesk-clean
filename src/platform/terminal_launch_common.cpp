@@ -1,4 +1,3 @@
-// src/platform/terminal_launch_common.cpp
 // terminal_launch 的跨平台纯函数：命令文本拼装的全部逻辑集中在这里，平台实现只负责系统调用；
 // 本文件无条件编译。
 #include "terminal_launch_common.h"

@@ -1,4 +1,3 @@
-// src/module_settings/git_error_dialog.h
 // GitHub Sync 错误详情弹窗：中文摘要 + 可滚动请求日志列表 + 重试/复制详情/关闭。
 //
 // 解耦边界：日志经 std::function 注入（弹窗只认 platform::github::ApiLogEntry

@@ -1,4 +1,3 @@
-// src/wallpaper_delete_bridge.h
 // 壁纸素材删除确认弹窗桥（need356 F-02 / bug#523）：托盘「删除当前视频/图片…」→
 // 独立确认子窗（不唤起主窗）→ 确认后经壁纸托盘桥转发 service.requestDeleteCurrent()。
 // 函数指针缝由 main.cpp 装配段注入；本头被 main.cpp / app_sidebar.cpp /

@@ -1,4 +1,3 @@
-// src/module_markdown/md_file_open.cpp
 #include "md_file_open.h"
 
 #include "core/logging.h"

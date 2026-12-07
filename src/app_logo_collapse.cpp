@@ -1,4 +1,3 @@
-// src/app_logo_collapse.cpp
 #include "app_logo_collapse.h"
 
 #include "core/component_theme.h"

@@ -1,4 +1,3 @@
-// tests/test_modules/test_notepad_protect.cpp
 // need:263 批 4 棒 A —— 未保存保护纯决策层无头直测（F-05，实现
 // src/module_notepad/notepad_protect.{h,cpp}）：三选动作→后续动作映射表 /
 // 关窗 veto 裁决与豁免旗标一次性消费 / quit guard 扫描三态（clue #269
@@ -8,7 +7,6 @@
 #include "module_notepad/notepad_protect.h"
 #include "module_notepad/notepad_session.h"  // sessionSetDirty（豁免作废单点）
 
-#include <vector>
 
 namespace np = module::notepad;
 

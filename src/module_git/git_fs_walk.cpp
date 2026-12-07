@@ -1,4 +1,3 @@
-// src/module_git/git_fs_walk.cpp
 // walkChildren 实现：自 git_tree_model.cpp:258-328 逐行迁出（语义零变），
 // 仅 TreeRow/WalkResult → FsEntry/WalkResult 类型替换。
 #include "git_fs_walk.h"

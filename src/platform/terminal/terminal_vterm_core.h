@@ -1,4 +1,3 @@
-// src/platform/terminal/terminal_vterm_core.h
 // libvterm → TerminalFrame 转译层（need:127 Phase 1，技术卡 v2 §1/§3.3）。
 // 平台中立：mac 只被 devdesk_tests 链接（录制 VT 字节流 doctest 直测），
 // WIN32 被 ConPTY 后端（terminal_backend_win.cpp）链接；不进 mac app 链接面（F-06）。

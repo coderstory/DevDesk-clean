@@ -11,10 +11,7 @@
 #include "core/paths.h"
 
 #include <array>
-#include <filesystem>
 #include <fstream>
-#include <sstream>
-#include <string>
 #include <system_error>
 
 #if !defined(_WIN32)

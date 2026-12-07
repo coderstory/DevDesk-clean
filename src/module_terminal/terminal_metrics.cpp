@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_metrics.cpp
 #include "terminal_metrics.h"
 
 #include <algorithm>

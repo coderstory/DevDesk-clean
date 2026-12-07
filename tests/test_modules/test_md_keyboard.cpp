@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_keyboard.cpp
 // 编辑器键盘流单测：md_keyboard 纯函数（列表前缀 / Enter 续行 / Tab 缩进 / 包裹标记 /
 // 链接骨架 / 表格模板与跳格）+ markdown_module 的 onKeyEvent 无头接线。
 // 跨文件前提：
@@ -14,15 +13,10 @@
 using module::markdown::kEditorInputId;
 
 #include <components/input.h>
-#include <eui/dsl_base.h>
 
-#include <cstdio>
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <string>
 #include <system_error>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_markdown_module();
 
@@ -294,12 +288,9 @@ REGISTER_TEST(md_kbd_wiring_input_passthrough,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "- 列表项\n正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&]() {
         ui.begin("kbd");
@@ -310,8 +301,7 @@ REGISTER_TEST(md_kbd_wiring_input_passthrough,
     // 打开笔记。ui.begin() 每帧清空元素树，find() 拿到的元素指针跨帧失效——
     // 每次 frame() 之后都必须重新 find，不能把指针存到下一帧再用。
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     fileRow->onClick();
     frame();
     using InputState = components::input_detail::InputModel::InputState;
@@ -345,8 +335,7 @@ REGISTER_TEST(md_kbd_wiring_input_passthrough,
         DOCTEST_CHECK_EQ(st.text, std::string("- 列表项\n- \n正文\n"));
     }
     // onChange 链路必须真的跑过：状态栏转为「未保存」
-    const auto* save = ui.find("md.status.save");
-    DOCTEST_REQUIRE(save != nullptr);
+    DOCTEST_REQUIRE_FIND(save, ui.find("md.status.save"));
     DOCTEST_CHECK(save->text.find("未保存") != std::string::npos);
 
     DOCTEST_CHECK(pressKey(eui::InputKey::Tab));
@@ -388,12 +377,9 @@ REGISTER_TEST(md_kbd_wiring_table_tab, "md_keyboard: 编辑器 Tab 表格跳格�
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "tb.md", "| a | b |\n|---|---|\n| c | d |\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&]() {
         ui.begin("tt");
@@ -403,8 +389,7 @@ REGISTER_TEST(md_kbd_wiring_table_tab, "md_keyboard: 编辑器 Tab 表格跳格�
     using InputState = components::input_detail::InputModel::InputState;
 
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     fileRow->onClick();
     frame();
 
@@ -422,8 +407,7 @@ REGISTER_TEST(md_kbd_wiring_table_tab, "md_keyboard: 编辑器 Tab 表格跳格�
         st.cursor = st.selectionStart = st.selectionEnd = 2;
     }
     {
-        const auto* hit = ui.find("md.editor.input.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
         DOCTEST_REQUIRE(hit->onKeyEvent != nullptr);
         DOCTEST_CHECK(hit->onKeyEvent(press(eui::InputKey::Tab)));
     }
@@ -433,8 +417,7 @@ REGISTER_TEST(md_kbd_wiring_table_tab, "md_keyboard: 编辑器 Tab 表格跳格�
         DOCTEST_CHECK_EQ(st.text, std::string("| a | b |\n|---|---|\n| c | d |\n"));
         DOCTEST_CHECK_EQ(st.selectionStart, 6);
         DOCTEST_CHECK_EQ(st.selectionEnd, 7);
-        const auto* save = ui.find("md.status.save");
-        DOCTEST_REQUIRE(save != nullptr);
+        DOCTEST_REQUIRE_FIND(save, ui.find("md.status.save"));
         DOCTEST_CHECK(save->text.find("未保存") == std::string::npos);  // 纯跳格不打脏
     }
 
@@ -444,8 +427,7 @@ REGISTER_TEST(md_kbd_wiring_table_tab, "md_keyboard: 编辑器 Tab 表格跳格�
         st.cursor = st.selectionStart = st.selectionEnd = 30;  // 末空行（EOF）
     }
     {
-        const auto* hit = ui.find("md.editor.input.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
         DOCTEST_CHECK(hit->onKeyEvent(press(eui::InputKey::Tab)));
     }
     frame();
@@ -464,12 +446,9 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(writeTextFile(env.dir / "menu.md", "# t\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&]() {
         ui.begin("tm");
@@ -479,8 +458,7 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
     using InputState = components::input_detail::InputModel::InputState;
 
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     fileRow->onClick();
     frame();
     // input.h 在未聚焦时被程序赋值会把光标压到 0；这里显式置文末，还原本用例的
@@ -491,8 +469,7 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
     }
 
     // 编辑器右键走 .hit 的 onContextMenu 置菜单打开态
-    const auto* hit = ui.find("md.editor.input.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("md.editor.input.hit"));
     DOCTEST_REQUIRE(hit->onContextMenu != nullptr);
     eui::PointerEvent pe;
     pe.x = 300.0;
@@ -503,16 +480,13 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
     frame();
 
     // 级联三级：插入表格 → 3 行 → 5 列。每点开一级子菜单都要等下一帧才渲染出下一级
-    auto* root = ui.find("md.editor.ctx.level.0.item.0");
-    DOCTEST_REQUIRE(root != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(root, ui.find("md.editor.ctx.level.0.item.0"));
     root->onClick();
     frame();
-    auto* rowItem = ui.find("md.editor.ctx.level.1.item.2");
-    DOCTEST_REQUIRE(rowItem != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(rowItem, ui.find("md.editor.ctx.level.1.item.2"));
     rowItem->onClick();
     frame();
-    auto* colItem = ui.find("md.editor.ctx.level.2.item.4");
-    DOCTEST_REQUIRE(colItem != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(colItem, ui.find("md.editor.ctx.level.2.item.4"));
     colItem->onClick();  // 叶子 → onSelectPath([0,2,4]) → 插 3 行 × 5 列
     frame();
 
@@ -525,8 +499,7 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
                                      "|   |   |   |   |   |\n"
                                      "|   |   |   |   |   |"));
         DOCTEST_CHECK_EQ(st.cursor, 6);  // 表头首格内（"| " 后）
-        const auto* save = ui.find("md.status.save");
-        DOCTEST_REQUIRE(save != nullptr);
+        DOCTEST_REQUIRE_FIND(save, ui.find("md.status.save"));
         DOCTEST_CHECK(save->text.find("未保存") != std::string::npos);  // 插入算编辑
     }
     // 选完即收起：onOpenChange(false) 后下一帧不再构建菜单项

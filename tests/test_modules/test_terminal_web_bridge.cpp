@@ -1,12 +1,8 @@
-// tests/test_modules/test_terminal_web_bridge.cpp
 // need#490 W4 会话桥：尺寸钳制/桌面尺寸恢复/tab 同步/退出态/设置单一真源（保存不校验目录，need#452）。
 #include "doctest.h"
 #include "module_terminal/terminal_session_controller.h"
 #include "module_terminal/web/web_session_bridge.h"
 
-#include <filesystem>
-#include <string>
-#include <vector>
 
 #include "test_support.h"
 

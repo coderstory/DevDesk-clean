@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_scheduler.cpp
 // Scheduler 单测：cron 定时触发（tickNow 直调零墙钟）、同分钟防重、原子互斥
 // 派发（撞闸不双跑）、跨路径单闸（手动 × cron 交叠）、常驻队列 + stopAll 收口。
 // 跨文件前提：
@@ -21,13 +20,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <sstream>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace {
 using namespace module::agent;

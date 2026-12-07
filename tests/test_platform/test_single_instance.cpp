@@ -1,4 +1,3 @@
-// tests/test_platform/test_single_instance.cpp
 // 单实例单测：互斥量语义 + F-01 路径送达协议（编解码 / ack 专名配对 / 整包校验 /
 // 发送互斥串行化 / 进程内全链路）。跨进程双开行为留给主会话真机验收——本文件仅覆盖
 // 可单测的部分。
@@ -14,11 +13,8 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <cstring>
-#include <string>
 #include <thread>
-#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN

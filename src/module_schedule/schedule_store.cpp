@@ -314,7 +314,6 @@ constexpr const char* kChannelCols =
 
 ScheduleStore::ScheduleStore(core::data::SqliteDb& db) : db_(db) {}
 
-// ---- 规则 ----
 
 core::Result<RuleRecord> ScheduleStore::createRule(const RuleRecord& rule) {
     const int64_t now = nowUnix();

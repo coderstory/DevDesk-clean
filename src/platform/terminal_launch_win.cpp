@@ -1,4 +1,3 @@
-// src/platform/terminal_launch_win.cpp
 // Windows：wt.exe 在（探测 %LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe）→ CreateProcessW(wt 全路径)；
 // 否则退化 CreateProcessW(powershell 全路径, CREATE_NEW_CONSOLE, lpCurrentDirectory=<起始目录>)。
 // 两条分支 exe 都必须是**全路径**：lpApplicationName 不查 PATH，传部分名只按当前目录补全。

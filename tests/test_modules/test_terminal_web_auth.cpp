@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_web_auth.cpp
 // 网页终端鉴权纯逻辑单测（need#490 W2，技术卡 v9 §4/§7）：令牌状态机与幂等、
 // TOTP（RFC 6238 官方向量 + ±1 步）、票据签发/校验/过期/篡改/吊销/64 上限/重启保留、
 // 握手限流与登录锁定按 IP 隔离、失败事件字段。
@@ -6,11 +5,7 @@
 
 #include "module_terminal/web/web_auth.h"
 
-#include <filesystem>
 #include <fstream>
-#include <sstream>
-#include <string>
-#include <vector>
 
 namespace {
 

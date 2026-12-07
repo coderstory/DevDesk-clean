@@ -1,4 +1,3 @@
-// tests/test_platform/test_file_trash.cpp
 // platform::file_trash 覆盖：
 //   ① 签名守卫（static_assert）：三平台实现必须同签名，漂了即编不过。
 //   ② 非 Win/macOS（POSIX 兜底）平台：必经证实降级，恒返回 TrashUnavailable——
@@ -10,7 +9,6 @@
 #include "platform/file_trash.h"
 
 #include <type_traits>
-#include <utility>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/module_settings/settings_module.cpp
 // 设置页模块：Module 实现、生命周期、设置变更动作、日志 tail 与外部状态快照、卡片注册表。
 // GitHub Sync 的编排（push/pull/firstsync/节流驱动面之外的动作执行）在 github_sync_engine，
 // 本文件只留 UI 接线 + 后台线程 + 每帧收割 + 弹窗渲染。

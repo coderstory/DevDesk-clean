@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_ui_logic.cpp
 // 纯逻辑实现（可无头单测）。
 #include "claude_ui_logic.h"
 

@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_ui_form.h
 // 新建/编辑 Profile 表单弹窗 + 删除确认弹窗 + 表单状态机（打开 / 预填 /
 // 序列化 / 提交）；状态机只读改写 FormState，无隐藏状态。
 // 提交后的标脏 / 选中 / toast 经 FormSubmitHooks 显式传入，避免表单单元反向依赖列表状态。

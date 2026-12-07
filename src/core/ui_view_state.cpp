@@ -1,8 +1,6 @@
 // src/core/ui_view_state.cpp（接口与设计理由见 ui_view_state.h）
 #include "ui_view_state.h"
 
-#include "app_config.h"
-#include "logging.h"
 #include "time.h"
 
 namespace core::ui_view_state {
@@ -61,28 +59,6 @@ Result<void> erase(core::data::SqliteDb& db, const std::string& module) {
     auto stepped = prep.value().step();
     if (stepped.isFail()) return propagate<void>(stepped);
     return Result<void>::ok();
-}
-
-Result<std::string> getOrMigrate(core::data::SqliteDb& db,
-                                 const std::string& module,
-                                 const std::string& legacyKey) {
-    auto cur = get(db, module);
-    if (cur.isOk()) return cur;
-    if (cur.errorCode() != ErrorCode::NotFound || legacyKey.empty()) return cur;
-    // 老库迁移：把 app_config 里的旧键搬到本机表，再删旧键（停止跨机同步）。
-    auto legacy = appconfig::get(db, legacyKey);
-    if (legacy.isFail()) return cur;  // 旧键也没有 = 首次启动，保持 NotFound
-    auto moved = set(db, module, legacy.value());
-    if (moved.isFail()) {
-        LOG_WARN("ui_view_state: 旧视图状态迁移失败（保留旧键）: " +
-                 moved.errorMessage());
-        return cur;
-    }
-    if (auto erased = appconfig::erase(db, legacyKey); erased.isFail()) {
-        LOG_WARN("ui_view_state: 旧视图状态键删除失败（下次会再迁移一次）: " +
-                 erased.errorMessage());
-    }
-    return legacy;
 }
 
 }  // namespace core::ui_view_state

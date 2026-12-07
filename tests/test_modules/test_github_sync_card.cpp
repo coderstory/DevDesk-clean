@@ -1,4 +1,3 @@
-// tests/test_modules/test_github_sync_card.cpp
 // GitHub Sync 设置卡片（UAT5 方案 A 三段式）+ 错误详情弹窗：无头 compose 断言。
 //
 // 本文件的断言写法约定，勿"顺手改回"更省事的写法：
@@ -32,14 +31,10 @@
 #include "settings_ui_cards.h"
 #include "settings_ui_logic.h"
 
-#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 #include <fstream>
-#include <string>
-#include <vector>
 
 namespace {
 
@@ -141,16 +136,13 @@ REGISTER_TEST(github_sync_card_has_test_button,
     test_support::HeadlessFrame f("githubsynccard");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui);
-        const auto* btn = ui.find(std::string(kCardId) + ".btn.test.bg");
-        DOCTEST_REQUIRE(btn != nullptr);
+        DOCTEST_REQUIRE_FIND(btn, ui.find(std::string(kCardId) + ".btn.test.bg"));
         DOCTEST_CHECK(btn->onClick != nullptr);
         // B5 同步卡白卡面：cardSurface（H15 alpha 0.92）底 + 1px 描边存在
-        const auto* bg = ui.find(std::string(kCardId) + ".bg");
-        DOCTEST_REQUIRE(bg != nullptr);
+        DOCTEST_REQUIRE_FIND(bg, ui.find(std::string(kCardId) + ".bg"));
         DOCTEST_CHECK(colorEq(bg->color, ui_kit::cardSurface(core::theme::current())));
         DOCTEST_CHECK(bg->border.width >= 1.0f);
-        const auto* label = ui.find(std::string(kCardId) + ".btn.test.text.normal");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find(std::string(kCardId) + ".btn.test.text.normal"));
         DOCTEST_CHECK_EQ(label->text, std::string("测试连接"));
         // 点击只落到注入回调（零真线程/零真网）
         btn->onClick();
@@ -173,8 +165,7 @@ REGISTER_TEST(github_sync_card_running_disables_three_buttons,
              {"settings.card.github_sync.btn.push.bg",
               "settings.card.github_sync.btn.test.bg",
               "settings.card.github_sync.btn.pull.bg"}) {
-            const auto* b = ui.find(id);
-            DOCTEST_REQUIRE(b != nullptr);
+            DOCTEST_REQUIRE_FIND(b, ui.find(id));
             DOCTEST_CHECK_MESSAGE(b->disabled, id);
         }
         return true;
@@ -189,8 +180,7 @@ REGISTER_TEST(github_sync_card_running_disables_three_buttons,
              {"settings.card.github_sync.btn.push.bg",
               "settings.card.github_sync.btn.test.bg",
               "settings.card.github_sync.btn.pull.bg"}) {
-            const auto* b = ui.find(id);
-            DOCTEST_REQUIRE(b != nullptr);
+            DOCTEST_REQUIRE_FIND(b, ui.find(id));
             DOCTEST_CHECK_MESSAGE(!b->disabled, id);
         }
         return true;
@@ -556,11 +546,9 @@ REGISTER_TEST(github_sync_card_disabled_state,
         DOCTEST_REQUIRE(enTrack != nullptr);
         DOCTEST_REQUIRE(enTrack->onClick != nullptr);
         // 标题状态后缀 + 状态点灰（未启用态）
-        const auto* title = ui.find(std::string(kCardId) + ".title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find(std::string(kCardId) + ".title"));
         DOCTEST_CHECK_EQ(title->text, std::string("GitHub 同步 · 未启用"));
-        const auto* dot = ui.find(std::string(kCardId) + ".dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find(std::string(kCardId) + ".dot"));
         DOCTEST_CHECK(!colorEq(dot->color,
                                core::theme::current().colors.primary));
         enTrack->onClick();
@@ -589,8 +577,7 @@ REGISTER_TEST(github_sync_card_disabled_state,
             DOCTEST_REQUIRE_MESSAGE(b != nullptr, suffix);
             DOCTEST_CHECK_MESSAGE(!b->disabled, suffix);
         }
-        const auto* dot = ui.find(std::string(kCardId) + ".dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find(std::string(kCardId) + ".dot"));
         DOCTEST_CHECK(colorEq(dot->color,
                               core::theme::current().colors.primary));
         return true;
@@ -608,31 +595,26 @@ REGISTER_TEST(github_sync_card_error_row_and_header_click,
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui);
         // 错误文本存在，但不挂 onClick（入口已移到 .error.detail）
-        const auto* err = ui.find(std::string(kCardId) + ".error");
-        DOCTEST_REQUIRE(err != nullptr);
+        DOCTEST_REQUIRE_FIND(err, ui.find(std::string(kCardId) + ".error"));
         DOCTEST_CHECK(err->text.find("网络不可达") != std::string::npos);
         DOCTEST_CHECK_MESSAGE(err->onClick == nullptr,
                               "错误文本不应挂 onClick（入口在 .error.detail）");
         // 警告图标存在
-        const auto* errIcon = ui.find(std::string(kCardId) + ".error.icon");
-        DOCTEST_REQUIRE(errIcon != nullptr);
+        DOCTEST_REQUIRE_FIND(errIcon, ui.find(std::string(kCardId) + ".error.icon"));
         DOCTEST_CHECK_EQ(errIcon->text, eui::utf8(0xF071));  // fa-triangle-exclamation
         DOCTEST_CHECK(colorEq(errIcon->textColor,
                               core::theme::current().colors.warning));
         //「查看详情」——唯一弹窗入口
-        const auto* detail = ui.find(std::string(kCardId) + ".error.detail");
-        DOCTEST_REQUIRE(detail != nullptr);
+        DOCTEST_REQUIRE_FIND(detail, ui.find(std::string(kCardId) + ".error.detail"));
         DOCTEST_CHECK_EQ(detail->text, std::string("查看详情"));
         DOCTEST_REQUIRE(detail->onClick != nullptr);
         detail->onClick();
         // 标题不可点（H1：入口已移入「查看详情」）
-        const auto* title = ui.find(std::string(kCardId) + ".title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find(std::string(kCardId) + ".title"));
         DOCTEST_CHECK_MESSAGE(title->onClick == nullptr,
                               "标题不应挂 onClick（H1）");
         // 错误态：状态点闪红（不变——点仍是紧凑态指示器）
-        const auto* dot = ui.find(std::string(kCardId) + ".dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find(std::string(kCardId) + ".dot"));
         DOCTEST_CHECK(colorEq(dot->color,
                               core::theme::current().colors.error));
         // 旧「详情」小按钮已废
@@ -650,11 +632,9 @@ REGISTER_TEST(github_sync_card_error_row_and_header_click,
         DOCTEST_CHECK(ui.find(std::string(kCardId) + ".error") == nullptr);
         DOCTEST_CHECK(ui.find(std::string(kCardId) + ".error.icon") == nullptr);
         DOCTEST_CHECK(ui.find(std::string(kCardId) + ".error.detail") == nullptr);
-        const auto* title = ui.find(std::string(kCardId) + ".title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find(std::string(kCardId) + ".title"));
         DOCTEST_CHECK(title->onClick == nullptr);
-        const auto* dot = ui.find(std::string(kCardId) + ".dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find(std::string(kCardId) + ".dot"));
         DOCTEST_CHECK(colorEq(dot->color,
                               core::theme::current().colors.primary));
         DOCTEST_CHECK(ui.find(std::string(kCardId) + ".summary") != nullptr);
@@ -693,8 +673,7 @@ REGISTER_TEST(github_sync_card_disclosure_text,
     test_support::HeadlessFrame f("githubsynccarddisc");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui);
-        const auto* summary = ui.find(std::string(kCardId) + ".summary");
-        DOCTEST_REQUIRE(summary != nullptr);
+        DOCTEST_REQUIRE_FIND(summary, ui.find(std::string(kCardId) + ".summary"));
         DOCTEST_CHECK_EQ(summary->text,
                      std::string("同步笔记与整库数据库快照到 GitHub 私有仓库"));
         return true;
@@ -706,8 +685,7 @@ REGISTER_TEST(github_sync_card_disclosure_text,
     test_support::HeadlessFrame fs("githubsynccarddiscst");
     DOCTEST_CHECK(fs.frame([&](eui::Ui& ui) {
         st.draw(ui);
-        const auto* summary = ui.find(std::string(kCardId) + ".summary");
-        DOCTEST_REQUIRE(summary != nullptr);
+        DOCTEST_REQUIRE_FIND(summary, ui.find(std::string(kCardId) + ".summary"));
         DOCTEST_CHECK_EQ(summary->text,
                          std::string("已推送 database.sql 与 3 篇笔记"));
         return true;
@@ -725,8 +703,7 @@ REGISTER_TEST(github_sync_card_public_warn_same_scope_as_disclosure,
     test_support::HeadlessFrame fPub("githubsynccardwarnpub");
     DOCTEST_CHECK(fPub.frame([&](eui::Ui& ui) {
         pub.draw(ui);
-        const auto* warn = ui.find(std::string(kCardId) + ".publicwarn");
-        DOCTEST_REQUIRE(warn != nullptr);
+        DOCTEST_REQUIRE_FIND(warn, ui.find(std::string(kCardId) + ".publicwarn"));
         // 对照组：节点真有文案 —— 否则下面「找不到旧口径」可能只是空串恒真
         DOCTEST_CHECK(!warn->text.empty());
         DOCTEST_CHECK(warn->text.find("快照") != std::string::npos);
@@ -751,41 +728,34 @@ REGISTER_TEST(github_error_dialog_content,
               "github_sync 错误弹窗: 摘要 + 日志条目 + 三按钮 + 注入回调", {
     DialogFixture fx;
     fx.st.open = true;
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     test_support::HeadlessFrame f("githubsyncdlg");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, screen);
 
         // 弹窗开着 = panel opacity > 0.5（关着时整树仍建、opacity=0）
-        const auto* panel = ui.find(std::string(kDlgId) + ".panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find(std::string(kDlgId) + ".panel"));
         DOCTEST_CHECK(panel->opacity > 0.5f);
 
         // 上半部：中文错误摘要
-        const auto* sum = ui.find(std::string(kDlgId) + ".summary");
-        DOCTEST_REQUIRE(sum != nullptr);
+        DOCTEST_REQUIRE_FIND(sum, ui.find(std::string(kDlgId) + ".summary"));
         DOCTEST_CHECK(sum->text.find("401") != std::string::npos);
         DOCTEST_CHECK(sum->text.find("推送失败") != std::string::npos);
 
         // 中部：日志条目（方法 URL 状态码 耗时）
-        const auto* r0 = ui.find(std::string(kDlgId) + ".logs.row.0.text");
-        DOCTEST_REQUIRE(r0 != nullptr);
+        DOCTEST_REQUIRE_FIND(r0, ui.find(std::string(kDlgId) + ".logs.row.0.text"));
         DOCTEST_CHECK(r0->text.find("GET") != std::string::npos);
         DOCTEST_CHECK(r0->text.find("401") != std::string::npos);
         DOCTEST_CHECK(r0->text.find("123ms") != std::string::npos);
-        const auto* r1 = ui.find(std::string(kDlgId) + ".logs.row.1.text");
-        DOCTEST_REQUIRE(r1 != nullptr);
+        DOCTEST_REQUIRE_FIND(r1, ui.find(std::string(kDlgId) + ".logs.row.1.text"));
         DOCTEST_CHECK(r1->text.find("网络错误") != std::string::npos);
 
         // 底部三按钮
         for (const char* id : {"settings.github.err.btn.retry.bg",
                                "settings.github.err.btn.copy.bg",
                                "settings.github.err.btn.close.bg"}) {
-            const auto* b = ui.find(id);
-            DOCTEST_REQUIRE(b != nullptr);
+            DOCTEST_REQUIRE_FIND(b, ui.find(id));
             DOCTEST_CHECK_MESSAGE(b->onClick != nullptr, id);
         }
 
@@ -793,15 +763,12 @@ REGISTER_TEST(github_error_dialog_content,
         // Secondary（theme 面=surface），反向锁死暖米 surfaceElevated
         const auto& wc = core::theme::current().colors;
         {
-            const auto* retryBg = ui.find(std::string(kDlgId) + ".btn.retry.bg");
-            DOCTEST_REQUIRE(retryBg != nullptr);
+            DOCTEST_REQUIRE_FIND(retryBg, ui.find(std::string(kDlgId) + ".btn.retry.bg"));
             DOCTEST_CHECK(colorEq(retryBg->color, wc.primary));
-            const auto* copyBg = ui.find(std::string(kDlgId) + ".btn.copy.bg");
-            DOCTEST_REQUIRE(copyBg != nullptr);
+            DOCTEST_REQUIRE_FIND(copyBg, ui.find(std::string(kDlgId) + ".btn.copy.bg"));
             DOCTEST_CHECK(colorEq(copyBg->color, wc.surface));
             DOCTEST_CHECK(!colorEq(copyBg->color, wc.surfaceElevated));
-            const auto* closeBg = ui.find(std::string(kDlgId) + ".btn.close.bg");
-            DOCTEST_REQUIRE(closeBg != nullptr);
+            DOCTEST_REQUIRE_FIND(closeBg, ui.find(std::string(kDlgId) + ".btn.close.bg"));
             DOCTEST_CHECK(colorEq(closeBg->color, wc.surface));
             DOCTEST_CHECK(!colorEq(closeBg->color, wc.surfaceElevated));
         }
@@ -829,16 +796,13 @@ REGISTER_TEST(github_error_dialog_content,
 REGISTER_TEST(github_error_dialog_closed_is_transparent,
               "github_sync 错误弹窗: 关闭态 panel 透明（开/关对照）", {
     DialogFixture fx;
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     fx.st.open = false;
     test_support::HeadlessFrame f("githubsyncdlgclosed");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, screen);
-        const auto* panel = ui.find(std::string(kDlgId) + ".panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find(std::string(kDlgId) + ".panel"));
         DOCTEST_CHECK(panel->opacity < 0.5f);   // 关着 = 透明，不是「没建树」
         return true;
     }));
@@ -849,8 +813,7 @@ REGISTER_TEST(github_error_dialog_closed_is_transparent,
     test_support::HeadlessFrame f2("githubsyncdlgopen");
     DOCTEST_CHECK(f2.frame([&](eui::Ui& ui) {
         open.draw(ui, screen);
-        const auto* panel = ui.find(std::string(kDlgId) + ".panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find(std::string(kDlgId) + ".panel"));
         DOCTEST_CHECK(panel->opacity > 0.5f);
         return true;
     }));
@@ -923,20 +886,15 @@ REGISTER_TEST(github_sync_card_info_rows,
     test_support::HeadlessFrame f("githubsynccardinfo");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui);
-        const auto* pub = ui.find(std::string(kCardId) + ".publicwarn");
-        DOCTEST_REQUIRE(pub != nullptr);
+        DOCTEST_REQUIRE_FIND(pub, ui.find(std::string(kCardId) + ".publicwarn"));
         DOCTEST_CHECK(pub->text.find("公开") != std::string::npos);
-        const auto* hint = ui.find(std::string(kCardId) + ".branchhint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find(std::string(kCardId) + ".branchhint"));
         DOCTEST_CHECK(hint->text.find("自动创建") != std::string::npos);
-        const auto* git = ui.find(std::string(kCardId) + ".localgit");
-        DOCTEST_REQUIRE(git != nullptr);
+        DOCTEST_REQUIRE_FIND(git, ui.find(std::string(kCardId) + ".localgit"));
         DOCTEST_CHECK_EQ(git->text, std::string("本地版本历史：不可用"));
-        const auto* uns = ui.find(std::string(kCardId) + ".unsynced");
-        DOCTEST_REQUIRE(uns != nullptr);
+        DOCTEST_REQUIRE_FIND(uns, ui.find(std::string(kCardId) + ".unsynced"));
         DOCTEST_CHECK(uns->text.find("未同步") != std::string::npos);
-        const auto* skip = ui.find(std::string(kCardId) + ".deleteskip");
-        DOCTEST_REQUIRE(skip != nullptr);
+        DOCTEST_REQUIRE_FIND(skip, ui.find(std::string(kCardId) + ".deleteskip"));
         DOCTEST_CHECK(skip->text.find("跳过远端删除") != std::string::npos);
         return true;
     }));
@@ -991,18 +949,14 @@ REGISTER_TEST(github_error_dialog_conflict_variant,
     fx.st.open = true;
     fx.st.variant = ms::GitErrorDialogVariant::Conflict409;
     fx.in.summary = "远端 database.sql 已被改动（409 冲突）";
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     test_support::HeadlessFrame f("githubsyncdlg409");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, screen);
-        const auto* title = ui.find(std::string(kDlgId) + ".title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find(std::string(kDlgId) + ".title"));
         DOCTEST_CHECK(title->text.find("409") != std::string::npos);
-        const auto* label = ui.find(std::string(kDlgId) + ".btn.retry.text.normal");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find(std::string(kDlgId) + ".btn.retry.text.normal"));
         DOCTEST_CHECK_EQ(label->text, std::string("拉取远端后再推"));
         // 第一下只武装，不触发动作
         ui.find(std::string(kDlgId) + ".btn.retry.bg")->onClick();
@@ -1014,11 +968,9 @@ REGISTER_TEST(github_error_dialog_conflict_variant,
     // 第二帧：文案变确认态 + 提示行变成覆盖警告；第二下才真触发
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, screen);
-        const auto* label = ui.find(std::string(kDlgId) + ".btn.retry.text.normal");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find(std::string(kDlgId) + ".btn.retry.text.normal"));
         DOCTEST_CHECK(label->text.find("确认") != std::string::npos);
-        const auto* hint = ui.find(std::string(kDlgId) + ".hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find(std::string(kDlgId) + ".hint"));
         DOCTEST_CHECK(hint->text.find("覆盖本地") != std::string::npos);
         ui.find(std::string(kDlgId) + ".btn.retry.bg")->onClick();
         return true;
@@ -1070,18 +1022,14 @@ REGISTER_TEST(github_error_dialog_auth_variant,
     fx.st.open = true;
     fx.st.variant = ms::GitErrorDialogVariant::AuthFailed;
     fx.in.summary = "推送失败：HTTP 401（Token 无效或已过期）";
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     test_support::HeadlessFrame f("githubsyncdlgauth");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, screen);
-        const auto* title = ui.find(std::string(kDlgId) + ".title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find(std::string(kDlgId) + ".title"));
         DOCTEST_CHECK(title->text.find("认证失败") != std::string::npos);
-        const auto* label = ui.find(std::string(kDlgId) + ".btn.retry.text.normal");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find(std::string(kDlgId) + ".btn.retry.text.normal"));
         DOCTEST_CHECK_EQ(label->text, std::string("去更新 Token"));
         ui.find(std::string(kDlgId) + ".btn.retry.bg")->onClick();
         return true;
@@ -1093,11 +1041,9 @@ REGISTER_TEST(github_error_dialog_auth_variant,
     fx.st.variant = ms::GitErrorDialogVariant::Error;
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, screen);
-        const auto* title = ui.find(std::string(kDlgId) + ".title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find(std::string(kDlgId) + ".title"));
         DOCTEST_CHECK(title->text.find("认证失败") == std::string::npos);
-        const auto* label = ui.find(std::string(kDlgId) + ".btn.retry.text.normal");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find(std::string(kDlgId) + ".btn.retry.text.normal"));
         DOCTEST_CHECK_EQ(label->text, std::string("重试"));
         return true;
     }));
@@ -1110,9 +1056,7 @@ REGISTER_TEST(github_error_dialog_conflict_overwrite_list,
     fx.st.open = true;
     fx.st.variant = ms::GitErrorDialogVariant::Conflict409;
     fx.in.overwriteFiles = {"data/database.sql", "notes/a.md"};
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     test_support::HeadlessFrame f("githubsyncdlgovw");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
@@ -1121,11 +1065,9 @@ REGISTER_TEST(github_error_dialog_conflict_overwrite_list,
             ui.find(std::string(kDlgId) + ".logs.overwrite.header");
         DOCTEST_REQUIRE(hd != nullptr);
         DOCTEST_CHECK(hd->text.find("覆盖") != std::string::npos);
-        const auto* r0 = ui.find(std::string(kDlgId) + ".logs.overwrite.0.text");
-        DOCTEST_REQUIRE(r0 != nullptr);
+        DOCTEST_REQUIRE_FIND(r0, ui.find(std::string(kDlgId) + ".logs.overwrite.0.text"));
         DOCTEST_CHECK(r0->text.find("database.sql") != std::string::npos);
-        const auto* r1 = ui.find(std::string(kDlgId) + ".logs.overwrite.1.text");
-        DOCTEST_REQUIRE(r1 != nullptr);
+        DOCTEST_REQUIRE_FIND(r1, ui.find(std::string(kDlgId) + ".logs.overwrite.1.text"));
         DOCTEST_CHECK(r1->text.find("a.md") != std::string::npos);
         return true;
     }));
@@ -1151,9 +1093,7 @@ REGISTER_TEST(github_error_dialog_conflict_overwrite_list,
 //（恰好 50 条 → 全列、无其余行，防「不分情形恒拼提示行」的过度修复）。
 REGISTER_TEST(github_error_dialog_conflict_overwrite_list_capped,
               "github_sync 409 弹窗: 覆盖清单超 50 条只列前 50 + 其余计数行（边界内 50 条对照）", {
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     DialogFixture fx;
     fx.st.open = true;
@@ -1436,8 +1376,7 @@ REGISTER_TEST(github_sync_card_h10_contrast_gate,
     ms::drawGithubSyncCard(args);
     ui.layout(kW, 1000.0f);
 
-    const auto* bg = ui.find(std::string(kCardId) + ".bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find(std::string(kCardId) + ".bg"));
 
     // 门禁：白卡背景必须有描边（border.width > 0）
     DOCTEST_CHECK(bg->border.width > 0.005f);

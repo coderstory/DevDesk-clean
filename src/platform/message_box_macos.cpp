@@ -1,4 +1,3 @@
-// src/platform/message_box_macos.cpp
 // macOS：osascript display dialog（无 NSApplication/窗口也能弹系统级对话框，启动期唯一可用的
 // 原生模态通道）。子进程用 posix_spawn + pipe 读 stdout，不走 system()（shell 引注入）。
 // 本文件只在 macOS 编译（CMake target_sources 按平台选择），Windows/CI 无法运行验证——

@@ -14,12 +14,7 @@ namespace platform::process_runner {
 
 namespace {
 
-void closeFdSafe(int& fd) {
-    if (fd >= 0) {
-        close(fd);
-        fd = -1;
-    }
-}
+using process_runner::detail::closeFdSafe;
 
 // fd 设非阻塞：排空循环里 read 无数据立即 EAGAIN，绝不阻塞在管道上
 void setNonBlocking(int& fd) {

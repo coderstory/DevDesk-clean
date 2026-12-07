@@ -1,4 +1,3 @@
-// tests/test_platform/test_file_watcher.cpp
 // platform::FileWatcher 覆盖：
 //   ① 参数校验（全平台共享，stub 与 win 同一契约）：空路径/空回调 →
 //      ValidationError；目录不存在 → FileNotFound。
@@ -14,17 +13,10 @@
 #include "platform/file_watcher.h"
 
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
-#include <filesystem>
 #include <fstream>
-#include <functional>
-#include <iostream>
-#include <memory>
 #include <mutex>
-#include <string>
 #include <thread>
-#include <vector>
 
 namespace fs = std::filesystem;
 

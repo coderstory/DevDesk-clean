@@ -1,4 +1,3 @@
-// src/module_schedule/channels/wecom.h
 // 企业微信群机器人 webhook 渠道（波 S6b，§4.9 渠道表 + 调研 §10.2，官方文档 2025-08-07 版）。
 //
 // 与 Channel 接口（S5）的关系：本文件只依赖 channel_registry.h 的冻结签名

@@ -1,4 +1,3 @@
-// tests/test_modules/test_font_em_layout.cpp
 // em 字号语义复核 + 各模块固定尺寸容器的文本容纳复核（横向按真实字体测量，
 // 纵向按字形纵向范围 / ascent 与 em 的保守比值做算术比较）。
 //
@@ -15,8 +14,6 @@
 //   - app_sidebar.cpp：itemH 40、label 宽 200、brand 56px（UAT5 logo 48 行高 56）
 #include "doctest.h"
 
-#include <cmath>
-#include <string>
 
 #include "core/render/text.h"  // EUI-NEO（与 DevDesk 同命名空间 core）
 #include "core/theme.h"

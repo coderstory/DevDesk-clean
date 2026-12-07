@@ -1,4 +1,3 @@
-// src/module_git/git_colors.h
 // git 管理器领域色 token（need:7 批次二；UI 方案 A §3.2 领域编码组）：
 // 与 mdHighlightColors 同法——从主题 Tokens 语义槽位派生（t.isDark 分档取值），
 // 不在业务代码裸写 UI-A 之外的色值。浅/深双套随主题自动成立。

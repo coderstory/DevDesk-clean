@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_kit_button.cpp
 // W2b 四级按钮 + FormRow helper 无头断言（spec §4.1 / §4.15）。
 // 每条场景注明防什么事故——场景缺口是真机三连爆的根源（交付口径纪律）。
 //
@@ -13,8 +12,6 @@
 #include "core/theme.h"
 #include "ui_kit/button.h"
 #include "ui_kit/form_row.h"
-#include <eui/dsl_base.h>
-#include <eui/types.h>
 
 #include <cmath>
 
@@ -48,15 +45,13 @@ REGISTER_TEST(ui_kit_button_primary_colors,
                    0.0f, 0.0f, 80.0f, ui_kit::kButtonHeight, t);
     ui.end();
 
-    const auto* bg = ui.find("btn.p.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("btn.p.bg"));
     // bg 走 .states() 的 normal 态 = primary #36D399（S1.2 #1）
     DOCTEST_CHECK_EQ(toHexByte(bg->color.r), deepened(0x36));
     DOCTEST_CHECK_EQ(toHexByte(bg->color.g), deepened(0xD3));
     DOCTEST_CHECK_EQ(toHexByte(bg->color.b), deepened(0x99));
 
-    const auto* txt = ui.find("btn.p.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("btn.p.text"));
     // text 走 textColor = onPrimary（#FFFFFF）
     DOCTEST_CHECK_EQ(toHexByte(txt->textColor.r), deepened(0xFF));
     DOCTEST_CHECK_EQ(toHexByte(txt->textColor.g), deepened(0xFF));
@@ -78,14 +73,12 @@ REGISTER_TEST(ui_kit_button_secondary_not_primary,
                    0.0f, 0.0f, 80.0f, ui_kit::kButtonHeight, t);
     ui.end();
 
-    const auto* bg = ui.find("btn.s.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("btn.s.bg"));
     // bg = surfaceElevated（need294 T6 三态分离 normal 档），不等于 primary
     DOCTEST_CHECK(sameColor(bg->color, t.colors.surfaceElevated));
     DOCTEST_CHECK(!sameColor(bg->color, t.colors.primary));  // 不等于 primary
 
-    const auto* txt = ui.find("btn.s.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("btn.s.text"));
     // text = textPrimary #1F2937（S1.2 #10，深灰，不是白字——区分主次）
     DOCTEST_CHECK(sameColor(txt->textColor, t.colors.textPrimary));
     return true;
@@ -138,14 +131,12 @@ REGISTER_TEST(ui_kit_button_danger_red,
                    0.0f, 0.0f, 80.0f, ui_kit::kButtonHeight, t);
     ui.end();
 
-    const auto* bg = ui.find("btn.d.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("btn.d.bg"));
     // bg = error #EF4444（S1.2 #15），不是 primary 绿
     DOCTEST_CHECK(sameColor(bg->color, t.colors.error));
     DOCTEST_CHECK(!sameColor(bg->color, t.colors.primary));  // 不等于 primary 绿
 
-    const auto* txt = ui.find("btn.d.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("btn.d.text"));
     // Danger 文字 = onPrimary 白（红底白字）
     DOCTEST_CHECK_EQ(toHexByte(txt->textColor.r), deepened(0xFF));
     DOCTEST_CHECK_EQ(toHexByte(txt->textColor.g), deepened(0xFF));
@@ -173,8 +164,7 @@ REGISTER_TEST(ui_kit_formrow_label_fixed_control_fill,
     ui.end();
 
     // label 节点存在 + 宽度固定 110（kFormRowLabelWidth）
-    const auto* lbl = ui.find("fr.label");
-    DOCTEST_REQUIRE(lbl != nullptr);
+    DOCTEST_REQUIRE_FIND(lbl, ui.find("fr.label"));
     DOCTEST_CHECK_EQ(lbl->width.value, ui_kit::kFormRowLabelWidth);
     DOCTEST_CHECK_EQ(lbl->width.value, 110.0f);
     // label 文字色 = textPrimary #1F2937（S1.2 #10）
@@ -209,8 +199,7 @@ REGISTER_TEST(ui_kit_formrow_label_scales_with_fontscale,
         ui_kit::formRow(ui, "fr", "名称", 0.0f, 0.0f, kTotalW, kTotalH,
                         [](eui::Ui&, float, float, float, float) {}, t);
         ui.end();
-        const auto* lbl = ui.find("fr.label");
-        DOCTEST_REQUIRE(lbl != nullptr);
+        DOCTEST_REQUIRE_FIND(lbl, ui.find("fr.label"));
         // 表达式与 form_row.cpp 实现逐字一致（14.0f × 档），浮点全等
         DOCTEST_CHECK_EQ(lbl->fontSize, 14.0f * lv);
         // label 盒几何不随档缩：定宽 110 是列对齐基准（spec §4.15），不缩

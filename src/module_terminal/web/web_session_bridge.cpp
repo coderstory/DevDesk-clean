@@ -1,4 +1,3 @@
-// src/module_terminal/web/web_session_bridge.cpp
 #include "web_session_bridge.h"
 
 #include <algorithm>

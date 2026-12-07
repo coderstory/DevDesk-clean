@@ -1,4 +1,3 @@
-// src/platform/folder_picker_win.cpp
 // Windows 实现：IFileDialog COM（FOS_PICKFOLDERS）
 #include "folder_picker.h"
 

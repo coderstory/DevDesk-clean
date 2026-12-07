@@ -1,4 +1,3 @@
-// src/ui_kit/selection_bar.h
 // presentation 能力层：微信风格选中态 helper（spec §4.3）。
 // 本层被 module_* 与 app 层链接，core / platform 不得反向依赖；被各页面共用。
 //

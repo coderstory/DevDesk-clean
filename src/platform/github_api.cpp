@@ -1,4 +1,3 @@
-// src/platform/github_api.cpp
 #include "platform/github_api.h"
 
 #include <openssl/evp.h>
@@ -352,7 +351,6 @@ void GithubApi::sleepMs(int ms) {
     }
 }
 
-// ---- 日志 ----
 
 void GithubApi::appendLog(const ApiLogEntry& entry) {
     std::lock_guard<std::mutex> lock(logMutex_);

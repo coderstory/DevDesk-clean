@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_page.h
 // 页面构图 v2（need241）：单根 stack 绝对坐标——容器卡 glassFill（TAB 栏带 44 + 网格区
 // 两段式）+ 多会话 TAB 栏（状态点/关闭钮独立命中）+ 右动作组（分隔线/设置/全屏或退出
 // 胶囊/+新建）+ 逐 run 网格 + 选区/IME/光标（真实 cell 度量）+ 覆盖卡 + 空态。

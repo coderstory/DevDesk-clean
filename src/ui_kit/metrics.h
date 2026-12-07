@@ -1,4 +1,3 @@
-// src/ui_kit/metrics.h
 // presentation 能力层：跨模块设计数值具名常量单一来源（kHeaderH / DialogWidth /
 // kDialogInsetX / kDialogBodyInsetX / kNavItemH）。本层被 module_* 与 app 层链接，
 // core / platform 不得反向依赖。绝大多数是纯常量（零 EUI-NEO 依赖）；仅弹窗三段

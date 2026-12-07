@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_driver_schema.cpp
 // 债-18 UI 驱动入口：driver_schema.h 无头单测（正例 + 负例矩阵）。
 // 只 include 底层头（零 probe_harness 依赖——probe_harness 拖 png.h / GL loader /
 // GLFW 窗口设施，本目标链接集没有 PNG 目标，混编排头即编译失败）。

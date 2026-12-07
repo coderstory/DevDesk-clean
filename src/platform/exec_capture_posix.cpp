@@ -1,4 +1,3 @@
-// src/platform/exec_capture_posix.cpp
 // POSIX 实现：fork + execvp + waitpid（阻塞等待，不弹窗）。
 // 返回值契约（实现层固化，exec_capture.h 的 int 接口无错误通道）：
 //   0..127 = 子进程退出码；-1 = 启动失败/被信号终止/waitpid 系统错误；

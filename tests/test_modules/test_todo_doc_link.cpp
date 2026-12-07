@@ -1,4 +1,3 @@
-// tests/test_modules/test_todo_doc_link.cpp
 // UAT6.2 H31：todo 卡片关联 1 篇 md 文档作详细说明。
 // 覆盖（每条例注明防什么事故）：
 //   - service 层：docPath 置值/解除落库往返、NULL 行读回空串；
@@ -17,13 +16,9 @@
 #include "core/service_locator.h"
 #include "module_todo/todo_dialogs.h"
 #include "module_todo/todo_service.h"
+#include "frame_env.h"   // startModule
 
-#include <eui/dsl_base.h>
 
-#include <filesystem>
-#include <memory>
-#include <string>
-#include <vector>
 
 extern "C" ::core::Module* create_todo_module();
 
@@ -84,8 +79,7 @@ struct StubMdModule : ::core::Module {
 // "open:<相对路径>"——与 Markdown 侧 consumeNavPayload 的 open: 前缀契约同源。
 // 返回 bool（断言宏展开含 return false，只能住在返回 bool 的函数里）
 bool clickCardAndOpenDetail(Frame& frame, const char* cardId) {
-    const auto* card = frame.ui.find(cardId);
-    DOCTEST_REQUIRE(card != nullptr);
+    DOCTEST_REQUIRE_FIND(card, frame.ui.find(cardId));
     DOCTEST_REQUIRE(card->onClick != nullptr);
     card->onClick();
     frame.refresh();
@@ -245,14 +239,12 @@ REGISTER_TEST(todo_doclink_card_icon_only_when_linked,
         DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
     }
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     {
         Frame frame(mod.get());
         // 默认待办列 = col.0；无关联卡不出图标
         DOCTEST_CHECK(frame.ui.find("todo.col.0.card.0.docicon") == nullptr);
-        const auto* icon = frame.ui.find("todo.col.0.card.1.docicon");
-        DOCTEST_REQUIRE(icon != nullptr);
+        DOCTEST_REQUIRE_FIND(icon, frame.ui.find("todo.col.0.card.1.docicon"));
         // 图标只提示不可点：不挂 onClick（跳转只从详情进）
         DOCTEST_CHECK(icon->onClick == nullptr);
     }
@@ -320,15 +312,13 @@ REGISTER_TEST(todo_doclink_detail_jump_and_missing_gray,
     source.notes = {{"notes/存在.md", "存在文档"}};
     ::core::ScopedService<::core::IMarkdownNotesSource> reg(&source);
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     {
         Frame frame(mod.get());
         DOCTEST_CHECK(clickCardAndOpenDetail(frame, "todo.col.0.card.0.bg"));
 
         // 已关联且存在：doc.open 可点，点击 → open:<相对路径> 负载挂到 Markdown 页
-        const auto* open = frame.ui.find("todo.dialog.detail.doc.open.bg");
-        DOCTEST_REQUIRE(open != nullptr);
+        DOCTEST_REQUIRE_FIND(open, frame.ui.find("todo.dialog.detail.doc.open.bg"));
         DOCTEST_REQUIRE(open->onClick != nullptr);
         DOCTEST_CHECK(frame.ui.find("todo.dialog.detail.doc.missing") == nullptr);
         open->onClick();
@@ -338,10 +328,8 @@ REGISTER_TEST(todo_doclink_detail_jump_and_missing_gray,
         // 文档失联（删除/改名）：下一帧灰态 + 点击禁用，库中关联仍在
         source.missingPath = "notes/存在.md";
         frame.refresh();
-        const auto* missing = frame.ui.find("todo.dialog.detail.doc.missing");
-        DOCTEST_REQUIRE(missing != nullptr);
-        const auto* open2 = frame.ui.find("todo.dialog.detail.doc.open.bg");
-        DOCTEST_REQUIRE(open2 != nullptr);
+        DOCTEST_REQUIRE_FIND(missing, frame.ui.find("todo.dialog.detail.doc.missing"));
+        DOCTEST_REQUIRE_FIND(open2, frame.ui.find("todo.dialog.detail.doc.open.bg"));
         DOCTEST_CHECK(open2->onClick == nullptr);  // 灰态禁点
 
         auto tasks = env.svc->listTasks(cols.value()[0].id);
@@ -369,21 +357,18 @@ REGISTER_TEST(todo_doclink_picker_select_and_save,
     source.notes = {{"n/a.md", "A 文档"}, {"n/b.md", "B 文档"}};
     ::core::ScopedService<::core::IMarkdownNotesSource> reg(&source);
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     {
         Frame frame(mod.get());
         DOCTEST_CHECK(clickCardAndOpenDetail(frame, "todo.col.0.card.0.bg"));
 
         // 未关联 → 选择入口；点击 → 选择器开（清单来自提供方）
-        const auto* pick = frame.ui.find("todo.dialog.detail.doc.pick.bg");
-        DOCTEST_REQUIRE(pick != nullptr);
+        DOCTEST_REQUIRE_FIND(pick, frame.ui.find("todo.dialog.detail.doc.pick.bg"));
         DOCTEST_REQUIRE(pick->onClick != nullptr);
         pick->onClick();
         frame.refresh();
 
-        const auto* item1 = frame.ui.find("todo.dialog.docpick.item.1");
-        DOCTEST_REQUIRE(item1 != nullptr);
+        DOCTEST_REQUIRE_FIND(item1, frame.ui.find("todo.dialog.docpick.item.1"));
         DOCTEST_REQUIRE(item1->onClick != nullptr);
         item1->onClick();  // 选「B 文档」
         frame.refresh();
@@ -393,8 +378,7 @@ REGISTER_TEST(todo_doclink_picker_select_and_save,
         DOCTEST_CHECK(frame.ui.find("todo.dialog.detail.doc.unlink") != nullptr);
 
         // 保存 → docPath 落库
-        const auto* save = frame.ui.find("todo.dialog.detail.save.bg");
-        DOCTEST_REQUIRE(save != nullptr);
+        DOCTEST_REQUIRE_FIND(save, frame.ui.find("todo.dialog.detail.save.bg"));
         DOCTEST_REQUIRE(save->onClick != nullptr);
         save->onClick();
 
@@ -426,28 +410,24 @@ REGISTER_TEST(todo_doclink_picker_scrollable_over_10,
     }
     ::core::ScopedService<::core::IMarkdownNotesSource> reg(&source);
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     {
         Frame frame(mod.get());
         DOCTEST_CHECK(clickCardAndOpenDetail(frame, "todo.col.0.card.0.bg"));
 
-        const auto* pick = frame.ui.find("todo.dialog.detail.doc.pick.bg");
-        DOCTEST_REQUIRE(pick != nullptr);
+        DOCTEST_REQUIRE_FIND(pick, frame.ui.find("todo.dialog.detail.doc.pick.bg"));
         DOCTEST_REQUIRE(pick->onClick != nullptr);
         pick->onClick();
         frame.refresh();
 
         // 第 12 篇（下标 11）在旧 10 行截断下不可达 → 修复前红
-        const auto* item11 = frame.ui.find("todo.dialog.docpick.item.11");
-        DOCTEST_REQUIRE(item11 != nullptr);
+        DOCTEST_REQUIRE_FIND(item11, frame.ui.find("todo.dialog.docpick.item.11"));
         DOCTEST_REQUIRE(item11->onClick != nullptr);
         item11->onClick();
         frame.refresh();
 
         DOCTEST_CHECK(frame.ui.find("todo.dialog.detail.doc.open.bg") != nullptr);
-        const auto* save = frame.ui.find("todo.dialog.detail.save.bg");
-        DOCTEST_REQUIRE(save != nullptr);
+        DOCTEST_REQUIRE_FIND(save, frame.ui.find("todo.dialog.detail.save.bg"));
         DOCTEST_REQUIRE(save->onClick != nullptr);
         save->onClick();
 
@@ -479,17 +459,14 @@ REGISTER_TEST(todo_doclink_detail_source_missing_label,
     }
 
     // 不注册 IMarkdownNotesSource（等价 Markdown 模块被禁用）
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     {
         Frame frame(mod.get());
         DOCTEST_CHECK(clickCardAndOpenDetail(frame, "todo.col.0.card.0.bg"));
 
-        const auto* missing = frame.ui.find("todo.dialog.detail.doc.missing");
-        DOCTEST_REQUIRE(missing != nullptr);
+        DOCTEST_REQUIRE_FIND(missing, frame.ui.find("todo.dialog.detail.doc.missing"));
         DOCTEST_CHECK_EQ(missing->text, std::string("模块未启用"));
-        const auto* open = frame.ui.find("todo.dialog.detail.doc.open.bg");
-        DOCTEST_REQUIRE(open != nullptr);
+        DOCTEST_REQUIRE_FIND(open, frame.ui.find("todo.dialog.detail.doc.open.bg"));
         DOCTEST_CHECK(open->onClick == nullptr);  // 灰态禁点
 
         // 关联仍在库里（灰态不自动解除）

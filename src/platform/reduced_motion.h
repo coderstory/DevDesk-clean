@@ -1,4 +1,3 @@
-// src/platform/reduced_motion.h
 // 系统减动效查询（平台无关接口）：实现按平台拆文件
 // （_win = SystemParametersInfo SPI_GETCLIENTAREAANIMATION；
 //  _macos = NSWorkspace accessibilityDisplayShouldReduceMotion，objc runtime

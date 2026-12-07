@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_keyencoder.h
 // KeyEvent→VT/转义字节表（技术卡 §5.4）。平台中立纯逻辑、表驱动可单测。
 // 分工：可打印字符/IME 组合文本走 TextInputEvent（clue #4 同款分工），本表只编码
 // 非文本键（方向/Ctrl 组合/Home-End/PgUp-Dn/F1-F12/Enter/Backspace/Delete/Tab/Esc）。

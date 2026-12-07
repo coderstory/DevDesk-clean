@@ -1,4 +1,3 @@
-// src/toast_notice_bridge.cpp
 // toast 通知桥实现缝。独立 TU：只依赖标准库，不链接 app 层——devdesk_tests /
 // probe / live 目标编译本文件时不产生模块边；真实现由 main.cpp 装配段注入
 //（转发 app::showAppNotice 应用级单槽 toast）。

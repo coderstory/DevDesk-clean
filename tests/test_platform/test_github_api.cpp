@@ -3,10 +3,6 @@
 #include "platform/json.h"
 
 #include <cstddef>
-#include <map>
-#include <string>
-#include <utility>
-#include <vector>
 
 // 全部用例零真网：GithubApi 的发送器与退避 sleep 都被注入为可计数假实现。
 // 断言口径——「尝试次数」用假发送器收到的请求数证明，「退避序列」用假 sleep 记录的毫秒证明。

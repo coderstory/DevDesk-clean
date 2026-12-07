@@ -1,4 +1,3 @@
-// tests/test_modules/test_project_info_tool.cpp
 // 需-11 project_info MCP 工具用例。防的事故：
 // - F-02：中文名卡片按名命中，六字段带中文标签回给客户端（Claude Code 直接可读）。
 // - F-03：缺 name / 空串 / 非字符串 / 非 JSON 对象 → isError 明确文案，进程不崩
@@ -12,7 +11,6 @@
 #include "module_settings/project_info_tool.h"
 #include "project_cards_test_util.h"
 
-#include <string>
 
 namespace {
 

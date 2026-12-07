@@ -1,4 +1,3 @@
-// src/core/db_backup.h
 // 数据库完整性检测 + 在线备份（core 层纯函数）。
 // need#386：启动一次性备份与损坏自动还原已删除（老板令「没有备份」）；备份只剩
 // need#387 的每小时定时备份（DbBackupWatcher 调 createBackup）。检测结果只用于

@@ -1,4 +1,3 @@
-// tests/test_modules/test_schedule_ui_history.cpp
 // 运行历史抽屉（波 S7b）纯装配契约：planned_at 倒序稳定排序、limit 截断、
 // 渠道投递与重试次数汇总、经 ScheduleStore 的 loadHistory 全链。
 // 每条用例对应一个业务场景并注明防什么事故。
@@ -8,9 +7,6 @@
 #include "core/sqlite_db.h"
 #include "module_schedule/schedule_ui_history.h"
 
-#include <optional>
-#include <string>
-#include <vector>
 
 namespace {
 

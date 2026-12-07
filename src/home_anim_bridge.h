@@ -1,4 +1,3 @@
-// src/home_anim_bridge.h
 // 首页留白动画配置缝（need506 定稿：点阵波纹 × 打字机组合）。
 // module-safe 零依赖头（toast_notice_bridge 模式）；实现 TU = src/home_anim_impl.cpp
 // （devdesk_home_anim 小库，DevDesk / devdesk_tests / 探针三类消费方一次链接）。

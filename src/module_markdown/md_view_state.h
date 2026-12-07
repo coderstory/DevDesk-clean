@@ -1,6 +1,5 @@
-// markdown 视图状态跨会话持久化 —— SQLite app_config 表（键 markdown_view_state）。
-// 原 markdown_view_state.json 已退役（不读、不写、不迁移）。
-// 模块隔离：落在中立层 app_config 表，不进 module_settings，谁都不依赖谁。
+// markdown 视图状态跨会话持久化 —— 本机专属 core::ui_view_state 表（模块名 "markdown"）。
+// 模块隔离：落在中立层 ui_view_state 表，不进 module_settings，谁都不依赖谁。
 #pragma once
 
 #include <string>
@@ -11,9 +10,7 @@
 
 namespace module::markdown {
 
-// 默认 app_config 键名
-inline constexpr const char* kMarkdownViewStateKey = "markdown_view_state";
-// 本机表里的模块名（测试拼写与实现同源；键名仅用于一次性迁移）
+// 本机表里的模块名（测试拼写与实现同源）
 inline constexpr const char* kMarkdownViewStateModule = "markdown";
 
 // 用户重启后恢复的五项：选中笔记 / 四态视图 / 收起的目录 / 目录树选中目录 /

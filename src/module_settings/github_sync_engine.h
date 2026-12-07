@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_engine.h
 // GitHub Sync 编排引擎（自 settings_module.cpp 抽出，见
 // docs/superpowers/plans/2026-10-16-sync-engine-extraction-plan.md）：
 // push / pull / firstsync / 动作分发 / 备份 / 覆盖清单装配全部在此，

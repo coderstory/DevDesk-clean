@@ -229,8 +229,6 @@ public:
     core::Result<void> cancelAndDeleteTask(int64_t taskId);
     // LLM 端点配置可用性（供外部调用前置校验与 UI 复用）
     bool llmEndpointConfigured() const;
-    // 动态任务工具注册表管理器（供 F-5 外部执行链挂接 executeFn 或查询已注册工具名）
-    AgentTaskToolRegistry* taskTools() { return taskTools_.get(); }
 
 private:
     // 一次 run：cancel 由 onStop 置位，done 由 run 线程收尾置位（reap 收割依据）

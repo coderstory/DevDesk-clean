@@ -1,4 +1,3 @@
-// src/module_claude_proxy/proxy_runtime.cpp
 // 代理运行时实现：本地 HTTP 代理 server/路由生命周期 + 在途流登记 + 端口镜像
 // + 终态事件单槽。停机序列 = cancelActiveStreams → server->stop → 状态 reset。
 #include "proxy_runtime.h"

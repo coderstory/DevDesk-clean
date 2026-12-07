@@ -1,4 +1,3 @@
-// src/module_claude_proxy/streaming_proxy.cpp
 // SSE 流式 Claude 代理实现
 #include "streaming_proxy.h"
 

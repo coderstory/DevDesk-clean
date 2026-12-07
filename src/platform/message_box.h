@@ -1,4 +1,3 @@
-// src/platform/message_box.h
 // 启动期阻塞模态对话框（平台适配：_win = MessageBoxW，_macos = osascript display dialog，
 // 其余 POSIX = stub 诚实降级）。为什么不用 EUI-NEO dialog：损坏检测发生在 dslAppConfig
 // 静态初始化期间（窗口创建前、compose 循环不存在），EUI-NEO 的 dialog/toast 都挂在

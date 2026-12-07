@@ -1,4 +1,3 @@
-// src/platform/system_theme.h
 // 平台无关接口：系统是否偏好深色（「跟随系统主题」）。本头零平台宏，实现拆 *_win/_posix/_macos.cpp。
 // core::theme 不得反向依赖 platform——「auto→浅/深」的解析在 module 层完成。
 #pragma once

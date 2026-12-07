@@ -1,4 +1,3 @@
-// src/quit_save_bridge.cpp
 // 退出丢稿防线桥实现（语义见 quit_save_bridge.h）。独立置顶子窗承接确认交互
 // （不唤起主窗），视觉遵循 #156 弹窗规范；主题 token 每帧取 current()（跟随换肤）。
 #include "quit_save_bridge.h"

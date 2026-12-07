@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_module.cpp
 // Claude 配置切换器模块：Module 接口 + compose 骨架 + 事件回调接线 + 操作。
 // 可视区域在 claude_ui_*.cpp 的自由函数里（状态显式入参、不捕获 this），本文件只管分区委派。
 // 数据缓存：compose 只读内存快照，SQLite 查询全在后台线程，命中帧零 IO；写操作标脏缓存，下一帧重查。

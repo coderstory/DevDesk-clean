@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/wallpaper_host_stub.cpp
 // 非 Windows 宿主 stub：没有 WorkerW 桌面层，start 必然失败并给出中文原因。
 // 模块工厂在 supported()==false 的平台已不注册壁纸页；这里只保证接口符号不缺失、
 // 误用时不崩且错误可展示（macOS 第二阶段 ObjC++ 实现之前的行为）。

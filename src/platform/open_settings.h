@@ -1,4 +1,3 @@
-// src/platform/open_settings.h
 // 打开系统「默认应用」设置页（F-10 失败引导，PRD D-5=B 平台分支）。
 // 平台差异在本层收敛（*_win/_macos/_posix 拆文件，业务代码零平台宏，与
 // autostart / file_open 同一模式）。

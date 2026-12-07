@@ -1,4 +1,3 @@
-// src/platform/autostart_posix.cpp
 // Windows/macOS 之外的 POSIX 兜底（Linux 等）：无统一的自启动公约（XDG autostart
 // 依赖具体 DE），本项目不引入——能力恒 false、注册态恒未注册、写入诚实报
 // NotImplemented；注销恒幂等成功（未注册 = 无事可做）。与 single_instance_posix /

@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/importer_macos.h
 // 「从花見导入」的 macOS 实现接口（业务代码只调这里的函数，零平台宏）。
 //
 // 分工：core/importer.h 是纯决策（去重顺序、计数），本层负责真实的文件系统动作——

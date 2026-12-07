@@ -1,4 +1,3 @@
-// src/platform/autostart.h
 // 开机自启动平台抽象（UAT6 设置-通用「开机自启动」开关）：头文件平台无关——
 // 注入缝接口 + 纯逻辑全部 inline 在头里，实现按 *_win/_macos/_posix 拆（与
 // tray_icon / file_open 同一模式，业务代码零平台宏）。

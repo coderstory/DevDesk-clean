@@ -1,4 +1,3 @@
-// tests/test_modules/test_mcp_claude_config.cpp
 // 「安装到 Claude Code」（need244）配置读写用例：~/.claude.json 顶层 mcpServers
 // 的键级安装/卸载。
 // 防的事故：整文件重写丢掉 Claude Code 自身状态（numStartups/projects 等）、
@@ -11,10 +10,7 @@
 #include "core/paths.h"  // 审计 P1-2：真文件定位走生产契约（Win 用 USERPROFILE，不裸取 HOME）
 #include "platform/json.h"
 
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <string>
 
 namespace {
 

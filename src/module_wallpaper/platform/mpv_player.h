@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/mpv_player.h
 // PlayerBackend → MpvController 的薄适配。服务只认识 PlayerBackend；
 // 进程/管道细节留在控制器层。所有方法快速返回（stop 例外：需等进程退出）。
 #pragma once

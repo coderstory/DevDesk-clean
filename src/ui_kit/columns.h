@@ -1,4 +1,3 @@
-// src/ui_kit/columns.h
 // 双列分栏几何单一来源（UAT3 设置页多列分栏）：半宽配对列、卡内双列共用同一公式
 // colW = (totalW - gap) / 2、col2X = colW + gap，防止各消费方各写一份后漂移。
 // 同步卡（github_sync_card）的 colGap=8 是卡内另一套既有口径，不迁移不同步。

@@ -9,7 +9,6 @@
 #include <eui/dsl_text.h>
 
 #include <limits>
-#include <string>
 
 namespace {
 

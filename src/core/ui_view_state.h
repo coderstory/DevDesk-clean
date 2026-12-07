@@ -1,4 +1,3 @@
-// src/core/ui_view_state.h
 // 本机视图状态（滚动位置 / 选中项 / 上次打开路径）的库内落点。
 //
 // 为什么独立成表（P2-16 / #386 交集）：视图状态原先存在 app_config，而 app_config
@@ -6,9 +5,6 @@
 // 两台互相覆盖。sql_dump::defaultSkipTables() 整表剔除本表 → 视图状态只留本机。
 //   app_config 无法只剔前缀（补列/迁移共用一张表），故必须单独建表；与
 //   github_sync_state 同款理由（见 schema.h 该表注释）。
-//
-// 一次性迁移：getOrMigrate() 在新表缺行时读旧 app_config 键，落到新表后删旧行，
-// 既保住老用户当前状态，又停止它继续随整库同步外泄。
 #pragma once
 
 #include <string>
@@ -32,8 +28,4 @@ Result<void> set(core::data::SqliteDb& db, const std::string& module,
 Result<void> erase(core::data::SqliteDb& db, const std::string& module);
 
 // 读新表；缺行且 legacyKey 非空时，从 app_config 的 legacyKey 迁移（成功后删旧行）。
-Result<std::string> getOrMigrate(core::data::SqliteDb& db,
-                                 const std::string& module,
-                                 const std::string& legacyKey);
-
 }  // namespace core::ui_view_state

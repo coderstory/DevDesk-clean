@@ -1,4 +1,3 @@
-// src/platform/utf8.cpp
 // UTF-8 良构校验与清洗实现（口径与用途见 utf8.h 头注）。
 #include "utf8.h"
 

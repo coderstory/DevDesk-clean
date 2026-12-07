@@ -1,4 +1,3 @@
-// src/module_settings/notepad_assoc_card.cpp
 // 「记事本文件关联」卡实现（F-18，need263 批 4 棒 B；视觉参数全部承接退役
 // md 关联卡 = docs/design/2026-11-11-设置模块两卡重设计.md §2.3 三带格律）：
 // 标题带 y16（19/600 正式标题）、说明带 y40、状态带 y64（点 6×6 + 字 12/500
@@ -75,13 +74,7 @@ void drawNotepadAssocCard(const CardDrawArgs& args) {
 }
 
 void drawNotepadAssocCard(const CardDrawArgs& args, bool forceTextGuide) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     const bool oneClick =

@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_kit_slider.cpp
 // UAT6.2 字号无级调节：ui_kit::slider 无头断言 + 设置页取值映射。
 // 断言三层（spec §7.1）：节点存在性（ui.find）/ 几何数值 / 颜色 token 落点。
 // 场景缺口纪律：每条注明防什么事故。
@@ -9,9 +8,7 @@
 #include "module_settings/settings_ui_logic.h"
 #include "ui_kit/slider.h"
 
-#include <eui/dsl_base.h>
 
-#include <cmath>
 
 namespace {
 
@@ -31,8 +28,7 @@ REGISTER_TEST(ui_kit_slider_nodes_and_input_binding,
                    [](float) {});
     ui.end();
 
-    const auto* stack = ui.find("s1");
-    DOCTEST_REQUIRE(stack != nullptr);
+    DOCTEST_REQUIRE_FIND(stack, ui.find("s1"));
     // 四个 id 字段（state/input/fill/knob）都经 eui resolveId 归一（可能带作用域
     // 前缀），非空即绑定成立——语义锁「取值通道接上了」，不锁 id 字符串形态
     DOCTEST_CHECK(nearF(stack->sliderValue, 0.5f));
@@ -40,21 +36,17 @@ REGISTER_TEST(ui_kit_slider_nodes_and_input_binding,
     DOCTEST_CHECK(nearF(stack->sliderKnobSize, ui_kit::kSliderHandleSize));
     DOCTEST_CHECK(stack->onSliderValueChanged != nullptr);
 
-    const auto* hit = ui.find("s1.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("s1.hit"));
     DOCTEST_CHECK(hit->interactive);
     DOCTEST_CHECK(!hit->sliderInputSourceId.empty());
 
-    const auto* fill = ui.find("s1.fill");
-    DOCTEST_REQUIRE(fill != nullptr);
+    DOCTEST_REQUIRE_FIND(fill, ui.find("s1.fill"));
     DOCTEST_CHECK(!fill->sliderFillSourceId.empty());
 
-    const auto* handle = ui.find("s1.handle");
-    DOCTEST_REQUIRE(handle != nullptr);
+    DOCTEST_REQUIRE_FIND(handle, ui.find("s1.handle"));
     DOCTEST_CHECK(!handle->sliderKnobSourceId.empty());
 
-    const auto* track = ui.find("s1.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("s1.track"));
     return true;
 })
 
@@ -70,22 +62,19 @@ REGISTER_TEST(ui_kit_slider_token_colors,
     eui::Screen scr2{400.0f, 300.0f};
     ui.layout(scr2.width, scr2.height);   // frame 几何须经 layout 才有值
 
-    const auto* track = ui.find("s2.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("s2.track"));
     DOCTEST_CHECK(nearF(track->color.r, t.colors.hover.r));
     DOCTEST_CHECK(nearF(track->color.g, t.colors.hover.g));
     DOCTEST_CHECK(nearF(track->color.b, t.colors.hover.b));
     DOCTEST_CHECK(nearF(track->frame.height, ui_kit::kSliderTrackHeight));
     DOCTEST_CHECK(nearF(track->radius, t.sizes.radiusSmall));
 
-    const auto* fill = ui.find("s2.fill");
-    DOCTEST_REQUIRE(fill != nullptr);
+    DOCTEST_REQUIRE_FIND(fill, ui.find("s2.fill"));
     DOCTEST_CHECK(nearF(fill->color.r, t.colors.primary.r));
     DOCTEST_CHECK(nearF(fill->color.g, t.colors.primary.g));
     DOCTEST_CHECK(nearF(fill->color.b, t.colors.primary.b));
 
-    const auto* handle = ui.find("s2.handle");
-    DOCTEST_REQUIRE(handle != nullptr);
+    DOCTEST_REQUIRE_FIND(handle, ui.find("s2.handle"));
     DOCTEST_CHECK(nearF(handle->color.r, t.colors.surface.r));
     DOCTEST_CHECK(nearF(handle->color.g, t.colors.surface.g));
     DOCTEST_CHECK(nearF(handle->color.b, t.colors.surface.b));
@@ -108,16 +97,14 @@ REGISTER_TEST(ui_kit_slider_value_mapping_and_clamp,
     ui.end();
     ui.layout(400.0f, 100.0f);
 
-    const auto* handle = ui.find("s3.handle");
-    DOCTEST_REQUIRE(handle != nullptr);
+    DOCTEST_REQUIRE_FIND(handle, ui.find("s3.handle"));
     // 2026-11-01：手柄 compose 期 x 恒为 0 —— 位移由 EUI runtime 的 knob
     // transform 接管（centered = clamp(w*value - knob/2, 0, w-knob)，与官方
     // components::slider 同契约）。此前这里还叠了一层 value*(w-knob) 初值，
     // runtime 接管后手柄被推到 2× 位置，与绿色 fill 明显分离。
     DOCTEST_CHECK(nearF(handle->frame.x, 0.0f));
     // fill 右缘 = w*value；运行时手柄中心应与之重合（w*value = 50，knob 半径 8 → 中心 50）
-    const auto* fill = ui.find("s3.fill");
-    DOCTEST_REQUIRE(fill != nullptr);
+    DOCTEST_REQUIRE_FIND(fill, ui.find("s3.fill"));
     DOCTEST_CHECK(nearF(fill->frame.width, 200.0f * 0.25f));
     // runtime 手柄左缘 = clamp(w*value - knob/2, 0, w-knob) = 42；加半径 8 后
     // 中心落在 50 = fill 右缘，两者重合（这是「不分离」的几何判据）。
@@ -127,16 +114,14 @@ REGISTER_TEST(ui_kit_slider_value_mapping_and_clamp,
     ui2.begin("s03hi");
     ui_kit::slider(ui2, "s3hi", 0.0f, 0.0f, 200.0f, 36.0f, 2.0f, t);
     ui2.end();
-    const auto* hi = ui2.find("s3hi");
-    DOCTEST_REQUIRE(hi != nullptr);
+    DOCTEST_REQUIRE_FIND(hi, ui2.find("s3hi"));
     DOCTEST_CHECK(nearF(hi->sliderValue, 1.0f));
 
     eui::Ui ui3;
     ui3.begin("s03lo");
     ui_kit::slider(ui3, "s3lo", 0.0f, 0.0f, 200.0f, 36.0f, -1.0f, t);
     ui3.end();
-    const auto* lo = ui3.find("s3lo");
-    DOCTEST_REQUIRE(lo != nullptr);
+    DOCTEST_REQUIRE_FIND(lo, ui3.find("s3lo"));
     DOCTEST_CHECK(nearF(lo->sliderValue, 0.0f));
     return true;
 })

@@ -1,4 +1,3 @@
-// src/module_wallpaper/wallpaper_ui.h
 // 壁纸页纯 UI 组装层：吃 WallpaperService::snapshot() 的快照，吐 EUI 元素树。
 //
 // 契约：

@@ -1,4 +1,3 @@
-// src/ui_kit/dialog_shell.h
 // 标准弹窗壳（2026-11-07 弹窗规范 need156，设计权威
 // docs/design/2026-11-07-dialog-standard-design.md）：
 // 头区（标题 20/700 + 分隔线）+ 内容区（唯一内滚区）+ 底区（细线 + 右锚按钮对）

@@ -1,4 +1,3 @@
-// src/platform/credential_protection_posix.cpp
 // macOS / Linux：明文进列，保密靠文件权限 0600（core/file_perms.h 收紧 db + wal + shm）
 #include "credential_protection.h"
 

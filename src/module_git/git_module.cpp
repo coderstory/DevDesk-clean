@@ -1,4 +1,3 @@
-// src/module_git/git_module.cpp
 #include "git_module.h"
 
 #include <chrono>

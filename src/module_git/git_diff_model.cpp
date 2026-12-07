@@ -1,4 +1,3 @@
-// src/module_git/git_diff_model.cpp
 #include "git_diff_model.h"
 
 #include "git_content_model.h"

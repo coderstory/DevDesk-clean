@@ -1,4 +1,3 @@
-// src/platform/json.h
 // yyjson 薄封装。
 #pragma once
 

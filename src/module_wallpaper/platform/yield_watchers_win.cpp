@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/yield_watchers_win.cpp
 // Win32 让路事件源：隐藏顶层消息窗（WTS 会话通知 + WM_DISPLAYCHANGE 广播）
 // + GetSystemPowerStatus / EnumWindows 轮询。
 //

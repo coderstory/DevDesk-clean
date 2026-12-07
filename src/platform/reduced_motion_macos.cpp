@@ -1,4 +1,3 @@
-// src/platform/reduced_motion_macos.cpp
 // macOS 实现：NSWorkspace.accessibilityDisplayShouldReduceMotion，Objective-C
 // runtime C API（objc_msgSend），本 TU 保持纯 C++（同 window_visibility_macos
 // 手法，不 import AppKit）。类查询在 GLFW 初始化（AppKit 已入进程）后才可靠；

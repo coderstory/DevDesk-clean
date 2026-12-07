@@ -1,4 +1,3 @@
-// src/ui_kit/empty_state.h
 // presentation 能力层：空状态（spec §4.12）。
 // W2d 新增：极简文字（wechat.textSecondary 灰 #666666）+ 可选就近按钮
 // （W2b button helper Secondary 级，浅灰底 + 深灰字）。

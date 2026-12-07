@@ -1,4 +1,3 @@
-// tests/test_modules/test_secrets_store.cpp
 // app_secrets 薄封装单测（need305）：get/set/erase 往返、protect 落库形态、
 // 覆盖写刷新 updated_at、unprotect 解不开原样上抛、appDatabase 未注册失败路径。
 // protect/unprotect 经 core::secrets_store 自带注入缝换内存假实现（need305
@@ -11,8 +10,6 @@
 
 #include "core/secrets_store.h"
 
-#include <ctime>
-#include <string>
 
 namespace {
 

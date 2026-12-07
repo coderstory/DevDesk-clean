@@ -1,4 +1,3 @@
-// src/platform/http_server.cpp
 // 基于 cpp-httplib 的本地 HTTP 服务器。
 // 线程模型：std::thread 里跑 httplib listen 循环，stop() 时 join；请求由 cpp-httplib 内部线程池处理。
 // 绑定地址由调用方给定（本地代理固定 127.0.0.1，仅本机可访问，无鉴权）。

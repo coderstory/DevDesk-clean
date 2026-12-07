@@ -1,4 +1,3 @@
-// tests/test_core/test_event_bus.cpp
 // EventBus（M4 Task 1）：进程内同步发布/订阅。契约（spec 2026-10-agent-roadmap-decisions §3）：
 //   - emit 同步调用 handler（emit 即派发，无队列无延迟）；
 //   - 无订阅者的 emit = no-op 不崩；订阅了别的事件名的 handler 不收；
@@ -11,8 +10,6 @@
 
 #include "core/event_bus.h"
 
-#include <string>
-#include <vector>
 
 REGISTER_TEST(event_bus_emit_delivers_to_subscriber,
               "event_bus: emit 同步送达订阅者（收到事件名）", {

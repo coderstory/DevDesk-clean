@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_refresh.cpp
 // git 管理器批次四（need:11）：刷新联动 + 节流 + 过期条 + N10 会话恢复 + submodule
 // 降级 status（F-09④ / F-12③ / F-13①②③④）。
 //   ① watcher 过滤表逐行（技术方案 §2.2：工作树/索引元数据 → 脏；objects/gc → 忽略；
@@ -22,14 +21,7 @@
 
 #include "git_fixture.h"
 
-#include <chrono>
-#include <cstdlib>
-#include <filesystem>
 #include <ios>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
 
 using module::git::GitPageController;
 using module::git::GitPagePhase;

@@ -1,4 +1,3 @@
-// src/module_claude_proxy/proxy_router.cpp
 // ProxyRouter 实现：本地 HTTP 代理 → Claude 上游 API
 //（stream:true + /v1/messages → SSE 流式转发；其余 → 缓冲转发）
 #include "proxy_router.h"

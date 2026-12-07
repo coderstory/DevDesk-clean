@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_tree_model.cpp
 // git 管理器重设计（need:291）：GitTreeModel 类随左栏砍除退役（F-03 / D2-A），
 // 单层枚举链迁出为 git_fs_walk 纯函数——本文件保留 walkChildren 直测
 //（语义零变，防迁移回归；迁移前先在新挂点复跑绿）：
@@ -20,8 +19,6 @@
 #include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
-#include <filesystem>
-#include <string>
 #include <system_error>
 
 namespace fs = std::filesystem;

@@ -1,4 +1,3 @@
-// src/platform/terminal_launch_posix.cpp
 // 其他平台（Linux 等）：非目标平台，明确不支持。
 #include "terminal_launch.h"
 

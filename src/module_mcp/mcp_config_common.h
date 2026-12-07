@@ -1,4 +1,3 @@
-// src/module_mcp/mcp_config_common.h
 // MCP 宿主配置读-改-写公共编排（need:380 批C：claude/zcode 双副本收敛）。
 #pragma once
 

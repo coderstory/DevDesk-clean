@@ -2,7 +2,6 @@
 // net_fetch_tool / mcp_tool_mirror），漂一次截断口径就分叉 → 钉常量值 + 三处无拷贝。
 #include "doctest.h"
 #include "core/tool_result_budget.h"
-#include <filesystem>
 #include <fstream>
 namespace {
 // true = 违反（未引共享头，或仍留任一种旧拷贝形态）

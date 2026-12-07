@@ -1,4 +1,3 @@
-// src/platform/terminal_launch_common.h
 // terminal_launch 的跨平台纯函数声明（实现 terminal_launch_common.cpp，无条件编译，全平台符号齐全）；
 // 命令文本拼装是实现细节，业务层只看 terminal_launch.h。
 #pragma once

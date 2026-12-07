@@ -1,4 +1,3 @@
-// src/platform/file_association.h
 // 文件关联平台抽象（F-18 记事本多扩展关联开关，取代 F-06 单 .md 版）：头平台
 // 无关——配置注入缝 + 三态纯逻辑 inline 在头里，实现按 *_win/_macos 拆（与
 // autostart / file_open 同一模式，业务代码零平台宏）。

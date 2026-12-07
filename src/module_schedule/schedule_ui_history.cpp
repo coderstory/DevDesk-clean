@@ -392,7 +392,6 @@ core::Result<std::vector<RunHistoryItem>> loadHistory(ScheduleStore& store, int6
         assembleHistory(runs.value(), deliveries, limit));
 }
 
-// ---- 渲染 ----
 
 void drawHistoryDrawer(eui::Ui& ui, const eui::Screen& screen, const core::theme::Tokens& t,
                        HistoryDrawerState& st, const HistoryDrawerHost& host) {

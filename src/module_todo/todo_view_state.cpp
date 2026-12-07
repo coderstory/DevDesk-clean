@@ -51,8 +51,7 @@ core::Result<TodoViewState> TodoViewStateStore::loadChecked() const {
             core::ErrorCode::NotFound,
             "应用数据库未就绪（core::appDatabase() 为空）");
     }
-    auto raw = core::ui_view_state::getOrMigrate(
-        *db_, kTodoViewStateModule, kTodoViewStateKey);
+    auto raw = core::ui_view_state::get(*db_, kTodoViewStateModule);
     if (raw.isFail()) {
         // 行不存在 = 首次启动（正常路径，静默用默认）；表不存在 / SQL 失败 = 真故障，须报出而非与「没配过」混同
         if (raw.errorCode() == core::ErrorCode::NotFound) {

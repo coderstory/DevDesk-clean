@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_platform.cpp
 // 壁纸平台层纯逻辑（Batch 3a）：mpv 路径解析优先级、§6.2 参数表、命名管道名、
 // JSON 命令构造/转义、time-pos 事件解析、CreateProcess 命令行转义、stub 行为。
 //
@@ -14,12 +13,8 @@
 
 #include <atomic>
 #include <chrono>
-#include <cmath>
-#include <filesystem>
 #include <fstream>
-#include <string>
 #include <thread>
-#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN

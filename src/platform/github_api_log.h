@@ -1,4 +1,3 @@
-// src/platform/github_api_log.h
 // GitHub API 调用审计日志条目（环形缓冲，上限 50 = github_api.cpp 的 kMaxLog）。
 // 跨文件不变量：urlMasked 里**绝不出现 token** —— 任何写日志的路径都必须先过 GithubApi::maskUrl。
 #pragma once

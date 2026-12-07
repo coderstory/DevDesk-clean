@@ -1,4 +1,3 @@
-// src/module_schedule/channels/silent_channel.cpp
 // 静默渠道（内置渠道 "silent"）：空投递。
 //
 // 契约（§4.9）：

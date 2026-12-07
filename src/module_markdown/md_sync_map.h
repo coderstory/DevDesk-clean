@@ -1,4 +1,3 @@
-// src/module_markdown/md_sync_map.h
 // 同步滚动块模型精确锚：编辑器行 ↔ 预览 y 双向映射，几何公式与预览逐块
 //   渲染同源（预览块 k 顶部 y = Σ(H_i + blockGap)，H_i = 注入的 heightFn，与上游
 //   renderBlock 共用测量 ⇒ 块边界误差 0）。块内按「行数 × 等高」线性插值，反函数块
@@ -66,7 +65,6 @@ public:
 
     // 诊断（测试缓存/增量行为）：rebuild 实际重算次数 / heightFn 调用次数
     uint64_t rebuildCount() const { return rebuildCount_; }
-    uint64_t heightComputes() const { return heightComputes_; }
 
 private:
     struct MemoEntry {

@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_change_list_model.cpp
 // need291 Git 管理器重设计·T1 模型层分片（技术方案卡 doc25 §5 新用例族全量）：
 //   ① 树派生（嵌套祖先目录集/目录前排序/深度）；② 单链压缩（a/b/c/ 合并节点）；
 //   ③ 双组分桶——staged 双侧同文件两组各一行（D6-A 行为变更：跨组不去重，
@@ -19,9 +18,6 @@
 #include "platform/git/git_repo.h"
 
 #include <cstddef>
-#include <filesystem>
-#include <string>
-#include <vector>
 
 namespace fs = std::filesystem;
 using module::git::ChangeListRow;

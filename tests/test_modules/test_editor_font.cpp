@@ -1,4 +1,3 @@
-// tests/test_modules/test_editor_font.cpp
 // markdown 编辑器字号消费端无头验证：core::theme::editorFontSize() 写入后，
 // 编辑器渲染文本行的 fontSize 随通道变化（不是编译期常量）。
 // 跨文件前提：
@@ -15,13 +14,9 @@
 
 using module::markdown::kEditorInputId;
 
-#include <eui/dsl_base.h>
 
-#include <cstdio>
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <string>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_markdown_module();
 
@@ -50,12 +45,9 @@ REGISTER_TEST(markdown_editor_uses_font_channel,
     DOCTEST_REQUIRE(db->migrate().isOk());
     core::registerAppDatabase(&db->db());
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -65,8 +57,7 @@ REGISTER_TEST(markdown_editor_uses_font_channel,
 
     // 必须点树里的 note.md 选中笔记，编辑器才渲染出输入区
     frame("ef1");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("ef1b");
@@ -74,15 +65,13 @@ REGISTER_TEST(markdown_editor_uses_font_channel,
 
     core::theme::setEditorFontSize(21.0f);
     frame("ef2");
-    const auto* line0 = ui.find("md.editor.input.text.0");
-    DOCTEST_REQUIRE(line0 != nullptr);
+    DOCTEST_REQUIRE_FIND(line0, ui.find("md.editor.input.text.0"));
     DOCTEST_CHECK_EQ(line0->fontSize, 21.0f);
 
     // 第二个值证明取值跟通道走，不是写死的常量
     core::theme::setEditorFontSize(13.0f);
     frame("ef3");
-    const auto* line0b = ui.find("md.editor.input.text.0");
-    DOCTEST_REQUIRE(line0b != nullptr);
+    DOCTEST_REQUIRE_FIND(line0b, ui.find("md.editor.input.text.0"));
     DOCTEST_CHECK_EQ(line0b->fontSize, 13.0f);
 
     // 复位不可省：通道是进程级全局量，不复位会污染同进程后续用例
@@ -132,12 +121,9 @@ REGISTER_TEST(markdown_editor_preview_fontscale_linkage,
     core::theme::setFontScale(1.0f);
     core::theme::setEditorFontSize(15.0f);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -148,13 +134,11 @@ REGISTER_TEST(markdown_editor_preview_fontscale_linkage,
     // 选中笔记 → 编辑态就绪；再点「双栏」tab（md.mode.2.hit）进 Split：
     // 编辑列与预览列同帧存在，一组断言覆盖两条旁路
     frame("efs1");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("efs2");
-    const auto* splitTab = ui.find("md.mode.2.hit");
-    DOCTEST_REQUIRE(splitTab != nullptr);
+    DOCTEST_REQUIRE_FIND(splitTab, ui.find("md.mode.2.hit"));
     DOCTEST_REQUIRE(splitTab->onClick != nullptr);
     splitTab->onClick();
     frame("efs3");
@@ -250,12 +234,9 @@ REGISTER_TEST(markdown_editor_font_stepper_entry,
     // 前置复位（防上例串味）
     core::theme::setEditorFontSize(15.0f);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -264,8 +245,7 @@ REGISTER_TEST(markdown_editor_font_stepper_entry,
     };
 
     frame("fs1");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("fs2");

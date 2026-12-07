@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_kit_jelly.cpp
 // need201 果冻 v2：jellyPose 时间线无头断言（纯函数吃 elapsedMs，不碰 clock）。
 //
 // 基线照抄简报（定稿勿自创）：
@@ -14,8 +13,6 @@
 #include "core/theme.h"
 #include "ui_kit/jelly.h"
 
-#include <chrono>
-#include <cmath>
 #include <ratio>
 
 namespace {
@@ -125,8 +122,7 @@ REGISTER_TEST(ui_kit_jelly_frame_same_source_as_card,
     ui_kit::jellyCard(ui, "tjf.card", 0.0f, 0.0f, 100.0f, 60.0f, t, {}, true);
     ui.end();
 
-    const auto* el = ui.find("tjf.card");
-    DOCTEST_REQUIRE(el != nullptr);
+    DOCTEST_REQUIRE_FIND(el, ui.find("tjf.card"));
     // 默认 JellyOptions(radius=12) 无平移差：element 目标 == jellyFrame 返回
     DOCTEST_CHECK_MESSAGE(nearF(el->radius, f.radius, 0.01f),
                           "radius 分叉 el=" + std::to_string(el->radius) +
@@ -166,8 +162,7 @@ REGISTER_TEST(ui_kit_jelly_frame_interrupt_matches_card_reset,
     ui.begin("tjf2");
     ui_kit::jellyCard(ui, "tjf2.card", 0.0f, 0.0f, 100.0f, 60.0f, t, {}, false);
     ui.end();
-    const auto* el = ui.find("tjf2.card");
-    DOCTEST_REQUIRE(el != nullptr);
+    DOCTEST_REQUIRE_FIND(el, ui.find("tjf2.card"));
     DOCTEST_CHECK_EQ(el->zIndex, 0);
     DOCTEST_CHECK(nearF(el->radius, 12.0f, 0.005f));
     return true;

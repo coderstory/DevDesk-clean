@@ -1,4 +1,3 @@
-// tests/test_modules/test_schedule_ui_list.cpp
 // 定时页 + 模块装配。每条用例对应一个业务场景并注明防的具体事故。
 // 覆盖：列表装配排序 / 启停落库 / TAB 与瀑布列数断点（池140）/ 归档折叠区挂
 // 用户 TAB / 卡片命中面接线 / 空注册表不出错 / 编辑弹窗「启用」往返 /
@@ -20,16 +19,8 @@
 #include "module_schedule/schedule_ui_list.h"
 #include "settings_config.h"
 
-#include <eui/dsl_base.h>
 
-#include <chrono>
-#include <cmath>
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <string>
 #include <thread>
-#include <vector>
 
 namespace {
 
@@ -231,10 +222,8 @@ REGISTER_TEST(schedule_list_card_hit_hover_wired,
     eui::Ui frame;
     listUi.setTab(1);
     composeFrame(listUi, frame, screen, "card_hit");
-    auto* card = frame.find("schedule.list.user.0");
-    DOCTEST_REQUIRE(card != nullptr);
-    auto* hit = frame.find("schedule.list.user.0.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(card, frame.find("schedule.list.user.0"));
+    DOCTEST_REQUIRE_FIND_MUT(hit, frame.find("schedule.list.user.0.hit"));
     DOCTEST_CHECK(hit->onHoverChanged != nullptr);
     DOCTEST_CHECK(hit->onClick != nullptr);
     // 命中面几何 = 整卡（卡面零控件 → 命中面即整卡）
@@ -332,8 +321,7 @@ REGISTER_TEST(schedule_list_tabs_and_masonry_columns,
     DOCTEST_CHECK(frame.find("schedule.list.user.0") == nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.tab.0.bg") != nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.tab.0.ind") != nullptr);
-    const auto* scheduleInactiveBg = frame.find("schedule.list.tab.1.bg");
-    DOCTEST_REQUIRE(scheduleInactiveBg != nullptr);
+    DOCTEST_REQUIRE_FIND(scheduleInactiveBg, frame.find("schedule.list.tab.1.bg"));
     DOCTEST_CHECK(scheduleInactiveBg->color.a == 0.0f);  // 常驻透明，非块面
     DOCTEST_CHECK(frame.find("schedule.list.tab.1.ind") == nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.tab.1.text") != nullptr);
@@ -342,8 +330,7 @@ REGISTER_TEST(schedule_list_tabs_and_masonry_columns,
     // 卡面：编辑/删除钮仍收进弹窗；need552 起卡头有启停开关（.enabled）
     listUi.setTab(1);
     composeFrame(listUi, frame, screen, "tabs_user");
-    auto* card = frame.find("schedule.list.user.0");
-    DOCTEST_REQUIRE(card != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(card, frame.find("schedule.list.user.0"));
     DOCTEST_CHECK(frame.find("schedule.list.user.0.bg") != nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.user.0.edit") == nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.user.0.delete") == nullptr);
@@ -352,8 +339,7 @@ REGISTER_TEST(schedule_list_tabs_and_masonry_columns,
     // 列几何：内容宽 1160 → 3 列，列宽 = (1160 − 2×8)/3（卡距 8，need219 §4.3）
     const float expectColW = (1160.0f - 16.0f) / 3.0f;
     DOCTEST_CHECK(std::fabs(card->frame.width - expectColW) < 0.01f);
-    auto* card1 = frame.find("schedule.list.user.1");
-    DOCTEST_REQUIRE(card1 != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(card1, frame.find("schedule.list.user.1"));
     // 两卡等高 → 分列 0/1：x 不同、y 相同（最短列入列）
     DOCTEST_CHECK(std::fabs(card->frame.x - card1->frame.x) > 1.0f);
     DOCTEST_CHECK(std::fabs(card->frame.y - card1->frame.y) < 0.01f);
@@ -521,16 +507,13 @@ REGISTER_TEST(schedule_list_history_drawer_open_close_wiring,
 
     // 初始：抽屉关闭态也常驻构建（panel 节点在、opacity=0）
     composeFrame(listUi, frame, screen, "hist_wiring_closed");
-    const auto* panel = frame.find("schedule.history.drawer.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, frame.find("schedule.history.drawer.panel"));
     DOCTEST_CHECK_EQ(panel->opacity, 0.0f);
 
     // 点页头入口 → 置 open + 装载（planned_at 倒序：failed 在前且带渠道汇总）；
     // need294 页头入口升 ui_kit 按钮，onClick 挂在 .bg 节点
-    const auto* entry = frame.find("schedule.list.history");
-    DOCTEST_REQUIRE(entry != nullptr);
-    const auto* entryBg = frame.find("schedule.list.history.bg");
-    DOCTEST_REQUIRE(entryBg != nullptr);
+    DOCTEST_REQUIRE_FIND(entry, frame.find("schedule.list.history"));
+    DOCTEST_REQUIRE_FIND(entryBg, frame.find("schedule.list.history.bg"));
     DOCTEST_REQUIRE(entryBg->onClick != nullptr);
     entryBg->onClick();
     DOCTEST_CHECK(listUi.historyOpen());
@@ -547,8 +530,7 @@ REGISTER_TEST(schedule_list_history_drawer_open_close_wiring,
 
     // 点抽屉内关闭钮 → 收起（下一帧 opacity 回 0；need294 迁壳后关闭钮 =
     // 壳底区副钮 .cancel，onClick 挂在 .bg 节点）
-    const auto* closeBtn = frame.find("schedule.history.drawer.cancel.bg");
-    DOCTEST_REQUIRE(closeBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(closeBtn, frame.find("schedule.history.drawer.cancel.bg"));
     DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
     closeBtn->onClick();
     DOCTEST_CHECK_FALSE(listUi.historyOpen());
@@ -615,11 +597,9 @@ REGISTER_TEST(schedule_list_history_drawer_empty_ok,
     const eui::Screen screen = makeScreen();
     eui::Ui frame;
     composeFrame(listUi, frame, screen, "hist_empty_closed");
-    const auto* entry = frame.find("schedule.list.history");
-    DOCTEST_REQUIRE(entry != nullptr);
+    DOCTEST_REQUIRE_FIND(entry, frame.find("schedule.list.history"));
     // need294：页头入口升 ui_kit 按钮，onClick 挂在 .bg 节点
-    const auto* entryBg = frame.find("schedule.list.history.bg");
-    DOCTEST_REQUIRE(entryBg != nullptr);
+    DOCTEST_REQUIRE_FIND(entryBg, frame.find("schedule.list.history.bg"));
     DOCTEST_REQUIRE(entryBg->onClick != nullptr);
     entryBg->onClick();
     DOCTEST_CHECK(listUi.historyOpen());
@@ -783,8 +763,7 @@ REGISTER_TEST(schedule_list_card_jelly_layer_and_tint,
     {
         eui::Ui frame;
         composeFrame(listUi, frame, screen, "jelly_enter");
-        auto* hit = frame.find("schedule.list.user.0.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(hit, frame.find("schedule.list.user.0.hit"));
         DOCTEST_REQUIRE(hit->onHoverChanged != nullptr);
         hit->onHoverChanged(true);
     }
@@ -821,8 +800,7 @@ REGISTER_TEST(schedule_list_card_jelly_layer_and_tint,
     {
         eui::Ui frame;
         composeFrame(listUi, frame, screen, "jelly_exit_src");
-        auto* hit = frame.find("schedule.list.user.0.hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(hit, frame.find("schedule.list.user.0.hit"));
         hit->onHoverChanged(false);
     }
     {

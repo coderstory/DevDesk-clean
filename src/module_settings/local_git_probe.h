@@ -1,4 +1,3 @@
-// src/module_settings/local_git_probe.h
 // 本地 git 可用性探测：结果只驱动「本地版本历史」可用
 // 与否的卡片灰字与首次警告，不参与同步判定。平台差异走 *_macos.cpp / *_win.cpp，
 // 业务侧只问「本机 git 可用吗」。

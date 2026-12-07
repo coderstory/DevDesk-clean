@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/player_null.cpp
 // Null 播放后端：只记录调用，不创建任何进程/窗口。P3 接入 mpv 前的占位实现。
 #include "module_wallpaper/platform/player_backend.h"
 

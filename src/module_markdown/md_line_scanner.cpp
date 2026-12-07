@@ -1,4 +1,3 @@
-// src/module_markdown/md_line_scanner.cpp
 #include "md_line_scanner.h"
 
 #include <algorithm>

@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_card.cpp
 // GitHub Sync 设置卡片实现（UAT5 方案 A 三段式）。
 // 视觉规格 = D:/tmp-icon-candidates/sync-tab-redesign.html 的「方案 A」面板：
 // 头部（状态点 + 标题/摘要）→ 启用/自动推送两整行开关行 → 仓库配置组 → 操作组
@@ -21,6 +20,7 @@
 #include "settings_ui_logic.h"
 
 #include <core/component_theme.h>
+#include <components/theme.h>
 #include <core/paths.h>
 #include <core/sql_dump.h>
 
@@ -158,13 +158,7 @@ float githubSyncProgressFraction(const std::string& stage) {
 }
 
 void drawGithubSyncCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     const float titleH = roundFs(kTitleH);
@@ -174,13 +168,7 @@ void drawGithubSyncCard(const CardDrawArgs& args) {
         .size(w, h)
         .content([&] {
         // S6.1 玻璃退役→白卡 + Sm 阴影 + H10 描边 + H15 轻微半透（kCardGlassAlpha）
-        ui.rect(id + ".bg")
-            .position(0.0f, 0.0f).size(w, h)
-            .color(ui_kit::cardSurface(t))
-            .radius(t.sizes.radiusLarge)
-            .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-            .border(1.0f, t.colors.borderDefault)
-            .build();
+        drawCardBg(ui, id, w, h, t, compTheme);
 
         // ── 头部：状态点 + 标题/摘要（左列，宽度全展开）→ 启用/自动推送两整行 ──
         const float y0 = kCardPaddingY;

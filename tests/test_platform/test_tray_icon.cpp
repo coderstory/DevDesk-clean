@@ -1,4 +1,3 @@
-// tests/test_platform/test_tray_icon.cpp
 // platform::tray::defaultIconPath() 覆盖。
 //
 // 平台差异是硬约束：EUI-NEO 托盘图标两条加载路各认一种格式——macOS 走 NSImage
@@ -19,10 +18,7 @@
 #include "core/paths.h"
 #include "platform/tray_icon.h"
 
-#include <filesystem>
-#include <string>
 #include <system_error>
-#include <vector>
 
 namespace {
 

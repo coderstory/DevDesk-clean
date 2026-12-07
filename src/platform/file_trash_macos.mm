@@ -1,4 +1,3 @@
-// src/platform/file_trash_macos.mm
 // macOS：NSFileManager trashItemAtURL:（10.8+）。系统负责移入 ~/.Trash 并在重名时
 // 自动改名，因此**不消费** resultingItemURL 出参（Apple 注释明写该 API 会改名）。
 // 本文件单独用 -fobjc-arc 编译（见 platform/CMakeLists.txt），不要手动 retain/release。

@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_registry_module.cpp
 // git 管理器批次二（need:7）：模块登记 + 门控 + 记忆仓持久化——
 //   ① 注册表行：PageId::Git 存在、门控键 kModuleIdGit、位于笔记（Markdown）之后、
 //     pageIdToString/短名/图标同值三处（app_registry 契约）；
@@ -14,8 +13,6 @@
 #include "platform/git/git_paths.h"
 #include "settings_config.h"
 
-#include <filesystem>
-#include <string>
 
 namespace fs = std::filesystem;
 using module::git::GitRepoMemory;

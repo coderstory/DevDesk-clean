@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_block_interact.cpp
 // 预览点击→编辑器定位纯底座单测：块内命中、逐行往返恒等、越界防御、hover 状态机、混色。
 // 跨文件前提：
 //   - 块高不来自渲染层，而由 MdSyncMap 的高度回调注入：非空行 × 10px，块边界零误差，
@@ -12,9 +11,6 @@
 #include "module_markdown/md_sync_map.h"
 
 #include <cmath>
-#include <iostream>
-#include <string>
-#include <vector>
 
 using module::markdown::MdBlock;
 using module::markdown::MdBlockKind;

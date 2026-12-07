@@ -1,4 +1,3 @@
-// src/platform/notification.cpp
 // platform::notify 的平台无关 facade：清洗/截断 → 授权 → 去重 → 限速 → 后端。
 // 参数值全部来自 spec §5.4，不许改：去重窗口 2s / 缓存上限 64 条 /
 // 令牌桶突发 3 条、之后 1 条每秒。平台后端见 *_macos.mm / *_win.cpp / *_posix.cpp。

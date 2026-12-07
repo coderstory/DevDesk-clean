@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_ui_detail.h
 // 右栏单元：详情面板三 pane（基础信息 / 模型配置 / 环境变量）+ 操作按钮组。
 // 契约：每个 pane 函数返回本 pane 内容底沿 y（与 y0 同坐标系）。
 // 布局锚定式：贴底元素锚容器底（actY = bodyH − 动作块预留），行数预算用真实裁剪下沿 contentBottom。

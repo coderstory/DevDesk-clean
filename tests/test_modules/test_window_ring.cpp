@@ -1,4 +1,3 @@
-// tests/test_modules/test_window_ring.cpp
 // 池168/need184③：窗口细黑边最大化隐藏分支无头断言（接口层契约）。
 // 2026-11-04 老板撤销绿白虚框改细线黑边：常态=仅 app.ring.base（黑描边），
 // 绿段 id（top.N/left.N）已随撤销移除、不得再出现；maximized=true 一个元素都不落。
@@ -21,8 +20,7 @@ REGISTER_TEST(window_ring_maximized_branch,
         ui_kit::drawWindowRing(ui, w, h, t, false);
         ui.end();
         ui.layout(w, h);
-        const auto* base = ui.find("app.ring.base");
-        DOCTEST_REQUIRE(base != nullptr);
+        DOCTEST_REQUIRE_FIND(base, ui.find("app.ring.base"));
         DOCTEST_CHECK(base->border.color.r < 0.05f);   // 黑（撤销绿白虚框）
         DOCTEST_CHECK(base->border.color.g < 0.05f);
         DOCTEST_CHECK(base->border.color.b < 0.05f);

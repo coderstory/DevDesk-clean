@@ -1,4 +1,3 @@
-// src/module_git/git_change_list_model.h
 // 变更列表行模型（need291 Git 管理器重设计；need299 老板裁决④+原则令修订）：
 // status 快照 → staged/unstaged 双组分桶 → 每桶变更路径集派生目录树（树形态，
 // md_tree.cpp:34-99 同款祖先目录集+逐级 emit）或目录段聚合平铺（设计 §4.7）；

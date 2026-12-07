@@ -1,4 +1,3 @@
-// src/platform/window_visibility_win.cpp
 // Windows 实现：原 app_sidebar.cpp 内的 Win32 可见态查询原样迁入，判定逻辑、
 // 阈值与降级语义逐行不变（行为等价）。
 //

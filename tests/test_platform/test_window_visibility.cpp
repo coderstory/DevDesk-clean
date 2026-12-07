@@ -1,4 +1,3 @@
-// tests/test_platform/test_window_visibility.cpp
 // bug#228：主窗可见态裁定的纯逻辑单测（visibleFromNativeFlags，全平台无头）。
 // 三个原生事实入参（最小化 / 未隐藏 / 被系统 cloak-or-occlusion）→ 可见裁定。
 // 真平台查询（Windows IsIconic/IsWindowVisible/DWMWA_CLOAKED、macOS 的 GLFW +

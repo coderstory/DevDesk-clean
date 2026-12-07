@@ -1,4 +1,3 @@
-// tests/test_modules/test_credential_storage.cpp
 // 凭据落库回归网：api_key_encrypted 列往返一致 + 导出面不泄露凭据形态。
 // 跨文件前提：
 //   - 凭据的唯一源是 claude_profiles.api_key_encrypted 列（need305），
@@ -13,7 +12,6 @@
 #include "platform/credential_protection.h"
 #include "platform/json.h"
 
-#include <string>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// tests/test_modules/test_streaming_stress.cpp
 // 流式压测：10MB 大 body 端到端透传 / 缓冲路径 / 定节奏 soak / 上游中途断连的收尾语义 /
 // 20 轮 10MB 流式后的内存上界。
 // 拓扑：[mock httplib 上游] ←libcurl(StreamingResponse)← [ProxyRouter] ← [platform::http::Server] ← [httplib::Client]
@@ -35,16 +34,7 @@
 #endif
 
 #include <atomic>
-#include <chrono>
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <iostream>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace {
 

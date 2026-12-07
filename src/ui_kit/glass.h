@@ -1,4 +1,3 @@
-// src/ui_kit/glass.h
 // presentation 能力层：玻璃卡三件套（填充 / 高光边 / 冷阴影）。
 // EUI-NEO 无 backdrop-filter，玻璃感来自「1px 高光边 + 半透 + 冷阴影」，不来自模糊。
 #pragma once
@@ -30,7 +29,7 @@ inline eui::Color glassFill(const core::theme::Tokens& t) {
 // 最坏 +14 反解流体差 Δ≈64/255，(1-α)·Δ≤2/255（D-10 L2 卡同判据）需 α≥0.969。
 // 与 L2 卡 0.98 留 0.01 名义层差（暗景两层区分改由高光边/冷阴影承载）。波及面
 // 全部为 dark L1 底板：todo 看板列 todo_ui_board.cpp:371、agent 任务列表面板
-// agent_module.cpp:686（经 containerSurface）——同口径受益非回归。Light 不动。
+// agent_module.cpp:686（经 glassPanelFill）——同口径受益非回归。Light 不动。
 inline eui::Color glassPanelFill(const core::theme::Tokens& t) {
     const auto& s = t.colors.surface;
     if (t.isDark) return {s.r, s.g, s.b, 0.97f};

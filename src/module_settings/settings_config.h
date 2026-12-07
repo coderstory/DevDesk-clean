@@ -1,4 +1,3 @@
-// src/module_settings/settings_config.h
 // 设置页配置模型 + 持久化（SQLite app_config 表）；关键契约：load() 返回值已 sanitized
 //（越界钳制 / 未知枚举收敛 / 模块 ID 过滤）；themeMode 是用户意图、darkTheme 是生效档；
 // logRetentionDays 0 = 永久。

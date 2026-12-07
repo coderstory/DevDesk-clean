@@ -1,4 +1,3 @@
-// src/module_git/git_repo_store.h
 // git 管理器记忆仓（need:7 批次二；技术方案 2026-11-13 §1 决策⑥）：
 // 上次打开仓库 + 最近仓历史持久化，落在 core::paths 数据根 git_manager.json
 //（yyjson 薄封装读写）。失效清除（F-14③/N1）：路径不存在或 open 失败 → 调用方

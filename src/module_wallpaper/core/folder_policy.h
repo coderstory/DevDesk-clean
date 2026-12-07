@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/folder_policy.h
 // 来源目录策略：路径规范化、可接受性、何时请求用户选目录。纯逻辑，不弹窗。
 #pragma once
 

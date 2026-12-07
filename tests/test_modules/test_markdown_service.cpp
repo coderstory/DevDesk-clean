@@ -1,4 +1,3 @@
-// tests/test_modules/test_markdown_service.cpp
 // MarkdownService 服务层单测：rescan / write+read / delete / rename / FTS 搜索 /
 // 目录枚举 / 标签 / 原子写。
 // 跨文件前提：
@@ -19,14 +18,9 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
 #include <set>
-#include <string>
 #include <system_error>
-#include <thread>
 
 namespace fs = std::filesystem;
 

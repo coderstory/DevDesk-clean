@@ -1,4 +1,3 @@
-// src/platform/wallpaper_capability.h
 // 壁纸播放能力探测：平台层唯一判据，业务代码（模块工厂）据此决定是否注册页面。
 #pragma once
 

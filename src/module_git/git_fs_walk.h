@@ -1,4 +1,3 @@
-// src/module_git/git_fs_walk.h
 // 单层目录枚举纯函数（need291 Git 管理器重设计：自 GitTreeModel::walkChildren
 // 迁出独立成文件——技术方案卡 doc25 §4「新增」行；F-03/F-04 复用通道）。
 // 语义零变（迁移防回归口径，卡 §5）：目录类在前、按 name 字节序；.git 跳过；

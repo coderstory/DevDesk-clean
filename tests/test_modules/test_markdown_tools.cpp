@@ -1,4 +1,3 @@
-// tests/test_modules/test_markdown_tools.cpp
 // MarkdownTools 用例：只读（search / read / list_tags）、可逆写（create）、破坏性（delete），
 // 参数校验、schema 抽查、注册注销、MarkdownModule 生命周期重入。
 // 跨文件前提：
@@ -22,11 +21,7 @@
 #include "module_mcp/mcp_tool_mirror.h"
 #include "platform/json.h"
 
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <sstream>
-#include <string>
 #include <system_error>
 
 namespace {

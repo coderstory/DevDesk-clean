@@ -1,4 +1,3 @@
-// src/ui_kit/logo.cpp
 // DevDesk 品牌几何 logo 实现：几何契约与 scripts/build_icon_assets.py / assets/icon.ico
 // 同源（240 单位瓦面设计坐标）。画法分解：rect+radius 铺瓦与窗；>_ 笔画用 EUI-NEO
 // lineChart 同款胶囊 polygon（18 点：两端各 8 段圆弧）——dsl 无 stroke 原语，此为

@@ -1,4 +1,3 @@
-// src/platform/terminal/swift_bridge.h
 // Swift/CortaBridge interop 封装（macOS 专用，无 posix 兜底族）。
 // 隐藏生成头与 Swift 类型：对外只出 std C++ 面。边界按 clue #24 实测限制全部走 void*。
 #pragma once

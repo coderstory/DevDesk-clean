@@ -1,4 +1,3 @@
-// src/module_mcp/zcode_mcp_config.cpp
 // ZCode 全局 MCP 配置读写实现（need279）。与 claude_mcp_config.cpp 同构镜像；
 // 本质差异三处：两级键 mcp.servers、安装三分判定（同址幂等/异址冲突）、
 // need#572 宿主判定改 cli 目录 + json 缺失时新建默认骨架。

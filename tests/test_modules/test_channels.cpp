@@ -1,4 +1,3 @@
-// tests/test_modules/test_channels.cpp
 // 调度通知渠道层（波 S5）：注册表分发契约 + 四个内置渠道行为。
 // 每条用例对应一个业务场景并注明防什么事故；不覆盖 platform::notify facade
 // 内部的截断/限速（那是 test_platform/test_notification.cpp 的契约面）。
@@ -18,12 +17,6 @@
 
 #include "core/theme.h"
 
-#include <cmath>
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
-#include <vector>
 
 // bug555：全屏渠道的开窗配置 / compose / 关窗缝（定义在
 // fullscreen_channel.cpp，外部链接无头文件，测试侧按需声明）。
@@ -625,8 +618,7 @@ REGISTER_TEST(schedule_fullscreen_esc_and_click_close,
     module::schedule::composeReminderContent(ui, screen, std::vector<Delivery>{}, close);
     ui.end();
     ui.layout(screen);
-    const auto* root = ui.find("reminder.root");
-    DOCTEST_REQUIRE(root != nullptr);
+    DOCTEST_REQUIRE_FIND(root, ui.find("reminder.root"));
     DOCTEST_REQUIRE(root->onClick != nullptr);
     root->onClick();
     DOCTEST_CHECK_EQ(closeCalls, 2);

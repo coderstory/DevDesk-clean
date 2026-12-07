@@ -17,12 +17,7 @@
 #include "core/secrets_store.h"
 #include "module_terminal/terminal_settings.h"
 
-#include <chrono>
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <string>
-#include <vector>
 
 namespace {
 

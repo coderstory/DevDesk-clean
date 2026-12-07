@@ -1,4 +1,3 @@
-// tests/test_platform/test_terminal_workdir.cpp
 // need328：mac 终端 spawn 目录传参链——resolveSpawnWorkDir 空值→$HOME、非空→原值。
 // 端到端（设置目录→会话实际落盘 cwd）归打包态真机复测，此处锁纯函数解析语义。
 // swift_bridge 为 mac 专用 TU（无 posix 兜底族），非 Apple 平台编空 TU（守卫先例
@@ -9,12 +8,9 @@
 #include "test_support.h"
 
 #include <chrono>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <string>
 
-#include <filesystem>
 #include <unistd.h>
 
 #include "platform/terminal/swift_bridge.h"

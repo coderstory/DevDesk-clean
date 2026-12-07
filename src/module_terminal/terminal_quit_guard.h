@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_quit_guard.h
 // 终端会话的关窗/退出确认判定（纯函数，可单测）。
 //
 // bug512（老板 2026-11-29 报修）：判据必须是「shell 之下有程序在跑」，不是「shell 活着」。
@@ -41,14 +40,6 @@ inline bool anyRunningSession(const SessionController& c) {
         if (s != nullptr && stateNeedsCloseConfirm(*s)) return true;
     }
     return false;
-}
-
-inline int firstRunningSession(const SessionController& c) {
-    for (int i = 0; i < c.count(); ++i) {
-        const Session* s = c.at(i);
-        if (s != nullptr && stateNeedsCloseConfirm(*s)) return i;
-    }
-    return -1;
 }
 
 // 应用退出守卫（app::setQuitGuard 组合入口；实现见 module_terminal.cpp）

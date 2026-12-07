@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/yield_watchers.h
 // 系统让路事件源接口（平台无关）。Windows 实现 = 隐藏消息窗收 WTS 会话通知
 //（锁屏/解锁）与 WM_DISPLAYCHANGE（换屏）+ GetSystemPowerStatus / EnumWindows 轮询；
 // 其它平台返回 stub（start 失败并给出中文原因，事件通道永不回调、轮询恒 false）。

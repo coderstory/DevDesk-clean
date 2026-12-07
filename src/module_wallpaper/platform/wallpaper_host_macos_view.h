@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/wallpaper_host_macos_view.h
 // macOS 壁纸宿主的窗口/图层类型（**仅限 .mm 文件 include**，C++ TU 不可见）。
 //
 // 为什么要有这个头：宿主建窗、播放后端挂媒体，是两个 TU。宿主创建视频层与图片层

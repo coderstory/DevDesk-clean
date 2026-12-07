@@ -1,4 +1,3 @@
-// src/ui_kit/card.h
 // presentation 能力层：卡片底板绘制。本层被 module_* 与 app 层链接，core / platform
 // 不得反向依赖；被 settings 各卡共用。
 #pragma once

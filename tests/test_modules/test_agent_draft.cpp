@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_draft.cpp
 // 自然语言任务草稿层：prompt 组装 + 一次纯文本补全 + 解析校验降级矩阵。
 //
 // 跨文件前提：
@@ -23,11 +22,6 @@
 #include "platform/json.h"
 #include "platform/utf8.h"
 
-#include <ctime>
-#include <memory>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
 

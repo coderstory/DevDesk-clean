@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_ui_state.cpp
 // UI 数据缓存的后台刷新：状态 struct 是纯值类型，刷新以自由函数形态住在 .cpp。
 #include "claude_ui_state.h"
 
@@ -109,8 +108,3 @@ void refreshDataCache(ProfileListState& st, ClaudeService* svc) {
 }
 
 } // namespace module::claude
-
-// 次序缝导出（生产零调用点）
-extern "C" bool claude_data_refresh_wake_saw_ready_for_test() {
-    return module::claude::g_dataRefreshWakeSawReady.load();
-}

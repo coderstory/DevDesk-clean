@@ -1,4 +1,3 @@
-// src/module_schedule/channel_registry.h
 // 调度通知渠道层：统一 Channel::deliver(Delivery) -> Result<Receipt> 抽象 +
 // 注册表按 channel_ids[] 分发（§4.9 渠道表）。渠道不得反向依赖具体动作——
 // action 层只按 id 选渠道，渠道不认识任何动作类型。

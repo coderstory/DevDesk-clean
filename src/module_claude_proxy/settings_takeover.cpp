@@ -1,4 +1,3 @@
-// src/module_claude_proxy/settings_takeover.cpp
 // settings.json 接管/还原的协议侧实现（协议见 settings_takeover.h）
 #include "settings_takeover.h"
 

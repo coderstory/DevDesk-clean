@@ -1,4 +1,3 @@
-// src/module_git/git_content_model.h
 // 右栏内容视图数据面（need:10 批次三；技术方案 §1 git_content_model + UI 方案 A §5.5）：
 // worktree 读文件 + 四态判据（空 / 二进制 / 超大 >1 MiB / 编码不支持）+ 读取失败。
 // 纯函数、零 UI / git 依赖：worker 线程调用，doctest 直打临时文件。

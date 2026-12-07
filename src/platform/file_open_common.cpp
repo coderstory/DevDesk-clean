@@ -1,4 +1,3 @@
-// src/platform/file_open_common.cpp
 // file_open 的平台无关纯逻辑：argv 选参数 + shell 单引号转义。
 #include "file_open.h"
 #include "file_open_common.h"

@@ -1,7 +1,5 @@
-// tests/test_modules/test_terminal_metrics.cpp
 // cell 度量纯函数单测（need241 字体改造）：取整/clamp/估算回落 + 列几何。
 #include <cmath>
-#include <cstdio>
 
 #include "core/render/text.h"
 #include "doctest.h"

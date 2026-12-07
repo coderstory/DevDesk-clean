@@ -1,4 +1,3 @@
-// src/git_open_bridge.h
 // 终端 → Git 模块打开仓库桥：函数指针缝 + 默认桩（与 terminal_fullscreen_bridge 同构）。
 // module_terminal 仅经此桥请求切到 Git 模块并打开目录，不 include module_git；
 // 实现 TU 只依赖标准库，tests / probe / ui_driver 链接时不产生模块边。

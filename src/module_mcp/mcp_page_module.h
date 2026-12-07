@@ -1,4 +1,3 @@
-// src/module_mcp/mcp_page_module.h
 // MCP 菜单页：页头卡（整卡可点折叠——宿主安装区 + 破坏性工具开关收在折叠区）
 // + TAB 行（「MCP 任务」「注册的工具」两区归并，need#572）+ 工具卡片网格 +
 // 详情弹窗 + 「试一下」。视觉基准 = 桌面 mcp-menu-demo.html（token 对齐；图标

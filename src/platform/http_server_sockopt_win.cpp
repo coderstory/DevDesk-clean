@@ -1,4 +1,3 @@
-// src/platform/http_server_sockopt_win.cpp
 // 服务端 socket 绑定选项（Windows 实现）：SO_EXCLUSIVEADDRUSE。
 // 双平台语义取舍与 TIME_WAIT 已知取舍见 http_server.cpp 的
 // applyExclusiveServerSocketOptions 注释（文档：docs/superpowers/research/

@@ -1,4 +1,3 @@
-// src/platform/prevent_sleep.h
 // 防系统休眠开关（平台无关接口）：实现按平台拆文件
 // （_win = SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)，防休眠
 //  不阻息屏，关闭 = ES_CONTINUOUS 恢复默认；_macos = no-op，电源管理留给系统

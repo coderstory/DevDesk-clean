@@ -1,4 +1,3 @@
-// tests/test_platform/test_terminal_conpty_lookup.cpp
 // debt246：ConPTY v2 redist 三级查找顺序判定（terminal_conpty_lookup.h 纯函数）。
 // 覆盖：env 优先于 exe 旁、env 空白/引号清洗、exe 旁路径尾部斜杠规整、双缺=空串
 // （空串=调用方回落系统 inbox CreatePseudoConsole 的契约）。头无平台依赖，全平台编译。
@@ -6,7 +5,6 @@
 
 #include "platform/terminal/terminal_conpty_lookup.h"
 
-#include <string>
 
 using platform::terminal::conptyDirCandidate;
 

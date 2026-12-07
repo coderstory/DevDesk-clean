@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_search.h
 // 池#365：终端历史搜索（最小版）——搜索条 + 全局行号空间匹配 + 命中行居中跳转。
 // 行号口径与网格一致（terminal_grid_widget.cpp compose）：全局行 ∈ [0, sb+rows)，
 // idx < scrollbackCount = 历史行（老→新），≥ = 屏上行；跳转写 Session.scrollOffset

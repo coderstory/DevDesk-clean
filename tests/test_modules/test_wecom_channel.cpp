@@ -9,11 +9,6 @@
 #include "platform/utf8.h"
 #include "test_support.h"
 
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace {
 

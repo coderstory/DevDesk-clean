@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_macos_platform.cpp
 // macOS 壁纸平台层的**纯逻辑**部分：图片铺法几何、全屏覆盖率聚合、图片尺寸头解码。
 //
 // 三块都是跨平台可测的（几何/聚合零平台依赖；图片探针在 macOS 上用 ImageIO，
@@ -14,10 +13,7 @@
 #include "module_wallpaper/platform/video_mem_loader.h"
 
 #include <cmath>
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <string>
 
 namespace {
 

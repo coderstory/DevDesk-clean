@@ -1,4 +1,3 @@
-// src/module_schedule/schedule_module.cpp
 // 定时调度模块宿主：Module 接口 + onStart 装配（store / 渠道注册表 /
 // ScheduleEngine）+ onStop 释放。引擎在 onStart 订阅全局唯一 1Hz ticker 泵
 //（§2.4 反重构：禁逐规则重注册），onStop 先停引擎再释放其引用的装配。

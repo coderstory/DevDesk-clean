@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_task_templates.cpp
 // 出厂任务模板表（agent_task_templates.h）的定向用例：每张模板一条——字段完整可建任务
 //（名称/提示词非空、触发类型合法、schedule 型 cron 非空且过 parseCron、manual 型 cron 留空），
 // 且 goal 里引用的工具名全部在生产注册清单内（防臆造工具名——模板文案改出未注册工具即红）。
@@ -29,11 +28,8 @@
 #include "module_todo/todo_service.h"
 #include "module_todo/todo_tools.h"
 
-#include <memory>
 #include <regex>
 #include <set>
-#include <string>
-#include <vector>
 
 namespace {
 
@@ -115,6 +111,7 @@ std::vector<std::string> toolRefsIn(const std::string& goal) {
     }
     return out;
 }
+
 
 } // namespace
 

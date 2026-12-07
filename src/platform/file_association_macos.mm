@@ -1,4 +1,3 @@
-// src/platform/file_association_macos.mm
 // macOS 记事本多扩展文件关联（F-18 多扩展化，need263 批 4 棒 B；原 F-09 单
 // .md 版）。落点名偏差说明：卡面写 file_association_macos.cpp，实为 .mm——
 // 12+ 写入路径 NSWorkspace 设默认无 C 等价 API（现行

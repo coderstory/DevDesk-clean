@@ -1,4 +1,3 @@
-// tests/test_modules/test_schedule_rule.cpp
 // core::schedule 规则引擎纯函数单测：六 kind 解析/校验 + nextFire/missedFires 时间推进。
 // 每条用例注明「防什么事故」；纯函数零 IO 零时钟（时间全由测试注入），无 fixture。
 // 环境前提：非 DST 用例依赖系统本地时区；DST 用例经 ScopedTz 进程内切到
@@ -8,8 +7,6 @@
 // 禁止 +86400；秋季回拨重复墙钟只取第一次；春季缺口在最早存在时刻触发。
 #include "doctest.h"
 #include "test_support.h"
-#include <ctime>
-#include <iostream>
 
 #include "core/schedule_rule.h"
 #include "core/time.h"

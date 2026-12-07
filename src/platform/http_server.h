@@ -1,4 +1,3 @@
-// src/platform/http_server.h
 // 基于 cpp-httplib 的本地 HTTP 服务器。
 #pragma once
 

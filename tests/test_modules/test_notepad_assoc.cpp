@@ -1,4 +1,3 @@
-// tests/test_modules/test_notepad_assoc.cpp
 // 「记事本文件关联」纯逻辑单测（F-18，need263 批 4 棒 B；接管退役的
 // test_md_assoc_logic.cpp，矩阵契约不变）：
 //   · 状态字四态矩阵（enabled × everEnabled × 聚合回读归属 = 12 组合全遍历）
@@ -19,8 +18,6 @@
 
 #include "core/database.h"
 
-#include <string>
-#include <vector>
 
 namespace {
 

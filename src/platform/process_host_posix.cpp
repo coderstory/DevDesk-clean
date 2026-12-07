@@ -1,4 +1,3 @@
-// src/platform/process_host_posix.cpp
 // POSIX 实现：double-fork + setsid + execvp + 进程组 SIGTERM。macOS/Linux 共用。
 // 本仓库当前在 macOS arm64 实机运行（POSIX 主平台），Windows 走 process_host_win。
 #include "process_host.h"

@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_live_spike.cpp
 //
 // Markdown 活体输入的技术验证：稳定 id 跨帧搬家（V1）、父级消失时的焦点归属（V2）、
 // input 作为 scrollView 流式内容（V3）、换文本瞬间的滚动残余（V4）。
@@ -41,8 +40,6 @@ using module::markdown::kEditorInputId;
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <string>
 
 namespace {
 
@@ -487,8 +484,7 @@ REGISTER_TEST(mdspike_v3b_pointer_to_caret_under_scroll,
 
     // IME 候选框：imeRect 记在元素局部坐标系，平台侧再叠加元素变换 → 随滚动走
     page.frame(kFitH, 120.0f, text);
-    const Element* hit2 = page.ui.find(kInputHit);
-    DOCTEST_REQUIRE(hit2 != nullptr);
+    DOCTEST_REQUIRE_FIND(hit2, page.ui.find(kInputHit));
     DOCTEST_CHECK(hit2->hasImeRect);
     DOCTEST_CHECK(nearEq(hit2->imeRect.height, kLineH));
     DOCTEST_CHECK(hit2->imeRect.y > 0.0f);          // 行首上方（元素局部，非屏幕）

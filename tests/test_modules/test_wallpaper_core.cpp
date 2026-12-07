@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_core.cpp
 // 壁纸模块 P2 纯逻辑 + P4 服务骨架契约（需求 §5/§8/§9）。
 //
 // 每条用例注明防的事故；REGISTER_TEST 描述串必须含 ASCII "wallpaper"（--filter 只认 ASCII）。
@@ -25,23 +24,13 @@
 #include "module_wallpaper/wallpaper_service.h"
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <condition_variable>
-#include <cstdint>
-#include <filesystem>
 #include <fstream>
-#include <functional>
-#include <iostream>
-#include <memory>
 #include <mutex>
 #include <set>
 #include <stdexcept>
-#include <string>
 #include <system_error>
-#include <thread>
-#include <utility>
-#include <vector>
 
 namespace {
 

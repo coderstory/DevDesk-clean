@@ -7,7 +7,6 @@
 #include "doctest.h"
 #include "core/ticker.h"
 
-#include <cstdint>
 #include <stdexcept>
 
 namespace {

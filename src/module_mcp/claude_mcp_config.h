@@ -1,4 +1,3 @@
-// src/module_mcp/claude_mcp_config.h
 // Claude Code 全局 MCP 配置（~/.claude.json 顶层 mcpServers）读写。
 //
 // 口径（用户手册 §3.8）：DevDesk 的 MCP 是**单一 HTTP 服务**，客户端只需配一条

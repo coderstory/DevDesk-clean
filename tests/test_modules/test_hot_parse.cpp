@@ -1,4 +1,3 @@
-// tests/test_modules/test_hot_parse.cpp
 // 微博热榜纯解析契约（无网络 / 无 DB / 无时钟）：
 //   1) 正常响应过滤广告与 hotgov，按 realpos 重排 1-based rank；
 //   2) word_scheme 优先，`#`/中文按 UTF-8 percent-encode，可解码回原文；
@@ -12,9 +11,6 @@
 #include "module_agent/hot_parse.h"
 
 #include <cstddef>
-#include <cstdint>
-#include <string>
-#include <vector>
 
 namespace {
 

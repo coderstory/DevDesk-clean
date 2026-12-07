@@ -1,4 +1,3 @@
-// src/platform/credential_protection.h
 // 分平台凭据保护：profile 的 API key 进 SQLite 的 claude_profiles.api_key_encrypted 列。
 // 本头是实现侧（need305 审计 P0 依赖倒置）：core::secrets_store 经自己的
 // Backend 缝消费 protect/unprotect，由 main.cpp 启动装配——core 不依赖

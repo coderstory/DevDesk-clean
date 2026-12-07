@@ -6,7 +6,6 @@
 #include <components/input.h>
 #include <components/scroll.h>
 #include <components/toast.h>
-#include <eui/types.h>
 
 #include <cmath>
 

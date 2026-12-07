@@ -1,4 +1,3 @@
-// tests/test_platform/test_utf8.cpp
 // platform::utf8 覆盖。
 //
 // 这个头守的是一条**进程级**不变式：交给 platform::json 组装层的文本必须良构
@@ -15,9 +14,6 @@
 #include "platform/json.h"
 #include "platform/utf8.h"
 
-#include <string>
-#include <string_view>
-#include <vector>
 
 namespace {
 

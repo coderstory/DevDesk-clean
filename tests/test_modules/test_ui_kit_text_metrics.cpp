@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_kit_text_metrics.cpp
 // need:296 D2：ui_kit::cachedTextWidth 统一估宽入口。缓存对调用方是行为透明的
 // 纯函数（命中与否结果一致），断言承载两点：① weight 维度真实入键——若实现丢
 // weight（一律按 400 测），600 档与直测对不上即红；② 同键重入一致 + 不同文本

@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_content_model.cpp
 // git 管理器批次三（need:10）：右栏内容数据面——FileContent::readFromDisk 四态判据
 //   （F-11）：空 / 二进制（首 8KiB 含 NUL）/ 超大（>1 MiB）/ 非 UTF-8 编码 / 读取失败
 //   + Ok 态行切分（\r 剥除、换行结尾不产生末尾空行）。临时文件直打，零 git 依赖。
@@ -7,9 +6,7 @@
 
 #include "module_git/git_content_model.h"
 
-#include <filesystem>
 #include <fstream>
-#include <string>
 
 namespace fs = std::filesystem;
 using module::git::ContentState;

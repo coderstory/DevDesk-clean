@@ -1,4 +1,3 @@
-// tests/test_platform/test_credential_protection.cpp
 // 分平台凭据保护：protect / unprotect 往返 +「本平台列里存的到底是什么形态」的契约。
 // 2026-11-03 起全平台统一明文口径（保密靠文件权限 / NTFS ACL）；旧版 Windows DPAPI 密文
 // （dpapi: 前缀 / bug #126 裸 hex 残角）：Windows 只读迁移尝试本机解密，解不开与
@@ -7,7 +6,6 @@
 
 #include "platform/credential_protection.h"
 
-#include <string>
 
 #if defined(_WIN32)
 // bug #126 夹具需真实 CryptProtectData（平台 API；测试侧平台条件是 test_platform 既有惯例，

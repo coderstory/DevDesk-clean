@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/mpv_controller.cpp
 // Windows mpv 控制线程实现：CreateProcess + 命名管道 JSON IPC（OVERLAPPED）+ Job Object kill-on-close。
 //
 // 死锁防线契约（改动前必读）：

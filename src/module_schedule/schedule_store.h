@@ -93,7 +93,6 @@ class ScheduleStore {
 public:
     explicit ScheduleStore(core::data::SqliteDb& db);
 
-    // ---- 规则 ----
     // 新建规则（入参 id 忽略）；created/updated 由 store 落当前时刻。
     core::Result<RuleRecord> createRule(const RuleRecord& rule);
     // 按 id 读（软删行视为 NotFound——软删后对外不可见）。

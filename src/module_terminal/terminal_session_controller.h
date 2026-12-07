@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_session_controller.h
 // 多会话管理（need241 v2 设计 §4.1/§6）：每 TAB 一会话（独立 backend handle + vterm
 // 帧 + scrollback 偏移记忆 + 三态状态机）。activeIndex 承载页面渲染焦点；关闭 =
 // 右邻优先激活（无右邻则左邻）；会话序号进程内递增不复用。

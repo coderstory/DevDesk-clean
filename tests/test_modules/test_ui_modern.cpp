@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_modern.cpp
 // UI 现代化无头断言：Home 统计卡 / sparkline 接线、速率采样环护栏、统一锚点换算、
 // 右键菜单、virtualList / card 布局不变式、barChart 数据接线、md 树与编辑器右键、about 页。
 // 跨文件前提：
@@ -8,17 +7,12 @@
 //   - sparkline 数据源细节用例见 tests/test_core/test_proxy_stats.cpp
 //     （proxy_stats_rate_series_*）；本文件管「空 → {0.0f}」护栏与 Home compose 接线。
 #include "doctest.h"
-#include <eui/types.h>
 #include "test_support.h"
 
 #include "core/input/input_types.h"
 #include "core/module_interface.h"
 #include "core/proxy_stats.h"
 #include "core/theme.h"
-#include <eui/dsl_base.h>
-#include <memory>
-#include <string>
-#include <vector>
 #include "test_support.h"
 #include "core/call_rate.h"
 #include "core/database.h"
@@ -33,15 +27,10 @@
 #include "module_todo/todo_service.h"
 #include "module_todo/todo_ui_logic.h"
 #include "ui_kit/metrics.h"  // kHeaderH（板几何断言）
-#include <algorithm>
-#include <cstdlib>
 #include <chrono>
-#include <cmath>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
-#include <map>
 #include <thread>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_home_module();
 extern "C" ::core::Module* create_markdown_module();
@@ -250,16 +239,13 @@ REGISTER_TEST(uiModernTodoMenuAnchor,
     auto t = env.svc->createTask(col0Id, "任务A");
     DOCTEST_REQUIRE(t.isOk());
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
 
     {
         TodoFrame frame(mod.get());
         frame.ui.layout(frame.screen);  // 卡片/列 frame 需 layout 后才有几何
-        const auto* col0 = frame.ui.find("todo.col.0.bg");
-        DOCTEST_REQUIRE(col0 != nullptr);
-        const auto* card = frame.ui.find("todo.col.0.card.0.bg");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND(col0, frame.ui.find("todo.col.0.bg"));
+        DOCTEST_REQUIRE_FIND(card, frame.ui.find("todo.col.0.card.0.bg"));
         // 锚点取真实列几何（归档折叠时列宽随动画变化）：x = 列中芯、y = 卡片视觉底。
         // 菜单在卡底下方留 4px 视觉间隙（drawContextMenu 的 +4.0f）。
         const float expectX = col0->frame.x + col0->frame.width * 0.5f;
@@ -272,8 +258,7 @@ REGISTER_TEST(uiModernTodoMenuAnchor,
         eui::Rect rect;
         card->onContextMenu(pe, rect);
         frame.refresh();  // 重 compose：菜单已开，menu->x/y 在 compose 期落位
-        const auto* menu = frame.ui.find("todo.ctx.level.0");
-        DOCTEST_REQUIRE(menu != nullptr);
+        DOCTEST_REQUIRE_FIND(menu, frame.ui.find("todo.ctx.level.0"));
         DOCTEST_CHECK_MESSAGE(menu->x == expectX,
             ("menu.x=" + std::to_string(menu->x) +
              " menu.y=" + std::to_string(menu->y) +
@@ -314,9 +299,7 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
     std::unique_ptr<::core::Module> mod(create_claude_module());
     // bug404 后 compose 不再兜底同步装填（首帧骨架态），行数据靠 onStart 首装
     mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto compose = [&]() {
         ui.begin("claude_ctx_frame");
@@ -327,8 +310,7 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
     // 卡片行容器挂了右键回调
     {
         compose();
-        const auto* wrap = ui.find("claude.profile.1.wrap");
-        DOCTEST_REQUIRE(wrap != nullptr);
+        DOCTEST_REQUIRE_FIND(wrap, ui.find("claude.profile.1.wrap"));
         DOCTEST_REQUIRE(wrap->onContextMenu != nullptr);
     }
 
@@ -342,8 +324,7 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
         pe.y = 300;
         ui.find("claude.profile.1.wrap")->onContextMenu(pe, rect);
         compose();
-        const auto* menu = ui.find("claude.list.ctx.level.0");
-        DOCTEST_REQUIRE(menu != nullptr);
+        DOCTEST_REQUIRE_FIND(menu, ui.find("claude.list.ctx.level.0"));
         DOCTEST_CHECK_EQ(menu->x, 400.0f);
         DOCTEST_CHECK_EQ(menu->y, 300.0f);
         for (int i = 0; i < 4; ++i) {
@@ -369,16 +350,13 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
     // 安全 no-op；故只钉派发的可见面 = toast，剪贴板真写以真机验收为准，
     // 不写假绿断言）
     {
-        auto* item = ui.find("claude.list.ctx.level.0.item.1");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(item, ui.find("claude.list.ctx.level.0.item.1"));
         item->onClick();
         compose();
-        const auto* msg = ui.find("claude.toast.message");
-        DOCTEST_REQUIRE(msg != nullptr);
+        DOCTEST_REQUIRE_FIND(msg, ui.find("claude.toast.message"));
         DOCTEST_CHECK(msg->text.find("剪贴板") != std::string::npos);
         // 菜单已关（onSelect 置关；常驻构建但 opacity 收起）
-        const auto* menu = ui.find("claude.list.ctx.level.0");
-        DOCTEST_REQUIRE(menu != nullptr);
+        DOCTEST_REQUIRE_FIND(menu, ui.find("claude.list.ctx.level.0"));
         DOCTEST_CHECK_EQ(menu->opacity, 0.0f);
     }
 
@@ -391,13 +369,11 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
         compose();
         ui.find("claude.profile.1.wrap")->onContextMenu(pe, rect);
         compose();
-        auto* item = ui.find("claude.list.ctx.level.0.item.3");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(item, ui.find("claude.list.ctx.level.0.item.3"));
         item->onClick();
         // 菜单已关（onSelect 置关；常驻构建但 opacity 收起）
         compose();
-        const auto* menu = ui.find("claude.list.ctx.level.0");
-        DOCTEST_REQUIRE(menu != nullptr);
+        DOCTEST_REQUIRE_FIND(menu, ui.find("claude.list.ctx.level.0"));
         DOCTEST_CHECK_EQ(menu->opacity, 0.0f);
         // 激活位：官方 → 中转（service 层真变更 = 动作与按钮同源）
         auto list = env.svc->listProfiles();
@@ -420,12 +396,10 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
         pe.x = 400;
         pe.y = 300;
         compose();  // 上一步 compose 对齐后重取元素再触发
-        const auto* wrap = ui.find("claude.profile.1.wrap");
-        DOCTEST_REQUIRE(wrap != nullptr);
+        DOCTEST_REQUIRE_FIND(wrap, ui.find("claude.profile.1.wrap"));
         wrap->onContextMenu(pe, rect);
         compose();
-        auto* item = ui.find("claude.list.ctx.level.0.item.2");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(item, ui.find("claude.list.ctx.level.0.item.2"));
         item->onClick();
         compose();
         DOCTEST_CHECK(ui.find("claude.dialog.delete") != nullptr);
@@ -436,22 +410,18 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
 })REGISTER_TEST(uiModernMdModeSwitchNoFade,
               "uiModern: md 四态切换硬切（1cdd36f 已删整页 fade，root 常驻 opacity 1）", {
     test_support::MdHeadlessEnv env("devdesk_test_ui_m2_", "mdtrans", "m2.db");
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     {
         eui::Ui ui;
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        eui::Screen screen = test_support::screen1600();
         ui.begin("md_m2_a");
         mod->compose(ui, screen);
         ui.end();
 
         // 稳态：root opacity = 1（默认值）。md.root 不带整页 fade 过渡——
         // 整页溶解 0.15s 造成诡异闪烁，transition 必须保持关闭
-        const auto* root = ui.find("md.root");
-        DOCTEST_REQUIRE(root != nullptr);
+        DOCTEST_REQUIRE_FIND(root, ui.find("md.root"));
         DOCTEST_CHECK_EQ(root->opacity, 1.0f);
         DOCTEST_CHECK(!root->transition.enabled);
     }
@@ -463,16 +433,13 @@ REGISTER_TEST(uiModernClaudeProfileCtxMenu,
 
     {
         eui::Ui ui;
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        eui::Screen screen = test_support::screen1600();
         ui.begin("md_m2_b");
         mod->compose(ui, screen);
         ui.end();
 
         // 切换后首帧：root opacity 保持 1.0（无淡出）
-        const auto* root = ui.find("md.root");
-        DOCTEST_REQUIRE(root != nullptr);
+        DOCTEST_REQUIRE_FIND(root, ui.find("md.root"));
         DOCTEST_CHECK_EQ(root->opacity, 1.0f);
     }
 
@@ -484,25 +451,21 @@ REGISTER_TEST(uiModernDialogClosedKept,
               "uiModern: dialog/toast 关闭态常驻构建 + opacity 0（EUI 内建过渡护栏）", {
     TodoEnv env;
     DOCTEST_REQUIRE(env.ready);
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     TodoFrame frame(mod.get());
 
     // 全部弹窗走 ui_kit::drawDialogFrame → components::dialog（EUI 已内建
     // 「常驻构建 + opacity 收起」0.16s OutCubic 过渡），toast 同型，DevDesk 侧
     // 不重复加。关闭态元素仍构建、opacity 0 且 disabled（防误触）。
     // 反重构：不要加回「if (!open) return」懒守卫——元素被移除时收起动画会随之消失。
-    const auto* dlg = frame.ui.find("todo.dialog.newtask");
-    DOCTEST_REQUIRE(dlg != nullptr);
-    const auto* panel = frame.ui.find("todo.dialog.newtask.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(dlg, frame.ui.find("todo.dialog.newtask"));
+    DOCTEST_REQUIRE_FIND(panel, frame.ui.find("todo.dialog.newtask.panel"));
     DOCTEST_CHECK_EQ(panel->opacity, 0.0f);
     DOCTEST_CHECK(panel->disabled);
     // 其余弹窗同款容器（抽查一个：详情弹窗也常驻构建）
     DOCTEST_CHECK(frame.ui.find("todo.dialog.detail") != nullptr);
     // toast 根节点关闭态 opacity 0（EUI toast 内建过渡）
-    const auto* toast = frame.ui.find("todo.toast");
-    DOCTEST_REQUIRE(toast != nullptr);
+    DOCTEST_REQUIRE_FIND(toast, frame.ui.find("todo.toast"));
     DOCTEST_CHECK_EQ(toast->opacity, 0.0f);
 
     mod->onStop();
@@ -518,20 +481,17 @@ REGISTER_TEST(uiModernTodoDropFadeGuard,
     auto t = env.svc->createTask(col.value().id, "落位卡");
     DOCTEST_REQUIRE(t.isOk());
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     TodoFrame frame(mod.get());
 
     // 迁移默认 4 列 + 新建 1 列 = col.4；卡片区容器常驻（落位淡入载体）
-    const auto* cards = frame.ui.find("todo.col.4.cards");
-    DOCTEST_REQUIRE(cards != nullptr);
+    DOCTEST_REQUIRE_FIND(cards, frame.ui.find("todo.col.4.cards"));
     DOCTEST_CHECK_EQ(cards->opacity, 1.0f);
 
     // 跟手期间（press → drag）：容器 opacity 由 dragActive 门控 → 0.6 调暗。
     // 不可改回「恒 1 的标志位」：松手时 1.0→0.6→1.0 会闪暗。
     {
-        auto* card = frame.ui.find("todo.col.4.card.0.bg");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(card, frame.ui.find("todo.col.4.card.0.bg"));
         eui::PointerEvent pe;
         eui::Rect rect;
         rect.x = 100.0f;
@@ -552,8 +512,7 @@ REGISTER_TEST(uiModernTodoDropFadeGuard,
     // 拖拽结束（cancel 路径同样走 cardReleased 跟手收口）→ dragActive 归 false，
     // 容器目标回 1.0：0.6→1.0 平滑淡回
     {
-        auto* card = frame.ui.find("todo.col.4.card.0.bg");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(card, frame.ui.find("todo.col.4.card.0.bg"));
         eui::PointerEvent pe;
         pe.action = eui::PointerAction::Cancel;
         eui::Rect rect;
@@ -580,8 +539,7 @@ REGISTER_TEST(uiModernMdTreeNoGhost,
     // 每帧强制置关（open 标志与「存在右键目标」同生共灭，直接赋值、不回
     // onOpenChange 回调）。连续两帧断言菜单节点绝不构建（无幽灵菜单）
     test_support::MdHeadlessEnv env("devdesk_test_ui_m1_", "mdghost", "m1.db");
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
     for (int f = 0; f < 2; ++f) {
         eui::Ui ui;
         eui::Screen screen{1600.0f, 1000.0f};
@@ -601,8 +559,7 @@ REGISTER_TEST(uiModernMdCtxAnchor,
         std::ofstream ofs(env.dir / "锚.md", std::ios::binary);
         ofs << "# 标题\n正文\n";
     }
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
     eui::Screen screen{1600.0f, 1000.0f};
     eui::Ui ui;
     auto compose = [&]() {
@@ -615,37 +572,32 @@ REGISTER_TEST(uiModernMdCtxAnchor,
     // x/y 同一条换算通道——y 不再裸用）
     {
         compose();
-        const auto* fileRow = ui.find("md.tree.node.1.row");
-        DOCTEST_REQUIRE(fileRow != nullptr);
+        DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
         DOCTEST_REQUIRE(fileRow->onContextMenu != nullptr);
         eui::PointerEvent pe;
         pe.x = 300;
         pe.y = 200;
         fileRow->onContextMenu(pe, eui::Rect{});
         compose();
-        const auto* menu = ui.find("md.ctx.level.0");
-        DOCTEST_REQUIRE(menu != nullptr);
+        DOCTEST_REQUIRE_FIND(menu, ui.find("md.ctx.level.0"));
         DOCTEST_CHECK(std::fabs(menu->x - 300.0f) < 0.01f);
         DOCTEST_CHECK(std::fabs(menu->y - 200.0f) < 0.01f);
     }
     // 编辑器右键：打开笔记进入编辑态 → .hit 节点直挂 onContextMenu，锚点同口径
     {
         compose();
-        const auto* fileRow = ui.find("md.tree.node.1.row");
-        DOCTEST_REQUIRE(fileRow != nullptr);
+        DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
         DOCTEST_REQUIRE(fileRow->onClick != nullptr);
         fileRow->onClick();
         compose();
-        const auto* hit = ui.find(kEditorInputHitId);
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND(hit, ui.find(kEditorInputHitId));
         DOCTEST_REQUIRE(hit->onContextMenu != nullptr);
         eui::PointerEvent pe;
         pe.x = 400;
         pe.y = 300;
         hit->onContextMenu(pe, eui::Rect{});
         compose();
-        const auto* edMenu = ui.find("md.editor.ctx.level.0");
-        DOCTEST_REQUIRE(edMenu != nullptr);
+        DOCTEST_REQUIRE_FIND(edMenu, ui.find("md.editor.ctx.level.0"));
         DOCTEST_CHECK(std::fabs(edMenu->x - 400.0f) < 0.01f);
         DOCTEST_CHECK(std::fabs(edMenu->y - 300.0f) < 0.01f);
     }
@@ -690,8 +642,7 @@ REGISTER_TEST(uiModernVirtualProfileRows,
 
     // 滚动回退语义：onScrollOffsetChanged 写 profilesScrollOffset_ →
     // 重 compose 视口随偏移前移。偏移取 600 让行 19 落入渲染窗（56px×19≈1064）
-    const auto* root = ui.find("claude.profiles.scroll");
-    DOCTEST_REQUIRE(root != nullptr);
+    DOCTEST_REQUIRE_FIND(root, ui.find("claude.profiles.scroll"));
     DOCTEST_REQUIRE(root->onScrollOffsetChanged != nullptr);
     root->onScrollOffsetChanged(600.0f);
     compose();
@@ -714,16 +665,14 @@ REGISTER_TEST(uiModernTodoCardContainer,
     auto t = env.svc->createTask(col.value().id, "容器卡");
     DOCTEST_REQUIRE(t.isOk());
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
     TodoFrame frame(mod.get());
 
     // card 骨架节点（panelShadow 阴影载体 = card 内部 .bg）
     DOCTEST_CHECK(frame.ui.find("todo.col.4.card.0.card") != nullptr);
     DOCTEST_CHECK(frame.ui.find("todo.col.4.card.0.card.bg") != nullptr);
     // 命中层是 .bg（不是 .card 骨架）：事件挂点全在它身上，别挪到骨架上
-    const auto* bg = frame.ui.find("todo.col.4.card.0.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, frame.ui.find("todo.col.4.card.0.bg"));
     DOCTEST_CHECK(bg->onClick != nullptr);
     DOCTEST_CHECK(bg->onContextMenu != nullptr);
     DOCTEST_CHECK(bg->onPress != nullptr);
@@ -750,8 +699,7 @@ REGISTER_TEST(uiModernSettingsBodyGradientRemoved,
     DOCTEST_REQUIRE(db->migrate().isOk());
     ::core::registerAppDatabase(&db->db());
     {
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         eui::Ui ui;
         eui::Screen screen{1600.0f, 1000.0f};
         ui.begin("grad_settings");
@@ -777,8 +725,7 @@ REGISTER_TEST(uiModernMdPreviewGradient,
             std::ofstream ofs(env.dir / "g.md", std::ios::binary);
             ofs << "# 渐变\n";
         }
-        std::unique_ptr<::core::Module> mod(create_markdown_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_markdown_module);
         eui::KeyEvent p = test_support::pressShortcut(eui::InputKey::P, /*shift=*/true);
         DOCTEST_CHECK(mod->onKeyEvent(p));  // → 实时
         DOCTEST_CHECK(mod->onKeyEvent(p));  // → 双栏
@@ -787,8 +734,7 @@ REGISTER_TEST(uiModernMdPreviewGradient,
         ui.begin("grad_md");
         mod->compose(ui, screen);
         ui.end();
-        const auto* bg = ui.find("md.preview.shell");
-        DOCTEST_REQUIRE(bg != nullptr);
+        DOCTEST_REQUIRE_FIND(bg, ui.find("md.preview.shell"));
         // W8：渐变已移除（§8 #4 禁大面积渐变）；池128 单层壳为 flat glassFill。
         DOCTEST_CHECK(!bg->gradient.enabled);
         mod->onStop();
@@ -864,10 +810,7 @@ REGISTER_TEST(uiAboutLayout,
     const float valueX = labelX + kLabelW + 16.0f;
     // need357：模块内容左内缩 kContentLeftInset=8 → innerW = 卡宽−32−8（标题与分隔线同宽）
     const float innerW = cardW - 2.0f * kCardPad - 8.0f;
-    ui.begin("about_layout");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "about_layout");
     auto px = [](const char* what, const core::dsl::Element* e) {
         return std::string(what) + " 实测 (" +
                std::to_string(e->frame.x) + ", " +
@@ -878,8 +821,7 @@ REGISTER_TEST(uiAboutLayout,
     {
         // 卡底板（§14：cardSurface + radiusLarge + borderDefault + 轻阴影；
         // 2026-11-03 拍板更替——批J「去卡片化」翻回容器卡）
-        const auto* card = ui.find("about.card");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND(card, ui.find("about.card"));
         DOCTEST_CHECK_MESSAGE(nearPx(card->frame.x, cardX), px("about.card.x", card));
         DOCTEST_CHECK_MESSAGE(nearPx(card->frame.y, kCardY), px("about.card.y", card));
         DOCTEST_CHECK_MESSAGE(nearPx(card->frame.width, cardW),
@@ -889,8 +831,7 @@ REGISTER_TEST(uiAboutLayout,
     }
     {
         // 页标题（卡内 y = 卡Y+16 → 标题整体由 0 下移至 40）
-        const auto* title = ui.find("about.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("about.title"));
         // need357：模块 kContentLeftInset=8（左边距档）→ 标题 x = 卡X+卡内距+8
         DOCTEST_CHECK_MESSAGE(nearPx(title->frame.x, cardX + kCardPad + 8.0f),
                               px("about.title.x", title));
@@ -925,8 +866,7 @@ REGISTER_TEST(uiAboutLayout,
                                       px(("about.info.value." + sid).c_str(), value));
             }
             if (gi > 0) {
-                const auto* div = ui.find("about.info.divider." + std::to_string(gi));
-                DOCTEST_REQUIRE(div != nullptr);
+                DOCTEST_REQUIRE_FIND(div, ui.find("about.info.divider." + std::to_string(gi)));
                 DOCTEST_CHECK_MESSAGE(nearPx(div->frame.y, groupHdrY(gi) - kGroupGap * 0.5f - 0.5f),
                                       px(("about.info.divider." + std::to_string(gi)).c_str(), div));
                 DOCTEST_CHECK_MESSAGE(nearPx(div->frame.width, innerW),
@@ -943,8 +883,7 @@ REGISTER_TEST(uiAboutLayout,
         DOCTEST_CHECK(ui.find("about.toast") == nullptr);
     }
     {
-        const auto* footer = ui.find("about.footer");
-        DOCTEST_REQUIRE(footer != nullptr);
+        DOCTEST_REQUIRE_FIND(footer, ui.find("about.footer"));
         DOCTEST_CHECK_MESSAGE(nearPx(footer->frame.y, screen.height - kPagePad - kFooterH),
                               px("about.footer", footer));
         DOCTEST_CHECK_MESSAGE(
@@ -959,10 +898,7 @@ REGISTER_TEST(uiAboutLayout,
         eui::Ui mini;
         eui::Screen minScreen{minWin.width - 208.0f,
                               static_cast<float>(minWin.height)};
-        mini.begin("about_layout_min");
-        mod->compose(mini, minScreen);
-        mini.end();
-        mini.layout(minScreen.width, minScreen.height);
+        test_support::composePage(mod, mini, minScreen, "about_layout_min");
         const auto* title = mini.find("about.title");
         const auto* footer = mini.find("about.footer");
         const auto* lastValue = mini.find("about.info.value.2.0");
@@ -980,10 +916,7 @@ REGISTER_TEST(uiAboutLayout,
         // 窄窗 712 < 卡宽上限 880+64 → 卡退化满宽 min(880, 648)=648，列随卡内缩
         eui::Ui narrow;
         eui::Screen narrowScreen{712.0f, 800.0f};
-        narrow.begin("about_layout_narrow");
-        mod->compose(narrow, narrowScreen);
-        narrow.end();
-        narrow.layout(narrowScreen.width, narrowScreen.height);
+        test_support::composePage(mod, narrow, narrowScreen, "about_layout_narrow");
         const auto* v = narrow.find("about.info.value.2.0");
         const auto* link = narrow.find("about.info.link.2.0");  // 已删除：必须为空
         DOCTEST_REQUIRE(v != nullptr);
@@ -1008,10 +941,7 @@ REGISTER_TEST(uiAboutGlow,
     mod->onStart();
     eui::Ui ui;
     eui::Screen screen{1392.0f, 1000.0f};
-    ui.begin("about_glow_removed");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "about_glow_removed");
 
     // 反证①：光斑元素全部不存在（6 光斑 × 3 层 = 18 个）
     for (int i = 0; i < 6; ++i) {
@@ -1121,10 +1051,8 @@ REGISTER_TEST(uiAboutBuildLineUiFormat,
     ui.begin("about_cpp_line_fmt");
     mod->compose(ui, screen);
     ui.end();
-    const auto* buildTime = ui.find("about.info.value.1.0");   // 构建信息组行0 = 构建时间
-    DOCTEST_REQUIRE(buildTime != nullptr);                     // 批B 前此行被覆盖不可查
-    const auto* cppValue = ui.find("about.info.value.1.3");    // S3.8: 构建信息组行3 = C++ 标准
-    DOCTEST_REQUIRE(cppValue != nullptr);
+    DOCTEST_REQUIRE_FIND(buildTime, ui.find("about.info.value.1.0")); // 构建信息组行0 = 构建时间 // 批B 前此行被覆盖不可查
+    DOCTEST_REQUIRE_FIND(cppValue, ui.find("about.info.value.1.3")); // S3.8: 构建信息组行3 = C++ 标准
     const std::string& s = cppValue->text;
     DOCTEST_CHECK_MESSAGE(s.rfind("C++", 0) == 0,
                           "C++ 标准行应以 C++ 开头，实测: " + s);

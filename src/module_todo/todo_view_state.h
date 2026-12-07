@@ -12,8 +12,6 @@
 
 namespace module::todo {
 
-// 旧落点键名（app_config；仅用于一次性迁移，见 ui_view_state::getOrMigrate）
-inline constexpr const char* kTodoViewStateKey = "todo_view_state";
 // 本机表里的模块名（测试拼写与实现同源）
 inline constexpr const char* kTodoViewStateModule = "todo";
 

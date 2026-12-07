@@ -1,4 +1,3 @@
-// src/platform/autostart_win.cpp
 // Windows 开机自启动：HKCU Software\Microsoft\Windows\CurrentVersion\Run 的
 // "DevDesk" 值写/删/查（REG_SZ，值 = '"<exe>" --minimized'，内容组装见
 // autostart.h buildCommandValue）。exe 路径 GetModuleFileNameW 运行时解析；

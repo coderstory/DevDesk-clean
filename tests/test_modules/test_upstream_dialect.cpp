@@ -1,4 +1,3 @@
-// tests/test_modules/test_upstream_dialect.cpp
 // 上游协议层（platform::llm）单元测试：模型名标记剥离 / baseUrl 方言分派 /
 // 请求头方言化 / 请求体改写 / 流式路径端到端。
 // 跨文件前提：
@@ -13,10 +12,6 @@
 #include "streaming_proxy.h"
 #include "test_support.h"
 
-#include <chrono>
-#include <map>
-#include <string>
-#include <thread>
 
 namespace {
 

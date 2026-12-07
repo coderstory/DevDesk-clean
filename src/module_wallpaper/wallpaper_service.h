@@ -1,4 +1,3 @@
-// src/module_wallpaper/wallpaper_service.h
 // 壁纸服务骨架：状态快照 + 命令 + 后台扫描/计时线程 + 让路决策。
 //
 // 线程模型（需求 §3.3）：

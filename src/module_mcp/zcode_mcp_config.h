@@ -1,4 +1,3 @@
-// src/module_mcp/zcode_mcp_config.h
 // ZCode 全局 MCP 配置（~/.zcode/cli/config.json 顶层 mcp.servers）读写（need279）。
 //
 // 与 claude_mcp_config（cc）同构镜像：DevDesk 的 MCP 是**单一 HTTP 服务**，按

@@ -1,4 +1,3 @@
-// src/ui_kit/grid.h
 // 多列网格列宽算法（inline 零链接成本）。MCP 工具卡与智能体任务卡共用：
 // 宽窗里卡片不能被流式布局拉成横条，所以列宽锁在 [minW, maxW]、列数上限 maxCols。
 #pragma once

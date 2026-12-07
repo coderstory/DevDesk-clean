@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_threads.cpp
 // 线程安全边界 POC（need:8 批次一；方案 §3 三项验证点）：
 //   ③ per-thread handle 并发 open+status+diff 1000 轮 ×2 线程无崩全绿；
 //   ② git_repository_open 单次成本实测（per-task open vs 缓存的判定输入，>1ms 倾向缓存）；
@@ -14,12 +13,7 @@
 #include "platform/git/git_repo.h"
 
 #include <atomic>
-#include <chrono>
-#include <filesystem>
-#include <iostream>
-#include <string>
 #include <system_error>
-#include <thread>
 
 namespace fs = std::filesystem;
 using platform::git::DiffBasis;

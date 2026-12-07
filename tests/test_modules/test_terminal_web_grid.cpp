@@ -1,11 +1,8 @@
-// tests/test_modules/test_terminal_web_grid.cpp
 // need#490 W4 网格帧编解码：run 切分/宽字占位/默认色位/行哈希增量/往返/80×24 最坏体积。
 #include "doctest.h"
 #include "module_terminal/terminal_grid_widget.h"
 #include "module_terminal/web/web_grid.h"
 
-#include <cstdint>
-#include <vector>
 
 namespace {
 

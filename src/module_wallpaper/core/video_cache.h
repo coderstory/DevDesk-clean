@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/video_cache.h
 // 视频内存缓存判定（need:311）：开关 × 文件大小 → 缓存形态。
 // 纯逻辑零平台依赖；两平台播放器共用同一判定，UI/服务只透传布尔开关。
 //

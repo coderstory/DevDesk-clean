@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/mpv_controller_stub.cpp
 // 非 Windows mpv 控制器 stub：没有进程/命名管道实现，start 只记录中文错误，
 // 其余命令 no-op、位置恒 0。保证接口符号跨平台不缺失（模块工厂在非 Windows
 // 平台本就不注册壁纸页）。

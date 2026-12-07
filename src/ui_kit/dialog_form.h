@@ -1,4 +1,3 @@
-// src/ui_kit/dialog_form.h
 // presentation 能力层：对话框外框 + 表单行 + 按钮对的复用接线。
 //
 // 分层：dialog / button 需 eui_neo 实体符号，不放 core；module_* 之间不可互相依赖，

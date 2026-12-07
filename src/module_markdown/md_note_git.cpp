@@ -1,4 +1,3 @@
-// src/module_markdown/md_note_git.cpp
 // 笔记目录 git 自动提交实现：后台线程执行 git 命令，失败静默面。
 #include "md_note_git.h"
 

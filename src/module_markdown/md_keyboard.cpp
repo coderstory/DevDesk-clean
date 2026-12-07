@@ -1,4 +1,3 @@
-// src/module_markdown/md_keyboard.cpp
 // 编辑器键盘流纯函数实现（接口见 md_keyboard.h）；行号/行首换算复用 md_line_scanner。
 #include "md_keyboard.h"
 

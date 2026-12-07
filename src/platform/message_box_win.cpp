@@ -1,4 +1,3 @@
-// src/platform/message_box_win.cpp
 // Windows：MessageBoxW（user32，MinGW 默认链接，无需补 target_link_libraries）。
 // MB_SETFOREGROUND|MB_TOPMOST：启动期应用窗口尚不存在，强制对话框前置，否则会被其它窗口埋掉。
 #include "message_box.h"

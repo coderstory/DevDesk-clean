@@ -1,4 +1,3 @@
-// src/ui_kit/confirm_window_shell.h
 // 独立置顶确认子窗壳（wallpaper_delete_bridge / quit_save_bridge 共用）：
 // 收拢 #156 三段式布局、按钮测宽与居中置顶 DslWindowConfig 模板，避免多桥复制。
 #pragma once

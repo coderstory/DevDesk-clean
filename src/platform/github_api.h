@@ -1,4 +1,3 @@
-// src/platform/github_api.h
 // GitHub Contents / Git refs API 客户端（libcurl，复用 platform::http::send）。
 // 不依赖外部 git 可执行文件；token 只进 Authorization 头，绝不进 URL / argv / 日志。
 #pragma once

@@ -1,4 +1,3 @@
-// tests/test_modules/test_claude_ui.cpp
 // Claude 模块 UI 接线无头冒烟（compose 模式）：无服务时不崩、有服务时渲染
 // profile 卡片 / ACTIVE 徽标 / 详情 / 操作按钮。
 // 跨文件前提：详情面板读的是后台快照（H2），保存 / 外部写库后最多晚 1 帧可见——
@@ -29,23 +28,14 @@
 #include "provider_config.h"
 #include "settings_sync.h"
 
-#include <eui/dsl_base.h>
 #include <components/input.h>   // InputState：读回编辑框文本（格式化当场改写的判据）
 
 #include <chrono>
 #include <algorithm>
-#include <cmath>
-#include <cstdlib>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
-#include <functional>
-#include <map>
-#include <memory>
 #include <stdexcept>
-#include <string>
 #include <thread>
-#include <utility>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_claude_module();
 extern "C" void claude_test_bypass_switch_confirm(::core::Module*);
@@ -159,14 +149,11 @@ REGISTER_TEST(claude_error_state_retry_button_present,
         std::string("unable to open database file"), actions);
     ui.end();
 
-    const auto* msg = ui.find("claude.profiles.error");
-    DOCTEST_REQUIRE(msg != nullptr);
+    DOCTEST_REQUIRE_FIND(msg, ui.find("claude.profiles.error"));
     DOCTEST_CHECK(msg->text.find("ClaudeService") == std::string::npos);
     DOCTEST_CHECK(ui.find("claude.profiles.error.guide") != nullptr);
-    const auto* retry = ui.find("claude.profiles.error.retry");
-    DOCTEST_REQUIRE(retry != nullptr);
-    const auto* retryBg = ui.find("claude.profiles.error.retry.bg");
-    DOCTEST_REQUIRE(retryBg != nullptr);
+    DOCTEST_REQUIRE_FIND(retry, ui.find("claude.profiles.error.retry"));
+    DOCTEST_REQUIRE_FIND(retryBg, ui.find("claude.profiles.error.retry.bg"));
     DOCTEST_REQUIRE(retryBg->onClick != nullptr);
     retryBg->onClick();
     DOCTEST_CHECK(retried);
@@ -205,11 +192,9 @@ REGISTER_TEST(claude_module_compose_null_service,
 
     // 活门控死页缓解：无服务时补「未装配」toast（回退成静默即红）
     {
-        const auto* warnTitle = ui.find("claude.toast.title");
-        DOCTEST_REQUIRE(warnTitle != nullptr);
+        DOCTEST_REQUIRE_FIND(warnTitle, ui.find("claude.toast.title"));
         DOCTEST_CHECK(warnTitle->text.find("未装配") != std::string::npos);
-        const auto* warnMsg = ui.find("claude.toast.message");
-        DOCTEST_REQUIRE(warnMsg != nullptr);
+        DOCTEST_REQUIRE_FIND(warnMsg, ui.find("claude.toast.message"));
         DOCTEST_CHECK(warnMsg->text.find("重启") != std::string::npos);
     }
 
@@ -231,14 +216,9 @@ REGISTER_TEST(claude_module_actions_row_alignment,
               "claude_module: 2 键均分——末键（编辑）右缘对齐分隔线（headless layout）", {
     module::claude::ClaudeService::setGlobal(nullptr);
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("claude_actions_align");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "claude_actions_align");
 
     const auto* divider = ui.find("claude.act.divider");
     const auto* row = ui.find("claude.detail.actions");
@@ -271,10 +251,7 @@ REGISTER_TEST(claude_detail_three_tabs_layout,
     auto mod = mkmod();
     eui::Screen screen{1600.0f, 1000.0f};
     auto compose = [&](eui::Ui& ui) {
-        ui.begin("claude_detail3");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "claude_detail3");
     };
 
     {
@@ -285,8 +262,7 @@ REGISTER_TEST(claude_detail_three_tabs_layout,
         DOCTEST_REQUIRE(ui.find("claude.detail.tab.2.hit") != nullptr);
         DOCTEST_CHECK(ui.find("claude.detail.tab.3.hit") == nullptr);
         DOCTEST_CHECK(ui.find("claude.field.name.value") != nullptr);
-        const auto* tab1 = ui.find("claude.detail.tab.1.hit");
-        DOCTEST_REQUIRE(tab1 != nullptr);
+        DOCTEST_REQUIRE_FIND(tab1, ui.find("claude.detail.tab.1.hit"));
         DOCTEST_REQUIRE(tab1->onClick != nullptr);
         tab1->onClick();
     }
@@ -294,8 +270,7 @@ REGISTER_TEST(claude_detail_three_tabs_layout,
         eui::Ui ui;
         compose(ui);
         DOCTEST_CHECK(ui.find("claude.slot.name.0") != nullptr);
-        const auto* tab2 = ui.find("claude.detail.tab.2.hit");
-        DOCTEST_REQUIRE(tab2 != nullptr);
+        DOCTEST_REQUIRE_FIND(tab2, ui.find("claude.detail.tab.2.hit"));
         DOCTEST_REQUIRE(tab2->onClick != nullptr);
         tab2->onClick();
     }
@@ -326,14 +301,9 @@ REGISTER_TEST(claude_module_header_status_geometry,
               "claude_module: header 状态组右对齐 + wrapContent 收缩（headless layout）", {
     module::claude::ClaudeService::setGlobal(nullptr);
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("claude_status_geometry");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "claude_status_geometry");
 
     const auto* statusRow = ui.find("claude.status.row");
     const auto* titleRow = ui.find("claude.title.row");
@@ -363,14 +333,9 @@ REGISTER_TEST(claude_module_help_button_spec,
               "claude_module: 帮助钮规格 = 24px 正圆/hover 三态/flat/tooltip 绑定", {
     module::claude::ClaudeService::setGlobal(nullptr);   // 无服务态：页头恒渲染且为已停止
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("claude_help_btn");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "claude_help_btn");
 
     // ① 结构：stack + .bg + .icon 三节点（旧实现是裸 text 节点占位，.icon 子
     //    节点存在即新版结构；旧 id 现被 stack 占用）
@@ -391,17 +356,14 @@ REGISTER_TEST(claude_module_help_button_spec,
     DOCTEST_CHECK(icon->text == eui::utf8(0xF059));
     // ④ flat（UAT6 阴影统一）：帮助钮与同排「启动代理」主按钮一律无阴影
     DOCTEST_CHECK(!bg->shadow.enabled);
-    const auto* proxyBg = ui.find("claude.btn.proxy.bg");
-    DOCTEST_REQUIRE(proxyBg != nullptr);
+    DOCTEST_REQUIRE_FIND(proxyBg, ui.find("claude.btn.proxy.bg"));
     DOCTEST_CHECK(!proxyBg->shadow.enabled);
     // ⑤ tooltip 绑定：节点在 + source 指向帮助钮 bg + 已停态一句话摘要
     //   （UAT6 副题横扫收起的文案在 hover 弹回，防丢文案回归）
-    const auto* tip = ui.find("claude.title.help.tooltip");
-    DOCTEST_REQUIRE(tip != nullptr);
+    DOCTEST_REQUIRE_FIND(tip, ui.find("claude.title.help.tooltip"));
     DOCTEST_CHECK(tip->hoverOpacitySourceId.find("claude.title.help.bg") !=
                   std::string::npos);
-    const auto* tipText = ui.find("claude.title.help.tooltip.text");
-    DOCTEST_REQUIRE(tipText != nullptr);
+    DOCTEST_REQUIRE_FIND(tipText, ui.find("claude.title.help.tooltip.text"));
     DOCTEST_CHECK(tipText->text == "管理多套 Claude API 配置");
 
     mod->onStop();
@@ -422,9 +384,7 @@ REGISTER_TEST(claude_module_compose_with_data,
     DOCTEST_REQUIRE(env.svc->setActiveProfile(a.value().id).isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("claude_data");
     mod->compose(ui, screen);
@@ -433,11 +393,9 @@ REGISTER_TEST(claude_module_compose_with_data,
     DOCTEST_CHECK(ui.find("claude.profile.0.name") != nullptr);
     DOCTEST_CHECK(ui.find("claude.profile.1.name") != nullptr);
 
-    const auto* nameV = ui.find("claude.field.name.value");
-    DOCTEST_REQUIRE(nameV != nullptr);
+    DOCTEST_REQUIRE_FIND(nameV, ui.find("claude.field.name.value"));
     DOCTEST_CHECK_EQ(nameV->text, std::string("官方"));
-    const auto* urlV = ui.find("claude.field.url.value");
-    DOCTEST_REQUIRE(urlV != nullptr);
+    DOCTEST_REQUIRE_FIND(urlV, ui.find("claude.field.url.value"));
     DOCTEST_CHECK_EQ(urlV->text, std::string("https://api.anthropic.com"));
 
     DOCTEST_CHECK(ui.find("claude.act.test") != nullptr);
@@ -478,9 +436,7 @@ REGISTER_TEST(claude_module_test_connection_async,
     DOCTEST_REQUIRE(env.svc->setActiveProfile(a.value().id).isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_async");
         mod->compose(ui, screen);
@@ -490,16 +446,14 @@ REGISTER_TEST(claude_module_test_connection_async,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* testBtn = ui.find("claude.act.test.bg");
-        DOCTEST_REQUIRE(testBtn != nullptr);
+        DOCTEST_REQUIRE_FIND(testBtn, ui.find("claude.act.test.bg"));
         DOCTEST_REQUIRE(testBtn->onClick != nullptr);
         testBtn->onClick();
     }
     {
         eui::Ui ui;
         compose(ui);
-        const auto* title = ui.find("claude.toast.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("claude.toast.title"));
         DOCTEST_CHECK(title->text.find("测试中") != std::string::npos);
     }
 
@@ -533,9 +487,7 @@ REGISTER_TEST(claude_module_start_proxy_requires_active_profile,
     DOCTEST_REQUIRE(port > 0);
     env.svc->setConfiguredProxyPort(port);
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_pv");
         mod->compose(ui, screen);
@@ -546,8 +498,7 @@ REGISTER_TEST(claude_module_start_proxy_requires_active_profile,
         eui::Ui ui;
         compose(ui);
         // components::button 的**可点节点**是 `<id>.bg`（根 stack 只作容器，
-        const auto* btn = ui.find("claude.btn.proxy.bg");
-        DOCTEST_REQUIRE(btn != nullptr);
+        DOCTEST_REQUIRE_FIND(btn, ui.find("claude.btn.proxy.bg"));
         DOCTEST_REQUIRE(btn->onClick != nullptr);
         btn->onClick();
     }
@@ -606,9 +557,7 @@ REGISTER_TEST(claude_module_start_proxy_binds_only_at_harvest,
     DOCTEST_REQUIRE(env.svc->setActiveProfile(a.value().id).isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_pv_harvest");
         mod->compose(ui, screen);
@@ -619,8 +568,7 @@ REGISTER_TEST(claude_module_start_proxy_binds_only_at_harvest,
         eui::Ui ui;
         compose(ui);
         // components::button 的**可点节点**是 `<id>.bg`（根 stack 只作容器，
-        const auto* btn = ui.find("claude.btn.proxy.bg");
-        DOCTEST_REQUIRE(btn != nullptr);
+        DOCTEST_REQUIRE_FIND(btn, ui.find("claude.btn.proxy.bg"));
         DOCTEST_REQUIRE(btn->onClick != nullptr);
         btn->onClick();
     }
@@ -631,8 +579,7 @@ REGISTER_TEST(claude_module_start_proxy_binds_only_at_harvest,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* title = ui.find("claude.toast.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("claude.toast.title"));
         DOCTEST_CHECK(title->text.find("正在校验") != std::string::npos);
         DOCTEST_CHECK_FALSE(env.svc->isProxyRunning());   // 仍在飞 = 未 bind
     }
@@ -660,8 +607,7 @@ REGISTER_TEST(claude_module_start_proxy_binds_only_at_harvest,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* title = ui.find("claude.toast.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("claude.toast.title"));
         DOCTEST_CHECK(title->text.find("代理已启动") != std::string::npos);
     }
     env.svc->stopProxy();  // 用完还原
@@ -682,9 +628,7 @@ REGISTER_TEST(claude_module_form_tabs_roundtrip,
     const int64_t pid = a.value().id;
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_form_rt");
         mod->compose(ui, screen);
@@ -729,8 +673,7 @@ REGISTER_TEST(claude_module_form_tabs_roundtrip,
         eui::Ui ui;
         compose(ui);
         DOCTEST_CHECK(ui.find("claude.form.tabs.1.hit") != nullptr);
-        const auto* nameText = ui.find("claude.dialog.form.name.text");
-        DOCTEST_REQUIRE(nameText != nullptr);
+        DOCTEST_REQUIRE_FIND(nameText, ui.find("claude.dialog.form.name.text"));
         DOCTEST_CHECK_EQ(nameText->text, std::string("槽位测试"));
         DOCTEST_CHECK(click(ui, "claude.form.tabs.1.hit"));
     }
@@ -742,8 +685,7 @@ REGISTER_TEST(claude_module_form_tabs_roundtrip,
             DOCTEST_CHECK(ui.find("claude.form.slot." + std::to_string(i) +
                                   ".model.hit") != nullptr);
         }
-        const auto* ph = ui.find("claude.form.slot.0.name.text");
-        DOCTEST_REQUIRE(ph != nullptr);
+        DOCTEST_REQUIRE_FIND(ph, ui.find("claude.form.slot.0.name.text"));
         DOCTEST_CHECK_EQ(ph->text, std::string("（自动派生）"));
         type(ui, "claude.form.slot.0.model.hit", "fangzhou/glm-5.3[1M]");
         type(ui, "claude.form.slot.1.model.hit", "m-sonnet");
@@ -788,8 +730,7 @@ REGISTER_TEST(claude_module_form_tabs_roundtrip,
         DOCTEST_CHECK(slotUpdated);   // 新 models_config 已进渲染快照
         eui::Ui ui;
         compose(ui);
-        const auto* slot0 = ui.find("claude.slot.val.0");  // 默认槽位
-        DOCTEST_REQUIRE(slot0 != nullptr);
+        DOCTEST_REQUIRE_FIND(slot0, ui.find("claude.slot.val.0")); // 默认槽位
         // 显示层剥 [1M]：1M 状态已由复选框表达，名字里不重复带标记。值列文本 =
         // deriveDisplayName(存储值)。用**精确相等**断言——find 前缀命中会被未剥的
         // "…[1M]" 假绿混过。
@@ -826,11 +767,9 @@ REGISTER_TEST(claude_module_form_tabs_roundtrip,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* m0 = ui.find("claude.form.slot.0.model.text");
-        DOCTEST_REQUIRE(m0 != nullptr);
+        DOCTEST_REQUIRE_FIND(m0, ui.find("claude.form.slot.0.model.text"));
         DOCTEST_CHECK_EQ(m0->text, std::string("fangzhou/glm-5.3[1M]"));
-        const auto* s1 = ui.find("claude.form.slot.1.name.text");
-        DOCTEST_REQUIRE(s1 != nullptr);
+        DOCTEST_REQUIRE_FIND(s1, ui.find("claude.form.slot.1.name.text"));
         DOCTEST_CHECK_EQ(s1->text, std::string("sonnet显示名"));
     }
     {
@@ -841,8 +780,7 @@ REGISTER_TEST(claude_module_form_tabs_roundtrip,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* k = ui.find("claude.form.env.row.0.key.text");
-        DOCTEST_REQUIRE(k != nullptr);
+        DOCTEST_REQUIRE_FIND(k, ui.find("claude.form.env.row.0.key.text"));
         DOCTEST_CHECK_EQ(k->text, std::string("DISABLE_AUTOUPDATER"));
     }
 
@@ -879,8 +817,7 @@ REGISTER_TEST(claude_profiles_scrollview,
         DOCTEST_CHECK(ui.find("claude.profiles.scroll") != nullptr);
         DOCTEST_CHECK(ui.find("claude.profile.0.wrap") != nullptr);
         DOCTEST_CHECK(ui.find("claude.profile.7.wrap") != nullptr);
-        const auto* name7 = ui.find("claude.profile.7.name");
-        DOCTEST_REQUIRE(name7 != nullptr);
+        DOCTEST_REQUIRE_FIND(name7, ui.find("claude.profile.7.name"));
         DOCTEST_CHECK_EQ(name7->text, std::string("站7"));
         DOCTEST_CHECK(ui.find("claude.profiles.new") != nullptr);
     }
@@ -891,21 +828,18 @@ REGISTER_TEST(claude_profiles_scrollview,
         eui::Ui ui;
         composeAt(ui, 720.0f);
         DOCTEST_CHECK(ui.find("claude.profiles.scroll") != nullptr);
-        const auto* root = ui.find("claude.profiles.scroll");
-        DOCTEST_REQUIRE(root != nullptr);
+        DOCTEST_REQUIRE_FIND(root, ui.find("claude.profiles.scroll"));
         DOCTEST_REQUIRE(root->onScrollOffsetChanged != nullptr);
         root->onScrollOffsetChanged(2000.0f);
         composeAt(ui, 720.0f);
-        const auto* node = ui.find("claude.profile.7.bg");
-        DOCTEST_REQUIRE(node != nullptr);
+        DOCTEST_REQUIRE_FIND(node, ui.find("claude.profile.7.bg"));
         DOCTEST_REQUIRE(node->onClick != nullptr);
         node->onClick();
     }
     {
         eui::Ui ui;
         composeAt(ui, 720.0f);
-        const auto* nameV = ui.find("claude.field.name.value");
-        DOCTEST_REQUIRE(nameV != nullptr);
+        DOCTEST_REQUIRE_FIND(nameV, ui.find("claude.field.name.value"));
         DOCTEST_CHECK_EQ(nameV->text, std::string("站7"));
     }
 
@@ -918,9 +852,7 @@ REGISTER_TEST(claude_module_form_esc_cancels,
     TestEnv env;
     auto mod = mkmod();
     mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto profileCount = [&](void) -> size_t {
         auto r = env.svc->listProfiles();
         return r.isOk() ? r.value().size() : 0;
@@ -934,8 +866,7 @@ REGISTER_TEST(claude_module_form_esc_cancels,
         ui.begin("fe_open");
         mod->compose(ui, screen);
         ui.end();
-        auto* btn = ui.find("claude.profiles.new.bg");
-        DOCTEST_REQUIRE(btn != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(btn, ui.find("claude.profiles.new.bg"));
         DOCTEST_REQUIRE(btn->onClick != nullptr);
         btn->onClick();
         return true;
@@ -946,8 +877,7 @@ REGISTER_TEST(claude_module_form_esc_cancels,
         ui.begin(page);
         mod->compose(ui, screen);
         ui.end();
-        auto* hit = ui.find(id + ".hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(hit, ui.find(id + ".hit"));
         DOCTEST_REQUIRE(hit->onTextInput != nullptr);
         core::TextInputEvent ev;
         ev.text = text;
@@ -959,8 +889,7 @@ REGISTER_TEST(claude_module_form_esc_cancels,
         ui.begin(page);
         mod->compose(ui, screen);
         ui.end();
-        auto* hit = ui.find(id + ".hit");
-        DOCTEST_REQUIRE(hit != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(hit, ui.find(id + ".hit"));
         DOCTEST_REQUIRE(hit->onKeyEvent != nullptr);
         eui::KeyEvent esc;
         esc.key = eui::InputKey::Escape;
@@ -970,8 +899,7 @@ REGISTER_TEST(claude_module_form_esc_cancels,
         ui2.begin(page);
         mod->compose(ui2, screen);
         ui2.end();
-        const auto* panel = ui2.find("claude.dialog.form.panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui2.find("claude.dialog.form.panel"));
         DOCTEST_CHECK_EQ(panel->opacity, 0.0f);
         return true;
     };
@@ -990,8 +918,7 @@ REGISTER_TEST(claude_module_form_esc_cancels,
         ui.begin("fe_m1");
         mod->compose(ui, screen);
         ui.end();
-        auto* tab = ui.find("claude.form.tabs.1.hit");
-        DOCTEST_REQUIRE(tab != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(tab, ui.find("claude.form.tabs.1.hit"));
         DOCTEST_REQUIRE(tab->onClick != nullptr);
         tab->onClick();
     }
@@ -1010,9 +937,7 @@ REGISTER_TEST(claude_module_keyboard_shortcuts,
               "claude: Ctrl+N 新建 / Ctrl+S 保存表单 / Ctrl+Enter 启停代理", {
     TestEnv env;
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     auto compose = [&](eui::Ui& ui, const char* page) {
         ui.begin(page);
@@ -1068,8 +993,7 @@ REGISTER_TEST(claude_module_keyboard_shortcuts,
     {
         eui::Ui ui;
         compose(ui, "ks1");
-        const auto* panel = ui.find("claude.dialog.form.panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find("claude.dialog.form.panel"));
         DOCTEST_CHECK_EQ(panel->opacity, 1.0f);
         DOCTEST_CHECK(ui.find("claude.dialog.form.name.hit") != nullptr);
         type(ui, "claude.dialog.form.name.hit", "快捷键建档");
@@ -1081,8 +1005,7 @@ REGISTER_TEST(claude_module_keyboard_shortcuts,
     {
         eui::Ui ui;
         compose(ui, "ks2");
-        const auto* name = ui.find("claude.dialog.form.name.text");
-        DOCTEST_REQUIRE(name != nullptr);
+        DOCTEST_REQUIRE_FIND(name, ui.find("claude.dialog.form.name.text"));
         DOCTEST_CHECK_EQ(name->text, std::string("快捷键建档"));
         type(ui, "claude.dialog.form.url.hit", kBase);
         type(ui, "claude.dialog.form.key.hit", "sk-ant-kbd-00001");
@@ -1113,8 +1036,7 @@ REGISTER_TEST(claude_module_keyboard_shortcuts,
     {
         eui::Ui ui;
         compose(ui, "ks4");
-        const auto* panel = ui.find("claude.dialog.form.panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find("claude.dialog.form.panel"));
         DOCTEST_CHECK_EQ(panel->opacity, 0.0f);   // 上述不消费按键不得重开表单
     }
 
@@ -1178,9 +1100,7 @@ REGISTER_TEST(claude_ui_esc_closes_delete_confirm,
     DOCTEST_REQUIRE(created.isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* page) {
         ui.begin(page);
@@ -1210,8 +1130,7 @@ REGISTER_TEST(claude_ui_esc_closes_delete_confirm,
     DOCTEST_CHECK(click(ui, "claude.profile.0.bg"));
     frame("esc2");
     {
-        const auto* wrap = ui.find("claude.profile.0.wrap");
-        DOCTEST_REQUIRE(wrap != nullptr);
+        DOCTEST_REQUIRE_FIND(wrap, ui.find("claude.profile.0.wrap"));
         DOCTEST_REQUIRE(wrap->onContextMenu != nullptr);
         eui::PointerEvent pe;
         eui::Rect rect;
@@ -1251,9 +1170,7 @@ REGISTER_TEST(claude_h2_compose_snapshot_async,
 
     auto mod = mkmod();
     mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     // 探针：跑一帧 compose，返回渲染出的全部 profile 卡名（列表序 =
     auto cardNames = [&]() -> std::vector<std::string> {
@@ -1324,9 +1241,7 @@ REGISTER_TEST(claude_bug404_cold_start_skeleton_then_fill,
     DOCTEST_REQUIRE(a.isOk());
     // 不调 onStart：复现冷启动路径（数据已在库里，但模块尚未装载快照）
     auto mod = std::unique_ptr<::core::Module>(create_claude_module());
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui, const std::string& tag) {
         ui.begin(tag.c_str());
         mod->compose(ui, screen);
@@ -1359,8 +1274,7 @@ REGISTER_TEST(claude_bug404_cold_start_skeleton_then_fill,
     {
         eui::Ui ui;
         compose(ui, "bug404_after");
-        const auto* n = ui.find("claude.profile.0.name");
-        DOCTEST_REQUIRE(n != nullptr);
+        DOCTEST_REQUIRE_FIND(n, ui.find("claude.profile.0.name"));
         DOCTEST_CHECK_EQ(n->text, std::string("骨架源"));
     }
 
@@ -1378,9 +1292,7 @@ REGISTER_TEST(claude_module_takeover_warn_visible,
     d.write(d.file("settings.json"), "{ 这不是合法 JSON");
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_warn_fail");
         mod->compose(ui, screen);
@@ -1404,13 +1316,11 @@ REGISTER_TEST(claude_module_takeover_warn_visible,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* warn = ui.find("claude.field.takeover.warn");
-        DOCTEST_REQUIRE(warn != nullptr);
+        DOCTEST_REQUIRE_FIND(warn, ui.find("claude.field.takeover.warn"));
         DOCTEST_CHECK(warn->text.find("接管失败") != std::string::npos);
         DOCTEST_CHECK(warn->text.find("解析失败") != std::string::npos);
         DOCTEST_CHECK(ui.find("claude.field.takeover.warn.icon") != nullptr);
-        const auto* st = ui.find("claude.field.takeover.value");
-        DOCTEST_REQUIRE(st != nullptr);
+        DOCTEST_REQUIRE_FIND(st, ui.find("claude.field.takeover.value"));
         DOCTEST_CHECK(st->text.find("未接管") != std::string::npos);
         // need545 新文案短语随「未接管」引导句落盘，单独钉住（文案回退即红）
         DOCTEST_CHECK(st->text.find("开启代理期间接管") != std::string::npos);
@@ -1436,9 +1346,7 @@ REGISTER_TEST(claude_module_takeover_warn_summary,
     d.write(d.file("project.json"), R"({"env": {"ANTHROPIC_MODEL": "m-override"}})");
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     const int port = pickFreePort();
     DOCTEST_REQUIRE(port != 0);
     DOCTEST_REQUIRE(env.svc->startProxy("127.0.0.1", port).isOk());
@@ -1449,8 +1357,7 @@ REGISTER_TEST(claude_module_takeover_warn_summary,
     ui.begin("claude_warn_over");
     mod->compose(ui, screen);
     ui.end();
-    const auto* warn = ui.find("claude.field.takeover.warn");
-    DOCTEST_REQUIRE(warn != nullptr);
+    DOCTEST_REQUIRE_FIND(warn, ui.find("claude.field.takeover.warn"));
     DOCTEST_CHECK(warn->text.find("覆盖") != std::string::npos);
     DOCTEST_CHECK(warn->text.find("共 2 条") != std::string::npos);
 
@@ -1464,9 +1371,7 @@ REGISTER_TEST(claude_ui_form_auth_field_dropdown_exists,
               "claude_module: 表单基础页认证字段下拉渲染（无服务不崩）", {
     module::claude::ClaudeService::setGlobal(nullptr);   // 干净起点
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui, const char* tag) {
         ui.begin(tag);
         mod->compose(ui, screen);
@@ -1494,8 +1399,7 @@ REGISTER_TEST(claude_ui_form_auth_field_dropdown_exists,
         DOCTEST_CHECK(ui.find("claude.form.basic.authfield.hint") != nullptr);
         DOCTEST_CHECK(ui.find("claude.form.basic.authfield.ddwrap") != nullptr);
         DOCTEST_CHECK(ui.find("claude.dialog.form.authfield.dd") != nullptr);
-        const auto* label = ui.find("claude.dialog.form.authfield.dd.label");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find("claude.dialog.form.authfield.dd.label"));
         DOCTEST_CHECK_EQ(label->text, std::string("双发（默认）"));
     }
 
@@ -1515,9 +1419,7 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
     DOCTEST_REQUIRE(a.isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui, const char* tag) {
         ui.begin(tag);
         mod->compose(ui, screen);
@@ -1542,8 +1444,7 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
         eui::Ui ui;
         compose(ui, "claude_geo2");
         ui.layout(screen.width, screen.height);
-        const auto* panel = ui.find("claude.dialog.form.panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find("claude.dialog.form.panel"));
         const float px = panel->frame.x;
         const float py = panel->frame.y;
 
@@ -1588,8 +1489,7 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
         DOCTEST_CHECK(floatEq(keyInput->frame.width, 704.0f));
 
         // 认证 hint 随标签行（x=104 起、全宽余量）
-        const auto* authHint = ui.find("claude.form.basic.authfield.hint");
-        DOCTEST_REQUIRE(authHint != nullptr);
+        DOCTEST_REQUIRE_FIND(authHint, ui.find("claude.form.basic.authfield.hint"));
         DOCTEST_CHECK(floatEq(authHint->frame.x - px, 104.0f));
         DOCTEST_CHECK(authHint->frame.x - px + authHint->frame.width <= 732.0f);
     }
@@ -1606,8 +1506,7 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
             eui::Ui ui;
             compose(ui, "claude_geo_h");
             ui.layout(screen.width, screen.height);
-            const auto* panel = ui.find("claude.dialog.form.panel");
-            DOCTEST_REQUIRE(panel != nullptr);
+            DOCTEST_REQUIRE_FIND(panel, ui.find("claude.dialog.form.panel"));
             DOCTEST_CHECK(floatEq(panel->frame.height, 540.0f));
         }
     }
@@ -1621,8 +1520,7 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
         eui::Ui ui;
         compose(ui, "claude_geo_back_h");
         ui.layout(screen.width, screen.height);
-        const auto* panel = ui.find("claude.dialog.form.panel");
-        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_REQUIRE_FIND(panel, ui.find("claude.dialog.form.panel"));
         DOCTEST_CHECK(floatEq(panel->frame.height, 540.0f));
     }
 
@@ -1634,9 +1532,7 @@ REGISTER_TEST(claude_ui_auth_field_create_persists,
               "claude_module: 新建表单选「只发 x-api-key」保存后落库", {
     TestEnv env;
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui, const char* tag) {
         ui.begin(tag);
         mod->compose(ui, screen);
@@ -1703,8 +1599,7 @@ REGISTER_TEST(claude_ui_auth_field_create_persists,
     {
         eui::Ui ui;
         compose(ui, "authfield_c5");
-        const auto* label = ui.find("claude.dialog.form.authfield.dd.label");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find("claude.dialog.form.authfield.dd.label"));
         DOCTEST_CHECK_EQ(label->text, std::string("只发 x-api-key"));
         DOCTEST_CHECK(click(ui, "claude.dialog.form.confirm.bg"));
     }
@@ -1742,9 +1637,7 @@ REGISTER_TEST(claude_ui_auth_field_edit_shows_current,
     DOCTEST_REQUIRE(a.isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui, const char* tag) {
         ui.begin(tag);
         mod->compose(ui, screen);
@@ -1775,8 +1668,7 @@ REGISTER_TEST(claude_ui_auth_field_edit_shows_current,
     {
         eui::Ui ui;
         compose(ui, "authfield_e3");
-        const auto* label = ui.find("claude.dialog.form.authfield.dd.label");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find("claude.dialog.form.authfield.dd.label"));
         DOCTEST_CHECK_EQ(label->text, std::string("只发 x-api-key"));
     }
 
@@ -1835,9 +1727,7 @@ REGISTER_TEST(claude_copyconfig_ctx_menu_after_row_slim,
     TestEnv env;
     auto mod = mkmod();
     mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_copycfg");
         mod->compose(ui, screen);
@@ -1902,8 +1792,7 @@ REGISTER_TEST(claude_copyconfig_ctx_menu_after_row_slim,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* wrap = ui.find("claude.profile.0.wrap");
-        DOCTEST_REQUIRE(wrap != nullptr);
+        DOCTEST_REQUIRE_FIND(wrap, ui.find("claude.profile.0.wrap"));
         DOCTEST_REQUIRE(wrap->onContextMenu != nullptr);
         eui::PointerEvent pe;
         eui::Rect rect;
@@ -1917,8 +1806,7 @@ REGISTER_TEST(claude_copyconfig_ctx_menu_after_row_slim,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* title = ui.find("claude.toast.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("claude.toast.title"));
         DOCTEST_CHECK_EQ(title->text, std::string("已复制配置"));
     }
 
@@ -2026,8 +1914,7 @@ REGISTER_TEST(claude_switch_bottom_buttons_dual_tier,
             detailPanel->frame.y + detailPanel->frame.height;
         // 左列新建钮完整可见
         for (const char* id : {"claude.profiles.new"}) {
-            const auto* btn = ui.find(id);
-            DOCTEST_REQUIRE(btn != nullptr);
+            DOCTEST_REQUIRE_FIND(btn, ui.find(id));
             DOCTEST_CHECK_MESSAGE(
                 btn->frame.y + btn->frame.height <= leftBottom + 0.5f,
                 std::string("640 ") + id + " 越出左列面板底: btn bottom=" +
@@ -2036,16 +1923,14 @@ REGISTER_TEST(claude_switch_bottom_buttons_dual_tier,
         }
         // 右列动作区两钮 + 分隔线完整可见
         for (const char* id : {"claude.act.test", "claude.act.edit"}) {
-            const auto* btn = ui.find(id);
-            DOCTEST_REQUIRE(btn != nullptr);
+            DOCTEST_REQUIRE_FIND(btn, ui.find(id));
             DOCTEST_CHECK_MESSAGE(
                 btn->frame.y + btn->frame.height <= rightBottom + 0.5f,
                 std::string("640 ") + id + " 越出右列面板底: btn bottom=" +
                     std::to_string(btn->frame.y + btn->frame.height) +
                     " panel bottom=" + std::to_string(rightBottom));
         }
-        const auto* divider = ui.find("claude.act.divider");
-        DOCTEST_REQUIRE(divider != nullptr);
+        DOCTEST_REQUIRE_FIND(divider, ui.find("claude.act.divider"));
         DOCTEST_CHECK(divider->frame.y + divider->frame.height <=
                       rightBottom + 0.5f);
         // H17 面板底不得越出页面区（越出即被 app.page 裁掉；修复前实证红：
@@ -2071,8 +1956,7 @@ REGISTER_TEST(claude_switch_bottom_buttons_dual_tier,
         const float rightBottom =
             detailPanel->frame.y + detailPanel->frame.height;
         for (const char* id : {"claude.profiles.new"}) {
-            const auto* btn = ui.find(id);
-            DOCTEST_REQUIRE(btn != nullptr);
+            DOCTEST_REQUIRE_FIND(btn, ui.find(id));
             DOCTEST_CHECK_MESSAGE(
                 btn->frame.y + btn->frame.height <= leftBottom + 0.5f,
                 std::string("1000 ") + id + " 越出左列面板底: btn bottom=" +
@@ -2080,16 +1964,14 @@ REGISTER_TEST(claude_switch_bottom_buttons_dual_tier,
                     " panel bottom=" + std::to_string(leftBottom));
         }
         for (const char* id : {"claude.act.test", "claude.act.edit"}) {
-            const auto* btn = ui.find(id);
-            DOCTEST_REQUIRE(btn != nullptr);
+            DOCTEST_REQUIRE_FIND(btn, ui.find(id));
             DOCTEST_CHECK_MESSAGE(
                 btn->frame.y + btn->frame.height <= rightBottom + 0.5f,
                 std::string("1000 ") + id + " 越出右列面板底: btn bottom=" +
                     std::to_string(btn->frame.y + btn->frame.height) +
                     " panel bottom=" + std::to_string(rightBottom));
         }
-        const auto* divider = ui.find("claude.act.divider");
-        DOCTEST_REQUIRE(divider != nullptr);
+        DOCTEST_REQUIRE_FIND(divider, ui.find("claude.act.divider"));
         DOCTEST_CHECK(divider->frame.y + divider->frame.height <=
                       rightBottom + 0.5f);
         DOCTEST_CHECK_MESSAGE(leftBottom <= 1000.0f + 0.5f,
@@ -2137,8 +2019,7 @@ REGISTER_TEST(claude_profile_avatar_color_ring_centered,
     // (a) 同一 profile 两次 compose 颜色一致（稳定派生，不闪烁）
     eui::Ui ui2;
     compose(ui2);
-    const auto* av2 = ui2.find("claude.profile.0.avatar");
-    DOCTEST_REQUIRE(av2 != nullptr);
+    DOCTEST_REQUIRE_FIND(av2, ui2.find("claude.profile.0.avatar"));
     DOCTEST_CHECK_MESSAGE(sameColor(av->color, av2->color),
                           "同一 profile 两次 compose 头像色不一致（每帧随机闪烁）");
 
@@ -2391,8 +2272,7 @@ REGISTER_TEST(claude_env_tab_lists_effective_env_with_source,
     for (int i = 0; i < 40; ++i) {
         const auto* k = ui2.find("claude.env.key." + std::to_string(i));
         if (k == nullptr) break;
-        const auto* s = ui2.find("claude.env.src." + std::to_string(i));
-        DOCTEST_REQUIRE(s != nullptr);   // 每行都必须有来源标注
+        DOCTEST_REQUIRE_FIND(s, ui2.find("claude.env.src." + std::to_string(i))); // 每行都必须有来源标注
         srcOf[k->text] = s->text;
     }
     // 模型映射键（槽位派生的 envKey / *_NAME）不出现在本页 —— 判据按
@@ -2572,9 +2452,7 @@ REGISTER_TEST(claude_ui_model_one_m_switch,
     DOCTEST_REQUIRE(env.svc->updateProfile(cur.value()).isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_onem");
         mod->compose(ui, screen);
@@ -2712,9 +2590,7 @@ REGISTER_TEST(claude_ui_form_one_m_normalize_on_save,
     const int64_t pid = a.value().id;
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_onem_form");
         mod->compose(ui, screen);
@@ -2810,10 +2686,7 @@ REGISTER_TEST(claude_module_left_pane_adaptive_width,
     for (const auto& c : kCases) {
         eui::Screen screen{c.winW - 208.0f, 1000.0f};
         eui::Ui ui;
-        ui.begin("claude_leftw");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "claude_leftw");
 
         const auto* left = ui.find("claude.profiles");
         const auto* right = ui.find("claude.detail");
@@ -2910,8 +2783,7 @@ REGISTER_TEST(claude_profile_selection_check_badge,
     {
         eui::Ui ui;
         compose(ui, "chk_on1");
-        const auto* c1 = ui.find("claude.profile.1.accent");
-        DOCTEST_REQUIRE(c1 != nullptr);
+        DOCTEST_REQUIRE_FIND(c1, ui.find("claude.profile.1.accent"));
         DOCTEST_CHECK(sameColor(c1->color, t.colors.primary));
         DOCTEST_CHECK(ui.find("claude.profile.0.accent") == nullptr);
     }
@@ -3158,8 +3030,7 @@ REGISTER_TEST(claude_detail_wechat_and_no_inactive_badge,
     {
         eui::Ui ui;
         compose(ui, "dt_env");
-        const auto* rowBg = ui.find("claude.env.row.bg.0");
-        DOCTEST_REQUIRE(rowBg != nullptr);
+        DOCTEST_REQUIRE_FIND(rowBg, ui.find("claude.env.row.bg.0"));
         DOCTEST_CHECK(sameColor(rowBg->color, t.colors.surface));
         DOCTEST_CHECK(!sameColor(rowBg->color, t.colors.surfaceElevated));
     }
@@ -3171,9 +3042,7 @@ REGISTER_TEST(claude_ui_dialog_frame_containment,
               "claude_ui: P4/P8/P5 弹窗全元素在框内 + 标题 y=16/字号 20（防回潮）", {
     TestEnv env;
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     int n = 0;
     auto frame = [&]() {
@@ -3183,8 +3052,7 @@ REGISTER_TEST(claude_ui_dialog_frame_containment,
         ui.layout(screen.width, screen.height);
     };
     auto click = [&](const char* id) -> bool {
-        auto* b = ui.find(id);
-        DOCTEST_REQUIRE(b != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(b, ui.find(id));
         DOCTEST_REQUIRE(b->onClick != nullptr);
         b->onClick();
         frame();
@@ -3222,8 +3090,7 @@ REGISTER_TEST(claude_ui_dialog_frame_containment,
     // P5 删除确认（P4 族）：选中行 → 右键菜单「删除」
     DOCTEST_CHECK(click("claude.profile.0.bg"));
     {
-        auto* wrap = ui.find("claude.profile.0.wrap");
-        DOCTEST_REQUIRE(wrap != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(wrap, ui.find("claude.profile.0.wrap"));
         DOCTEST_REQUIRE(wrap->onContextMenu != nullptr);
         eui::PointerEvent pe;
         eui::Rect rect;
@@ -3260,9 +3127,7 @@ REGISTER_TEST(claude_module_ui_set_active_captures_settings,
     DOCTEST_REQUIRE(b.isOk());
 
     auto mod = mkmod();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     auto compose = [&](eui::Ui& ui) {
         ui.begin("claude_ui_rev");
         mod->compose(ui, screen);
@@ -3287,11 +3152,9 @@ REGISTER_TEST(claude_module_ui_set_active_captures_settings,
     {
         eui::Ui ui;
         compose(ui);
-        const auto* nameV = ui.find("claude.field.name.value");
-        DOCTEST_REQUIRE(nameV != nullptr);
+        DOCTEST_REQUIRE_FIND(nameV, ui.find("claude.field.name.value"));
         DOCTEST_CHECK_EQ(nameV->text, std::string("目标B"));
-        auto* wrap = ui.find("claude.profile.1.wrap");
-        DOCTEST_REQUIRE(wrap != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(wrap, ui.find("claude.profile.1.wrap"));
         DOCTEST_REQUIRE(wrap->onContextMenu != nullptr);
         eui::PointerEvent pe;
         eui::Rect rect;

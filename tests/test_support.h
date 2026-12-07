@@ -1,4 +1,3 @@
-// tests/test_support.h
 // 用例共享脚手架（header-only）：env 作用域 / 临时目录 / 数据根隔离 / 单例作用域 /
 // 临时库 / 笔记无头环境 / 小工具。
 // 所有夹具构造失败即抛 std::runtime_error（fail-fast，不提供 ready=false 态）。

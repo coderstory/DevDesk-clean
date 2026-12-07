@@ -1,4 +1,3 @@
-// src/core/module_interface.h
 #pragma once
 
 #include <string>

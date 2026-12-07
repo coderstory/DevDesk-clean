@@ -1,4 +1,3 @@
-// src/ui_kit/splash.cpp
 // 启动 splash：WeChat-minimal（D-11 反转，2026-10-19）——
 // 全屏微绿底(sidebarBg #F0FDF7) + 居中深绿 logo(wechat.primaryPressed #059A4C)
 // + 底部深绿细进度条（H 批 2026-10-20：用户反馈"底色纯白没有绿色印染"，见下方对比度核）。

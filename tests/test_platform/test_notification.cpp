@@ -1,4 +1,3 @@
-// tests/test_platform/test_notification.cpp
 // platform::notify facade 契约（spec §5 + §10.1）：所有发送走 fake backend，
 // 默认后端只在裸进程 guard 用例里调用，不触发真实系统通知。
 //   * 清洗/截断/去重/限速/授权由 facade 产生；后端只产生 5 种环境状态；
@@ -10,8 +9,6 @@
 #include "core/result.h"
 #include "platform/notification.h"
 
-#include <chrono>
-#include <string>
 
 namespace {
 

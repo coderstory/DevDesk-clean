@@ -1,4 +1,3 @@
-// src/module_git/git_content_model.cpp
 #include "git_content_model.h"
 
 #include "core/logging.h"

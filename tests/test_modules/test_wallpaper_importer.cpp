@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_importer.cpp
 // 「从花見导入」的纯逻辑：身份签名（文件名+字节大小）与去重判定矩阵。
 //
 // 真文件系统动作（枚举/拷贝/墓碑 SQLite/废纸篓回填）归 probe 与真机验证；
@@ -12,8 +11,6 @@
 #include <cstddef>
 #include <map>
 #include <set>
-#include <string>
-#include <vector>
 
 namespace {
 

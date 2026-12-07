@@ -1,4 +1,3 @@
-// tests/test_modules/test_page_compose_perf.cpp
 // 池 bug#470 / bug#471 观察仪器：进页同步读库 / 每帧快照在有规模数据下的真实耗时。
 //
 // 口径（2026-11-30）：
@@ -24,20 +23,12 @@
 #include "module_wallpaper/platform/player_backend.h"
 #include "module_wallpaper/wallpaper_module.h"
 
-#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
-#include <cstdint>
-#include <ctime>
-#include <filesystem>
 #include <ratio>  // std::milli（直接使用即显式 include，std include 守卫）
-#include <functional>
-#include <memory>
-#include <string>
 #include <thread>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
 
@@ -245,10 +236,7 @@ REGISTER_TEST(home_compose_frame_row_count_independent,
         std::vector<double> frames;
         for (int i = 0; i < 9; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            ui.begin("home_compose_scale");
-            mod->compose(ui, screen);
-            ui.end();
-            ui.layout(screen.width, screen.height);
+            test_support::composePage(mod, ui, screen, "home_compose_scale");
             frames.push_back(msSince(t0));
         }
         mod->onStop();
@@ -430,17 +418,13 @@ REGISTER_TEST(settings_frame_compose_bounded,
               "bug471: settings 整帧 compose 上界观察", {
     test_support::TestEnv env(kPrefix, "settings", true);
     test_support::ScopedConfigPath cfg(test_support::tempConfigFile(kPrefix, "cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     eui::Ui ui;
     eui::Screen screen{1392.0f, 960.0f};
     double worst = 0.0;
     for (int i = 0; i < 6; ++i) {
         const auto t0 = std::chrono::steady_clock::now();
-        ui.begin("settings_perf");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "settings_perf");
         if (i >= 2) worst = std::max(worst, msSince(t0));
     }
     std::fprintf(stderr, "[bug471] settings: compose稳态最差=%.2fms\n", worst);

@@ -3,9 +3,6 @@
 #include "doctest.h"
 
 #include <cstddef>
-#include <memory>
-#include <string>
-#include <utility>
 
 #include "core/mcp_tool.h"
 #include "module_mcp/mcp_protocol.h"

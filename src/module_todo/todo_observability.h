@@ -1,4 +1,3 @@
-// src/module_todo/todo_observability.h
 // 归档折叠动画只读观察缝（池15，测试驱动设施；EUI-NEO aba0079 hitTestInteractiveAt 先例同构）。
 // 只读三标量快照，无 setter、不动状态机；装配/卸载由 TodoModule onStart/onStop 主线程做（闸语义）。
 #pragma once

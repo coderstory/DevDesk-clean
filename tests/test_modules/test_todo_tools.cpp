@@ -1,4 +1,3 @@
-// tests/test_modules/test_todo_tools.cpp
 // TodoTools 六个工具：参数 → Result/ToolResult 语义、真实落库副作用、注册表插拔。
 // 跨文件前提：
 //   - 错误回喂约定：参数非法 / 目标不存在 → execute 返回 Result ok +
@@ -18,8 +17,6 @@
 #include "module_todo/todo_tools.h"
 #include "platform/json.h"
 
-#include <memory>
-#include <string>
 
 namespace {
 

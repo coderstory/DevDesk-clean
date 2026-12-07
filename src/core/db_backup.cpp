@@ -1,4 +1,3 @@
-// src/core/db_backup.cpp
 #include "db_backup.h"
 #include "file_perms.h"
 #include "logging.h"

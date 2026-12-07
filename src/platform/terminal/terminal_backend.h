@@ -1,4 +1,3 @@
-// src/platform/terminal/terminal_backend.h
 // 终端会话平台中立接口（技术卡 §5.2）。概念面 {spawn, read=poll, write, resize, terminate}
 // 对齐 ConPTY（win-terminal #16）；平台中立数据模型取「cell 网格 + 事件」而非裸字节——
 // 两端终端核（Corta Grid / 未来 libvterm screen）产出形状一致。

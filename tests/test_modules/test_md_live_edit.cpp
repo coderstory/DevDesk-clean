@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_live_edit.cpp
 // Markdown 编辑期纯函数层单测：活动块推导 / 块局部偏移 / 内容贴合高度 / IME 冻结谓词 /
 // 跨块 ↑↓ / 边界退格删除 / 块级 undo-redo 栈 / 滚动锚定 / 单块高度封顶。
 // 跨文件前提：
@@ -12,8 +11,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string>
-#include <vector>
 
 namespace {
 

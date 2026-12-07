@@ -1,4 +1,3 @@
-// src/ui_kit/wtab.h
 // presentation 能力层：Tab helper（need#501 2026-11-24 定稿 B「精修下划线」）。
 // 本层被 module_* 与 app 层链接，core / platform 不得反向依赖；被各页面共用。
 //

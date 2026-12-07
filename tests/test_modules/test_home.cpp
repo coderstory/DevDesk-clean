@@ -1,4 +1,3 @@
-// tests/test_modules/test_home.cpp
 // Home 模块测试：仪表盘真实数据聚合 + 格式化纯函数 + Token 速率卡片口径。
 // 跨文件前提：
 //   - 「逾期」的谓词单源在 core/overdue.h：首页 getStats 走 COUNT 聚合、Todo 页
@@ -7,7 +6,6 @@
 //   - Token 数字口径 = 最近一次成功调用的速率（core/call_rate.h 的 tps 单源），
 //     非累计、非实时；无数据时是空态「--」。
 #include "doctest.h"
-#include <chrono>
 #include <thread>
 #include "test_support.h"
 #include "core/call_rate.h"
@@ -25,18 +23,9 @@
 #include "ui_kit/glass.h"
 #include "ui_kit/jelly.h"
 
-#include <eui/dsl_base.h>
 
 #include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <ctime>
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
 
@@ -298,11 +287,9 @@ REGISTER_TEST(home_token_rate_card_compose,
         DOCTEST_CHECK(ui.find("home.stat.tokens.timer") == nullptr);
         // 未 onStart（整页没加载成功）→ 错误态 badge 并入 label 同行（5694df44），
         // 文案是「加载失败」，与「加载中」区分
-        const auto* notesLabel = ui.find("home.stat.notes.label");
-        DOCTEST_REQUIRE(notesLabel != nullptr);
+        DOCTEST_REQUIRE_FIND(notesLabel, ui.find("home.stat.notes.label"));
         DOCTEST_CHECK(notesLabel->text.find("加载失败") != std::string::npos);
-        const auto* number = ui.find("home.stat.tokens.number");
-        DOCTEST_REQUIRE(number != nullptr);
+        DOCTEST_REQUIRE_FIND(number, ui.find("home.stat.tokens.number"));
         // 数字来自最近一次成功调用；未加载到数据时是空态「--」，不是实时速率「0」
         DOCTEST_CHECK_EQ(number->text, std::string("--"));
         // 同 notes 卡口径「加载失败」，不冒充「暂无成功调用」。窄卡按设计丢弃
@@ -317,8 +304,7 @@ REGISTER_TEST(home_token_rate_card_compose,
             uiWide.begin("home_error_wide");
             modWide->compose(uiWide, wide);
             uiWide.end();
-            const auto* wl = uiWide.find("home.stat.tokens.label");
-            DOCTEST_REQUIRE(wl != nullptr);
+            DOCTEST_REQUIRE_FIND(wl, uiWide.find("home.stat.tokens.label"));
             DOCTEST_CHECK(wl->text.find("加载失败") != std::string::npos);
             DOCTEST_CHECK(wl->text.find("累计") == std::string::npos);
         }
@@ -331,9 +317,7 @@ REGISTER_TEST(home_token_rate_card_compose,
         core::proxy_stats::updateStream(id, 42);
 
         std::unique_ptr<::core::Module> mod(create_home_module());
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        eui::Screen screen = test_support::screen1600();
         eui::Ui ui;
         ui.begin("home_streaming");
         mod->compose(ui, screen);
@@ -346,8 +330,7 @@ REGISTER_TEST(home_token_rate_card_compose,
             // B7 D1：正常态只留指标名，不再拼「· 说明」（流式路数也只由数字主色体现）。
             // 本节未 onStart → 统计未加载 = 错误态，标签是「指标名 · 加载失败」。
             WideCompose w("home_streaming_wide");
-            const auto* wl = w.find("home.stat.tokens.label");
-            DOCTEST_REQUIRE(wl != nullptr);
+            DOCTEST_REQUIRE_FIND(wl, w.find("home.stat.tokens.label"));
             DOCTEST_CHECK_EQ(wl->text, std::string("Token 速率 · 加载失败"));
             DOCTEST_CHECK(wl->text.find("路生成中") == std::string::npos);
         }
@@ -360,14 +343,12 @@ REGISTER_TEST(home_token_rate_card_compose,
     return true;
 })
 
-// ============================================================================
 // 玻璃统计卡契约（home_module.cpp drawSolidStatCard）：底色统一 glassFill，不再五色实底
 // 防的事故：
 //  ① 五卡背景色写错/漏卡（逐卡 RGB 断言，S6.6 五色：cardGreen/cardBlue/cardOrange/cardPurple/cardCyan）
 //  ② 玻璃层组残留（.glass.* 节点应全部缺位）
 //  ③ 点击层仍可用 + 文字层级完整（label/number 两行，badge 已并入 label）
 //  ④ 对比度门槛：数字 textPrimary on 辅色底 ≥4.5:1（WCAG AA），三级灰档 S6.6 预设
-// ============================================================================
 namespace {
 
 double solidLuminance(const eui::Color& c) {
@@ -471,8 +452,7 @@ REGISTER_TEST(home_glass_stat_cards,
         uiD.begin("home_glass_dark");
         mod->compose(uiD, screen);
         uiD.end();
-        const auto* bgD = uiD.find("home.stat.notes.bg");
-        DOCTEST_REQUIRE(bgD != nullptr);
+        DOCTEST_REQUIRE_FIND(bgD, uiD.find("home.stat.notes.bg"));
         const eui::Color wantD = ui_kit::glassFill(core::theme::current());
         DOCTEST_CHECK(std::fabs(bgD->color.a - wantD.a) < 1e-4f);
         DOCTEST_CHECK_MESSAGE(bgD->color.a >= 0.9f, "暗色卡底应 0.92 实感");
@@ -515,8 +495,7 @@ REGISTER_TEST(home_last_rate,
         DOCTEST_CHECK_FALSE(lr.value().hasValue);
 
         // UI 空态：数字「--」+ 副标题「暂无成功调用」（B7 D1 后不拼副题，见下）
-        std::unique_ptr<::core::Module> mod(create_home_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_home_module);
         // 4000 宽窗：卡片足够宽，「指标名 · badge」合并不触发丢 badge 分支，
         // 副题语义（暂无成功调用 / 待办副题）在此档断言；窄屏档 badge 按设计丢弃。
         eui::Screen screen{4000.0f, 720.0f};
@@ -531,8 +510,7 @@ REGISTER_TEST(home_last_rate,
         DOCTEST_CHECK_EQ(number->text, std::string("--"));
         // B7 D1：正常态只留指标名（空态「--」也不再拼「暂无成功调用」）
         DOCTEST_CHECK_EQ(badge->text, std::string("Token 速率"));
-        const auto* todoBadge = ui.find("home.stat.todo.label");
-        DOCTEST_REQUIRE(todoBadge != nullptr);
+        DOCTEST_REQUIRE_FIND(todoBadge, ui.find("home.stat.todo.label"));
         DOCTEST_CHECK_EQ(todoBadge->text, std::string("待办任务"));
         // C-2（need380）：今日 token 图表卡已砍（小时分布收敛到 Claude 页）
         DOCTEST_CHECK(ui.find("home.api.chart") == nullptr);
@@ -604,8 +582,7 @@ REGISTER_TEST(home_last_rate,
         core::proxy_stats::resetForTest();
         const uint64_t sid = core::proxy_stats::beginStream();
         core::proxy_stats::updateStream(sid, 42);
-        std::unique_ptr<::core::Module> mod(create_home_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_home_module);
         eui::Screen screen{1200.0f, 720.0f};
         eui::Ui ui;
         ui.begin("home_rate_streaming");
@@ -619,8 +596,7 @@ REGISTER_TEST(home_last_rate,
         {
             // B7 D1：正常态（含流式）标签只有指标名，无「· 说明」后缀
             WideCompose w("home_last_rate_wide", /*withStart=*/true);
-            const auto* wl = w.find("home.stat.tokens.label");
-            DOCTEST_REQUIRE(wl != nullptr);
+            DOCTEST_REQUIRE_FIND(wl, w.find("home.stat.tokens.label"));
             DOCTEST_CHECK_EQ(wl->text, std::string("Token 速率"));
             DOCTEST_CHECK(wl->text.find("累计") == std::string::npos);
         }
@@ -651,10 +627,7 @@ REGISTER_TEST(home_stat_chart_dual_tier,
                                     std::to_string(fs));
         eui::Ui ui;
         eui::Screen screen{1000.0f, 600.0f};
-        ui.begin("home_tier_600");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "home_tier_600");
         const auto* stat = ui.find("home.stat.notes");
         const auto* number = ui.find("home.stat.notes.number");
         const auto* label = ui.find("home.stat.notes.label");
@@ -691,10 +664,7 @@ REGISTER_TEST(home_stat_chart_dual_tier,
                                     std::to_string(fs));
         eui::Ui ui;
         eui::Screen screen{1600.0f, 960.0f};
-        ui.begin("home_tier_960");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "home_tier_960");
         const auto* stat = ui.find("home.stat.notes");
         const auto* number = ui.find("home.stat.notes.number");
         const auto* label = ui.find("home.stat.notes.label");
@@ -721,8 +691,7 @@ REGISTER_TEST(home_stat_chart_dual_tier,
             bottomMargin > -1.0f && bottomMargin < 1.0f,
             "960 档内容应正好收在视口内（不溢出不留空白），实际余量 " +
                 std::to_string(bottomMargin));
-        const auto* layer = ui.find("home.anim.layer");
-        DOCTEST_REQUIRE(layer != nullptr);
+        DOCTEST_REQUIRE_FIND(layer, ui.find("home.anim.layer"));
         DOCTEST_CHECK_MESSAGE(layer->frame.height > 200.0f,
             "余高应由留白动画层承接，实际层高 " +
                 std::to_string(layer->frame.height));
@@ -755,10 +724,7 @@ REGISTER_TEST(home_no_chart_extra_to_stats,
     std::unique_ptr<::core::Module> mod(create_home_module());
     eui::Screen screen{1600.0f, 960.0f};
     eui::Ui ui;
-    ui.begin("home_no_chart");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "home_no_chart");
 
     // 图表卡已砍
     DOCTEST_CHECK(ui.find("home.api.chart") == nullptr);
@@ -780,8 +746,7 @@ REGISTER_TEST(home_no_chart_extra_to_stats,
         bottomMargin > -1.0f && bottomMargin < 1.0f,
         "内容应正好收在视口内（不溢出不留空白），实际余量 " +
             std::to_string(bottomMargin));
-    const auto* layer = ui.find("home.anim.layer");
-    DOCTEST_REQUIRE(layer != nullptr);
+    DOCTEST_REQUIRE_FIND(layer, ui.find("home.anim.layer"));
     DOCTEST_CHECK_MESSAGE(layer->frame.height > 200.0f,
         "余高应由留白动画层承接，实际层高 " +
             std::to_string(layer->frame.height));
@@ -808,10 +773,7 @@ REGISTER_TEST(home_anim_min_height_gate,
         core::theme::setWindowHeight(h);
         eui::Ui ui;
         eui::Screen screen{1600.0f, h};
-        ui.begin("home_gate_scan");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "home_gate_scan");
         const auto* layer = ui.find("home.anim.layer");
         if (layer != nullptr) {
             seen = true;
@@ -936,8 +898,7 @@ REGISTER_TEST(home_overdue_card_nav_payload,
     mod->compose(ui, screen);
     ui.end();
 
-    const auto* press = ui.find("home.stat.overdue.press");
-    DOCTEST_REQUIRE(press != nullptr);
+    DOCTEST_REQUIRE_FIND(press, ui.find("home.stat.overdue.press"));
     DOCTEST_REQUIRE(press->onClick != nullptr);
     press->onClick();
 
@@ -1028,8 +989,7 @@ REGISTER_TEST(home_stat_card_jelly_whole_stack_layer,
     ui_kit::jellyVirtualNowMsForTests = -1;  // 退出相位窗外（hovered=false 本就回常态），还原真实时钟
     // hover 退出 → 回落
     {
-        auto* press2 = ui2.find(id + ".press");
-        DOCTEST_REQUIRE(press2 != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(press2, ui2.find(id + ".press"));
         press2->onHoverChanged(false);
     }
     eui::Ui ui4;
@@ -1055,8 +1015,7 @@ REGISTER_TEST(home_onboarding_gate,
     // 一次「启动」= 新模块实例 onStart + compose 到无头树；返回树供断言。
     auto launch = [](const char* tag, float fs = 1.0f) {
         core::theme::setFontScale(fs);
-        std::unique_ptr<::core::Module> mod(create_home_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_home_module);
         eui::Ui ui;
         eui::Screen screen{1200.0f, 720.0f};
         ui.begin(tag);
@@ -1094,14 +1053,10 @@ REGISTER_TEST(home_onboarding_gate,
         //   已释放内存），故此处内联一次「活模块启动→compose→点击」而非复用 ① 的树。
         {
             core::theme::setFontScale(1.0f);
-            std::unique_ptr<::core::Module> mod(create_home_module());
-            mod->onStart();
+            auto mod = test_support::startModule(create_home_module);
             eui::Ui uiSkip;
             eui::Screen screenSkip{1200.0f, 720.0f};
-            uiSkip.begin("home_onboard_skip");
-            mod->compose(uiSkip, screenSkip);
-            uiSkip.end();
-            uiSkip.layout(screenSkip.width, screenSkip.height);
+            test_support::composePage(mod, uiSkip, screenSkip, "home_onboard_skip");
             uiSkip.find("home.onboard.skip.bg")->onClick();
             mod->onStop();
         }

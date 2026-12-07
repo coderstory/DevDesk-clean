@@ -1,4 +1,3 @@
-// src/module_markdown/md_preview_highlight.h
 // 预览代码块语法高亮：CodeFence 块源码 → 预览显示串 + 着色 runs。
 // 上游 components::markdown 代码块单色且不吃预解析注入，故 CodeFence 预览改为 DevDesk
 //   自绘（drawPreviewCodeBlock，几何同上游 renderCodeBlock）；本文件是其纯函数底座。

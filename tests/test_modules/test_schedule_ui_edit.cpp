@@ -1,4 +1,3 @@
-// tests/test_modules/test_schedule_ui_edit.cpp
 // 定时调度编辑弹窗（波 S7b）纯逻辑契约：表单 ↔ spec_json 六 kind 往返、锚定日期
 // 周几校验、预览 5 次迭代、渠道多选落 channel_ids、非法 spec 红字不落库。
 // 每条用例对应一个业务场景并注明防什么事故；规则解析/时刻计算一律走
@@ -12,11 +11,6 @@
 #include "ui_kit/dialog_shell.h"  // kDialogInsetX（头部 chip 右缘对齐定点断言）
 
 #include <cmath>
-#include <ctime>
-#include <eui/dsl_base.h>
-#include <eui/types.h>
-#include <string>
-#include <vector>
 
 namespace {
 
@@ -500,14 +494,12 @@ REGISTER_TEST(scheduleEditDeleteChipInHeader, "schedule 编辑弹窗：删除=�
         module::schedule::ui::drawEditDialog(ui, screen, t, st, host,
                                              makeCtx(localUnix(2026, 10, 27, 8, 0)));
         // 定点断言锚 stack 根节点（绝对坐标；.bg 等子节点坐标是 stack 相对 0,0）
-        const auto* chip = ui.find("schedule.edit.delete");
-        DOCTEST_REQUIRE(chip != nullptr);
+        DOCTEST_REQUIRE_FIND(chip, ui.find("schedule.edit.delete"));
         DOCTEST_CHECK(chip->y < 52.0f);              // 头区（分隔线之上，非底区 h−56）
         DOCTEST_CHECK(floatEq(chip->y, 18.0f));      // 与标题同行（todo chip 范式 y）
         // 右缘贴 kDialogInsetX=24：Wide=640 → chip 宽 76 → x=540
         DOCTEST_CHECK(floatEq(chip->x, 540.0f));
-        const auto* delBg = ui.find("schedule.edit.delete.bg");
-        DOCTEST_REQUIRE(delBg != nullptr);
+        DOCTEST_REQUIRE_FIND(delBg, ui.find("schedule.edit.delete.bg"));
         DOCTEST_CHECK(floatEq(delBg->width.value, 76.0f));
         // 点击 → 宿主 requestDelete(ruleId)（延帧确认链入口，语义不变）
         DOCTEST_REQUIRE(delBg->onClick != nullptr);
@@ -551,19 +543,15 @@ REGISTER_TEST(scheduleEditEnableSwitchAfterName, "schedule 编辑弹窗：启用
     module::schedule::ui::drawEditDialog(ui, screen, t, st, host,
                                          makeCtx(localUnix(2026, 10, 27, 8, 0)));
     // 定点断言锚 stack 根节点（绝对坐标；.track/.thumb 子节点坐标 stack 相对）
-    const auto* sw = ui.find("schedule.edit.enabled");
-    DOCTEST_REQUIRE(sw != nullptr);
+    DOCTEST_REQUIRE_FIND(sw, ui.find("schedule.edit.enabled"));
     // 名称行（label 相对锚 y=40 + input 60..96）之后 → 开关行 label y=112、
     // switch y=114（need337 scrollView 架构：内容 y 相对滚动锚 56 记账，绝对
     // 摆位 170 = 56+114 不变；need348 合并把本机绝对记账换算为远端相对记账）
     DOCTEST_CHECK(floatEq(sw->x, 84.0f));       // x0(24)+60 缩进列（x 维维持绝对）
     DOCTEST_CHECK(floatEq(sw->y, 114.0f));
-    const auto* track = ui.find("schedule.edit.enabled.track");
-    DOCTEST_REQUIRE(track != nullptr);
-    const auto* thumb = ui.find("schedule.edit.enabled.thumb");
-    DOCTEST_REQUIRE(thumb != nullptr);
-    const auto* nameStack = ui.find("schedule.edit.name");
-    DOCTEST_REQUIRE(nameStack != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("schedule.edit.enabled.track"));
+    DOCTEST_REQUIRE_FIND(thumb, ui.find("schedule.edit.enabled.thumb"));
+    DOCTEST_REQUIRE_FIND(nameStack, ui.find("schedule.edit.name"));
     DOCTEST_CHECK(sw->y > nameStack->y);        // 在名称行之后（非表单首行）
     DOCTEST_CHECK(sw->y > 86.0f);               // 在 kind 页签行（56..86）之下
     ui.end();

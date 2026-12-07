@@ -1,4 +1,3 @@
-// tests/test_platform/test_terminal_vterm_core.cpp
 // platform::VtermCore（libvterm→TerminalFrame 转译层）——need:127 Phase 1 本机 doctest。
 // 用例面 = 技术卡 v2 §10-1：录制 VT 字节流喂 feed()，断言 cell/光标/attrs/颜色三档
 // 锁值/alt-screen/reflow 尺寸/scrollback 差一/damage→generation/bracketed 跟踪/DSR 应答。
@@ -6,8 +5,6 @@
 // attrs 锁值口径 = Corta CellAttributes.rawValue 位面。
 #include "doctest.h"
 
-#include <cstdint>
-#include <string>
 
 #include "platform/terminal/terminal_vterm_core.h"
 

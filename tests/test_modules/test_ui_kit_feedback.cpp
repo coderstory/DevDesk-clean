@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_kit_feedback.cpp
 // W2d 轻提示 + EmptyState + 问号字形验证无头断言（spec §4.10 / §4.12 / §4.9）。
 // 每条场景注明防什么事故——场景缺口是真机三连爆的根源（交付口径纪律）。
 //
@@ -21,11 +20,9 @@
 #include "ui_kit/empty_state.h"
 #include "ui_kit/button.h"
 #include <eui/dsl_text.h>
-#include <eui/types.h>
 
-#include <chrono>
 #include <cmath>
-#include <string>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
 
@@ -52,8 +49,7 @@ REGISTER_TEST(ui_kit_light_toast_green_translucent_bg,
     ui_kit::showLightToast(ui, "lt", "已复制", 100.0f, 100.0f, t);
     ui.end();
 
-    const auto* bg = ui.find("lt.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("lt.bg"));
     // bg = success 令牌压 0.88（need328：恒绿不随 accent 漂移；深色档 #34D399 /
     // 浅色档 #10B981，与令牌逐通道比对）
     DOCTEST_CHECK_EQ(toHexByte(bg->color.r), toHexByte(t.colors.success.r));
@@ -86,8 +82,7 @@ REGISTER_TEST(ui_kit_light_toast_ink_text_on_green,
     ui_kit::showLightToast(ui, "lt", "保存成功", 100.0f, 100.0f, t);
     ui.end();
 
-    const auto* txt = ui.find("lt.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("lt.text"));
     // text color = 墨绿 kLightToastInk (#06251A)——绿底深墨（need261/need328）
     DOCTEST_CHECK_EQ(toHexByte(txt->textColor.r), 0x06);
     DOCTEST_CHECK_EQ(toHexByte(txt->textColor.g), 0x25);
@@ -142,8 +137,7 @@ REGISTER_TEST(ui_kit_light_toast_new_message_overrides,
     ui_kit::showLightToast(ui, "lt", "保存成功", 100.0f, 100.0f, t);
     ui.end();
 
-    const auto* txt = ui.find("lt.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("lt.text"));
     // 展示后一条（覆盖）
     DOCTEST_CHECK_EQ(txt->text, std::string{"保存成功"});
     return true;
@@ -165,15 +159,13 @@ REGISTER_TEST(ui_kit_empty_state_minimal_text_with_nearby_action,
     ui.end();
 
     // 文字节点存在 + color=textSecondary #4B5563（S2.8 标题 textSecondary） + fontSize=14
-    const auto* msg = ui.find("es.message");
-    DOCTEST_REQUIRE(msg != nullptr);
+    DOCTEST_REQUIRE_FIND(msg, ui.find("es.message"));
     DOCTEST_CHECK(sameColor(msg->textColor, t.colors.textSecondary));
     DOCTEST_CHECK_EQ(msg->fontSize, 14.0f);
     DOCTEST_CHECK_EQ(msg->text, std::string{"暂无任务"});
 
     // 按钮节点存在（W2b button helper Secondary 级，id="es.action"）
-    const auto* btnBg = ui.find("es.action.bg");
-    DOCTEST_REQUIRE(btnBg != nullptr);
+    DOCTEST_REQUIRE_FIND(btnBg, ui.find("es.action.bg"));
     // Secondary bg = surfaceElevated（need294 批次C T6 三态分离：常态 surfaceElevated
     // /hover hover/pressed active，与 dialog 副按钮对齐；原 S1.2 #13 钉 hover 已过期）
     DOCTEST_CHECK(sameColor(btnBg->color, t.colors.surfaceElevated));
@@ -182,8 +174,7 @@ REGISTER_TEST(ui_kit_empty_state_minimal_text_with_nearby_action,
     DOCTEST_CHECK_EQ(btnBg->height.value, 40.0f);
 
     // 按钮文字节点存在 + 内容正确
-    const auto* btnTxt = ui.find("es.action.text");
-    DOCTEST_REQUIRE(btnTxt != nullptr);
+    DOCTEST_REQUIRE_FIND(btnTxt, ui.find("es.action.text"));
     DOCTEST_CHECK_EQ(btnTxt->text, std::string{"+ 添加任务"});
     return true;
 })
@@ -203,8 +194,7 @@ REGISTER_TEST(ui_kit_empty_state_no_action_text_only,
     ui.end();
 
     // 文字节点存在 + 内容正确
-    const auto* msg = ui.find("es.message");
-    DOCTEST_REQUIRE(msg != nullptr);
+    DOCTEST_REQUIRE_FIND(msg, ui.find("es.message"));
     DOCTEST_CHECK_EQ(msg->text, std::string{"无搜索结果"});
 
     // 不应残留按钮节点（action=nullopt → 不调 button helper）
@@ -234,8 +224,7 @@ REGISTER_TEST(ui_kit_question_glyph_fa7_solid_0xF059_bound,
     ui.text("q").icon(eui::utf8(0xF059)).fontSize(14.0f).build();
     ui.end();
 
-    const auto* q = ui.find("q");
-    DOCTEST_REQUIRE(q != nullptr);
+    DOCTEST_REQUIRE_FIND(q, ui.find("q"));
     // text 字段非空（.icon(0xF059) 把 codepoint 转 utf8 存进 text）
     DOCTEST_CHECK(!q->text.empty());
     // fontFamily = "Icon"（.icon() 侧效应，eui/dsl.h:1248）
@@ -253,8 +242,7 @@ REGISTER_TEST(ui_kit_question_glyph_fa7_solid_0xF128_bound,
     ui.text("q2").icon(eui::utf8(0xF128)).fontSize(14.0f).build();
     ui.end();
 
-    const auto* q = ui.find("q2");
-    DOCTEST_REQUIRE(q != nullptr);
+    DOCTEST_REQUIRE_FIND(q, ui.find("q2"));
     DOCTEST_CHECK(!q->text.empty());
     DOCTEST_CHECK_EQ(q->fontFamily, std::string{"Icon"});
     return true;
@@ -275,9 +263,7 @@ ToastBox measureToastBox(const char* tag, const std::string& title,
                          const std::string& body) {
     ui_kit::ToastState st;
     st.show(title, body, false);
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin(tag);
     ui_kit::drawToast(ui, screen, "tbox", st,
@@ -342,9 +328,7 @@ REGISTER_TEST(ui_kit_toast_size_long_wraps_inside_box,
 // 右下角，同一语义两种形态（R5 的核心诉求）。
 REGISTER_TEST(ui_kit_toast_light_form_for_titleless_short,
               "ui_kit toast: 无标题短正文 → 轻提示形态（绿半透底 + 墨绿字，非通知式）", {
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     screen.scale = 1.0f;
     ui_kit::ToastState st;
     st.show("", "设置已保存");
@@ -355,8 +339,7 @@ REGISTER_TEST(ui_kit_toast_light_form_for_titleless_short,
     ui.end();
     ui.layout(screen.width, screen.height);
 
-    const auto* bg = ui.find("tlight.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("tlight.bg"));
     // need328 绿半透单源：bg=success 令牌压 0.88——与 ui_kit_light_toast_green_
     // translucent_bg 用例同源比对（本用例走 drawToast 路由，两者共用 drawLightToastPill）
     const auto& t = core::theme::current();
@@ -364,8 +347,7 @@ REGISTER_TEST(ui_kit_toast_light_form_for_titleless_short,
     DOCTEST_CHECK_EQ(toHexByte(bg->color.g), toHexByte(t.colors.success.g));
     DOCTEST_CHECK_EQ(toHexByte(bg->color.b), toHexByte(t.colors.success.b));
     DOCTEST_CHECK_EQ(toHexByte(bg->color.a), 224);  // 0.88 × 255 = 224
-    const auto* txt = ui.find("tlight.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("tlight.text"));
     DOCTEST_CHECK_EQ(txt->text, std::string("设置已保存"));
     // 通知式专属节点不得出现（标题 / 正文两段式）
     DOCTEST_CHECK(ui.find("tlight.title") == nullptr);
@@ -377,9 +359,7 @@ REGISTER_TEST(ui_kit_toast_light_form_for_titleless_short,
 // 事故：统一化时误把重要反馈也降级成轻提示 → 用户扫不到失败/告警。
 REGISTER_TEST(ui_kit_toast_notification_form_for_titled,
               "ui_kit toast: 带标题 → 仍走通知式（title/message 在）", {
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     screen.scale = 1.0f;
     ui_kit::ToastState st;
     st.show("同步失败", "远端返回 409");
@@ -399,9 +379,7 @@ REGISTER_TEST(ui_kit_toast_notification_form_for_titled,
 // 事故：轻提示黑底白字、无关闭钮，错误信息一闪而过，用户来不及读。
 REGISTER_TEST(ui_kit_toast_error_keeps_notification_form,
               "ui_kit toast: 错误态即使无标题也走通知式", {
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     screen.scale = 1.0f;
     ui_kit::ToastState st;
     st.show("", "保存失败", ui_kit::ToastLevel::Error);

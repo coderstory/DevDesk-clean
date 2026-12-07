@@ -1,4 +1,3 @@
-// src/module_git/git_diff_model.h
 // diff unified 行模型（need:10 批次三；技术方案 §6 + UI 方案 A §5.6）：
 // DiffPatch → 「hunk 头 / 折叠条 / diff 行」三类行的扁平序列（virtualList 定高槽）。
 // 折叠状态在模型内（内容锚 = hunk 下标，clue#14：折叠后滚动恢复用内容锚不用偏移量）；

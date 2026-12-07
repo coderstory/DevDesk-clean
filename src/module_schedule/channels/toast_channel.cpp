@@ -1,4 +1,3 @@
-// src/module_schedule/channels/toast_channel.cpp
 // 应用内 toast 渠道（内置渠道 "toast"）：跨页轻提示，适合失败降级。
 //
 // 契约（§4.9）：

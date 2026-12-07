@@ -1,4 +1,3 @@
-// tests/test_core/test_window_geometry.cpp
 // 窗体记忆几何账本单测（UAT6「记住窗体大小」）。两层：
 // ① 账本行为——最大化帧只刷标志不记尺寸（= 保还原态，防「记住的其实是全屏值」）、
 //   非最大化帧更新尺寸、播种兜底启动即最大化会话、脏帧不落账、快照取整；
@@ -10,11 +9,8 @@
 #include "core/window_layout.h"  // 恢复链（账本快照的消费侧，往返联调用）
 
 #include <cmath>
-#include <filesystem>
 #include <fstream>
 #include <limits>
-#include <sstream>
-#include <string>
 
 namespace {
 

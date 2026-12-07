@@ -1,4 +1,3 @@
-// src/platform/folder_picker_macos.cpp
 // macOS 实现：osascript 调 choose folder（免 ObjC 链接）
 #include "folder_picker.h"
 

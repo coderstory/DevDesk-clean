@@ -1,4 +1,3 @@
-// src/module_git/git_views.h
 // Git 页三栏视图 compose（need:7 批次二；UI 方案 A 逐区块参数）。
 // 渲染纪律（clue#22）：所有行盒/命中矩形 = （行模型, 宽度）的纯函数，compose
 // measure pass 每帧两跑幂等；零矩形缓存。

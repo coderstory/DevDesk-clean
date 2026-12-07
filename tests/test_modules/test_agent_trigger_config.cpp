@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_trigger_config.cpp
 // trigger_config 编解码（事件扩展）：events / cooldown_sec 的往返与非法输入的可判
 // 定性。schedule 型的往返与坏输入已有 test_agent_store.cpp 钉住，这里只补事件侧与
 // 「至少含非空 cron 或非空 events 之一」的 decode 规则。全部纯函数用例，零 DB 零线程。
@@ -7,7 +6,6 @@
 #include "module_agent/trigger_config.h"
 #include "platform/json.h"
 
-#include <string>
 
 namespace {
 using module::agent::TriggerConfig;

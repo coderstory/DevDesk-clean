@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_cron.cpp
 // cron 纯函数单测：5 字段「分 时 日 月 周」的解析与匹配，表驱动覆盖语法域 × 匹配域 × 拒绝域。
 // 跨文件前提：
 //   - 语法域只认 * , - /，周取值 0-6 且 0=周日；英文月份名与 Quartz 扩展（L/W/#）一律拒绝。
@@ -6,7 +5,6 @@
 // 纯函数零 IO 零时钟，无 fixture。
 #include "doctest.h"
 #include "module_agent/cron.h"
-#include <ctime>
 
 #include "core/time.h"
 

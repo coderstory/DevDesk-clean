@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_dir_menu.cpp
 #include "terminal_dir_menu.h"
 
 #include <algorithm>

@@ -1,4 +1,3 @@
-// tests/test_modules/test_module_toggle_bridge.cpp
 // 模块开关两条函数指针缝的注入 / 路由 / 复位语义。
 // 跨文件前提：
 //   - 两条 handler 槽是进程级全局，跨用例、跨 TU 存活。test_main 的 clean-room 清单
@@ -8,7 +7,6 @@
 //     尾部语句被跳过，桩就留在那儿给同进程后续用例。
 #include "doctest.h"
 #include "module_toggle_bridge.h"
-#include <string>
 
 namespace {
 struct Recording {

@@ -1,4 +1,3 @@
-// src/platform/file_watcher.h
 // 文件系统变化事件监听。平台实现：*_win.cpp（ReadDirectoryChangesW + 后台线程）/ *_macos.cpp
 //（FSEvents + 专属 CFRunLoop）/ *_stub.cpp（start 返回 ok 但 active() 恒 false，消费方降级轮询）。
 // 契约：目录级监听（不按扩展名过滤，消费方自滤）；回调在 watcher 后台线程执行，消费方自负线程安全；

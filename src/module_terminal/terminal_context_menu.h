@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_context_menu.h
 // 终端网格右键菜单纯数据模型与指针锚点换算（零 EUI 渲染依赖，doctest 直测）。
 #pragma once
 

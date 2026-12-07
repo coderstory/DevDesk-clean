@@ -1,4 +1,3 @@
-// src/platform/terminal/terminal_vterm_core.cpp
 // 转译层实现（契约与线程模型见 terminal_vterm_core.h）。
 // libvterm 调用面全部收在本 TU；头文件零 vterm.h 泄漏（pimpl）。
 #include "terminal_vterm_core.h"

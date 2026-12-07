@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/wallpaper_host.h
 // 桌面壁纸宿主接口（平台无关）。Windows 实现 = WorkerW 下的宿主/视频/图片子窗口；
 // 其它平台返回 stub（start 必失败并给出中文原因，模块工厂已在平台层判 supported）。
 //

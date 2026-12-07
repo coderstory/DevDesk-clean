@@ -1,4 +1,3 @@
-// src/module_schedule/schedule_provider.h
 // 系统定时只读来源（§4.2 / 调研 §13）：各来源模块实现 ScheduleProvider，列表刷新
 // 时与 DB 用户规则合并展示。系统项不落库、只读派生、执行归来源模块——来源注册
 // executable=true 才由新引擎执行（v1 默认 false，避免上线提醒双弹）。

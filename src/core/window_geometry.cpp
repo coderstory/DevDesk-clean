@@ -1,4 +1,3 @@
-// src/core/window_geometry.cpp
 // 窗体记忆几何账本实现（接口与规则见 window_geometry.h）。账本是进程级单值：
 // 读写都发生在主线程（compose / 退出钩子），无需原子量
 #include "window_geometry.h"

@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_test_seam.h
 // GitHub Sync 真机验收测试缝（唯一消费方 tests/live/github_sync_live.cpp）。
 //
 // 为什么需要它：同步引擎是 SettingsModule 的私有成员，而 SettingsModule 是

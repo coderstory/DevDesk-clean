@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/mpv_controller_macos.mm
 // macOS 播放控制器：**同名接口的 AVFoundation 实现**（替代 Windows 的 mpv 进程 +
 // 命名管道）。文件名跟控制器族走，但这里没有任何 mpv 进程——视频走 AVQueuePlayer +
 // AVPlayerLooper 原生硬解，图片走宿主自带的自绘 CALayer。

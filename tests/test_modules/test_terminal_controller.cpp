@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_controller.cpp
 // 多会话管理单测（need241 v2）：fake TerminalBackend 注入 fail/exit/wake 序列 +
 // 多会话建/切/关路由语义。
 #include "doctest.h"
@@ -12,12 +11,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <condition_variable>
 #include <cstring>
-#include <functional>
 #include <mutex>
-#include <thread>
 
 namespace {
 

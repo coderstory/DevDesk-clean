@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_config.cpp
 // GitHub Sync 配置持久化实现。
 #include "github_sync_config.h"
 

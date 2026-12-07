@@ -1,4 +1,3 @@
-// src/platform/folder_picker_posix.cpp
 // POSIX 通用 stub：无 GUI 环境返回「当前平台不支持目录选择」
 #include "folder_picker.h"
 

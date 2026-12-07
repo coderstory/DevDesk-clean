@@ -1,4 +1,3 @@
-// src/module_claude_proxy/streaming_proxy.h
 // SSE 流式 Claude 代理：Thread B（libcurl）把上游 chunk push 进 queue，
 // Thread A（cpp-httplib chunked provider）消费写客户端。StreamingResponse 拥有
 // 真实队列 + libcurl 线程 + backpressure：队列 ≥100 → CURLPAUSE_RECV 暂停上游，

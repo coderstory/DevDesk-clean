@@ -1,4 +1,3 @@
-// src/agent_section_bridge.h
 // MCP 页嵌任务区桥。module_mcp 与 module_agent 互不 include，
 // 均只经此缝交互（模式同 mcp_service_bridge / module_toggle_bridge：函数指针缝 +
 // 默认桩 + static_assert 签名哨兵）。

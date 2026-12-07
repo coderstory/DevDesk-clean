@@ -1,4 +1,3 @@
-// src/platform/reduced_motion_win.cpp
 // Windows 实现：SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION) ——「动画效果」
 // 关（设置 > 辅助功能 > 视觉效果）= 用户要求减少动态效果。查询失败按未开启处理
 //（fail-open = 不减动效，见 reduced_motion.h）。

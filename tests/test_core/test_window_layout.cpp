@@ -4,7 +4,6 @@
 #include <cmath>
 #include <limits>
 #include <map>
-#include <string>
 
 using core::window_layout::decideInitialWindow;
 using core::window_layout::FrameInsets;

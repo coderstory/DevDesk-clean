@@ -1,4 +1,3 @@
-// tests/test_modules/test_view_state.cpp
 // 视图状态持久化：markdown / todo 两个 view state store 的存读往返、缺失/损坏回退
 // 默认、净化钳制（等价「重启恢复」的持久层验证）。
 // 跨文件前提：
@@ -15,12 +14,7 @@
 #include "module_todo/todo_view_state.h"
 #include "test_support.h"
 
-#include <filesystem>
 #include <fstream>
-#include <map>
-#include <sstream>
-#include <string>
-#include <vector>
 
 namespace {
 

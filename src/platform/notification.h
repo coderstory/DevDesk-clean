@@ -1,4 +1,3 @@
-// src/platform/notification.h
 // 平台系统通知抽象（macOS UNUserNotificationCenter / Windows 托盘 NIF_INFO / 其它 POSIX 不支持）。
 // facade（notification.cpp）负责清洗/截断/去重/限速/授权状态；平台后端只负责投递。
 //

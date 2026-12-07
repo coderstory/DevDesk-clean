@@ -1,4 +1,3 @@
-// src/module_schedule/channels/os_notification.cpp
 // OS 通知渠道（内置渠道 "os"）：系统级通知（macOS 通知中心 / Windows 托盘 NIF_INFO）。
 //
 // 契约边界（§4.9，全部由 platform::notify facade 兑现，本渠道只做载荷映射）：

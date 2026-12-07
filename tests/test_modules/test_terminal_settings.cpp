@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_settings.cpp
 // 终端设置纯函数 + 持久化单测（need250）：钳制/sanitize 枚举收敛/色板解析/目录有效性
 // + app_config 单行 JSON 存读往返（缺键/损坏/库未就绪回退默认，等价「重启恢复」）。
 #include "doctest.h"
@@ -8,9 +7,7 @@
 #include "module_terminal/terminal_dir_menu.h"
 #include "test_support.h"
 
-#include <filesystem>
 #include <fstream>
-#include <string>
 
 #if !defined(_WIN32)
 #include <unistd.h>

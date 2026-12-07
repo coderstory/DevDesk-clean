@@ -1,4 +1,3 @@
-// src/home_anim_impl.cpp
 // home_anim 配置缝实现（声明于 src/home_anim_bridge.h）。独立小 TU：探针链
 // devdesk_home_anim 时不拖 app 层符号（settings_config.cpp.o 会传递依赖
 // app::setClearColor 等——档位直读 app_config 行，不走 SettingsStore）。

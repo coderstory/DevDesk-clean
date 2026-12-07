@@ -1,4 +1,3 @@
-// src/terminal_fullscreen_bridge.h
 // 终端全屏态 → 侧边栏折叠桥：函数指针缝 + 默认桩（模式同 toast_notice_bridge）。
 // module_terminal 只经此桥请求收起/恢复侧边栏，不 include app_sidebar.h；
 // 实现 TU 只依赖标准库，tests / probe / live 编译它不产生模块边。

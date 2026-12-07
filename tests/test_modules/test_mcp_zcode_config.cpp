@@ -1,4 +1,3 @@
-// tests/test_modules/test_mcp_zcode_config.cpp
 // 「安装到 ZCode」（need279）配置读写用例：~/.zcode/cli/config.json 顶层
 // mcp.servers 的键级安装/卸载（镜像 test_mcp_claude_config 模板）。
 // 防的事故：整文件重写丢掉 ZCode 自身状态（plugins/hooks/skills/未知键）、
@@ -13,10 +12,7 @@
 #include "core/paths.h"  // 真文件定位走生产契约（Win 用 USERPROFILE）
 #include "platform/json.h"
 
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
-#include <string>
 
 namespace {
 

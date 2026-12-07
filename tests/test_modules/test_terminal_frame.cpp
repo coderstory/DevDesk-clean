@@ -1,9 +1,7 @@
-// tests/test_modules/test_terminal_frame.cpp
 // TerminalFrame→run 合并纯逻辑 + ANSI→eui::Color 映射表断言（技术卡 §9，设计 §3.3 两套表）。
 #include "doctest.h"
 #include "module_terminal/terminal_grid_widget.h"
 
-#include <vector>
 
 namespace {
 platform::TerminalCell cell(uint32_t cp, uint32_t fg) {

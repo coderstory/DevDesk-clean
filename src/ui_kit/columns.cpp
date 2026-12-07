@@ -1,4 +1,3 @@
-// src/ui_kit/columns.cpp
 // 双列分栏几何实现（契约见 columns.h）。
 #include "columns.h"
 

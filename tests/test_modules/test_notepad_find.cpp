@@ -1,4 +1,3 @@
-// tests/test_modules/test_notepad_find.cpp
 // need263 批 2 棒 2：查找/替换纯函数引擎无头直测（断言面 = 技术方案卡 §十一）。
 // findAll（基本/大小写/全词/CJK 字节词字符）/环绕跳转（N-3）/F-07 替换落点锁
 // 全边界（缩短文本/命中在文末/0 剩余/下一命中贴替换末）/replaceAll 计数
@@ -6,8 +5,6 @@
 #include "doctest.h"
 #include "ui_kit/text_find.h"
 
-#include <string>
-#include <vector>
 
 using ui_kit::text_find::FindHit;
 using ui_kit::text_find::FindOptions;

@@ -1,4 +1,3 @@
-// tests/test_modules/test_home_anim.cpp
 // need506 定稿（点阵波纹 × 打字机）：桥缝门控/泵合流/点阵几何降档/打字机状态机边界。
 // 跨文件前提：app_fluid.cpp 直编进本目标（tests/CMakeLists 直编清单），home_anim
 // 实现随 devdesk_home_anim 链接；配置走 test_support::seedConfigJsonRows。
@@ -14,11 +13,8 @@
 #include "core/router.h"
 #include "platform/reduced_motion.h"  // 减动效 override 缝（CI runner 系统设置不可控）
 
-#include <eui/dsl_base.h>
 
 #include <algorithm>
-#include <cmath>
-#include <string>
 
 namespace {
 
@@ -223,10 +219,8 @@ REGISTER_TEST(home_anim_typer_machine,
                                          "", false, th);
             ui.end();
             ui.layout(800.0f, 400.0f);
-            const auto* cur = ui.find("home.anim.typer.cursor");
-            DOCTEST_REQUIRE(cur != nullptr);
-            const auto* row = ui.find("home.anim.typer.row");
-            DOCTEST_REQUIRE(row != nullptr);
+            DOCTEST_REQUIRE_FIND(cur, ui.find("home.anim.typer.cursor"));
+            DOCTEST_REQUIRE_FIND(row, ui.find("home.anim.typer.row"));
             const float plateCenter = 400.0f;  // cx（plateW=560 居中锚同圆心）
             // 居中锚（UAT 第 ⑥ 件）：文本锚 < 垫板中心 < 锚+前缀宽；光标=锚+前缀宽
             DOCTEST_CHECK(row->frame.x < plateCenter);

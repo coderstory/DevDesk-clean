@@ -1,4 +1,3 @@
-// tests/test_modules/test_logo_helper.cpp
 // ui_kit::drawDevDeskLogo 契约测试（图标批 2026-10-20，C 方案终端窗 >_）。
 // 每条场景注明防什么事故——场景缺口是真机三连爆的根源（交付口径纪律）。
 //
@@ -15,11 +14,8 @@
 
 #include "ui_kit/logo.h"
 
-#include <eui/dsl_base.h>
-#include <eui/types.h>
 
 #include <cmath>
-#include <string>
 
 namespace {
 
@@ -49,16 +45,14 @@ REGISTER_TEST(logo_helper_structure_and_geometry,
     ui_kit::drawDevDeskLogo(ui, "logo", 10.0f, 20.0f, 28.0f, kTile, kWin);
     ui.end();
 
-    const auto* root = ui.find("logo");
-    DOCTEST_REQUIRE(root != nullptr);
+    DOCTEST_REQUIRE_FIND(root, ui.find("logo"));
     DOCTEST_CHECK(root->kind == core::dsl::ElementKind::Stack);
     DOCTEST_CHECK(floatEq(root->x, 10.0f));
     DOCTEST_CHECK(floatEq(root->y, 20.0f));
     DOCTEST_CHECK(floatEq(root->width.value, 28.0f));
     DOCTEST_CHECK(floatEq(root->height.value, 28.0f));
 
-    const auto* tile = ui.find("logo.tile");
-    DOCTEST_REQUIRE(tile != nullptr);
+    DOCTEST_REQUIRE_FIND(tile, ui.find("logo.tile"));
     DOCTEST_CHECK(tile->kind == core::dsl::ElementKind::Rect);
     DOCTEST_CHECK(floatEq(tile->width.value, 28.0f));
     DOCTEST_CHECK(floatEq(tile->radius, 28.0f * kTileRadius));
@@ -66,8 +60,7 @@ REGISTER_TEST(logo_helper_structure_and_geometry,
     DOCTEST_CHECK(floatEq(tile->color.g, kTile.g));
     DOCTEST_CHECK(floatEq(tile->color.b, kTile.b));
 
-    const auto* win = ui.find("logo.win");
-    DOCTEST_REQUIRE(win != nullptr);
+    DOCTEST_REQUIRE_FIND(win, ui.find("logo.win"));
     DOCTEST_CHECK(win->kind == core::dsl::ElementKind::Rect);
     DOCTEST_CHECK(floatEq(win->x, 28.0f * kWinX));
     DOCTEST_CHECK(floatEq(win->y, 28.0f * kWinY));

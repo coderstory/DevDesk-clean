@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_block_model.cpp
 // Markdown 块级切分模型单测：连续覆盖不变式 / 块型分类 / 增量只脏受影响块（stableId 继承）/
 // 块模型与 scanFences 区间一致 / 逐块渲染与整篇重算结构等价 / CRLF / 性能冒烟。
 // 跨文件前提：
@@ -16,10 +15,6 @@
 #endif
 
 #include <chrono>
-#include <cstdio>
-#include <string>
-#include <string_view>
-#include <vector>
 
 using module::markdown::MdBlock;
 using module::markdown::MdBlockKind;

@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/library_scan.h
 // 图片/视频片库公共扫描主循环（need:380 批C item5：image/video 双副本收敛）。
 // 递归遍历、扩展名白名单（大小写不敏感）、隐藏/符号链接跳过、根包含性校验、入口上限；
 // 取消语义/统计口径逐字段等价原两副本（契约见 image_library.h / video_library.h）。

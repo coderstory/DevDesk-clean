@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_service.cpp
 // ClaudeService 实现：Profile CRUD + 凭据列 + 上游连通性测试
 #include "claude_service.h"
 

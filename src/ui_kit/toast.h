@@ -1,4 +1,3 @@
-// src/ui_kit/toast.h
 // presentation 能力层：toast 状态位 + 绘制接线。toast 需 EUI-NEO 组件，不放 core；
 // module_* 间不可互相依赖，故归本层（core / platform 不得反向依赖）。
 #pragma once

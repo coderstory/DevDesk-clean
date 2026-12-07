@@ -1,4 +1,3 @@
-// src/module_markdown/md_note_git.h
 // 笔记目录 git 自动提交：写盘事件触发 + 5 分钟节流，不是盲定时器。
 // 主线程做节流判定（读 lastAutoCommitAt），后台线程跑 git 命令。
 // git 不在 PATH → 本功能整体禁用（笔记功能不受影响）。
@@ -38,9 +37,7 @@ public:
     // 禁用后 onFileSaved 恒空操作。
     bool disabled() const { return disabled_.load(std::memory_order_acquire); }
 
-    // ---------------------------------------------------------------
     // 测试接口
-    // ---------------------------------------------------------------
 
     // 纯函数：距上次 commit 是否已过 interval（默认 5 分钟），节流可测。
     // lastCommitAt = 0 表示从未 commit（首次写盘总是 true）。

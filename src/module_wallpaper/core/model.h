@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/model.h
 // 壁纸模块纯逻辑共享类型。本文件零 Win32 / EUI-NEO / platform 依赖，跨平台可单测。
 #pragma once
 

@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_folder_tree.cpp
 // H27 目录树文件夹服务层单测：folderNoteCount / renameFolder / deleteFolder。
 // 每条用例防的具体事故见用例头注释；断言口径与模块层一致（错误走 Result）。
 #include "doctest.h"
@@ -7,10 +6,7 @@
 #include "core/sqlite_db.h"
 #include "module_markdown/markdown_service.h"
 
-#include <cstdlib>
-#include <filesystem>
 #include <set>
-#include <string>
 
 namespace fs = std::filesystem;
 

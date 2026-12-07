@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_settings_platform_posix.cpp
 // 终端设置的非 Windows 兜底选项表（macOS 一等公民口径：zsh 默认，设计 §4.2④）。
 #include "terminal_settings.h"
 

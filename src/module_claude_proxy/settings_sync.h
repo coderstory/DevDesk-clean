@@ -1,4 +1,3 @@
-// src/module_claude_proxy/settings_sync.h
 // Claude Code settings.json 接管通道：DevDesk 对 settings.json 的唯一写入口
 //（读-改-写 + 原子写 + sidecar 快照协议）。接管只动 env 键；还原按键级还原
 // 快照后删 sidecar（代理停止 = settings.json 永不指向

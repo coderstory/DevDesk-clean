@@ -1,4 +1,3 @@
-// src/platform/single_instance_win.cpp
 // Windows 单实例实现：命名互斥量 + 命名事件 + 监听线程 +（F-01）命名 section 路径送达。
 // 第一实例持有互斥量句柄进程生命周期、不提前释放（锁随进程存活），同时创建命名事件
 // 并启动监听线程，收到信号后调用 app::requestShow() 复用托盘「显示主窗口」代码路径，

@@ -1,4 +1,3 @@
-// tests/test_modules/test_menu_beautify.cpp
 // 菜单结构测试（headless，真机圆角/主题/图标属视觉点验）：托盘 spec、
 // path→动作选择数学、退出二段确认、styledMenu 纯函数、showStyledMenu 降级守卫。
 #include "doctest.h"
@@ -8,8 +7,6 @@
 #include <components/styledmenu.h>
 
 #include <set>
-#include <string>
-#include <vector>
 
 REGISTER_TEST(menuBeautifyTraySpecStructure,
               "menu: 托盘 spec 项序/图标/动作（2026-09-24 精简为打开+退出）", {

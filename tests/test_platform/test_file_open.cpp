@@ -1,4 +1,3 @@
-// tests/test_platform/test_file_open.cpp
 // platform::file_open 覆盖：
 //   ① openDirectory：只测失败路径——成功路径会真的拉起资源管理器/Finder 窗口，
 //      属人工点验项；失败路径无 UI 副作用（Win 侧 SEE_MASK_FLAG_NO_UI）。
@@ -11,10 +10,7 @@
 
 #include "platform/file_open.h"
 
-#include <filesystem>
-#include <string>
 #include <system_error>
-#include <vector>
 
 REGISTER_TEST(file_open_directory_empty_rejected,
               "file_open: openDirectory 空路径 → ValidationError", {

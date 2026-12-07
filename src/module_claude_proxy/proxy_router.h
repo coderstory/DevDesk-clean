@@ -1,4 +1,3 @@
-// src/module_claude_proxy/proxy_router.h
 // 本地 Claude 代理路由。每次请求：查 active profile（无 → 503）→ 读凭据 →
 // 经 platform::http 转发到 base_url + path → 写回响应。
 // body 含 "stream": true 且路径可流式 → SSE 流式转发：sendStreaming 在独立线程

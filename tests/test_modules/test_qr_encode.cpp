@@ -2,7 +2,6 @@
 #include "module_terminal/web/qr/qr_encode.h"
 
 #include <cstddef>
-#include <string>
 
 namespace {
 

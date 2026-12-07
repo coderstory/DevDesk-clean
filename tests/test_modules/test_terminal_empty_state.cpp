@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_empty_state.cpp
 // need#511：终端「零会话」空态。三件事：
 //   ① 进页不再自动建会话（空态成为默认第一印象）；
 //   ② 空态三变体（0 目录 / 1 目录 / 4 目录折「查看全部 n 个目录…」）按设计文档
@@ -15,12 +14,8 @@
 
 #include "core/theme.h"
 
-#include <eui/dsl_base.h>
 
 #include <cmath>
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace {
 
@@ -107,8 +102,7 @@ REGISTER_TEST(terminalEmptyStateVariants,
         terminal::TerminalPage page;
         eui::Ui ui;
         composeEmpty(ui, page, ctrl, s, W, H);
-        const auto* card = ui.find("term.empty.card");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND(card, ui.find("term.empty.card"));
         DOCTEST_CHECK(near(card->frame.width, 440.0f));
         DOCTEST_CHECK(near(card->frame.height, 264.0f));
         DOCTEST_CHECK(near(card->frame.x, (W - 440.0f) * 0.5f));
@@ -133,18 +127,15 @@ REGISTER_TEST(terminalEmptyStateVariants,
         terminal::TerminalPage page;
         eui::Ui ui;
         composeEmpty(ui, page, ctrl, s, W, H);
-        const auto* card = ui.find("term.empty.card");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND(card, ui.find("term.empty.card"));
         DOCTEST_CHECK(near(card->frame.height, 317.0f));
-        const auto* row0 = ui.find("term.empty.dirs.row.0");
-        DOCTEST_REQUIRE(row0 != nullptr);
+        DOCTEST_REQUIRE_FIND(row0, ui.find("term.empty.dirs.row.0"));
         DOCTEST_CHECK(near(row0->frame.width, 392.0f));
         DOCTEST_CHECK(near(row0->frame.height, 36.0f));
         DOCTEST_CHECK(near(row0->frame.y, card->frame.y + 233.0f));
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.0.badge") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.1") == nullptr);
-        const auto* home = ui.find("term.empty.home");
-        DOCTEST_REQUIRE(home != nullptr);
+        DOCTEST_REQUIRE_FIND(home, ui.find("term.empty.home"));
         DOCTEST_CHECK(near(home->frame.y, card->frame.y + 281.0f));
         DOCTEST_CHECK(ui.find("term.empty.shortcut") != nullptr);  // R2 保留
     }
@@ -157,17 +148,14 @@ REGISTER_TEST(terminalEmptyStateVariants,
         terminal::TerminalPage page;
         eui::Ui ui;
         composeEmpty(ui, page, ctrl, s, W, H);
-        const auto* card = ui.find("term.empty.card");
-        DOCTEST_REQUIRE(card != nullptr);
+        DOCTEST_REQUIRE_FIND(card, ui.find("term.empty.card"));
         DOCTEST_CHECK(near(card->frame.height, 389.0f));  // 卡高不随 n 增长
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.0") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.1") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.2") == nullptr);
-        const auto* more = ui.find("term.empty.dirs.more");
-        DOCTEST_REQUIRE(more != nullptr);
+        DOCTEST_REQUIRE_FIND(more, ui.find("term.empty.dirs.more"));
         DOCTEST_CHECK(near(more->frame.y, card->frame.y + 233.0f + 72.0f));
-        const auto* moreLabel = ui.find("term.empty.dirs.more.label");
-        DOCTEST_REQUIRE(moreLabel != nullptr);
+        DOCTEST_REQUIRE_FIND(moreLabel, ui.find("term.empty.dirs.more.label"));
         DOCTEST_CHECK(moreLabel->text == "查看全部 4 个目录…");
     }
 
@@ -229,8 +217,7 @@ REGISTER_TEST(terminalContextMenuEscAndDismiss,
     // 1) 右键打开菜单
     eui::Ui ui1;
     composePage(ui1, "term_ctx_open");
-    const auto* input = ui1.find("term.input");
-    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE_FIND(input, ui1.find("term.input"));
     DOCTEST_REQUIRE(input->onContextMenu != nullptr);
     eui::PointerEvent ctxEv{};
     ctxEv.x = 200.0f;
@@ -243,8 +230,7 @@ REGISTER_TEST(terminalContextMenuEscAndDismiss,
     eui::Ui ui2;
     composePage(ui2, "term_ctx_shown");
     DOCTEST_REQUIRE(ui2.find("term.ctx") != nullptr);
-    const auto* input2 = ui2.find("term.input");
-    DOCTEST_REQUIRE(input2 != nullptr);
+    DOCTEST_REQUIRE_FIND(input2, ui2.find("term.input"));
     DOCTEST_REQUIRE(input2->onKeyEvent != nullptr);
     eui::KeyEvent esc{};
     esc.key = eui::InputKey::Escape;
@@ -258,8 +244,7 @@ REGISTER_TEST(terminalContextMenuEscAndDismiss,
     DOCTEST_REQUIRE(page.ctxMenuOpen());
     eui::Ui ui3;
     composePage(ui3, "term_ctx_dismiss");
-    const auto* dismiss = ui3.find("term.ctx.dismiss");
-    DOCTEST_REQUIRE(dismiss != nullptr);
+    DOCTEST_REQUIRE_FIND(dismiss, ui3.find("term.ctx.dismiss"));
     DOCTEST_REQUIRE(dismiss->onPress != nullptr);
     DOCTEST_CHECK(dismiss->acceptedButtons.contains(eui::PointerButton::Right));
     dismiss->onPress(ctxEv, rectOf(dismiss));

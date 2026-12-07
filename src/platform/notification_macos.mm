@@ -1,4 +1,3 @@
-// src/platform/notification_macos.mm
 // macOS 系统通知：UNUserNotificationCenter（UserNotifications.framework）。
 // 状态语义按 spec §5：send 只返回 Accepted / NotBundled / PermissionDenied /
 // NotDetermined / BackendUnavailable（Deduped/RateLimited 由 facade 产生）；

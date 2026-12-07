@@ -8,8 +8,6 @@
 #include "platform/net_interfaces.h"
 
 #include <algorithm>
-#include <string>
-#include <vector>
 
 REGISTER_TEST(net_interfaces_local_ipv4_addresses,
               "net_interfaces: 本机 IPv4 含回环、去重、无 0.0.0.0", {

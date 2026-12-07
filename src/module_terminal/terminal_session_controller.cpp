@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_session_controller.cpp
 #include "terminal_session_controller.h"
 
 #include <algorithm>

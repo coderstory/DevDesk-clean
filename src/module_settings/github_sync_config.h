@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_config.h
 // GitHub Sync 配置模型 + 持久化（settings 模块内部）。
 // 配置存储在 app_config 表中，键前缀 "github_sync:"。
 // Token 存在本机专属表 github_sync_state（行 key="token"，value = credential::protect

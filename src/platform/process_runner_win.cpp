@@ -1,4 +1,3 @@
-// src/platform/process_runner_win.cpp
 // Windows 进程执行器：CreateProcess + 匿名管道全捕获（stdin/stdout/stderr）。
 // 超时用 WaitForSingleObject；超时到期 TerminateProcess 强杀。
 // 线程安全：每次调用独立进程，runner 自身无共享状态。

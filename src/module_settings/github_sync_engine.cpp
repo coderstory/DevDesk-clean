@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_engine.cpp
 // GitHub Sync 编排引擎实现。方法体自 settings_module.cpp 逐字搬运
 //（docs/superpowers/plans/2026-10-16-sync-engine-extraction-plan.md T1），
 // 只允许三类机械改动：① this->成员 → deps_.；② 出参 / staged_ 写 → SyncRunResult；

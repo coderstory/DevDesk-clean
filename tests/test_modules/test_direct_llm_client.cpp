@@ -1,4 +1,3 @@
-// tests/test_modules/test_direct_llm_client.cpp
 // DirectLlmClient 契约：直连上游（不经本地代理）的请求组装、槽位解析、鉴权头三态、
 // 上游方言、错误分类，以及**与代理解耦**的硬证据；协议规则与代理转发同源
 // （platform/llm_upstream）的静态与动态证据。
@@ -22,14 +21,10 @@
 #include "platform/llm_upstream.h"
 
 #include <cstddef>
-#include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iterator>
-#include <string>
 #include <system_error>
 #include <tuple>
-#include <vector>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/core/logo_collapse_anim.cpp
 #include "core/logo_collapse_anim.h"
 #include <algorithm>
 #include <cmath>

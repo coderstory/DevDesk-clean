@@ -1,4 +1,3 @@
-// src/platform/process_host.h
 // 常驻子进程托管平台抽象（llama-server 拉起与终止）。
 // 与 process_runner（同步捕获式）的分工：本层拉起**长期常驻**进程——不接管道、不等待、
 // 输出丢弃；生命周期由托管方显式 terminateTree。

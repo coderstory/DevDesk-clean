@@ -1,4 +1,3 @@
-// src/platform/file_association_win.cpp
 // Windows 记事本多扩展文件关联登记：HKCU\Software\Classes 写/查/清（F-18，
 // need263 批 4 棒 B；取代 F-06 单 .md 版）。机制（官方，clue4）：ProgId 最小
 // 结构 = (Default) 描述 + DefaultIcon + shell\open\command；扩展名默认值指向

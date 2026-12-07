@@ -1,4 +1,3 @@
-// src/module_notepad/notepad_language.h
 // 记事本语言层：扩展名→高亮语言映射（单一真源）+ per-line 高亮 provider。
 // need263 批 2（池 #285）。词法一律走 ui_kit::text_highlight LangSpec 单入口
 //（md_keyword_highlight，加语言=加映射表一行，不新造词法器）；code_lexers（HlSpan

@@ -1,4 +1,3 @@
-// tests/test_modules/test_app_now_tool.cpp
 // app.now 行为契约 + 新增工具（app.now / net.fetch）的模块注册往返：
 //   - app.now：无参数、本地时区 JSON 快照（iso/date/time/中文星期/epoch 毫秒）；
 //     date 与系统当天一致（跨午夜防抖：执行前后取到的系统日期都在合法集）；
@@ -22,13 +21,7 @@
 
 #include <cctype>
 #include <chrono>
-#include <cstdint>
-#include <cstdio>
-#include <ctime>
 #include <initializer_list>
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace {
 

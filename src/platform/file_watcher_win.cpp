@@ -1,4 +1,3 @@
-// src/platform/file_watcher_win.cpp
 // Windows：ReadDirectoryChangesW + OVERLAPPED + 专用后台线程。start() 在调用线程开目录句柄，
 // worker 常驻循环（未决读 → WaitForMultipleObjects → 解析 → 去抖 → 回调）；stop() 置 running=false +
 // SetEvent，worker 自行 CancelIoEx 作废未决读并退出，句柄关闭责任归 worker 退出路径。

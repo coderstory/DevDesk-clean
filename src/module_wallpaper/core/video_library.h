@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/video_library.h
 // 视频片库扫描：递归、扩展名白名单、隐藏/符号链接跳过、目录包含性校验、入口上限。
 //
 // 契约：

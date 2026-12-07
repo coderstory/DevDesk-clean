@@ -1,4 +1,3 @@
-// src/platform/process_runner_posix.cpp
 // Windows/macOS 之外的 POSIX 兜底（Linux 等）：fork/exec + 管道全捕获（stdin/stdout/stderr）。
 // 超时 = 输出管道排空 + waitpid WNOHANG 轮询并行（排空优先，防 >64KB 输出互锁）；超时 kill(SIGKILL) 强杀。
 #include "process_runner.h"
@@ -26,20 +25,8 @@ namespace platform {
 
 namespace {
 
-void closeFdSafe(int& fd) {
-    if (fd >= 0) {
-        close(fd);
-        fd = -1;
-    }
-}
-
-std::vector<const char*> buildArgvPtr(const std::vector<std::string>& argv) {
-    std::vector<const char*> ptrs;
-    ptrs.reserve(argv.size() + 1);
-    for (const auto& a : argv) ptrs.push_back(a.c_str());
-    ptrs.push_back(nullptr);
-    return ptrs;
-}
+using process_runner::detail::buildArgvPtr;
+using process_runner::detail::closeFdSafe;
 
 } // namespace
 

@@ -1,4 +1,3 @@
-// src/app_registry.h
 // 应用装配登记表（一行 = 一个 Router 页面模块）。「页面模块元数据」的唯一登记处，消费方：
 // main.cpp（extern "C" 工厂声明 + getRouter 按表装配）、app_assembly（门控遍历 + trayPageDisplayName
 // 查短名）、测试（真实表遍历）。短名/图标两列与 Module 虚函数是同值双副本（tray 关闭态须无活实例

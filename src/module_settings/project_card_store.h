@@ -1,4 +1,3 @@
-// src/module_settings/project_card_store.h
 // 需-11 项目卡存储：project_cards 表的 CRUD 薄封装（纯 SQL、不碰 UI）。
 // 表结构见 core/schema.h 的 kSql；连接由调用方注入（生产 = core::appDatabase()，
 // 测试 = 临时库）。SqliteDb 自带 recursive_mutex，UI 线程与 MCP worker 线程

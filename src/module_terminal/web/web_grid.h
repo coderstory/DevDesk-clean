@@ -1,4 +1,3 @@
-// src/module_terminal/web/web_grid.h
 // 网页网格帧编解码（need#490 技术卡 v9 §5.1）：TerminalFrame → run 编码 → 二进制帧。
 // 帧 = 24B 定长头 + 行区（u16 rowCount，逐行 u16 rowIndex + u16 runCount + 逐 run）。
 // run = 16B 定长头（cells/width/flags/fgRGBA/bgRGBA/attrsRaw/textLen）+ UTF-8 文本。

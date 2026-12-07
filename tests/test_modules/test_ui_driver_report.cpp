@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_driver_report.cpp
 // 债-18 UI 驱动入口：driver_report.h 无头单测——退出码聚合 + 明细格式化 +
 // JSON 报告往返。
 #include "doctest.h"

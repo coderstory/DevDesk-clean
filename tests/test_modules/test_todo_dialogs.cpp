@@ -1,4 +1,3 @@
-// tests/test_modules/test_todo_dialogs.cpp
 // 并行批 B 弹窗域守卫（B-2/B-5/B-6/C-10/C-11）。直接驱动 todo_ui_dialogs 的
 // 自由绘制函数（不经模块），弹窗状态显式喂 DialogSet / DialogHost，逐元素按 id 定位。
 //
@@ -17,14 +16,7 @@
 #include "module_todo/todo_dialogs.h"
 #include "ui_kit/dialog_shell.h"
 
-#include <eui/dsl_base.h>
 
-#include <ctime>
-#include <cstdint>
-#include <functional>
-#include <map>
-#include <string>
-#include <vector>
 
 namespace {
 
@@ -108,13 +100,11 @@ REGISTER_TEST(todo_dialogs_overdue_scrolls_past_eight,
         module::todo::ui::drawOverdueDialog(ui, screen, t, d, host);
     });
 
-    const auto* panel = ui.find("todo.dialog.overdue.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui.find("todo.dialog.overdue.panel"));
     DOCTEST_CHECK(panel->frame.height <= 552.0f + 0.5f);
     DOCTEST_CHECK(panel->frame.height > 500.0f);   // 12 行确实把弹窗撑到封顶
 
-    const auto* scroll = ui.find("todo.dialog.overdue.scroll");
-    DOCTEST_REQUIRE(scroll != nullptr);
+    DOCTEST_REQUIRE_FIND(scroll, ui.find("todo.dialog.overdue.scroll"));
     DOCTEST_CHECK(scroll->frame.height > 300.0f);
     DOCTEST_CHECK(scroll->frame.height < 372.0f);  // 552−182 行区封顶
 
@@ -129,8 +119,7 @@ REGISTER_TEST(todo_dialogs_overdue_scrolls_past_eight,
         DOCTEST_CHECK_EQ(ui.find(base + ".title")->text,
                          std::string("逾期任务") + std::to_string(i));
     }
-    const auto* row11 = ui.find("todo.dialog.overdue.row.11");
-    DOCTEST_REQUIRE(row11 != nullptr);
+    DOCTEST_REQUIRE_FIND(row11, ui.find("todo.dialog.overdue.row.11"));
     DOCTEST_REQUIRE(row11->onClick != nullptr);
     row11->onClick();
     DOCTEST_CHECK(opened);
@@ -160,8 +149,7 @@ REGISTER_TEST(todo_dialogs_overdue_days_column_width,
         module::todo::ui::drawOverdueDialog(ui, screen, t, d, host);
     });
 
-    const auto* days = ui.find("todo.dialog.overdue.row.0.days");
-    DOCTEST_REQUIRE(days != nullptr);
+    DOCTEST_REQUIRE_FIND(days, ui.find("todo.dialog.overdue.row.0.days"));
     DOCTEST_CHECK(days->text.find("400") != std::string::npos);
     DOCTEST_CHECK(days->maxWidth >= 68.0f);
     DOCTEST_CHECK_EQ(days->overflow, core::TextOverflow::Ellipsis);
@@ -191,12 +179,10 @@ REGISTER_TEST(todo_dialogs_docpick_height_within_clamped_shell,
         module::todo::ui::drawDocPickerDialog(ui, screen, t, d, host);
     });
 
-    const auto* panel = ui.find("todo.dialog.docpick.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui.find("todo.dialog.docpick.panel"));
     DOCTEST_CHECK(panel->frame.height <= screen.height - 96.0f + 0.5f);
 
-    const auto* scroll = ui.find("todo.dialog.docpick.scroll");
-    DOCTEST_REQUIRE(scroll != nullptr);
+    DOCTEST_REQUIRE_FIND(scroll, ui.find("todo.dialog.docpick.scroll"));
     // 壳夹高后可用行区 = 544 − 158 − 24 = 362
     DOCTEST_CHECK(scroll->frame.height <= 362.0f + 0.5f);
     const float contentBottom = panel->frame.y + panel->frame.height - 89.0f;
@@ -307,8 +293,7 @@ REGISTER_TEST(todo_dialogs_ctx_menu_normal_unchanged,
     DOCTEST_CHECK_EQ(menuLabel(ui, 2), std::string("下移"));
     DOCTEST_CHECK_EQ(menuLabel(ui, 6), std::string("删除"));
     DOCTEST_CHECK(ui.find("todo.ctx.level.0.label.7") == nullptr);
-    const auto* delItem = ui.find("todo.ctx.level.0.item.6");
-    DOCTEST_REQUIRE(delItem != nullptr);
+    DOCTEST_REQUIRE_FIND(delItem, ui.find("todo.ctx.level.0.item.6"));
     DOCTEST_REQUIRE(delItem->onClick != nullptr);
     delItem->onClick();
     DOCTEST_REQUIRE_EQ(dispatched.size(), 1u);
@@ -393,8 +378,7 @@ REGISTER_TEST(todo_dialogs_detail_readonly_inputs_locked,
         module::todo::ui::drawDetailDialog(ui, screen, t, d, host);
     });
 
-    auto* hit = ui.find("todo.dialog.detail.input.title.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(hit, ui.find("todo.dialog.detail.input.title.hit"));
     DOCTEST_REQUIRE(hit->onTextInput != nullptr);
     eui::TextInputEvent ev;
     ev.text = "被改标题";
@@ -402,8 +386,7 @@ REGISTER_TEST(todo_dialogs_detail_readonly_inputs_locked,
     compose(ui, screen, [&] {
         module::todo::ui::drawDetailDialog(ui, screen, t, d, host);
     });
-    const auto* titleText = ui.find("todo.dialog.detail.input.title.text");
-    DOCTEST_REQUIRE(titleText != nullptr);
+    DOCTEST_REQUIRE_FIND(titleText, ui.find("todo.dialog.detail.input.title.text"));
     DOCTEST_CHECK_EQ(titleText->text, std::string("原标题"));
     DOCTEST_CHECK_EQ(d.detail.title, std::string("原标题"));
     return true;
@@ -434,20 +417,17 @@ REGISTER_TEST(todo_dialogs_period_anchor_mutex,
     };
     // 打开态：截止段可用
     draw();
-    const auto* due0 = ui.find("todo.dialog.newtask.due.0.bg");
-    DOCTEST_REQUIRE(due0 != nullptr);
+    DOCTEST_REQUIRE_FIND(due0, ui.find("todo.dialog.newtask.due.0.bg"));
     DOCTEST_REQUIRE(due0->onClick != nullptr);
     // 选「每周」→ 截止清空 + 截止段禁用 + 二级锚点行 7 选在场
-    const auto* weekly = ui.find("todo.dialog.newtask.period.1.bg");
-    DOCTEST_REQUIRE(weekly != nullptr);
+    DOCTEST_REQUIRE_FIND(weekly, ui.find("todo.dialog.newtask.period.1.bg"));
     DOCTEST_REQUIRE(weekly->onClick != nullptr);
     weekly->onClick();
     draw();
     DOCTEST_CHECK(!d.newTask.dueAt.has_value());
     DOCTEST_CHECK_EQ(d.newTask.period, module::todo::Period::Weekly);
     DOCTEST_CHECK(d.newTask.periodAnchor >= 1 && d.newTask.periodAnchor <= 7);
-    const auto* due0Dis = ui.find("todo.dialog.newtask.due.0.bg");
-    DOCTEST_REQUIRE(due0Dis != nullptr);
+    DOCTEST_REQUIRE_FIND(due0Dis, ui.find("todo.dialog.newtask.due.0.bg"));
     DOCTEST_CHECK(due0Dis->onClick == nullptr);   // 互斥禁用
     bool sevenOps = true;
     for (int i = 0; i < 7; ++i) {
@@ -458,28 +438,24 @@ REGISTER_TEST(todo_dialogs_period_anchor_mutex,
     }
     DOCTEST_CHECK(sevenOps);
     // 点「周三」（下标 2）→ periodAnchor = 3
-    const auto* wed = ui.find("todo.dialog.newtask.period.anchor.2.bg");
-    DOCTEST_REQUIRE(wed != nullptr);
+    DOCTEST_REQUIRE_FIND(wed, ui.find("todo.dialog.newtask.period.anchor.2.bg"));
     DOCTEST_REQUIRE(wed->onClick != nullptr);
     wed->onClick();
     draw();
     DOCTEST_CHECK_EQ(d.newTask.periodAnchor, 3);
     // 选「每月」→ 锚点落到 1..31，stepper 在场（subtree 根为 .w 容器）
-    const auto* monthly = ui.find("todo.dialog.newtask.period.2.bg");
-    DOCTEST_REQUIRE(monthly != nullptr);
+    DOCTEST_REQUIRE_FIND(monthly, ui.find("todo.dialog.newtask.period.2.bg"));
     monthly->onClick();
     draw();
     DOCTEST_CHECK_EQ(d.newTask.period, module::todo::Period::Monthly);
     DOCTEST_CHECK(d.newTask.periodAnchor >= 1 && d.newTask.periodAnchor <= 31);
     DOCTEST_CHECK(ui.find("todo.dialog.newtask.period.anchor.month.w") != nullptr);
     // 选回「无」→ 截止段恢复可用
-    const auto* none = ui.find("todo.dialog.newtask.period.0.bg");
-    DOCTEST_REQUIRE(none != nullptr);
+    DOCTEST_REQUIRE_FIND(none, ui.find("todo.dialog.newtask.period.0.bg"));
     none->onClick();
     draw();
     DOCTEST_CHECK_EQ(d.newTask.period, module::todo::Period::None);
-    const auto* due0Restored = ui.find("todo.dialog.newtask.due.0.bg");
-    DOCTEST_REQUIRE(due0Restored != nullptr);
+    DOCTEST_REQUIRE_FIND(due0Restored, ui.find("todo.dialog.newtask.due.0.bg"));
     DOCTEST_CHECK(due0Restored->onClick != nullptr);   // 恢复
     return true;
 })

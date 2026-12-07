@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/image_probe.h
 // 图片尺寸头解码（平台无关接口）。Windows 实现 = WIC 建解码器读首帧宽高；
 // 其它平台 stub 恒 unknown。
 //

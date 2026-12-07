@@ -28,7 +28,6 @@ namespace module::schedule::ui {
 
 namespace {
 
-// ---- 纯逻辑工具 ----
 
 // JSON 字符串转义（值域 = spec_json/action_json 的全部字符串字段）
 std::string escapeJsonString(const std::string& in) {
@@ -415,7 +414,6 @@ core::Result<EditFormState> formFromRecord(const RuleRecord& rec) {
     return core::Result<EditFormState>::ok(f);
 }
 
-// ---- 渲染 ----
 
 namespace {
 

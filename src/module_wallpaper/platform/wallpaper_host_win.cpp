@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/wallpaper_host_win.cpp
 // Win32 桌面宿主：隐藏顶层消息窗 + WorkerW 父窗口 + 宿主/视频/图片子窗口。
 //
 // 线程模型：

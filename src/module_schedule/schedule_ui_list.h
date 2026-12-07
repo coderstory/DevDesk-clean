@@ -1,4 +1,3 @@
-// src/module_schedule/schedule_ui_list.h
 // 定时页（池140 瀑布流重设计）：页头（标题/运行历史/新建唯一入口）固定 +
 // 「系统定时/用户定时」tab 行（wtab，need501 B 底部下划线式）+ 唯一滚动区内瀑布流卡片（列数随宽
 // 断点）。卡面操作面：仅卡头启停开关（need552，用户规则可用；归档与系统项无），
@@ -147,14 +146,12 @@ public:
     // 打开渠道管理弹窗：重读 schedule_channel 行 + 每行密钥存在性（只读是否
     // 已配置，不取值）。
     void openChannels();
-    bool channelsOpen() const { return channelState_.open; }
     const ui::ChannelManagerState& channelStateForTest() const {
         return channelState_;
     }
 
     // ---- 通知中心（need382）----
     void openNotices() { noticeOpen_ = true; }
-    bool noticesOpen() const { return noticeOpen_; }
     // 未读条数（页头按钮角标消费；0 = 不显示角标）
     int noticeUnreadCount() const;
     // 测试缝：直呼宿主动作（headless 用例不走绘制层）

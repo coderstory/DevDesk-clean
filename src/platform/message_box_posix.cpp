@@ -1,4 +1,3 @@
-// src/platform/message_box_posix.cpp
 // 非 macOS 的 POSIX 兜底：无统一的原生阻塞对话框设施（无 MessageBox 等价物、无 osascript），
 // stub 返回 Cancel（调用方语义 = 退出应用）。诚实降级：LOG_WARN 说明本次未与用户交互，
 // 绝不静默假装用户做了选择

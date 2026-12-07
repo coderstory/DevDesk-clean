@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_grid_widget.h
 // EUI 自绘终端网格（need241 v2 度量改造）：快照→行级 run 合并→**逐 run 绝对定位**
 // text 元素（x=列前缀宽和，宽字 ×2cellW）——弃整行空格拼接（列漂移根因，bug244）；
 // 度量来自 TerminalCellMetrics（真实 advance/行高，弃估算）。

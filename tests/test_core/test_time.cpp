@@ -1,7 +1,6 @@
 #include "doctest.h"
 #include "core/time.h"
 
-#include <ctime>
 
 // 期望值必须取自 std::localtime（libc 的独立实现路径），不能拿另一个 core::time helper
 // 当参考：实现整体偏移（如误用 gmtime）时会与被测侧同错自抵消

@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_detail_layout.cpp
 // 智能体任务详情弹窗布局与重设计回归测试（标准壳 ExtraWide 720 + contentHeightProvider +
 // 事实带 + 下划线 Tab + 流式记录卡 + 按 status 着色选中态 + 2 行省略原地展开）。
 //
@@ -14,11 +13,9 @@
 #include "module_agent/agent_store.h"
 #include "platform/http_client.h"
 
-#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <cmath>
-#include <string>
 
 namespace {
 
@@ -133,8 +130,7 @@ REGISTER_TEST(agent_ui_detail_layout_elastic_1600x1000,
                           "单条记录面板高应紧致收拢至 [320,440]，实测 " +
                               std::to_string(panel->frame.height));
 
-    const auto* title = ui2.find("agent.dialog.detail.title");
-    DOCTEST_REQUIRE(title != nullptr);
+    DOCTEST_REQUIRE_FIND(title, ui2.find("agent.dialog.detail.title"));
     DOCTEST_CHECK_EQ(title->text, std::string("标准壳布局任务"));
 
     // 旧三摘要卡与头区重复按钮/kicker 已彻底退场
@@ -147,8 +143,7 @@ REGISTER_TEST(agent_ui_detail_layout_elastic_1600x1000,
 
     // 事实带 + 2px 绿下划线 Tab 在场
     DOCTEST_REQUIRE(ui2.find("agent.dialog.detail.fact") != nullptr);
-    const auto* indicator0 = ui2.find("agent.dialog.detail.nav.item.0.indicator");
-    DOCTEST_REQUIRE(indicator0 != nullptr);
+    DOCTEST_REQUIRE_FIND(indicator0, ui2.find("agent.dialog.detail.nav.item.0.indicator"));
     const auto& tok = core::theme::current();
     DOCTEST_CHECK(nearPx(indicator0->frame.height, 2.0f));
     DOCTEST_CHECK(nearPx(indicator0->color.r, tok.colors.primary.r, 0.02f) &&
@@ -179,8 +174,7 @@ REGISTER_TEST(agent_ui_detail_layout_narrow_700x560,
 
     eui::Ui ui2;
     composeTo(ui2, fx.mod, kScreen700, "layout_narrow_2");
-    const auto* panel = ui2.find("agent.dialog.detail.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui2.find("agent.dialog.detail.panel"));
     DOCTEST_CHECK_MESSAGE(nearPx(panel->frame.width, 604.0f),
                           "窄窗宽应钳至 700-96=604，实测 " +
                               std::to_string(panel->frame.width));
@@ -219,8 +213,7 @@ REGISTER_TEST(agent_ui_detail_layout_shortwide_900x600,
 
     eui::Ui ui2;
     composeTo(ui2, fx.mod, kScreen900, "layout_shortw_2");
-    const auto* panel = ui2.find("agent.dialog.detail.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui2.find("agent.dialog.detail.panel"));
     DOCTEST_CHECK(nearPx(panel->frame.width, 720.0f));
     DOCTEST_CHECK(panel->frame.height <= 600.0f - 96.0f + 0.5f);
 
@@ -348,8 +341,7 @@ REGISTER_TEST(agent_ui_detail_single_run_compact_height_no_400px_void,
     eui::Ui ui2;
     composeTo(ui2, fx.mod, kScreenBig, "compacth_2");
 
-    const auto* panel1 = ui2.find("agent.dialog.detail.panel");
-    DOCTEST_REQUIRE(panel1 != nullptr);
+    DOCTEST_REQUIRE_FIND(panel1, ui2.find("agent.dialog.detail.panel"));
     DOCTEST_CHECK_MESSAGE(panel1->frame.height >= 319.0f &&
                               panel1->frame.height < 440.0f,
                           "单条记录弹窗应紧致收拢，实测高 " +
@@ -368,8 +360,7 @@ REGISTER_TEST(agent_ui_detail_single_run_compact_height_no_400px_void,
     fx.mod.markTasksDirtyForTest();
     eui::Ui ui3;
     composeTo(ui3, fx.mod, kScreenBig, "compacth_3");
-    const auto* panel20 = ui3.find("agent.dialog.detail.panel");
-    DOCTEST_REQUIRE(panel20 != nullptr);
+    DOCTEST_REQUIRE_FIND(panel20, ui3.find("agent.dialog.detail.panel"));
     DOCTEST_CHECK_MESSAGE(nearPx(panel20->frame.height, 640.0f, 1.0f),
                           "20 条记录弹窗高应钳至 640，实测 " +
                               std::to_string(panel20->frame.height));
@@ -451,8 +442,7 @@ REGISTER_TEST(agent_ui_detail_manual_task_hides_next_run,
     eui::Ui ui2;
     composeTo(ui2, fx.mod, kScreenBig, "manualnext_2");
 
-    const auto* trig = ui2.find("agent.dialog.detail.fact.trigger");
-    DOCTEST_REQUIRE(trig != nullptr);
+    DOCTEST_REQUIRE_FIND(trig, ui2.find("agent.dialog.detail.fact.trigger"));
     DOCTEST_CHECK_EQ(trig->text, std::string("手动触发"));
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.fact.next") == nullptr);
 
@@ -463,8 +453,7 @@ REGISTER_TEST(agent_ui_detail_manual_task_hides_next_run,
     DOCTEST_REQUIRE(openDetailDialog(ui3, std::to_string(schedId)));
     eui::Ui ui4;
     composeTo(ui4, fx.mod, kScreenBig, "manualnext_4");
-    const auto* schedNext = ui4.find("agent.dialog.detail.fact.next");
-    DOCTEST_REQUIRE(schedNext != nullptr);
+    DOCTEST_REQUIRE_FIND(schedNext, ui4.find("agent.dialog.detail.fact.next"));
     DOCTEST_CHECK(schedNext->text.rfind("下次 ", 0) == 0);
     return true;
 })
@@ -501,8 +490,7 @@ REGISTER_TEST(agent_ui_detail_claude_hint_unregistered_stays_and_toasts,
     eui::Ui ui2;
     composeTo(ui2, fx.mod, kScreenBig, "unreg_2");
 
-    const auto* hintBtn = ui2.find("agent.dialog.detail.runlist.0.err.hint");
-    DOCTEST_REQUIRE(hintBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(hintBtn, ui2.find("agent.dialog.detail.runlist.0.err.hint"));
     DOCTEST_CHECK_EQ(hintBtn->text, std::string("前往 Claude 配置"));
     DOCTEST_REQUIRE(clickId(ui2, "agent.dialog.detail.runlist.0.err.hint"));
 
@@ -511,8 +499,7 @@ REGISTER_TEST(agent_ui_detail_claude_hint_unregistered_stays_and_toasts,
     // 弹窗未关、路由仍在 Mcp（绝不回退 Home）、且弹出提示 toast
     DOCTEST_CHECK(ui3.find("agent.dialog.detail.panel") != nullptr);
     DOCTEST_CHECK(router.currentPage() == core::PageId::Mcp);
-    const auto* toastMsg = ui3.find("agent.detail.toast.message");
-    DOCTEST_REQUIRE(toastMsg != nullptr);
+    DOCTEST_REQUIRE_FIND(toastMsg, ui3.find("agent.detail.toast.message"));
     DOCTEST_CHECK(toastMsg->text.find("Claude") != std::string::npos);
     return true;
 })

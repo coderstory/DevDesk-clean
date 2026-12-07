@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/fullscreen_geometry.h
 // 全屏判定的纯值计算：零 AppKit / CoreGraphics 依赖，跨平台单测直接覆盖。
 //
 // 判定口径（沿用参考实现实跑结论）：**屏幕被应用窗口铺满就让路** —— 原生全屏与

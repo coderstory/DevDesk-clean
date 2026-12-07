@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/mpv_controller.h
 // mpv 进程 + 命名管道 JSON IPC 控制器（接口与纯逻辑在头文件，跨平台单测可达）。
 //
 // 线程模型：

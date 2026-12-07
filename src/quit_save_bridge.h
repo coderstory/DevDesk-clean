@@ -1,4 +1,3 @@
-// src/quit_save_bridge.h
 // 退出丢稿防线桥（need:291 / bug#537）：模块「有未保存修改」查询/放弃缝 +
 // 退出 guard 体 + 独立确认子窗（不唤起主窗）。模式同 toast_notice_bridge
 // （函数指针缝，真实现由 main.cpp 装配段注入）。

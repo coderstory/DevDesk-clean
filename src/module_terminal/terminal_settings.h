@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_settings.h
 // 终端设置模型 + 持久化（need250 设计 §4.3 字段面；落库口径 = md_view_state 同款：
 // module 自管 app_config 单行 JSON（键 terminal_settings），不经 SettingsStore——
 // module 间零依赖，settings_config 零接触）。空 shell = 平台默认、空 workDir = 用户

@@ -1,4 +1,3 @@
-// src/module_settings/settings_ui_cards.cpp
 // settings 模块 7 张卡（+ GitHub Sync 卡在 github_sync_card.cpp，共 8 卡）：每个可见
 // 区域一个自由函数，吃 CardDrawArgs。元素 event 回调一律按值捕获 std::function——
 // 元素树比一帧活得久，捕引用会悬垂。
@@ -151,15 +150,22 @@ void statusPill(eui::Ui& ui, const std::string& id, const core::theme::Tokens& t
 
 } // namespace
 
+void drawCardBg(eui::Ui& ui, const std::string& id, float w, float h,
+                const core::theme::Tokens& t,
+                const components::theme::ThemeColorTokens& compTheme) {
+    ui.rect(id + ".bg")
+        .position(0.0f, 0.0f)
+        .size(w, h)
+        .color(ui_kit::cardSurface(t))
+        .radius(t.sizes.radiusLarge)
+        .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
+        .border(1.0f, t.colors.borderDefault)
+        .build();
+}
+
 // zIndex(40)：下拉弹层需整卡抬层才能盖过下方卡片（zIndex 只在兄弟间排序），同一 tab 带下拉的卡靠前者必须 z 更高。
 void drawAppearanceCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     // E 批布局统一：标题 16/22 + 内容起始 y=68（全卡统一口径，roundFs 派生见
@@ -175,13 +181,7 @@ void drawAppearanceCard(const CardDrawArgs& args) {
         .zIndex(40)
         .content([&] {
             // S6.1 玻璃退役→白卡 + Sm 阴影 + H10 描边 + H15 轻微半透（kCardGlassAlpha）
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
 
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "外观");
 
@@ -390,13 +390,7 @@ void drawAppearanceCard(const CardDrawArgs& args) {
 // 背景浓度滑杆）+ 对齐统一（label/desc 墨迹居中口径）→ 卡高 240→263（两卡统一，
 // 预算取舍见 kEditorFontCardHeight 注释）。
 void drawEditorFontCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     const float row1Y = editorFontRowY();   // 内容起始 68 锚（100% 档）
@@ -465,13 +459,7 @@ void drawEditorFontCard(const CardDrawArgs& args) {
         .size(w, h)
         .content([&] {
             // S6.1 玻璃退役→白卡 + Sm 阴影 + H10 描边 + H15 轻微半透（kCardGlassAlpha）
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
 
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "通用");
             // 行 1：开机自启动（POSIX 不支持整行不建，卡高不变，阴影留白）
@@ -560,13 +548,7 @@ void drawEditorFontCard(const CardDrawArgs& args) {
 // Router。home/settings 恒启用，不提供开关。格内 name/desc 在窄列（最小窗 colW=348）
 // 必然超宽 → 省略号兜底（标准降级，用户拍板接受）。
 void drawModulesCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     struct ModuleMeta {
         const char* moduleId;
@@ -605,13 +587,7 @@ void drawModulesCard(const CardDrawArgs& args) {
         .content([&] {
             const auto compThemeTop = core::theme::componentTokensWeChat(t);
             // S6.1 玻璃退役→白卡 + Sm 阴影 + H10 描边 + H15 轻微半透（kCardGlassAlpha）
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compThemeTop, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compThemeTop);
 
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "模块");
             cardDesc(ui, id, t, 40.0f, w - 56.0f, 16.0f,
@@ -751,13 +727,7 @@ void drawModulesCard(const CardDrawArgs& args) {
 }
 
 void drawProxyCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     // 三带几何（need155 重设计，单一来源 settings_ui_logic.h）：带1 标题+状态胶囊
     //（y=16、行盒 28）→ 带2 配置行（y=56、FormRow 行高 36）→ 条件带3 警告染底容器
@@ -784,13 +754,7 @@ void drawProxyCard(const CardDrawArgs& args) {
         .content([&] {
             const auto compTheme = core::theme::componentTokensWeChat(t);
             // S6.1 玻璃退役→白卡 + Sm 阴影 + H10 描边 + H15 轻微半透（kCardGlassAlpha）
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
 
             auto* svc = in.proxy;
 
@@ -1012,13 +976,7 @@ void drawProxyCard(const CardDrawArgs& args) {
 // mcpCommandRowY/mcpCommandRowHeight/mcpCardHeightFor）；端口行 = 草稿 + 提交
 //（回车 /「应用」/ Esc 丢弃），反馈位在端口行说明列，不经 setStatus。
 void drawMcpCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     const float rowH = logFieldHeight();
@@ -1040,13 +998,7 @@ void drawMcpCard(const CardDrawArgs& args) {
     ui.stack(id)
         .size(w, h)
         .content([&] {
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
 
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "MCP 服务");
             // 153 批：desc 说明文本按老板令删除（【本机 127.0.0.1 提供 MCP 工具
@@ -1169,25 +1121,13 @@ void drawMcpCard(const CardDrawArgs& args) {
 // 112 + 16（半宽/堆叠宽卡下右锚会让标签与开关脱开成纯空白）。B6：行 y/行盒随 roundFs
 // 派生，开关 44×24 字面值不缩放（放大档行盒高过开关 → 居中补位）。
 void drawReminderCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
     const auto compTheme = core::theme::componentTokensWeChat(t);
 
     ui.stack(id)
         .size(w, h)
         .content([&] {
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "提醒弹窗");
             // 说明带左对齐挂 28 左轨（cardDesc 同款，废除右对齐挂标题行）。
             // 窄窗（review 260 P2-2）：改 2 行（行高 18、盒 36）不单行省略——
@@ -1263,13 +1203,7 @@ void drawReminderCard(const CardDrawArgs& args) {
 // 列几何走 ui_kit::columnX），hint 从行内尾注并一行下移（hintRowBelowY），
 // 卡高 170→144。行 y 单一来源 settings_ui_logic.h（logRow1LabelY，100% = 68）。
 void drawLogCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
     const float pageY = args.pageY;
     const float screenH = args.screenH;
 
@@ -1288,13 +1222,7 @@ void drawLogCard(const CardDrawArgs& args) {
         .zIndex(30)
         .content([&] {
             // S6.1 玻璃退役→白卡 + Sm 阴影（日志卡原本无 bg，新增）+ H10 描边 + H15 轻微半透（kCardGlassAlpha）
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
 
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "日志");
 
@@ -1401,13 +1329,7 @@ void drawLogCard(const CardDrawArgs& args) {
 // 落点理由：通用/模块 tab 卡区高度已贴最小窗零滚动上限，本 tab 查看卡是
 // FillRemainder，新增固定高卡只缩小查看区不产生页级滚动。
 void drawDatabaseBackupCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     const float rowY = roundFs(64.0f);
@@ -1417,13 +1339,7 @@ void drawDatabaseBackupCard(const CardDrawArgs& args) {
         .size(w, h)
         .zIndex(30)
         .content([&] {
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "数据备份");
             cardDesc(ui, id, t, 40.0f, std::max(0.0f, w - 56.0f), 16.0f,
                      "每小时整点备份数据库，滚动保留最近 24 份");
@@ -1452,13 +1368,7 @@ void drawDatabaseBackupCard(const CardDrawArgs& args) {
 
 // logTail 是内存快照（读盘在后台线程），本方法只渲染；刷新按钮只置 dirty 标记。
 void drawLogViewCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
 
     const auto compTheme = core::theme::componentTokensWeChat(t);
     // 日志行距随字号派生（B6）：行盒 16 固定 + 字号放大 = 行行叠印
@@ -1467,13 +1377,7 @@ void drawLogViewCard(const CardDrawArgs& args) {
         .size(w, h)
         .content([&] {
             // S6.1 玻璃退役→白卡 + Sm 阴影（日志查看卡原本无 bg，新增）+ H10 描边 + H15 轻微半透（kCardGlassAlpha）
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f).size(w, h)
-                .color(ui_kit::cardSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(components::theme::shadow(compTheme, 3.0f, 1.0f, 0.04f, 0.02f))
-                .border(1.0f, t.colors.borderDefault)
-                .build();
+            drawCardBg(ui, id, w, h, t, compTheme);
 
             const float btnW = 96.0f;
             cardTitle(ui, id, t, 16.0f, w - 56.0f - (btnW + 8.0f) * 2.0f, 22.0f, 22.0f,

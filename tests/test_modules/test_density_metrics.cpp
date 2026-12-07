@@ -1,4 +1,3 @@
-// tests/test_modules/test_density_metrics.cpp
 // need534（批次 D）契约护栏：页面布局密度档的平台拆分。
 //
 // 两件事分开守：

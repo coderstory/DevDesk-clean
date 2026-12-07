@@ -1,4 +1,3 @@
-// tests/test_platform/test_prevent_sleep.cpp
 // platform::prevent_sleep 覆盖（need575 设置-通用「防止系统休眠」，仅 Windows
 // 真实生效）：状态槽请求态断言——setPreventSleep 下发后 requested() 反映最近
 // 一次成功值，模块/启动调用链用同一读口断言（全平台可测，mac no-op 同构）。

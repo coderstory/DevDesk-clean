@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_mode_switch_perf.cpp
 // 池369（P1）：md 模式 tab 切换冻结量化探针（纯码模式波末验证批的测量仪器）。
 // 修复（视口裁剪 + contentHeightProvider 供高）前后各跑一次，对比逐帧耗时与
 // 每帧文本元素数（修复前基线：60KB 文档切换帧 3.1-11.3s / 稳态帧 0.9-13.7s /
@@ -12,13 +11,10 @@
 
 #include <core/render/text.h>
 #include <core/dsl_runtime.h>
-#include <eui/dsl_base.h>
 
 #include <chrono>
-#include <cstdio>
 #include <ratio>
-#include <string>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
 
@@ -91,18 +87,12 @@ REGISTER_TEST(md_mode_switch_perf_probe_small,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "note.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* tag) -> double {
         const auto t0 = std::chrono::steady_clock::now();
-        ui.begin("msw");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "msw");
         const double composeMs = msSince(t0);
         std::fprintf(stderr,
                      "[modesw][small] %-10s compose+layout=%.1fms texts=%zu\n",
@@ -120,8 +110,7 @@ REGISTER_TEST(md_mode_switch_perf_probe_small,
     };
 
     frame("open");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("edit");   // 打开笔记：编辑态
@@ -170,18 +159,12 @@ REGISTER_TEST(md_mode_switch_perf_probe_large,
     DOCTEST_REQUIRE(env.db != nullptr);
     DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "note.md", text));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&](const char* tag) -> double {
         const auto t0 = std::chrono::steady_clock::now();
-        ui.begin("mswl");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "mswl");
         const double composeMs = msSince(t0);
         std::fprintf(stderr,
                      "[modesw][large] %-10s compose+layout=%.1fms texts=%zu\n",
@@ -199,8 +182,7 @@ REGISTER_TEST(md_mode_switch_perf_probe_large,
     };
 
     frame("open");
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     DOCTEST_REQUIRE(fileRow->onClick != nullptr);
     fileRow->onClick();
     frame("edit");

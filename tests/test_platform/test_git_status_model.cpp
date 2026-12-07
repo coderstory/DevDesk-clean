@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_status_model.cpp
 // git 管理器重设计（need:291）：变更列表新模型 GitChangeListModel 消费面——
 //   ① rebuild 分桶（Staged/Unstaged 两组头）+ 组内去重、跨组不去重（D6-A 行为
 //      变更点：旧 GitChangesModel 双侧合并一条 → 现两组各一行）+ 组内字节序；
@@ -15,9 +14,6 @@
 #include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
-#include <filesystem>
-#include <string>
-#include <vector>
 
 namespace fs = std::filesystem;
 using module::git::ChangeListRow;

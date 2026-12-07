@@ -1,12 +1,9 @@
-// tests/test_platform/test_terminal_vterm_mouse.cpp
 // platform::VtermCore 鼠标上报（DECSET 1000/1002/1003 跟踪 + libvterm SGR 编码）。
 // 用例面：点击/拖动/自由移动/滚轮/关闭模式/多参合并形/跨 chunk/备屏 getter。
 // 字节锁值 = libvterm mouse.c 编码（SGR）= `ESC [ < code ; col+1 ; row+1 M|m`，
 // 坐标 0 基进、1 基出（列在前）；motion 码 32+ 为拖动、35 为无键移动、64/65 为滚轮。
 #include "doctest.h"
 
-#include <cstdint>
-#include <string>
 
 #include "platform/terminal/terminal_vterm_core.h"
 

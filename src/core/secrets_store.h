@@ -1,4 +1,3 @@
-// src/core/secrets_store.h
 // 应用密钥专表 app_secrets（need305）薄封装：运行时三处密钥通道
 //（memory.llm / devdesk.schedule）统一走本表，键名 (service, account)
 // 与调用方常量一一对应。value 恒为分平台保护形态

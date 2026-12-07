@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_logic.h
 // GitHub Sync 编排层的纯件：不碰 Ui / 不碰网络 / 不碰 DB，判据全部可单测。
 // 网络与 DB 的编排在 settings_module.cpp；本头只放「给定输入必然唯一输出」的规则。
 #pragma once

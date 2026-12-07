@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_input_router.cpp
 // M2 Task 1：输入路由抽缝等价性——拖选锚点/头、滚动清选区、滚轮档位换算与钳制。
 // 断言口径对齐抽缝前 terminal_page.cpp 的 press/move/release/onScroll 逐行语义。
 #include "doctest.h"

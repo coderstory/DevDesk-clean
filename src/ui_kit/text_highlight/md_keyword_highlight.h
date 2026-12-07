@@ -1,4 +1,3 @@
-// src/ui_kit/text_highlight/md_keyword_highlight.h
 // 代码关键字多色词法器：围栏源码 → 按语言着色的 runs（关键字/字符串/注释/
 //   数字/默认 五色）。纯函数、零依赖、可单测；供 md_preview_highlight 的 CodeFence 路径，
 //   编辑器侧仍整行单 code 色。

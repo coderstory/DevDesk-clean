@@ -4,7 +4,6 @@
 // 断言节点存在/不存在，不退回状态枚举；二维码矩阵用真实编码器产出（与探针同源）。
 #include "doctest.h"
 
-#include <eui/dsl_base.h>
 #include <eui/detail/dsl_app_state.h>  // dslAppState（contentScale 注入；独立头无 impl 全套定义）
 // app:: 其余运行时符号由同 exe 的 test_settings.cpp（impl include 唯一 TU）供给；
 // 本 TU 再 include impl 会生成第二份 header 强符号（devdesk_tests 链接 ODR 撞）。
@@ -24,10 +23,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <functional>
-#include <string>
-#include <vector>
 
 namespace {
 
@@ -144,21 +139,17 @@ REGISTER_TEST(web_access_card_closed_state,
     test_support::HeadlessFrame f("webaccessclosed");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, "web.closed", snap);
-        const auto* title = ui.find("web.closed.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("web.closed.title"));
         DOCTEST_CHECK(title->text.find("网页终端") != std::string::npos);
-        const auto* swLabel = ui.find("web.closed.switch.label");
-        DOCTEST_REQUIRE(swLabel != nullptr);
+        DOCTEST_REQUIRE_FIND(swLabel, ui.find("web.closed.switch.label"));
         DOCTEST_CHECK(swLabel->text.find("启用网页终端") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.closed.sw.track") != nullptr);
         DOCTEST_CHECK(ui.find("web.closed.port.input") != nullptr);
         DOCTEST_CHECK(ui.find("web.closed.addr.empty") == nullptr);
         DOCTEST_CHECK(ui.find("web.closed.diag.logdir") == nullptr);
-        const auto* bind = ui.find("web.closed.bind.empty");
-        DOCTEST_REQUIRE(bind != nullptr);
+        DOCTEST_REQUIRE_FIND(bind, ui.find("web.closed.bind.empty"));
         DOCTEST_CHECK(bind->text.find("开启网页终端后可在此绑定") != std::string::npos);
-        const auto* diag = ui.find("web.closed.diag.title");
-        DOCTEST_REQUIRE(diag != nullptr);
+        DOCTEST_REQUIRE_FIND(diag, ui.find("web.closed.diag.title"));
         DOCTEST_CHECK(diag->text.find("自诊信息") != std::string::npos);
         return true;
     }));
@@ -181,22 +172,18 @@ REGISTER_TEST(web_access_card_unbound_state,
         DOCTEST_CHECK(ui.find("web.unbound.qr.countdown") == nullptr);
         DOCTEST_CHECK(ui.find("web.unbound.qr.refresh") == nullptr);
         DOCTEST_CHECK(ui.find("web.unbound.qr.desc") == nullptr);
-        const auto* step1 = ui.find("web.unbound.step1.text");
-        DOCTEST_REQUIRE(step1 != nullptr);
+        DOCTEST_REQUIRE_FIND(step1, ui.find("web.unbound.step1.text"));
         DOCTEST_CHECK(step1->text.find("扫二维码") != std::string::npos);
-        const auto* step2 = ui.find("web.unbound.step2.text");
-        DOCTEST_REQUIRE(step2 != nullptr);
+        DOCTEST_REQUIRE_FIND(step2, ui.find("web.unbound.step2.text"));
         DOCTEST_CHECK(step2->text.find("6 位数字") != std::string::npos);
-        const auto* note = ui.find("web.unbound.step.note");
-        DOCTEST_REQUIRE(note != nullptr);
+        DOCTEST_REQUIRE_FIND(note, ui.find("web.unbound.step.note"));
         DOCTEST_CHECK(note->text.find("均可") != std::string::npos);
         // 确认行：六位码 input + 确认绑定主钮（快照剩余次数满 → 无错误行）
         DOCTEST_CHECK(ui.find("web.unbound.code.input") != nullptr);
         DOCTEST_CHECK(ui.find("web.unbound.bind.confirm") != nullptr);
         DOCTEST_CHECK(ui.find("web.unbound.bind.err") == nullptr);
         DOCTEST_CHECK(ui.find("web.unbound.bind.skip") != nullptr);
-        const auto* portLabel = ui.find("web.unbound.diag.port.label");
-        DOCTEST_REQUIRE(portLabel != nullptr);
+        DOCTEST_REQUIRE_FIND(portLabel, ui.find("web.unbound.diag.port.label"));
         DOCTEST_CHECK(portLabel->text.find("监听地址") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.unbound.diag.port") != nullptr);
         DOCTEST_CHECK(ui.find("web.unbound.diag.online.label") != nullptr);
@@ -235,8 +222,7 @@ REGISTER_TEST(web_access_card_qr_seam_merge,
                                    static_cast<std::size_t>(c)] != 0;
     };
     // 收集树里全部 qr.m rect，frame 反推模块半开区段（r0,c0,r1,c1）
-    const auto* bg = ui.find("web.unbound.qr.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("web.unbound.qr.bg"));
     const float mod = bg->frame.width / static_cast<float>(n + 8);  // +8=两侧静区
     std::vector<std::array<int, 4>> segs;
     std::function<void(const core::dsl::Element*)> walk =
@@ -337,8 +323,7 @@ REGISTER_TEST(web_access_card_qr_pixel_grid,
     app::detail::dslAppState().contentScale =
         1.0f;  // 进程级单例：测完还原，防污染同二进制其余用例
     eui::Ui& ui = *f.ui;
-    const auto* bg = ui.find("web.grid.qr.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("web.grid.qr.bg"));
     const float scale = 1.354f;
     auto onGrid = [scale](float logical) {
         const float phys = logical * scale;
@@ -378,24 +363,19 @@ REGISTER_TEST(web_access_card_bound_state,
     test_support::HeadlessFrame f("webaccessbound");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, "web.bound", snap);
-        const auto* state = ui.find("web.bound.bind.state");
-        DOCTEST_REQUIRE(state != nullptr);
+        DOCTEST_REQUIRE_FIND(state, ui.find("web.bound.bind.state"));
         DOCTEST_CHECK(state->text.find("验证器已绑定") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.bound.bind.dot") != nullptr);
-        const auto* time = ui.find("web.bound.bind.time");
-        DOCTEST_REQUIRE(time != nullptr);
+        DOCTEST_REQUIRE_FIND(time, ui.find("web.bound.bind.time"));
         DOCTEST_CHECK(time->text.find("绑定时间：") != std::string::npos);
-        const auto* hint = ui.find("web.bound.bind.hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("web.bound.bind.hint"));
         DOCTEST_CHECK(hint->text.find("6 位码") != std::string::npos);
         // need583 §4.6 删除项：左列「最近登录」行删（右列自诊同名去重）
         DOCTEST_CHECK(ui.find("web.bound.bind.last") == nullptr);
-        const auto* unbindBtn = ui.find("web.bound.unbind");
-        DOCTEST_REQUIRE(unbindBtn != nullptr);
+        DOCTEST_REQUIRE_FIND(unbindBtn, ui.find("web.bound.unbind"));
         // EUI components::button 文案恒为逐态实现 .text.normal（core::Color 默认
         // alpha=1 → 必走 states 变体，无裸 .text 子节点）——同 test_agent_ui 口径
-        const auto* unbindLabel = ui.find("web.bound.unbind.text.normal");
-        DOCTEST_REQUIRE(unbindLabel != nullptr);
+        DOCTEST_REQUIRE_FIND(unbindLabel, ui.find("web.bound.unbind.text.normal"));
         DOCTEST_CHECK(unbindLabel->text.find("解绑") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.bound.qr.bg") == nullptr);
         // need583：旧内联确认行（confirm.*）由 D1 弹窗替代——本卡零 confirm.* 节点
@@ -417,8 +397,7 @@ REGISTER_TEST(web_access_card_error_state,
     test_support::HeadlessFrame f("webaccesserror");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, "web.error", snap);
-        const auto* err = ui.find("web.error.error");
-        DOCTEST_REQUIRE(err != nullptr);
+        DOCTEST_REQUIRE_FIND(err, ui.find("web.error.error"));
         DOCTEST_CHECK(err->text.find("端口") != std::string::npos);
         return true;
     }));
@@ -478,8 +457,7 @@ REGISTER_TEST(web_access_card_wrong_code_state,
     test_support::HeadlessFrame f("webaccesswrongcode");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, "web.wrong", snap4);
-        const auto* err = ui.find("web.wrong.bind.err");
-        DOCTEST_REQUIRE(err != nullptr);
+        DOCTEST_REQUIRE_FIND(err, ui.find("web.wrong.bind.err"));
         DOCTEST_CHECK(err->text.find("验证码不对") != std::string::npos);
         DOCTEST_CHECK(err->text.find("还剩 4 次") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.wrong.code.input") != nullptr);
@@ -489,8 +467,7 @@ REGISTER_TEST(web_access_card_wrong_code_state,
     const auto snap1 = wrongCodeSnapshot(1);
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, "web.lasttry", snap1);
-        const auto* err = ui.find("web.lasttry.bind.err");
-        DOCTEST_REQUIRE(err != nullptr);
+        DOCTEST_REQUIRE_FIND(err, ui.find("web.lasttry.bind.err"));
         DOCTEST_CHECK(err->text.find("最后 1 次尝试") != std::string::npos);
         return true;
     }));
@@ -507,8 +484,7 @@ REGISTER_TEST(web_access_card_locked_state,
         // input 无 disabled 态 → 静态同构盒（非交互即不可输入）
         DOCTEST_CHECK(ui.find("web.locked.code.input") == nullptr);
         DOCTEST_CHECK(ui.find("web.locked.code.lockbox") != nullptr);
-        const auto* lockText = ui.find("web.locked.bind.lock");
-        DOCTEST_REQUIRE(lockText != nullptr);
+        DOCTEST_REQUIRE_FIND(lockText, ui.find("web.locked.bind.lock"));
         DOCTEST_CHECK(lockText->text.find("尝试次数过多，已锁定") !=
                       std::string::npos);
         DOCTEST_CHECK(ui.find("web.locked.bind.err") == nullptr);
@@ -525,12 +501,10 @@ REGISTER_TEST(web_access_card_collapsed_state,
     test_support::HeadlessFrame f("webaccesscollapsed");
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
         fx.draw(ui, "web.collapsed", snap);
-        const auto* text = ui.find("web.collapsed.s4.text");
-        DOCTEST_REQUIRE(text != nullptr);
+        DOCTEST_REQUIRE_FIND(text, ui.find("web.collapsed.s4.text"));
         DOCTEST_CHECK(text->text.find("尚未绑定") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.collapsed.s4.start") != nullptr);
-        const auto* hint = ui.find("web.collapsed.s4.hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("web.collapsed.s4.hint"));
         DOCTEST_CHECK(hint->text.find("6 位码") != std::string::npos);
         DOCTEST_CHECK(ui.find("web.collapsed.qr.bg") == nullptr);
         DOCTEST_CHECK(ui.find("web.collapsed.code.input") == nullptr);
@@ -552,20 +526,17 @@ REGISTER_TEST(web_access_card_geometry,
         return true;
     }));
     eui::Ui& ui = *f.ui;  // 帧后读 frame（seam 用例同前提：layout 已完成）
-    const auto* qrBg = ui.find("web.geo.qr.bg");
-    DOCTEST_REQUIRE(qrBg != nullptr);
+    DOCTEST_REQUIRE_FIND(qrBg, ui.find("web.geo.qr.bg"));
     // QR 盒按物理整模块对齐（floor）：渲染盒 = modPx×total，恒 ≤ 160 槽、差 < total；
     // 有效 QR 版本的 total（qrSize+8 静区）都除不尽 160，「恰好 160」在对齐口径下不成立
     const int qrTotal = s1.qrSize + 8;
     DOCTEST_CHECK(qrBg->frame.width <= 160.0f);
     DOCTEST_CHECK(qrBg->frame.width > 160.0f - static_cast<float>(qrTotal));
     DOCTEST_CHECK(std::fabs(qrBg->frame.width - qrBg->frame.height) < 0.01f);
-    const auto* confirmBtn = ui.find("web.geo.bind.confirm");
-    DOCTEST_REQUIRE(confirmBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(confirmBtn, ui.find("web.geo.bind.confirm"));
     DOCTEST_CHECK(std::fabs(confirmBtn->frame.width - 96.0f) < 0.5f);
     DOCTEST_CHECK(std::fabs(confirmBtn->frame.height - 40.0f) < 0.5f);
-    const auto* codeInput = ui.find("web.geo.code.input");
-    DOCTEST_REQUIRE(codeInput != nullptr);
+    DOCTEST_REQUIRE_FIND(codeInput, ui.find("web.geo.code.input"));
     DOCTEST_CHECK(std::fabs(codeInput->frame.width - 200.0f) < 0.5f);
     DOCTEST_CHECK(std::fabs(codeInput->frame.height - 40.0f) < 0.5f);
 
@@ -626,19 +597,15 @@ REGISTER_TEST(web_access_card_unbind_dialog,
         return true;
     }));
     eui::Ui& ui = *f.ui;
-    const auto* title = ui.find("settings.web.unbind.title");
-    DOCTEST_REQUIRE(title != nullptr);
+    DOCTEST_REQUIRE_FIND(title, ui.find("settings.web.unbind.title"));
     DOCTEST_CHECK(title->text.find("解绑验证器") != std::string::npos);
-    const auto* body1 = ui.find("settings.web.unbind.body1");
-    DOCTEST_REQUIRE(body1 != nullptr);
+    DOCTEST_REQUIRE_FIND(body1, ui.find("settings.web.unbind.body1"));
     DOCTEST_CHECK(body1->text.find("立即失效") != std::string::npos);
     DOCTEST_CHECK(ui.find("settings.web.unbind.body2") != nullptr);
     DOCTEST_CHECK(ui.find("settings.web.unbind.cancel") != nullptr);
-    const auto* confirm = ui.find("settings.web.unbind.confirm");
-    DOCTEST_REQUIRE(confirm != nullptr);
+    DOCTEST_REQUIRE_FIND(confirm, ui.find("settings.web.unbind.confirm"));
     // 同上：弹窗壳按钮走 EUI components::button，文案在 .text.normal
-    const auto* confirmLabel = ui.find("settings.web.unbind.confirm.text.normal");
-    DOCTEST_REQUIRE(confirmLabel != nullptr);
+    DOCTEST_REQUIRE_FIND(confirmLabel, ui.find("settings.web.unbind.confirm.text.normal"));
     DOCTEST_CHECK(confirmLabel->text.find("解绑") != std::string::npos);
     // open=false：整弹窗零渲染
     DOCTEST_CHECK(f.frame([&](eui::Ui& ui2) {

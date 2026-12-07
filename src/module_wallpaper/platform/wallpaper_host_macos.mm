@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/wallpaper_host_macos.mm
 // macOS 桌面层壁纸宿主：一扇铺满主屏的 borderless 窗口挂在桌面层
 // （CGWindowLevelForKey(kCGDesktopWindowLevelKey)，位于系统壁纸之上、桌面图标之下），
 // 窗口里并列挂着视频层（AVPlayerLayer）与图片层（自绘 CALayer）。

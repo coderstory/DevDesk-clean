@@ -1,4 +1,3 @@
-// src/ui_kit/button.h
 // presentation 能力层：微信风格四级按钮 helper（spec §4.1）。
 // 本层被 module_* 与 app 层链接，core / platform 不得反向依赖；被各页面共用。
 //

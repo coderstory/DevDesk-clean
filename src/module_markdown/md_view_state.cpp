@@ -1,4 +1,3 @@
-// src/module_markdown/md_view_state.cpp
 // markdown 视图状态的 app_config 表存取（接口见 md_view_state.h）。
 // 整份状态存为 app_config 一行（键 markdown_view_state），原 JSON 文件已退役、不迁移；
 // 单写者（markdown 模块页）且整存整取，故不按顶层键拆行。
@@ -56,8 +55,7 @@ core::Result<MarkdownViewState> MarkdownViewStateStore::loadChecked() const {
             core::ErrorCode::NotFound,
             "应用数据库未就绪（core::appDatabase() 为空）");
     }
-    auto raw = core::ui_view_state::getOrMigrate(
-        *db_, kMarkdownViewStateModule, kMarkdownViewStateKey);
+    auto raw = core::ui_view_state::get(*db_, kMarkdownViewStateModule);
     if (raw.isFail()) {
         // 键不存在 = 首次启动（正常路径，静默用默认）；表不存在 / SQL 失败 = 真故障，报出来。
         if (raw.errorCode() == core::ErrorCode::NotFound) {

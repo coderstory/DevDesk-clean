@@ -1,4 +1,3 @@
-// tests/test_modules/test_notify_tool.cpp
 // app.notify 工具契约（spec §7.4：Receipt 状态 → 输出 JSON 映射）：
 //   1) 受理 → status=accepted / deliveredVia=system / id / truncated；
 //   2) 去重 / 限速 → deliveredVia=none，fallback 零调用（不算失败）；
@@ -15,9 +14,6 @@
 #include "platform/notification.h"
 
 #include <stdexcept>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
 

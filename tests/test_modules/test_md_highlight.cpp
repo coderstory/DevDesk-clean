@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_highlight.cpp
 // 编辑器行级 Markdown 高亮器单测：scanFences 围栏区间 / runsForLine 各 token 的字节区间与
 // 颜色 / 色表映射 / 无头接线 / 万行可视窗重亮耗时。
 // 跨文件前提：
@@ -17,18 +16,13 @@
 using module::markdown::kEditorInputId;
 
 #include <components/input.h>
-#include <eui/dsl_base.h>
 
 #include <algorithm>
 #include <chrono>
-#include <cstdio>
-#include <filesystem>
 #include <fstream>
-#include <memory>
 #include <ratio>
-#include <string>
 #include <system_error>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_markdown_module();
 
@@ -417,12 +411,9 @@ REGISTER_TEST(md_highlight_wiring,
     DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md",
                                   "# 标题\n`代码` 正文\n"));
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     auto frame = [&]() {
         ui.begin("mdhl");
@@ -432,8 +423,7 @@ REGISTER_TEST(md_highlight_wiring,
 
     // 帧1 打开笔记（树行点击），帧2 钉住视口后再取行元素
     frame();
-    const auto* fileRow = ui.find("md.tree.node.1.row");
-    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
     fileRow->onClick();
     frame();
     using InputState = components::input_detail::InputModel::InputState;
@@ -446,8 +436,7 @@ REGISTER_TEST(md_highlight_wiring,
 
     // lineStyles 已接线且产出 runs：第 0 行（# 标题）1 个 marker run，
     // 颜色 = 当前主题 textTertiary
-    const auto* line0 = ui.find("md.editor.input.text.0");
-    DOCTEST_REQUIRE(line0 != nullptr);
+    DOCTEST_REQUIRE_FIND(line0, ui.find("md.editor.input.text.0"));
     DOCTEST_CHECK_EQ(line0->text, std::string("# 标题"));
     DOCTEST_REQUIRE_EQ(line0->textRuns.size(), static_cast<size_t>(1));
     DOCTEST_CHECK_EQ(line0->textRuns[0].byteStart, 0);
@@ -456,8 +445,7 @@ REGISTER_TEST(md_highlight_wiring,
                           core::theme::current().colors.textTertiary));
 
     // 第 1 行（`代码` 正文）：整段代码 span（含反引号）= success 色
-    const auto* line1 = ui.find("md.editor.input.text.1");
-    DOCTEST_REQUIRE(line1 != nullptr);
+    DOCTEST_REQUIRE_FIND(line1, ui.find("md.editor.input.text.1"));
     DOCTEST_REQUIRE_EQ(line1->textRuns.size(), static_cast<size_t>(1));
     DOCTEST_CHECK_EQ(line1->textRuns[0].byteStart, 0);
     DOCTEST_CHECK_EQ(line1->textRuns[0].byteEnd, 8);  // ` + 代码(6B) + `
@@ -473,8 +461,7 @@ REGISTER_TEST(md_highlight_wiring,
         const auto& st = ui.state<InputState>(kEditorInputId);
         DOCTEST_CHECK_EQ(st.styleRevision, revBefore + 1);
     }
-    const auto* line1Light = ui.find("md.editor.input.text.1");
-    DOCTEST_REQUIRE(line1Light != nullptr);
+    DOCTEST_REQUIRE_FIND(line1Light, ui.find("md.editor.input.text.1"));
     DOCTEST_REQUIRE_EQ(line1Light->textRuns.size(), static_cast<size_t>(1));
     DOCTEST_CHECK(colorEq(line1Light->textRuns[0].color,
                           core::theme::current().colors.success));

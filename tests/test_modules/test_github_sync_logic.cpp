@@ -1,4 +1,3 @@
-// tests/test_modules/test_github_sync_logic.cpp
 // GitHub Sync 编排纯件单测：状态机 / 内容哈希 / 体积上限 / 变更集 / 备份名。
 // 零模块实例化、零网络、零 DB（github_sync_logic.h 的边界承诺）。
 #include "doctest.h"
@@ -7,11 +6,7 @@
 #include "core/logging.h"
 #include "github_sync_logic.h"
 
-#include <cstdint>
-#include <filesystem>
 #include <fstream>
-#include <sstream>
-#include <string>
 
 namespace g = module::settings::gsync;
 

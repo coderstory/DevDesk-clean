@@ -1,4 +1,3 @@
-// src/platform/exec_capture_win.cpp
 // Windows 实现：SearchPathW 探测 PATH + CreateProcessW 跑子进程（不弹窗，捕获退出码）。
 #include "exec_capture.h"
 

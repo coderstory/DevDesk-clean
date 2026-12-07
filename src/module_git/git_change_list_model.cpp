@@ -1,4 +1,3 @@
-// src/module_git/git_change_list_model.cpp
 #include "git_change_list_model.h"
 
 #include <algorithm>

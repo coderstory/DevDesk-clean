@@ -1,4 +1,3 @@
-// src/ui_kit/confirm_window_shell.cpp
 // 独立置顶确认子窗壳实现（契约见 confirm_window_shell.h）。
 #include "ui_kit/confirm_window_shell.h"
 

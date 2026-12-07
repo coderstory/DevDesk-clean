@@ -1,4 +1,3 @@
-// tests/test_modules/test_message_blocks.cpp
 // agent_messages.contentJson 的块级编解码 + 预览/摘要/高度估算用例。
 // 跨文件前提：
 //   - 契约以 module_agent/message_blocks.h 头注释为准：decodeMessageBlocks 把 blocks 数组解成
@@ -19,10 +18,6 @@
 #include <core/render/text.h>
 
 #include <cmath>
-#include <set>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace {
 

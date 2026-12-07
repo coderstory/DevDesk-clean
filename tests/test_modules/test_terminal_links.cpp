@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_links.cpp
 // M2 Task 7：终端行内链接识别（URL / 绝对路径）纯逻辑单测。
 // 钉死：截止/剥尾规则、路径前缀与排除项、CJK 列口径、多链接升序不重叠、linkAtColumn 边界。
 #include "doctest.h"

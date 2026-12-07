@@ -1,4 +1,3 @@
-// src/module_schedule/schedule_module.h
 // 定时调度模块（波 S7a）：Module 接口骨架 + 宿主装配。
 // 持有 ScheduleStore（DB）、ChannelRegistry（内置四渠道）、
 // ScheduleProviderRegistry（系统定时只读来源，S8 接）与列表页 UI。

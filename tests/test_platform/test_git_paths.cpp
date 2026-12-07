@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_paths.cpp
 // 中文/非 ASCII + 空格路径全链 POC（need:8 批次一 POC-②；方案 §8 风险 2）：
 // 临时目录本身带中文+空格 → git init → 中文/空格文件名 commit → open/status/diff/
 // isIgnored 全链 UTF-8 语义实证（Windows 侧 git CLI 路径编码实测点）。
@@ -11,10 +10,7 @@
 #include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
-#include <filesystem>
-#include <string>
 #include <system_error>
-#include <utility>
 
 namespace fs = std::filesystem;
 using platform::git::DiffBasis;

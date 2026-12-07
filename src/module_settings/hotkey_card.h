@@ -1,4 +1,3 @@
-// src/module_settings/hotkey_card.h
 // 设置页「快捷键」卡（need556 F5）：2 行动作平铺（显示/隐藏窗口、直达终端，
 // 按 kGlobalHotkeyActions 表遍历 = 注册表驱动扩展位），行内三栏
 //（动作名 | 组合显示框 | 录制/清除钮），行下提示槽承载四类提示（无效拦截 /

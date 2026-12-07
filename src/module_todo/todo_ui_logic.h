@@ -455,31 +455,6 @@ inline eui::Color priorityTintBg(Priority p, const core::theme::Tokens& t,
     return eui::mixColor(base, priorityColor(p, t), strength);
 }
 
-// ① 看板卡底的 H16 实际口径 = todo_ui_board.cpp cardFaceColor：surface 白底向优先级色
-// 混 kTodoTintAlpha=0.12（Low=success/Medium=warning/High=error），None 档纯白 cardSurface
-// 不染、与列无关。本 helper 的 None 分支是列色淡染语义，与该口径不一致，当前无调用方；
-// 色相与 hover/active 反馈叠加而非互相覆盖
-inline eui::Color priorityCardBg(Priority p, const core::theme::Tokens& t,
-                                 const eui::Color& base,
-                                 const std::optional<eui::Color>& columnColor = std::nullopt) {
-    if (p == Priority::None) {
-        return columnColor.has_value() ? eui::mixColor(base, *columnColor, 0.12f) : base;
-    }
-    return priorityTintBg(p, t, base, priorityTintStrength(p));
-}
-
-// ② 按钮选中档强度：不取 1.0 实色——实色底配单一前景 token 总有一档掉到 4.5:1 以下；0.65 深 tint 四档均 ≥ 5.9:1。
-// UAT2 收口（D批后 High 未选中顶档 0.55 与本选中档重合、两态仅靠边框区分）：选中档提 0.65 与强度表
-// 顶档 0.55 拉开——High 选中/未选中底色可辨，边框（2px 该档色 vs 1px 默认）退为辅助反馈
-inline constexpr float kPriorityButtonPickedStrength = 0.65f;
-
-// ② 按钮底：「无」也是可选项须有自己的底色，None 档取强度表 0.20（近中性灰）；base 由调用方给三态基色
-inline eui::Color priorityButtonBg(Priority p, const core::theme::Tokens& t,
-                                   bool picked, const eui::Color& base) {
-    return priorityTintBg(p, t, base,
-                          picked ? kPriorityButtonPickedStrength
-                                 : priorityTintStrength(p));
-}
 
 // ③ 大面板底强度（任务详情弹窗面板，UAT6 用户拍板「背景对齐优先级色」）：
 // 卡强度 ×0.5（大面积底视觉衰减）→ Low 0.20 / Medium 0.25 / High 0.275；

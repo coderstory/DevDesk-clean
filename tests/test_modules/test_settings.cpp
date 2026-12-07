@@ -1,4 +1,3 @@
-// tests/test_modules/test_settings.cpp
 // 设置模块单测：SettingsStore / app_config 表读写纯逻辑 + 模块 compose 无头冒烟。
 // 配置落点是 app_config 表（不是文件）：顶层键 = 行键，pet 配置整份存一行。
 // 无头 compose 用 dsl_app_impl.h 注入 app 运行时 API；app::compose 用 src/app_sidebar.cpp 真实现。
@@ -38,7 +37,6 @@
 
 #include <eui/app.h>
 #include <eui/detail/dsl_app_impl.h>
-#include <eui/dsl_base.h>
 #include <eui/dsl_app.h>
 #include <components/input_model.h>  // InputState（池358：同步卡配置输入框 state 断言）
 
@@ -51,14 +49,10 @@
 #include <chrono>
 #include <algorithm>
 #include <cmath>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <sstream>
-#include <memory>
-#include <string>
 #include <thread>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_settings_module();
 
@@ -304,6 +298,18 @@ std::string proxyPortSingleSourceReport() {
 }
 
 } // namespace
+
+namespace test_settings_detail {
+// 用例内临时改字体缩放、析构还原（失败时 return false 也能还原）。
+struct FontScaleGuard {
+    float prev;
+    explicit FontScaleGuard(float s) : prev(::core::theme::fontScale()) {
+        ::core::theme::setFontScale(s);
+    }
+    ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
+};
+} // namespace test_settings_detail
+using test_settings_detail::FontScaleGuard;
 
 REGISTER_TEST(settings_defaults_on_missing_file, "settings: missing file -> defaults", {
     // 配置落 app_config 表，生产代码经 core::appDatabase() 取连接；未注册则 save 一律失败。
@@ -901,8 +907,7 @@ REGISTER_TEST(settings_module_compose_renders, "settings: module compose builds 
     // （claude/markdown 开、pet 关），逐 tab 断言卡互斥渲染
     test_support::TestEnv env(kCfgPrefix, "composetab", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "composetab_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     eui::Screen screen{1600.0f, 1000.0f};
     eui::Ui ui;
     auto frame = [&](const char* page) {
@@ -960,8 +965,7 @@ REGISTER_TEST(settings_github_token_mask_restored_on_page_enter,
               "settings: GitHub Token 显形经 onPageEnter 恢复掩码", {
     test_support::TestEnv env(kCfgPrefix, "tokenmask", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "tokenmask_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     eui::Screen screen{1600.0f, 1000.0f};
     const std::string kEye = "settings.card.github_sync.token.eye";
     const std::string kMasked = "\xEF\x81\xAE";   // 0xF06E 眼睛（掩码档）
@@ -984,8 +988,7 @@ REGISTER_TEST(settings_github_token_mask_restored_on_page_enter,
     DOCTEST_REQUIRE(t0 != nullptr);
     DOCTEST_CHECK_EQ(*t0, kMasked);
     // 点眼睛 → 显形档
-    const auto* eye = ui.find(kEye);
-    DOCTEST_REQUIRE(eye != nullptr);
+    DOCTEST_REQUIRE_FIND(eye, ui.find(kEye));
     DOCTEST_REQUIRE(eye->onClick != nullptr);
     eye->onClick();
     ui.begin("tokenmask2");
@@ -1017,16 +1020,10 @@ REGISTER_TEST(settings_appearance_fluid_toggle_wiring,
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "fluidcard_cfg"));
 
     // 第一遍：默认档（fluidBackgroundEnabled 默认 true）→ 开关 ON
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("fluid_on");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "fluid_on");
     const auto* track = ui.find("settings.card.editor.fluid.sw.track");
     const auto* label = ui.find("settings.card.editor.fluid.label");
     const auto* desc = ui.find("settings.card.editor.fluid.desc");
@@ -1038,8 +1035,7 @@ REGISTER_TEST(settings_appearance_fluid_toggle_wiring,
     // 说明文案 = 规格原文（「关闭恢复静态」语义不得漂移）
     DOCTEST_CHECK(desc->text == "主窗口背景液态流质动画；关闭恢复静态");
     // 预算锁：卡高 184 不破（152 迁卡后行落既有行位，零滚动预算逐值保持）
-    const auto* card = ui.find("settings.card.editor");
-    DOCTEST_REQUIRE(card != nullptr);
+    DOCTEST_REQUIRE_FIND(card, ui.find("settings.card.editor"));
     DOCTEST_CHECK_EQ(card->frame.height, module::settings::kEditorFontCardHeight);
     const float onR = track->color.r;
     const float onG = track->color.g;
@@ -1051,13 +1047,11 @@ REGISTER_TEST(settings_appearance_fluid_toggle_wiring,
     DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
         ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
         R"({"fluidBackgroundEnabled": false})"));
-    std::unique_ptr<::core::Module> mod2(create_settings_module());
-    mod2->onStart();
+    auto mod2 = test_support::startModule(create_settings_module);
     ui.begin("fluid_off");
     mod2->compose(ui, screen);
     ui.end();
-    const auto* trackOff = ui.find("settings.card.editor.fluid.sw.track");
-    DOCTEST_REQUIRE(trackOff != nullptr);
+    DOCTEST_REQUIRE_FIND(trackOff, ui.find("settings.card.editor.fluid.sw.track"));
     DOCTEST_CHECK(trackOff->color.r != onR || trackOff->color.g != onG ||
                   trackOff->color.b != onB);
     mod2->onStop();
@@ -1069,19 +1063,14 @@ REGISTER_TEST(settings_appearance_fluid_toggle_wiring,
 REGISTER_TEST(settings_h3_elastic_heights, "settings: H3 elastic — cardsH at 640 vs 1000", {
     test_support::TestEnv env(kCfgPrefix, "h3elastic", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "h3elastic_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     eui::Ui ui;
     // 最小档 1000×640：cardsH = 640 − cardsTopY − bottomHintH − gap
     // cardsTopY = pad(32) + headerH(40) + gap(16) + tabH(40) + gap(16) = 144
     // cardsH = 640 − 144 − 20 − 16 = 460 > 440（旧码 40 内边距双扣时 cardsH=412）
     eui::Screen screenMin{1000.0f, 640.0f};
-    ui.begin("h3_min");
-    mod->compose(ui, screenMin);
-    ui.end();
-    ui.layout(screenMin.width, screenMin.height);
-    const auto* scrollMin = ui.find("settings.cards.scroll");
-    DOCTEST_CHECK(scrollMin != nullptr);
+    test_support::composePage(mod, ui, screenMin, "h3_min");
+    DOCTEST_CHECK_FIND(scrollMin, ui.find("settings.cards.scroll"));
     // 跨帧不持 Element*：下一次 begin() 清空整棵元素树，指针读 = use-after-free
     //（偶发段错误取决于后续 compose 的堆复用是否覆盖旧块）。帧内取值成标量。
     const float scrollMinH = scrollMin != nullptr ? scrollMin->frame.height : 0.0f;
@@ -1092,12 +1081,8 @@ REGISTER_TEST(settings_h3_elastic_heights, "settings: H3 elastic — cardsH at 6
     }
     // 大档 1600×1000：cardsH = 1000 − 144 − 20 − 16 = 820（等比放大）
     eui::Screen screenLarge{1600.0f, 1000.0f};
-    ui.begin("h3_large");
-    mod->compose(ui, screenLarge);
-    ui.end();
-    ui.layout(screenLarge.width, screenLarge.height);
-    const auto* scrollLarge = ui.find("settings.cards.scroll");
-    DOCTEST_CHECK(scrollLarge != nullptr);
+    test_support::composePage(mod, ui, screenLarge, "h3_large");
+    DOCTEST_CHECK_FIND(scrollLarge, ui.find("settings.cards.scroll"));
     if (scrollLarge != nullptr) {
         DOCTEST_CHECK(scrollLarge->frame.height > 780.0f);  // S4.2 弹性：等比放大
         DOCTEST_CHECK(scrollLarge->frame.height > scrollMinH + 300.0f); // 1000-640=360 增量
@@ -1115,8 +1100,7 @@ REGISTER_TEST(settings_form_flex_dual_tier,
     test_support::TestEnv env(kCfgPrefix, "formflex", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "formflex_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
 
     struct Tier {
         eui::Screen screen;
@@ -1193,14 +1177,6 @@ REGISTER_TEST(settings_form_flex_dual_tier,
 REGISTER_TEST(sync_buttons_right_anchor,
               "sync_buttons_right_anchor: 同步卡按钮组右锚（两档右缘 = 卡右−28）+ 进度文案列 flex", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     FontScaleGuard g{1.0f};
 
     ms::SettingsConfig cfg;
@@ -1267,19 +1243,15 @@ REGISTER_TEST(settings_log_viewer_refresh_button,
               "settings: 日志查看 tail 渲染 + 刷新按钮重读（Task B headless）", {
     test_support::TestEnv env(kCfgPrefix, "logviewer", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "logviewer_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));
     ui.begin("lv1");
     mod->compose(ui, screen);
     ui.end();
 
-    auto* refresh = ui.find("settings.tab.log.refresh.bg");
-    DOCTEST_REQUIRE(refresh != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(refresh, ui.find("settings.tab.log.refresh.bg"));
     DOCTEST_REQUIRE(refresh->onClick != nullptr);
     refresh->onClick();   // 置重读标记；下一帧 compose 顶部读一次 tail
     ui.begin("lv2");
@@ -1301,11 +1273,8 @@ REGISTER_TEST(settings_port_error_clear_on_input,
               "settings: 端口校验失败 → 不落盘保持默认；页头无 subtitle 行（headless）", {
     test_support::TestEnv env(kCfgPrefix, "portformerr", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "portformerr_cfg"));   // 临时 config，不碰真机配置
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     // UAT5：代理卡在「通用」tab（自模块 tab 迁入）
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     eui::Ui ui;
@@ -1316,16 +1285,14 @@ REGISTER_TEST(settings_port_error_clear_on_input,
     };
 
     frame("pf1");
-    auto* input = ui.find("settings.card.proxy.port.input.hit");
-    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(input, ui.find("settings.card.proxy.port.input.hit"));
     DOCTEST_REQUIRE(input->onTextInput != nullptr);
     eui::TextInputEvent bad;
     bad.text = "abc";               // 非纯数字 → parseProxyPortInput 拒绝
     input->onTextInput(bad);
     frame("pf2");
     // 点「应用」提交非法 draft（与回车 onEnter 同走 applyProxyPort）
-    auto* apply = ui.find("settings.card.proxy.port.apply.bg");
-    DOCTEST_REQUIRE(apply != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(apply, ui.find("settings.card.proxy.port.apply.bg"));
     DOCTEST_REQUIRE(apply->onClick != nullptr);
     apply->onClick();
     frame("pf3");
@@ -1336,8 +1303,7 @@ REGISTER_TEST(settings_port_error_clear_on_input,
     // 页头小字行已删（UAT5）：错误态也不得再把 subtitle 节点建回来
     DOCTEST_CHECK(ui.find("settings.subtitle") == nullptr);
     // 下一次输入仍走清错逻辑（statusIsError_ 内部态，不再有渲染面也不得崩）
-    auto* input2 = ui.find("settings.card.proxy.port.input.hit");
-    DOCTEST_REQUIRE(input2 != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(input2, ui.find("settings.card.proxy.port.input.hit"));
     eui::TextInputEvent fix;
     fix.text = "9";
     input2->onTextInput(fix);       // onChange → statusIsError_ 清
@@ -1349,9 +1315,7 @@ REGISTER_TEST(settings_port_error_clear_on_input,
 
 REGISTER_TEST(settings_theme_switch_reflects, "settings: theme switch reflects on recompose", {
     std::unique_ptr<::core::Module> mod(create_settings_module());
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
 
     // 页面底色载体是主窗口 clearColor（随 applyWindowVisuals 按主题重设），不是
@@ -1388,8 +1352,7 @@ REGISTER_TEST(settings_log_dropdown_popup_stays_in_window, "settings: log dropdo
     // 必须隔离配置：不隔离会读到本机配置，卡片数变多、几何随机器漂移
     test_support::TestEnv env(kCfgPrefix, "openup", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "openup_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
 
     // 日志卡位于「日志」tab 顶部（UAT5 页头小字删除后 cardsTopY = 40 pad +
     // 40 header + 16 gap + 40 tab + 16 gap = 152；保留字段底 = 152 + 68 + 36 =
@@ -1403,10 +1366,7 @@ REGISTER_TEST(settings_log_dropdown_popup_stays_in_window, "settings: log dropdo
     screen.height = 496.0f;   // UAT5 重设计 — 6 项保留下拉需 ≥496 防越窗
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));
     eui::Ui ui;
-    ui.begin("small");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "small");
 
     const auto* field = ui.find("settings.card.log.dd.field");
     const auto* popup = ui.find("settings.card.log.dd.popup");
@@ -1431,10 +1391,7 @@ REGISTER_TEST(settings_log_dropdown_popup_stays_in_window, "settings: log dropdo
     tall.width = 1600.0f;
     tall.height = 1300.0f;
     DOCTEST_REQUIRE(clickSettingsTab(*mod, tall, 2));
-    ui.begin("tall");
-    mod->compose(ui, tall);
-    ui.end();
-    ui.layout(tall.width, tall.height);
+    test_support::composePage(mod, ui, tall, "tall");
     const auto* tallField = ui.find("settings.card.log.dd.field");
     const auto* tallPopup = ui.find("settings.card.log.dd.popup");
     DOCTEST_REQUIRE(tallField != nullptr);
@@ -1485,11 +1442,8 @@ REGISTER_TEST(settings_retention_change_prunes_immediately, "settings: retention
         "(1, 'POST', '/v1/messages', " + std::to_string(now - 5LL * 86400) + ")"
     ).isOk());
 
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     // Task B tab 化：日志（保留天数）下拉在「日志」tab
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));
     eui::Ui ui;
@@ -1498,8 +1452,7 @@ REGISTER_TEST(settings_retention_change_prunes_immediately, "settings: retention
     ui.end();
 
     // 点下拉第 2 项（「30 天」；need380 C-5 后档位表 = 永久/30/365）——直接调用元素的 onClick（无头等价点击）
-    const auto* item = ui.find("settings.card.log.dd.item.1");
-    DOCTEST_REQUIRE(item != nullptr);
+    DOCTEST_REQUIRE_FIND(item, ui.find("settings.card.log.dd.item.1"));
     DOCTEST_REQUIRE(item->onClick != nullptr);
     item->onClick();
 
@@ -1557,11 +1510,8 @@ REGISTER_TEST(settings_takeover_status_row,
     DOCTEST_REQUIRE(pr.isOk());
     DOCTEST_REQUIRE(svc.setActiveProfile(pr.value().id).isOk());
 
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     // UAT5：接管状态行随代理卡在「通用」tab
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     // DOCTEST_CHECK 宏内含 return false，不能进返回 string 的 lambda——故用 out 参数收敛
@@ -1602,8 +1552,7 @@ REGISTER_TEST(settings_takeover_status_row,
             ui.find("settings.card.proxy.pill.takeover.tooltip.text");
         DOCTEST_REQUIRE(tip != nullptr);
         DOCTEST_CHECK(tip->text.find("settings.json") != std::string::npos);
-        const auto* warn = ui.find("settings.card.proxy.warn.text.0");
-        DOCTEST_REQUIRE(warn != nullptr);   // overlay 含同名 env 键 → 命中
+        DOCTEST_REQUIRE_FIND(warn, ui.find("settings.card.proxy.warn.text.0")); // overlay 含同名 env 键 → 命中
         DOCTEST_CHECK(warn->text.find("ANTHROPIC_BASE_URL") !=
                       std::string::npos);
     }
@@ -1654,11 +1603,8 @@ REGISTER_TEST(settings_takeover_warn_unmanaged,
     DOCTEST_REQUIRE(pr.isOk());
     DOCTEST_REQUIRE(svc.setActiveProfile(pr.value().id).isOk());
 
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));  // 通用 tab（UAT5 代理卡迁入）
 
         // 起代理：settings.json 是坏 JSON → 接管失败（写 sidecar 之前中止）
@@ -1677,12 +1623,10 @@ REGISTER_TEST(settings_takeover_warn_unmanaged,
     ui.begin("warn_unmanaged");
     mod->compose(ui, screen);
     ui.end();
-    const auto* warn = ui.find("settings.card.proxy.warn.text.0");
-    DOCTEST_REQUIRE(warn != nullptr);
+    DOCTEST_REQUIRE_FIND(warn, ui.find("settings.card.proxy.warn.text.0"));
     DOCTEST_CHECK(warn->text.find("接管失败") != std::string::npos);
         // 状态胶囊仍如实写「未接管」（managed 只决定文案与色）
-    const auto* value = ui.find("settings.card.proxy.pill.takeover.label");
-    DOCTEST_REQUIRE(value != nullptr);
+    DOCTEST_REQUIRE_FIND(value, ui.find("settings.card.proxy.pill.takeover.label"));
     DOCTEST_CHECK(value->text.find("未接管") != std::string::npos);
 
     svc.stopProxy();
@@ -2139,21 +2083,16 @@ REGISTER_TEST(settings_window_effect_opacity_slider_live,
         cfg.windowFrostedOpacityPercent = 55;
         DOCTEST_REQUIRE(store.save(cfg).isOk());
     }
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("wopui");
     mod->compose(ui, screen);
     ui.end();
 
     // 磨砂档：滑杆 + 右侧实时百分比在场（“55%”）
-    const auto* sliderEl = ui.find("settings.card.appearance.opacity.slider");
-    DOCTEST_REQUIRE(sliderEl != nullptr);
-    const auto* pctEl = ui.find("settings.card.appearance.opacity.pct");
-    DOCTEST_REQUIRE(pctEl != nullptr);
+    DOCTEST_REQUIRE_FIND(sliderEl, ui.find("settings.card.appearance.opacity.slider"));
+    DOCTEST_REQUIRE_FIND(pctEl, ui.find("settings.card.appearance.opacity.pct"));
     DOCTEST_CHECK(pctEl->text == "55%");
     // 拖到满格 → 磨砂 100%：落盘 + 材质层 1.0 + 磨砂纱（clearColor alpha）1.0
     DOCTEST_REQUIRE(sliderEl->onSliderValueChanged != nullptr);
@@ -2176,8 +2115,7 @@ REGISTER_TEST(settings_window_effect_opacity_slider_live,
         cfg.windowTranslucentOpacityPercent = 90;
         DOCTEST_REQUIRE(store.save(cfg).isOk());
     }
-    std::unique_ptr<::core::Module> mod2(create_settings_module());
-    mod2->onStart();
+    auto mod2 = test_support::startModule(create_settings_module);
     eui::Ui ui2;
     ui2.begin("wopuiT");
     mod2->compose(ui2, screen);
@@ -2202,8 +2140,7 @@ REGISTER_TEST(settings_window_effect_opacity_slider_live,
         module::settings::SettingsConfig cfg;  // windowEffect 默认 off
         DOCTEST_REQUIRE(store.save(cfg).isOk());
     }
-    std::unique_ptr<::core::Module> mod3(create_settings_module());
-    mod3->onStart();
+    auto mod3 = test_support::startModule(create_settings_module);
     eui::Ui ui3;
     ui3.begin("wopuiOff");
     mod3->compose(ui3, screen);
@@ -2233,12 +2170,9 @@ REGISTER_TEST(settings_module_toggle_records_exemption_and_survives_reload,
     // （默认勾子为空表时 setToggleHandler(nullptr) 即「不接任何接收方」）
     app::toggle::setToggleHandler(nullptr);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     {
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
         eui::Ui ui;
         ui.begin("bug246e2e_off");
@@ -2276,9 +2210,7 @@ REGISTER_TEST(settings_modules_card_renders, "settings: 模块管理卡渲染（
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "modcard_cfg"));
     std::unique_ptr<::core::Module> mod(create_settings_module());
     mod->onStart();  // 读 TestEnv + ScopedConfigPath 指向的临时 config（无文件 → 默认全启用）
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     // Task B tab 化：模块管理卡在「模块」tab
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));
     eui::Ui ui;
@@ -2302,8 +2234,7 @@ REGISTER_TEST(settings_modules_card_renders, "settings: 模块管理卡渲染（
                   mcpTrack->color.g != mdTrack->color.g ||
                   mcpTrack->color.b != mdTrack->color.b);
     // 描述文案 = 即时生效口径（活门控）：断言「即时生效」在文、「重启」不在
-    const auto* desc = ui.find("settings.card.modules.desc");
-    DOCTEST_REQUIRE(desc != nullptr);
+    DOCTEST_REQUIRE_FIND(desc, ui.find("settings.card.modules.desc"));
     DOCTEST_CHECK(desc->text.find("即时生效") != std::string::npos);
     DOCTEST_CHECK(desc->text.find("重启") == std::string::npos);
     mod->onStop();
@@ -2324,9 +2255,7 @@ REGISTER_TEST(settings_gated_proxy_card_hidden, "settings: claude 模块关闭 �
 
     std::unique_ptr<::core::Module> mod(create_settings_module());
     mod->onStart();  // 读临时 config：claude 关
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     // UAT5：代理卡在「通用」tab（gate 语义随卡迁移保留）；模块卡在「模块」tab
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
@@ -2359,17 +2288,13 @@ REGISTER_TEST(settings_gated_proxy_card_hidden, "settings: claude 模块关闭 �
 
 REGISTER_TEST(settings_effect_dropdown_fits_min_window,
               "settings: 效果下拉 1200 最小窗收进外观卡内", {
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     // 1200 最小窗 = 页面宽 940（去掉 260 侧边栏）→ 外观卡内宽 860；效果下拉右缘须收在卡内
     eui::Screen screen;
     screen.width = 940.0f;
     screen.height = 1000.0f;
     eui::Ui ui;
-    ui.begin("minwin");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "minwin");
 
     const auto* card = ui.find("settings.card.appearance");
     const auto* font = ui.find("settings.card.appearance.font.ddwrap");
@@ -2388,10 +2313,7 @@ REGISTER_TEST(settings_effect_dropdown_fits_min_window,
     eui::Screen wide;
     wide.width = 1340.0f;
     wide.height = 1000.0f;
-    ui.begin("wide");
-    mod->compose(ui, wide);
-    ui.end();
-    ui.layout(wide.width, wide.height);
+    test_support::composePage(mod, ui, wide, "wide");
     const auto* wideFont = ui.find("settings.card.appearance.font.ddwrap");
     const auto* wideEffect = ui.find("settings.card.appearance.effect.ddwrap");
     const auto* wideCard = ui.find("settings.card.appearance");
@@ -2446,18 +2368,12 @@ REGISTER_TEST(settings_log_rows_dual_columns,
     test_support::TestEnv env(kCfgPrefix, "logcols", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "logcols_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));  // 日志 tab
     eui::Ui ui;
-    ui.begin("logcols");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "logcols");
 
     const auto* field1 = ui.find("settings.card.log.dd.field");        // 日志保留
     const auto* field2 = ui.find("settings.card.log.level.dd.field");  // 日志级别
@@ -2546,14 +2462,6 @@ REGISTER_TEST(settings_log_rows_dual_columns,
 REGISTER_TEST(settings_fs_derive_pure,
               "settings: 行盒派生纯件 proxyCardHeightFor（100% 锚 + 130% 档）", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     {
         FontScaleGuard g{1.0f};
         // 零回归锚：need155 三带布局字面公式（带2 y=16+28+12=56；无警告
@@ -2595,9 +2503,7 @@ REGISTER_TEST(settings_card_rows_scale_derived,
     std::unique_ptr<::core::Module> mod(create_settings_module());
     mod->onStart();  // 读临时 config：全模块启用、fontScale=100
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     // 每卡参与判定的行元素（条件行——降级提示 / 警告行在 headless 默认档不渲染，
     // 不列入）。下拉字段包装（.ddwrap）随字号派生并入池。
@@ -2660,14 +2566,6 @@ REGISTER_TEST(settings_card_rows_scale_derived,
         }
     }
 
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
 
     // 判定 helper（返回空串 = 通过；框架断言宏展开含 return false，只能写在用例体里）：
     //   ① 行盒矩形两两不重叠（同 tab 全行池化，跨卡叠印也在此被抓）
@@ -3011,16 +2909,10 @@ REGISTER_TEST(settings_label_fit_pure,
 
 REGISTER_TEST(settings_appearance_dropdown_popup_above_following_cards,
               "settings: appearance 卡下拉弹层盖过配对右侧邻卡（不被编辑器字号卡截断）", {
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
-    ui.begin("apddesc");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "apddesc");
 
     // 主题选择器删除（D-12/E3）且字号行改滑杆（批I）后，改用窗口效果下拉弹层验证 z 序
     const auto* popup =
@@ -3066,17 +2958,8 @@ REGISTER_TEST(settings_card_pair_column_geometry,
     test_support::TestEnv env(kCfgPrefix, "pairgeom", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "pairgeom_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
 
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     const auto nearEq = [](float a, float b) {
         return std::abs(a - b) < 0.5f;
     };
@@ -3125,12 +3008,8 @@ REGISTER_TEST(settings_card_pair_column_geometry,
         // UAT4：modules 卡按用户拍板改全宽（原 cols1 批落单半宽）——宽 = contentW
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));
         eui::Ui uiM;
-        uiM.begin("pairgeo_modules");
-        mod->compose(uiM, screen);
-        uiM.end();
-        uiM.layout(screen.width, screen.height);
-        const auto* modulesCard = uiM.find("settings.card.modules");
-        DOCTEST_REQUIRE(modulesCard != nullptr);
+        test_support::composePage(mod, uiM, screen, "pairgeo_modules");
+        DOCTEST_REQUIRE_FIND(modulesCard, uiM.find("settings.card.modules"));
         DOCTEST_CHECK_MESSAGE(nearEq(modulesCard->frame.width, contentW),
                               "modules 宽 " +
                                   std::to_string(modulesCard->frame.width) +
@@ -3186,12 +3065,10 @@ REGISTER_TEST(settings_card_pair_column_geometry,
         mod->compose(uiM, screen);
         uiM.end();
         uiM.layout(screen.width, screen.height);
-        const auto* modulesCard = uiM.find("settings.card.modules");
-        DOCTEST_REQUIRE(modulesCard != nullptr);
+        DOCTEST_REQUIRE_FIND(modulesCard, uiM.find("settings.card.modules"));
         DOCTEST_CHECK(nearEq(modulesCard->frame.height, modulesH));
         if (platform::wallpaper::supported()) {
-            const auto* rowdesc3 = uiM.find("settings.card.wallpaper.rowdesc");
-            DOCTEST_REQUIRE(rowdesc3 != nullptr);
+            DOCTEST_REQUIRE_FIND(rowdesc3, uiM.find("settings.card.wallpaper.rowdesc"));
             DOCTEST_CHECK(rowdesc3->frame.y + rowdesc3->frame.height <=
                           modulesCard->frame.y + modulesCard->frame.height + 0.5f);
         }
@@ -3236,12 +3113,8 @@ REGISTER_TEST(settings_card_pair_column_geometry,
         screen.height = 1000.0f;
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 3));
         eui::Ui uiS;
-        uiS.begin("pairgeo_sync");
-        mod->compose(uiS, screen);
-        uiS.end();
-        uiS.layout(screen.width, screen.height);
-        const auto* syncCard = uiS.find("settings.card.github_sync");
-        DOCTEST_REQUIRE(syncCard != nullptr);
+        test_support::composePage(mod, uiS, screen, "pairgeo_sync");
+        DOCTEST_REQUIRE_FIND(syncCard, uiS.find("settings.card.github_sync"));
         const float wantH = module::settings::roundFs(
             module::settings::kGithubSyncCardHeight);
         DOCTEST_CHECK_MESSAGE(nearEq(syncCard->frame.height, wantH),
@@ -3276,11 +3149,8 @@ REGISTER_TEST(settings_port_esc_discards_draft,
               "settings: 端口草稿 Esc=丢弃回落已应用端口，不触发应用（headless）", {
     test_support::TestEnv env(kCfgPrefix, "portesc", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "portesc_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     // 端口输入在代理卡（UAT5 迁「通用」tab）
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     eui::Ui ui;
@@ -3292,14 +3162,12 @@ REGISTER_TEST(settings_port_esc_discards_draft,
 
     // 初始显示已应用端口 8888
     frame("pe1");
-    const auto* shown1 = ui.find("settings.card.proxy.port.input.text");
-    DOCTEST_REQUIRE(shown1 != nullptr);
+    DOCTEST_REQUIRE_FIND(shown1, ui.find("settings.card.proxy.port.input.text"));
     DOCTEST_CHECK_EQ(shown1->text, std::string("8888"));
 
     // Ctrl+A 全选后输入 → 替换成合法草稿 9999（不替换会追加成非法值，apply 校验
     // 失败即早退，失去「Esc 是否触发 apply」的判别力）
-    auto* input = ui.find("settings.card.proxy.port.input.hit");
-    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(input, ui.find("settings.card.proxy.port.input.hit"));
     DOCTEST_REQUIRE(input->onTextInput != nullptr);
     eui::KeyEvent selectAll;
     selectAll.key = eui::InputKey::A;
@@ -3310,21 +3178,18 @@ REGISTER_TEST(settings_port_esc_discards_draft,
     t.text = "9999";
     input->onTextInput(t);
     frame("pe2");
-    const auto* shown2 = ui.find("settings.card.proxy.port.input.text");
-    DOCTEST_REQUIRE(shown2 != nullptr);
+    DOCTEST_REQUIRE_FIND(shown2, ui.find("settings.card.proxy.port.input.text"));
     DOCTEST_CHECK_EQ(shown2->text, std::string("9999"));   // 草稿已显示
 
     // Esc = onCancel：丢弃草稿、回落 8888；配置与代理均未被触碰
-    auto* input2 = ui.find("settings.card.proxy.port.input.hit");
-    DOCTEST_REQUIRE(input2 != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(input2, ui.find("settings.card.proxy.port.input.hit"));
     DOCTEST_REQUIRE(input2->onKeyEvent != nullptr);
     eui::KeyEvent esc;
     esc.key = eui::InputKey::Escape;
     esc.action = eui::KeyAction::Press;
     DOCTEST_CHECK(input2->onKeyEvent(esc));   // 被 onCancel 消费
     frame("pe3");
-    const auto* shown3 = ui.find("settings.card.proxy.port.input.text");
-    DOCTEST_REQUIRE(shown3 != nullptr);
+    DOCTEST_REQUIRE_FIND(shown3, ui.find("settings.card.proxy.port.input.text"));
     DOCTEST_CHECK_EQ(shown3->text, std::string("8888"));   // 草稿清空回落
 
     // 未落盘：配置仍是默认 8888
@@ -3348,11 +3213,8 @@ REGISTER_TEST(settings_ctrl_s_save_shortcut,
     module::claude::ClaudeService svc(env.db->db());
     module::claude::ClaudeService::setGlobal(&svc);
     ScopedClaudeProxy proxyForSettings;  // 设置页经定位器取代理运行面
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
         // 端口输入 / 重新生成按钮在「通用」tab（UAT5 代理卡迁入）
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     eui::Ui ui;
@@ -3399,8 +3261,7 @@ REGISTER_TEST(settings_ctrl_s_save_shortcut,
     //    同步；代理未运行 → 状态文案见 settings_module.cpp 的 applyProxyPort）
     frame("css2");
     {
-        auto* input = ui.find("settings.card.proxy.port.input.hit");
-        DOCTEST_REQUIRE(input != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(input, ui.find("settings.card.proxy.port.input.hit"));
         DOCTEST_REQUIRE(input->onKeyEvent != nullptr);
         DOCTEST_REQUIRE(input->onTextInput != nullptr);
         eui::KeyEvent selectAll;
@@ -3520,8 +3381,7 @@ REGISTER_TEST(settings_theme_auto_follows_platform,
         DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
             ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), R"({"themeMode": "auto", "theme": "dark"})"));
     }
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     // 落盘的 theme=dark 是陈旧值；auto 解析后实际档必须等于本机系统检测结果（机器无关）
     const bool systemDark = platform::prefersDarkTheme();
     DOCTEST_CHECK_EQ(::core::theme::current().isDark, systemDark);
@@ -3587,19 +3447,15 @@ REGISTER_TEST(settings_font_scale_slider_applies_live,
               "settings: 字号缩放滑杆拖到 130% → fontScale/token 即时生效 + 请求重排 + 落盘", {
     test_support::TestEnv env(kCfgPrefix, "fontui", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "fontui_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("fontui");
     mod->compose(ui, screen);
     ui.end();
 
     // 通用 tab（默认）外观卡的字号缩放滑杆在场
-    const auto* sliderEl = ui.find("settings.card.appearance.font.slider");
-    DOCTEST_REQUIRE(sliderEl != nullptr);
+    DOCTEST_REQUIRE_FIND(sliderEl, ui.find("settings.card.appearance.font.slider"));
     // 清掉 compose 期可能遗留的唤醒位，回调后的置位才可归因于 apply 路径
     (void)::core::platform::consumeUiUpdate();
     // 拖到最大 ratio=1.0 → 量化 130% → 通道 + token 即时生效 + 显式请求重排 + 持久化
@@ -3707,14 +3563,11 @@ REGISTER_TEST(settings_log_level_applied_on_start_and_click,
             ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), R"({"logLevel": "WARN"})"));
     }
     const core::log::Level prev = core::log::level();
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     // 持久化 WARN 档在 onStart 即应用
     DOCTEST_CHECK(core::log::level() == core::log::Level::Warn);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     // 日志级别下拉在「日志」tab
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));
     eui::Ui ui;
@@ -3724,8 +3577,7 @@ REGISTER_TEST(settings_log_level_applied_on_start_and_click,
     DOCTEST_CHECK(ui.find("settings.card.log.level.dd") != nullptr);
 
     // 点第 1 项 DEBUG → 运行时 + 落盘同步
-    const auto* item = ui.find("settings.card.log.level.dd.item.0");
-    DOCTEST_REQUIRE(item != nullptr);
+    DOCTEST_REQUIRE_FIND(item, ui.find("settings.card.log.level.dd.item.0"));
     DOCTEST_REQUIRE(item->onClick != nullptr);
     item->onClick();
     DOCTEST_CHECK(core::log::level() == core::log::Level::Debug);
@@ -3770,11 +3622,8 @@ REGISTER_TEST(settings_log_level_effective_visible_and_persistent,
         return ss.str();
     };
 
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
 
     // 前置：INFO 档下 DEBUG 行被过滤（写进文件的是空）
     LOG_INFO("C5-INFO-BEFORE");
@@ -3790,10 +3639,7 @@ REGISTER_TEST(settings_log_level_effective_visible_and_persistent,
     // 日志查看卡渲染出的行（"" 结束；同 settings_h2_log_tail_snapshot 口径）
     auto tailLines = [&]() -> std::vector<std::string> {
         eui::Ui ui;
-        ui.begin("settings_c5_probe");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "settings_c5_probe");
         std::vector<std::string> out;
         for (size_t i = 0;; ++i) {
             const auto* e =
@@ -3818,8 +3664,7 @@ REGISTER_TEST(settings_log_level_effective_visible_and_persistent,
         ui.begin("settings_c5_click");
         mod->compose(ui, screen);
         ui.end();
-        const auto* item = ui.find("settings.card.log.level.dd.item.0");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND(item, ui.find("settings.card.log.level.dd.item.0"));
         DOCTEST_REQUIRE(item->onClick != nullptr);
         item->onClick();
     }
@@ -3849,8 +3694,7 @@ REGISTER_TEST(settings_log_level_effective_visible_and_persistent,
         ui.begin("settings_c5_selected");
         mod->compose(ui, screen);
         ui.end();
-        const auto* label = ui.find("settings.card.log.level.dd.label");
-        DOCTEST_REQUIRE(label != nullptr);
+        DOCTEST_REQUIRE_FIND(label, ui.find("settings.card.log.level.dd.label"));
         DOCTEST_CHECK_EQ(label->text, std::string("DEBUG（详尽）"));
         // 「日志级别：DEBUG（即时生效）」回显原在页头副标题——UAT5 页头小字
         // 删除后以控件选中态（上面 label 断言）为可见回显面。
@@ -3863,8 +3707,7 @@ REGISTER_TEST(settings_log_level_effective_visible_and_persistent,
                          std::string(module::settings::kLogLevelDebug));
     }
     mod->onStop();
-    std::unique_ptr<::core::Module> mod2(create_settings_module());
-    mod2->onStart();
+    auto mod2 = test_support::startModule(create_settings_module);
     DOCTEST_CHECK(core::log::level() == core::log::Level::Debug);
     LOG_DEBUG("C5-DEBUG-RESTART");
     DOCTEST_CHECK(readLogFile().find("C5-DEBUG-RESTART") != std::string::npos);
@@ -3888,9 +3731,7 @@ REGISTER_TEST(settings_h2_log_tail_snapshot,
 
     std::unique_ptr<::core::Module> mod(create_settings_module());
     mod->onStart();   // 首次装载在启动期同步做（非渲染路径）
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     // 探针：跑一帧 compose，返回日志查看卡渲染出的全部行（"" 结束）
     auto tailLines = [&]() -> std::vector<std::string> {
@@ -3954,11 +3795,8 @@ REGISTER_TEST(settings_dropdown_single_holder,
               "settings: 下拉唯一持有者——开第二个自动关第一个 + Esc 关当前项（审计 THS-05）", {
     test_support::TestEnv env(kCfgPrefix, "ddholder", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "ddholder_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
 
     eui::Ui ui;
     auto frame = [&](const char* page) {
@@ -4266,8 +4104,7 @@ REGISTER_TEST(settings_card_registry_order,
             DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
                 ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), "{\"theme\":\"dark\",\"enabledModules\":[\"home\"," "\"markdown\",\"todo\",\"claude_proxy\",\"settings\"]}"));
         }
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         const std::vector<std::string> wantGeneral = {
             "settings.cards.pair.0",
             "settings.card.proxy"};   // UAT5：代理卡迁通用 tab（配对行下方全宽）；F-10 卡在模块 tab（零滚动预算，见 settings_module 注册表注释）
@@ -4313,8 +4150,7 @@ REGISTER_TEST(settings_card_registry_order,
             DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
                 ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), "{\"theme\":\"dark\",\"enabledModules\":[\"home\"," "\"settings\"]}"));
         }
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));
         const std::vector<std::string> wantModulesGated = {
             "settings.card.modules",
@@ -4342,14 +4178,6 @@ REGISTER_TEST(settings_card_registry_order,
 REGISTER_TEST(settings_editor_card_autostart_row,
               "settings: 编辑器字号卡「开机自启动」行——渲染几何（44×24/右贴 28/三档行底留边）+ 回调接线 + 不支持平台整行不建", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
 
     // 三档复算：行几何随 roundFs 派生，行底永远在卡高内且下边距 ≥16
     //（85% = 156-139=17 / 100% = 184-162=22 / 130% = 239-211=28）
@@ -4402,8 +4230,7 @@ REGISTER_TEST(settings_editor_card_autostart_row,
                 ui.find("settings.card.editor.autostart.label");
             DOCTEST_REQUIRE(label != nullptr);
             DOCTEST_CHECK_EQ(label->text, std::string("开机自启动"));
-            const auto* desc = ui.find("settings.card.editor.autostart.desc");
-            DOCTEST_REQUIRE(desc != nullptr);
+            DOCTEST_REQUIRE_FIND(desc, ui.find("settings.card.editor.autostart.desc"));
             DOCTEST_CHECK_EQ(desc->text,
                              std::string("开机后自动运行并最小化到托盘"));
             // 回调接线：点 track = 拨到对面态（wswitch 命中元素 .track）
@@ -4447,14 +4274,6 @@ REGISTER_TEST(settings_editor_card_autostart_row,
 REGISTER_TEST(settings_editor_card_prevent_sleep_row,
               "settings: 通用卡「防止系统休眠」行 5——三档行底留边 + 44×24/右贴 28 几何 + 回调接线 + cfg 驱动 checked", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
 
     // 三档复算：行 5 y = 行 1(68) 起五行 + 四行距（roundFs 派生），行底永远
     // 在卡高内且下边距 ≥16（各档余量由下方「rowY+rowH ≤ h−16」断言逐档钉，
@@ -4483,8 +4302,7 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
         ui.end();
         ui.layout(w, h);   // frame 断言必须真 layout
 
-        const auto* track = ui.find("settings.card.editor.sleep.sw.track");
-        DOCTEST_REQUIRE(track != nullptr);
+        DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.editor.sleep.sw.track"));
         DOCTEST_CHECK_EQ(track->frame.width, ms::kAutostartSwitchW);   // 44
         DOCTEST_CHECK_EQ(track->frame.height, ms::kAutostartSwitchH);  // 24
         // 右贴卡内边距 28（行 1-3 同款右锚）
@@ -4503,11 +4321,9 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
 
         if (scale == 1.0f) {
             // 文案：标签 + 说明（平台边界在说明里，mac 同款显示 no-op）
-            const auto* label = ui.find("settings.card.editor.sleep.label");
-            DOCTEST_REQUIRE(label != nullptr);
+            DOCTEST_REQUIRE_FIND(label, ui.find("settings.card.editor.sleep.label"));
             DOCTEST_CHECK_EQ(label->text, std::string("防止系统休眠"));
-            const auto* desc = ui.find("settings.card.editor.sleep.desc");
-            DOCTEST_REQUIRE(desc != nullptr);
+            DOCTEST_REQUIRE_FIND(desc, ui.find("settings.card.editor.sleep.desc"));
             DOCTEST_CHECK_EQ(desc->text,
                              std::string("阻止系统自动休眠（仅 Windows 生效）"));
             // 回调接线：点 track = 拨到对面态（wswitch 命中元素 .track）
@@ -4537,8 +4353,7 @@ REGISTER_TEST(settings_editor_card_prevent_sleep_row,
                               ::core::theme::current(), 0.0f, 1000.0f, in, a};
         ms::drawEditorFontCard(args);
         ui.end();
-        const auto* track = ui.find("settings.card.editor.sleep.sw.track");
-        DOCTEST_REQUIRE(track != nullptr);
+        DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.editor.sleep.sw.track"));
         DOCTEST_REQUIRE(track->onClick != nullptr);
         track->onClick();   // 初始 on → off
         DOCTEST_CHECK_EQ(toggles, 1);
@@ -4587,14 +4402,11 @@ REGISTER_TEST(settings_fluid_intensity_slider_row,
                        2.0f * (rowH + ms::roundFs(6.0f));
 
     // 结构 + 文案 + 默认锚（120% 右侧实时百分比）
-    const auto* label = ui.find("settings.card.editor.fluidint.label");
-    DOCTEST_REQUIRE(label != nullptr);
+    DOCTEST_REQUIRE_FIND(label, ui.find("settings.card.editor.fluidint.label"));
     DOCTEST_CHECK_EQ(label->text, std::string("动态背景浓度"));
-    const auto* pct = ui.find("settings.card.editor.fluidint.pct");
-    DOCTEST_REQUIRE(pct != nullptr);
+    DOCTEST_REQUIRE_FIND(pct, ui.find("settings.card.editor.fluidint.pct"));
     DOCTEST_CHECK_EQ(pct->text, std::string("120%"));
-    const auto* slider = ui.find("settings.card.editor.fluidint.slider");
-    DOCTEST_REQUIRE(slider != nullptr);
+    DOCTEST_REQUIRE_FIND(slider, ui.find("settings.card.editor.fluidint.slider"));
 
     // 对齐统一钉值：label 盒 = 行盒（y=行顶、高=行盒），列宽 112
     DOCTEST_CHECK(std::fabs(label->frame.y - rowY) < 0.5f);
@@ -4652,17 +4464,13 @@ REGISTER_TEST(settings_fluid_intensity_apply_chain,
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "fluidintchain_cfg"));
     app::resetFluidBackgroundForTests();  // 隔离前序用例的进程级镜像
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("fluidintchain");
     mod->compose(ui, screen);
     ui.end();
-    const auto* slider = ui.find("settings.card.editor.fluidint.slider");
-    DOCTEST_REQUIRE(slider != nullptr);
+    DOCTEST_REQUIRE_FIND(slider, ui.find("settings.card.editor.fluidint.slider"));
     DOCTEST_REQUIRE(slider->onSliderValueChanged != nullptr);
     // 镜像惰性读路径：未拖先读 → 走库（测试库默认档）→ 120 默认锚
     DOCTEST_CHECK_EQ(app::fluidBackgroundIntensityPercent(), 120);
@@ -4690,8 +4498,7 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "sleepchain_cfg"));
     {
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         eui::Screen screen;
         screen.width = 1000.0f;
         screen.height = 600.0f;
@@ -4701,8 +4508,7 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
             ui.begin("sleepclick_on");
             mod->compose(ui, screen);
             ui.end();
-            const auto* track = ui.find("settings.card.editor.sleep.sw.track");
-            DOCTEST_REQUIRE(track != nullptr);
+            DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.editor.sleep.sw.track"));
             DOCTEST_REQUIRE(track->onClick != nullptr);
             track->onClick();
         }
@@ -4718,8 +4524,7 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
             ui.begin("sleepclick_off");
             mod->compose(ui, screen);
             ui.end();
-            const auto* track = ui.find("settings.card.editor.sleep.sw.track");
-            DOCTEST_REQUIRE(track != nullptr);
+            DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.editor.sleep.sw.track"));
             DOCTEST_REQUIRE(track->onClick != nullptr);
             track->onClick();
         }
@@ -4743,14 +4548,6 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
 REGISTER_TEST(settings_general_tab_zero_scroll_budget,
               "settings: 通用 tab 1000×640 零滚动预算——配对行 279 + 正常态 ≤ 可用；最坏代理态 459 滚动为已报取舍", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     FontScaleGuard g{1.0f};
 
     // ① 纯件：配对行掌高者不变量（两卡同值 → 恒等）
@@ -4773,17 +4570,13 @@ REGISTER_TEST(settings_general_tab_zero_scroll_budget,
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "autostartbudget_cfg"));
     {
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         // 页区 = 1000 窗（侧栏 208 展开 → 792 宽）× 640 窗（Windows 自绘壳 40 → 600 高）
         eui::Screen screen;
         screen.width = 792.0f;
         screen.height = 600.0f;
         eui::Ui ui;
-        ui.begin("autostartbudget");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "autostartbudget");
         const auto* pair = ui.find("settings.cards.pair.0");
         const auto* proxy = ui.find("settings.card.proxy");
         const auto* editor = ui.find("settings.card.editor");
@@ -4825,11 +4618,8 @@ REGISTER_TEST(settings_cards_solid_white_bg,
         DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
             ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), "{\"theme\":\"dark\",\"enabledModules\":[" "\"home\",\"markdown\",\"todo\",\"claude_proxy\",\"settings\"]}"));
     }
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
 
     // 卡 root stack id（内容锚）+ cardFrame 若加回会出现的 bg id（cardFrame 在 (0,0)
     // 铺的矩形，id = <stack>.bg）。顺序 = 注册表序
@@ -5118,8 +4908,7 @@ REGISTER_TEST(settings_github_sync_autopush_switch_gates_auto_path,
         // 有意忽略：造数失败会被用例断言抓（need295）
         (void)module::settings::GithubSyncStore(::core::appDatabase()).save(cfg);
 
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 3));
         ::core::event::bus().emit(::core::event::kMdSaved);   // 笔记写入 → 置 dirty
 
@@ -5131,8 +4920,7 @@ REGISTER_TEST(settings_github_sync_autopush_switch_gates_auto_path,
 
         if (!fired) {
             // 闸拦住时才验「手动仍可」：手动按钮不经自动闸 → 红字必须出现
-            const auto* btn = ui.find("settings.card.github_sync.btn.push.bg");
-            DOCTEST_REQUIRE(btn != nullptr);
+            DOCTEST_REQUIRE_FIND(btn, ui.find("settings.card.github_sync.btn.push.bg"));
             DOCTEST_REQUIRE(btn->onClick != nullptr);
             btn->onClick();
             eui::Ui ui2;
@@ -5173,8 +4961,7 @@ REGISTER_TEST(settings_github_sync_dirty_from_write_events,
         // 有意忽略：造数失败会被用例断言抓（need295）
         (void)module::settings::GithubSyncStore(::core::appDatabase()).save(cfg);
 
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 3));
         ::core::event::bus().emit(ev);
 
@@ -5231,8 +5018,7 @@ REGISTER_TEST(settings_github_sync_exit_push_keeps_unsynced_notice_when_autopush
         (void)store.save(cfg);
         (void)store.clearUnsyncedNotice();
 
-        std::unique_ptr<::core::Module> mod(create_settings_module());
-        mod->onStart();
+        auto mod = test_support::startModule(create_settings_module);
         const bool tabOk = clickSettingsTab(*mod, screen, 3);
         if (dirty) ::core::event::bus().emit(::core::event::kMdSaved);
 
@@ -5366,8 +5152,7 @@ REGISTER_TEST(settings_github_sync_config_fields_persist,
     cfg.enabled = true;
     DOCTEST_REQUIRE(store.save(cfg).isOk());
 
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 3));
 
     // ── 改值（真 UI 链）：URL/分支走输入 onTextInput，自动推送点开关 ──
@@ -5375,15 +5160,13 @@ REGISTER_TEST(settings_github_sync_config_fields_persist,
     ui.begin("gspersist");
     mod->compose(ui, screen);
     ui.end();
-    auto* urlInput = ui.find("settings.card.github_sync.url.input.hit");
-    DOCTEST_REQUIRE(urlInput != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(urlInput, ui.find("settings.card.github_sync.url.input.hit"));
     DOCTEST_REQUIRE(urlInput->onTextInput != nullptr);
     eui::TextInputEvent urlEvt;
     urlEvt.text = "https://github.com/devdesk-test/persist-repo.git";
     urlInput->onTextInput(urlEvt);
 
-    auto* branchInput = ui.find("settings.card.github_sync.branch.input.hit");
-    DOCTEST_REQUIRE(branchInput != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(branchInput, ui.find("settings.card.github_sync.branch.input.hit"));
     DOCTEST_REQUIRE(branchInput->onTextInput != nullptr);
     // 分支输入预填默认 main：先清 state（等价用户全选删除后再输入）
     auto& branchState = ui.state<components::input_detail::InputModel::InputState>(
@@ -5394,8 +5177,7 @@ REGISTER_TEST(settings_github_sync_config_fields_persist,
     branchEvt.text = "persist-branch";
     branchInput->onTextInput(branchEvt);
 
-    auto* autoTrack = ui.find("settings.card.github_sync.autopush.sw.track");
-    DOCTEST_REQUIRE(autoTrack != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(autoTrack, ui.find("settings.card.github_sync.autopush.sw.track"));
     DOCTEST_REQUIRE(autoTrack->onClick != nullptr);
     autoTrack->onClick();   // 默认开 → 关
 
@@ -5409,8 +5191,7 @@ REGISTER_TEST(settings_github_sync_config_fields_persist,
 
     // ── 重启读回（读链）：新模块实例 onStart → load → 输入回显落库值 ──
     mod->onStop();
-    std::unique_ptr<::core::Module> mod2(create_settings_module());
-    mod2->onStart();
+    auto mod2 = test_support::startModule(create_settings_module);
     DOCTEST_REQUIRE(clickSettingsTab(*mod2, screen, 3));
     eui::Ui ui2;
     ui2.begin("gspersist_reboot");
@@ -5503,8 +5284,7 @@ REGISTER_TEST(settings_github_sync_push_writes_target_configured_branch,
     } senderGuard(
         [&rec](const platform::http::Request& r) { return rec(r); });
 
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 3));
 
     // Token 草稿经卡片真输入框注入
@@ -5512,15 +5292,13 @@ REGISTER_TEST(settings_github_sync_push_writes_target_configured_branch,
     ui.begin("gsbranch");
     mod->compose(ui, screen);
     ui.end();
-    auto* tokenInput = ui.find("settings.card.github_sync.token.input.hit");
-    DOCTEST_REQUIRE(tokenInput != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(tokenInput, ui.find("settings.card.github_sync.token.input.hit"));
     DOCTEST_REQUIRE(tokenInput->onTextInput != nullptr);
     eui::TextInputEvent tok;
     tok.text = "test-token";
     tokenInput->onTextInput(tok);
 
-    auto* pushBtn = ui.find("settings.card.github_sync.btn.push.bg");
-    DOCTEST_REQUIRE(pushBtn != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(pushBtn, ui.find("settings.card.github_sync.btn.push.bg"));
     DOCTEST_REQUIRE(pushBtn->onClick != nullptr);
 
     pushBtn->onClick();   // 起后台推送线程
@@ -5616,8 +5394,7 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
     test_support::TestEnv env(kCfgPrefix, "ddfill", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "ddfill_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     const auto nearEq = [](float a, float b) {
         return std::abs(a - b) < 0.5f;
     };
@@ -5642,15 +5419,9 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
         eui::Screen screen{1392.0f, 1000.0f};
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));   // 通用 tab
         eui::Ui ui;
-        ui.begin("ddfill_wide_general");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "ddfill_wide_general");
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));   // 日志 tab
-        ui.begin("ddfill_wide_log");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "ddfill_wide_log");
         // log 全宽卡：下拉填满控件区（期望 = 卡内 colW − label − spacing，随卡宽派生）
         DOCTEST_CHECK_MESSAGE(
             nearEq(ddwrapW(ui, "settings.card.log.ddwrap"),
@@ -5669,15 +5440,9 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
         eui::Screen screen{792.0f, 1000.0f};
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
         eui::Ui ui;
-        ui.begin("ddfill_narrow_general");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "ddfill_narrow_general");
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));
-        ui.begin("ddfill_narrow_log");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "ddfill_narrow_log");
         // log 全宽卡：窄窗让位收缩，期望同样从卡宽派生（不写死 210）
         DOCTEST_CHECK_MESSAGE(
             nearEq(ddwrapW(ui, "settings.card.log.ddwrap"),
@@ -5707,18 +5472,9 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
 // = 424（池167 tab 40 + tab 内容距 12 后）。85% 档整体随 roundFs 收缩。
 REGISTER_TEST(settings_min_window_tabs_zero_scroll,
               "settings: 最小窗 1000×640 四 tab 零滚动（100%/85% 档，headless）", {
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s)
-            : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     test_support::TestEnv env(kCfgPrefix, "zeroscroll", true);
     test_support::ScopedConfigPath cfgEnv(test_support::tempConfigFile(kCfgPrefix, "zeroscroll_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     // 页面高 600 = Windows 自绘壳下 1000×640 最小窗的真实页区高（宽度侧边栏由
     // router 裁剪，settings compose 直接收全宽，用 1000 对齐卡区几何）
     eui::Screen screen;
@@ -5731,10 +5487,7 @@ REGISTER_TEST(settings_min_window_tabs_zero_scroll,
         for (int tab = 0; tab < module::settings::kSettingTabCount; ++tab) {
             DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, tab));
             eui::Ui ui;
-            ui.begin("zeroscroll");
-            mod->compose(ui, screen);
-            ui.end();
-            ui.layout(screen.width, screen.height);
+            test_support::composePage(mod, ui, screen, "zeroscroll");
             const auto* bar = ui.find("settings.cards.scroll.scroll");
             DOCTEST_CHECK_MESSAGE(
                 bar == nullptr,
@@ -5772,8 +5525,7 @@ REGISTER_TEST(settings_tabs_follow_module_switch,
     eui::Screen screen;
     screen.width = 1000.0f;
     screen.height = 600.0f;
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     auto hasTab = [&](int tab) {
         return hasSettingsElement(
             *mod, screen, "settings.tabs." + std::to_string(tab) + ".hit");
@@ -5833,8 +5585,7 @@ REGISTER_TEST(settings_reminder_card_rows_follow_module_switch,
     eui::Screen screen;
     screen.width = 1000.0f;
     screen.height = 600.0f;
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
     auto has = [&](const char* id) {
         return hasSettingsElement(*mod, screen, id);
@@ -5895,8 +5646,7 @@ REGISTER_TEST(settings_on_page_enter_reloads_external_writes,
         ui.begin("bug181_click");
         mod->compose(ui, screen);
         ui.end();
-        const auto* item = ui.find("settings.card.log.level.dd.item.0");
-        DOCTEST_REQUIRE(item != nullptr);
+        DOCTEST_REQUIRE_FIND(item, ui.find("settings.card.log.level.dd.item.0"));
         DOCTEST_REQUIRE(item->onClick != nullptr);
         item->onClick();
     }
@@ -5916,13 +5666,6 @@ REGISTER_TEST(settings_on_page_enter_reloads_external_writes,
 REGISTER_TEST(settings_reminder_notepad_pair_equal_height_and_lone_fallback,
               "settings: 提醒/记事本配对等高顶对齐 + 落单回自身高 + 窄窗各持己高（bug524）", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s) : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     FontScaleGuard scaleGuard(1.0f);
     const auto nearEq = [](float a, float b) { return std::fabs(a - b) <= 0.5f; };
 
@@ -5946,17 +5689,13 @@ REGISTER_TEST(settings_reminder_notepad_pair_equal_height_and_lone_fallback,
     app::toggle::setToggleHandler(nullptr);
 
     eui::Screen screen{1000.0f, 600.0f};
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
 
     // ① 配对态（默认 schedule 启用、记事本 None 态自身高 80）：两卡同高 108 且顶边对齐
     {
         eui::Ui ui;
-        ui.begin("bug524_paired");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "bug524_paired");
 
         const auto* pair = ui.find("settings.cards.pair.0");
         const auto* reminder = ui.find("settings.card.reminder");
@@ -5975,15 +5714,11 @@ REGISTER_TEST(settings_reminder_notepad_pair_equal_height_and_lone_fallback,
     DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdSchedule));
     {
         eui::Ui ui;
-        ui.begin("bug524_lone");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "bug524_lone");
 
         DOCTEST_CHECK(ui.find("settings.card.reminder") == nullptr);
         DOCTEST_CHECK(ui.find("settings.cards.pair.0") == nullptr);
-        const auto* notepad = ui.find("settings.card.notepad_assoc");
-        DOCTEST_REQUIRE(notepad != nullptr);
+        DOCTEST_REQUIRE_FIND(notepad, ui.find("settings.card.notepad_assoc"));
         DOCTEST_CHECK(nearEq(notepad->frame.height,
                              ms::roundFs(ms::kNotepadAssocCardHeightNoStatus)));
         DOCTEST_CHECK(notepad->frame.height < ms::roundFs(ms::kReminderCardHeight));
@@ -5994,10 +5729,7 @@ REGISTER_TEST(settings_reminder_notepad_pair_equal_height_and_lone_fallback,
     {
         eui::Screen narrow{600.0f, 600.0f};
         eui::Ui ui;
-        ui.begin("bug524_narrow");
-        mod->compose(ui, narrow);
-        ui.end();
-        ui.layout(narrow.width, narrow.height);
+        test_support::composePage(mod, ui, narrow, "bug524_narrow");
 
         DOCTEST_CHECK(ui.find("settings.cards.pair.0") == nullptr);
         const auto* reminder = ui.find("settings.card.reminder");
@@ -6021,13 +5753,6 @@ REGISTER_TEST(settings_reminder_notepad_pair_equal_height_and_lone_fallback,
 REGISTER_TEST(settings_proxy_status_pills_match_title_row,
               "settings: 代理卡状态胶囊高 28 且顶边对齐标题行（bug524）", {
     namespace ms = module::settings;
-    struct FontScaleGuard {
-        float prev;
-        explicit FontScaleGuard(float s) : prev(::core::theme::fontScale()) {
-            ::core::theme::setFontScale(s);
-        }
-        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
-    };
     FontScaleGuard scaleGuard(1.0f);
     const auto nearEq = [](float a, float b) { return std::fabs(a - b) <= 0.5f; };
 
@@ -6036,8 +5761,7 @@ REGISTER_TEST(settings_proxy_status_pills_match_title_row,
         test_support::tempConfigFile(kCfgPrefix, "bug524pill_cfg"));
 
     eui::Screen screen{1000.0f, 600.0f};
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabGeneral));
 
     auto checkAtScale = [&](const char* frameName, float expectedH) -> bool {

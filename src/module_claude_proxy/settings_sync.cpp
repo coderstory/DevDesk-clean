@@ -1,4 +1,3 @@
-// src/module_claude_proxy/settings_sync.cpp
 // 接管通道实现（协议见 settings_sync.h 文件头）
 #include "settings_sync.h"
 

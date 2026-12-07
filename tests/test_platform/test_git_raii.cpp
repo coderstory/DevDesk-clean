@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_raii.cpp
 // platform::git Repo 契约（need:8 批次一；方案 §5）：
 //   ① 多个 Repo 句柄并存/嵌套 open 安全（原 libgit2 scope refcount 语义的等价面）；
 //   ② open 错误三因映射（F-01①②）：非仓→ValidationError / 目录不存在→FileNotFound；
@@ -16,10 +15,7 @@
 #include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
-#include <filesystem>
-#include <string>
 #include <system_error>
-#include <utility>
 
 namespace fs = std::filesystem;
 using platform::git::DiffBasis;

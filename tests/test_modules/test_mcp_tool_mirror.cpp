@@ -8,11 +8,7 @@
 #include "doctest.h"
 
 #include <atomic>
-#include <memory>
-#include <string>
 #include <thread>
-#include <utility>
-#include <vector>
 
 #include "core/mcp_tool.h"
 #include "core/tool.h"

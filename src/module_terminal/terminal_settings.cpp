@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_settings.cpp
 #include "terminal_settings.h"
 
 #include <algorithm>

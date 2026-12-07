@@ -1,4 +1,3 @@
-// src/core/sql_dump.h
 // SQLite 数据库导出/导入为 SQL 文本文件（供 GitHub Sync 备份用）。
 // 纯函数，core 层，不依赖 platform。
 // 导出 = 建表 DDL → 索引 DDL → INSERT → 触发器 DDL（顺序约束见 exportToString）；

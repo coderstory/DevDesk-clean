@@ -1,4 +1,3 @@
-// src/module_schedule/channels/wecom.cpp
 // 企业微信 webhook 渠道实现。契约与凭据纪律见 wecom.h 文件头。
 #include "module_schedule/channels/wecom.h"
 

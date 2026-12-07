@@ -3,14 +3,7 @@
 // max_chars 钳制与 UTF-8 边界、file: 不触网。描述含 ASCII "mcp" 供定向。
 #include "doctest.h"
 
-#include <chrono>
 #include <cstddef>
-#include <functional>
-#include <map>
-#include <string>
-#include <thread>
-#include <utility>
-#include <vector>
 
 #include "core/mcp_tool.h"
 #include "module_mcp/mcp_tools_builtin.h"
@@ -112,6 +105,19 @@ module::mcp::ProxyOptions legacyProxyOpts() {
     opts.probe = [](const std::string&) { return true; };
     return opts;
 }
+
+// SSRF 用例共用骨架：注册 + 对该 host 发一次 fetch（script.requestCount 读触网数）。
+struct FetchProbe {
+    ScriptedFetcher script{std::vector<Response>{}};
+    core::mcp::McpToolRegistry registry;
+    FetchProbe() {
+        module::mcp::registerBuiltinMcpTools(registry, std::ref(script),
+                                            module::mcp::FetchLimits{}, legacyProxyOpts());
+    }
+    core::Result<core::mcp::ToolResult> fetch(const std::string& host) {
+        return runFetch(registry, "{\"url\":\"http://" + host + "/x\"}");
+    }
+};
 
 } // namespace
 
@@ -247,15 +253,12 @@ REGISTER_TEST(mcp_fetch_ssrf_literals_blocked_without_network,
                              "169.254.9.9",  "[::1]",        "[::ffff:127.0.0.1]",
                              "[fe80::1]",    "[fc00::1234]"};
     for (const char* host : blocked) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     return true;
 })
@@ -268,15 +271,12 @@ REGISTER_TEST(mcp_fetch_ssrf_numeric_ip_encodings_blocked,
                                   "127.1", "127.000000000000000.1", "0177.1",
                                   "0x7f.1", "0x7f000001"};
     for (const char* host : blockedHosts) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     return true;
 })
@@ -302,15 +302,12 @@ REGISTER_TEST(mcp_fetch_ssrf_ipv4_compatible_v6_blocked,
     // ::127.0.0.1 前七组全零、末段非 0/1、非 ffff 映射——修复前四条判定全不中而放行
     const char* blocked[] = {"[::127.0.0.1]", "[::10.1.2.3]", "[::0.0.0.2]"};
     for (const char* host : blocked) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     return true;
 })
@@ -321,15 +318,12 @@ REGISTER_TEST(mcp_fetch_ssrf_userinfo_rejected,
     // 取到的 host 段含 @ → 判「非字面 IP」放行
     const char* blocked[] = {"a@127.0.0.1", "b@10.1.2.3", "a@localhost"};
     for (const char* host : blocked) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     // 无 userinfo 的普通目标不受影响
     ScriptedFetcher script({makeResponse(200, "ok", {{"Content-Type", "text/plain"}})});
@@ -345,15 +339,12 @@ REGISTER_TEST(mcp_fetch_ssrf_trailing_dot_host_rejected,
     // 「非字面 IP」落域名放行;公网域名尾点同拒(保守口径,不给绕过留口)
     const char* blocked[] = {"127.0.0.1.", "10.0.0.1.", "example.com."};
     for (const char* host : blocked) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     return true;
 })
@@ -362,15 +353,12 @@ REGISTER_TEST(mcp_fetch_ssrf_multicast_denied,
               "mcp fetch: 组播段 224.0.0.0/4 与 ff00::/8 入 deny 表(OWASP 点名段补齐)", {
     const char* blocked[] = {"224.0.0.1", "[ff02::1]"};
     for (const char* host : blocked) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     return true;
 })
@@ -386,15 +374,12 @@ REGISTER_TEST(mcp_fetch_ssrf_unparseable_host_fail_closed,
                               "999.1.1.1",            // 段值越界
                               "0x"};                  // 裸十六进制前缀
     for (const char* host : rejected) {
-        ScriptedFetcher script({});
-        core::mcp::McpToolRegistry registry;
-        module::mcp::registerBuiltinMcpTools(registry, std::ref(script), module::mcp::FetchLimits{}, legacyProxyOpts());
-        const auto result =
-            runFetch(registry, "{\"url\":\"http://" + std::string(host) + "/x\"}");
+        FetchProbe probe;
+        const auto result = probe.fetch(host);
         DOCTEST_REQUIRE(result.isOk());
         DOCTEST_CHECK(result.value().isError);
         DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
     }
     // 合法公网 v6 不误杀
     ScriptedFetcher script({makeResponse(200, "ok6", {{"Content-Type", "text/plain"}})});

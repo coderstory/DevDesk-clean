@@ -1,4 +1,3 @@
-// src/module_wallpaper/wallpaper_module.cpp
 #include "wallpaper_module.h"
 
 #include "core/logging.h"

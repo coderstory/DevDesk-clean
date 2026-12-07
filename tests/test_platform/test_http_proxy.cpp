@@ -4,7 +4,6 @@
 #include "test_support.h"
 #include "platform/http_client.h"
 
-#include <string>
 
 namespace {
 

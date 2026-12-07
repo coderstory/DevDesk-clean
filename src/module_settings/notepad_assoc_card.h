@@ -1,4 +1,3 @@
-// src/module_settings/notepad_assoc_card.h
 // 「记事本文件关联」开关行卡（设置页「模块」tab，F-18，need263 批 4 棒 B；
 // 接管退役的「关联 .md 文件」卡 md_assoc_card.*，UI 结构照抄其成熟样式：
 // 开关 + 状态字四态 + 引导带分平台）。

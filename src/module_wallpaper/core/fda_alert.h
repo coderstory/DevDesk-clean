@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/fda_alert.h
 // debt#276：完全磁盘访问（FDA）授权失效提示的**节流闸**（纯逻辑，零平台依赖）。
 //
 // 为什么需要闸：覆盖安装换二进制后 ad-hoc 签名身份变了，TCC 里旧授权条目对当前

@@ -1,4 +1,3 @@
-// tests/test_platform/test_git_diff_model.cpp
 // git 管理器批次三（need:10）：diff unified 行模型——
 //   ① patch → 「hunk 头/行」扁平行序列（顺序与下标锚定）；
 //   ② hunk 折叠/展开（I-06）：折叠 = 头行 + 折叠条，行隐藏；再翻转恢复；
@@ -10,7 +9,6 @@
 
 #include "module_git/git_diff_model.h"
 
-#include <string>
 
 using module::git::DiffRow;
 using module::git::GitDiffModel;

@@ -1,4 +1,3 @@
-// src/module_settings/hotkey_card.cpp
 // 「快捷键」卡实现（need556 F5）：卡壳/区头/动作行/提示槽/恢复默认。
 // 布局基线 = docs/mockups/hotkey-settings-design.md v3 + 2026-12-02 实现偏离记录
 //（模块 tab 零滚动收口 538→418）：卡内 padding 28（kCardPadX），左对齐同一左缘
@@ -118,13 +117,7 @@ float hotkeyCardHeightFor(const HotkeyCardSnapshot& snap) {
 }
 
 void drawHotkeyCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const float h = args.h;
-    const auto& in = args.in;
-    const auto& a = args.a;
-    const auto& t = args.t;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
     const HotkeyCardSnapshot snap = in.hotkey;
     const auto compTheme = core::theme::componentTokensWeChat(t);
 

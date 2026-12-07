@@ -1,4 +1,3 @@
-// src/module_mcp/claude_mcp_config.cpp
 #include "claude_mcp_config.h"
 
 #include "mcp_config_common.h"

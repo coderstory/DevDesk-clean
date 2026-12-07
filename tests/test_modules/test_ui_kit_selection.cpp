@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_kit_selection.cpp
 // W2c 选中态 / Tab / 开关 helper 无头断言（spec §4.3 / §4.2 / §4.4）。
 // 每条场景注明防什么事故——场景缺口是真机三连爆的根源（交付口径纪律）。
 //
@@ -16,8 +15,6 @@
 #include "ui_kit/text_metrics.h"  // need532：wtab 指示条宽与文字宽同源
 #include "ui_kit/wtab.h"
 #include "ui_kit/wswitch.h"
-#include <eui/dsl_base.h>
-#include <eui/types.h>
 
 #include <chrono>
 #include <cmath>
@@ -58,21 +55,18 @@ REGISTER_TEST(ui_kit_selection_bar_colors,
     ui_kit::selectionBar(ui, "sel", "首页", 0.0f, 0.0f, 200.0f, 40.0f, t);
     ui.end();
 
-    const auto* bg = ui.find("sel.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("sel.bg"));
     // H5: bg = surface 白卡 + 1px borderDefault 描边（elevated card 观感）
     DOCTEST_CHECK(sameColor(bg->color, t.colors.surface));
 
-    const auto* accent = ui.find("sel.accent");
-    DOCTEST_REQUIRE(accent != nullptr);
+    DOCTEST_REQUIRE_FIND(accent, ui.find("sel.accent"));
     // accent = primary #36D399（S2.5 selectionBar 左侧竖线 + text）
     DOCTEST_CHECK(sameColor(accent->color, t.colors.primary));
     // accent width = 2px（§4.3 钉死）
     DOCTEST_CHECK_EQ(accent->width.value, 3.0f);
     DOCTEST_CHECK_EQ(accent->width.value, ui_kit::kSelectionBarAccentWidth);
 
-    const auto* txt = ui.find("sel.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("sel.text"));
     // text = primary #36D399（S2.5 选中项文字绿色高亮）
     DOCTEST_CHECK(sameColor(txt->textColor, t.colors.primary));
     return true;
@@ -90,21 +84,18 @@ REGISTER_TEST(ui_kit_wtab_active_colors,
     ui_kit::wtab(ui, "tab.a", "全部", true, 0.0f, 0.0f, 80.0f, 36.0f, t);
     ui.end();
 
-    const auto* txt = ui.find("tab.a.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("tab.a.text"));
     // active 字 = textPrimary（深字，非 textSecondary 灰）
     DOCTEST_CHECK(sameColor(txt->textColor, t.colors.textPrimary));
 
     // need501 B 无静止底：bg 常驻但透明，hover 载体 = primarySoftBg + radius 8
-    const auto* bg = ui.find("tab.a.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("tab.a.bg"));
     DOCTEST_CHECK_EQ(toHexByte(bg->color.a), 0x00);  // 静止透明，非块面填充
     DOCTEST_CHECK(sameColor(bg->hoverColor, t.colors.primarySoftBg));
     DOCTEST_CHECK_EQ(bg->radius, 8.0f);
 
     // 指示条：primaryText 槽 / 高 2.5 / radius 999 / 贴 tab 底缘 y = h-2.5
-    const auto* ind = ui.find("tab.a.ind");
-    DOCTEST_REQUIRE(ind != nullptr);
+    DOCTEST_REQUIRE_FIND(ind, ui.find("tab.a.ind"));
     DOCTEST_CHECK(sameColor(ind->color, t.colors.primaryText));
     DOCTEST_CHECK(floatEq(ind->height.value, 2.5f));
     DOCTEST_CHECK_EQ(ind->radius, 999.0f);
@@ -115,8 +106,7 @@ REGISTER_TEST(ui_kit_wtab_active_colors,
     DOCTEST_CHECK(underline_legacy == nullptr);
 
     // hit area 透明（alpha=0）——防 §4.2 "实心填充按钮做 Tab"
-    const auto* hit = ui.find("tab.a.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("tab.a.hit"));
     DOCTEST_CHECK_EQ(toHexByte(hit->color.a), 0x00);  // alpha=0 = 透明
     DOCTEST_CHECK_EQ(toHexByte(hit->color.r), 0x00);
     return true;
@@ -133,15 +123,13 @@ REGISTER_TEST(ui_kit_wtab_inactive_no_underline,
     ui_kit::wtab(ui, "tab.i", "已完成", false, 0.0f, 0.0f, 80.0f, 36.0f, t);
     ui.end();
 
-    const auto* txt = ui.find("tab.i.text");
-    DOCTEST_REQUIRE(txt != nullptr);
+    DOCTEST_REQUIRE_FIND(txt, ui.find("tab.i.text"));
     // inactive 字 = textSecondary（灰字）
     DOCTEST_CHECK(sameColor(txt->textColor, t.colors.textSecondary));
     DOCTEST_CHECK(!sameColor(txt->textColor, t.colors.primary));  // 不等于 primary 绿字
 
     // bg 常驻透明（hover 载体 primarySoftBg），不得有填充色
-    const auto* bg = ui.find("tab.i.bg");
-    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE_FIND(bg, ui.find("tab.i.bg"));
     DOCTEST_CHECK_EQ(toHexByte(bg->color.a), 0x00);
     DOCTEST_CHECK(sameColor(bg->hoverColor, t.colors.primarySoftBg));
     DOCTEST_CHECK_EQ(bg->radius, 8.0f);
@@ -151,8 +139,7 @@ REGISTER_TEST(ui_kit_wtab_inactive_no_underline,
     DOCTEST_CHECK(ind == nullptr);
 
     // hit 仍透明（不画填充底）
-    const auto* hit = ui.find("tab.i.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("tab.i.hit"));
     DOCTEST_CHECK_EQ(toHexByte(hit->color.a), 0x00);
     return true;
 })
@@ -170,15 +157,13 @@ REGISTER_TEST(ui_kit_wswitch_on_track_green,
     ui_kit::wswitch(ui, "sw.on", true, 0.0f, 0.0f, kSw, kSh, t);
     ui.end();
 
-    const auto* track = ui.find("sw.on.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("sw.on.track"));
     // track = primary #07C160
     DOCTEST_CHECK_EQ(toHexByte(track->color.r), deepened(0x36));
     DOCTEST_CHECK_EQ(toHexByte(track->color.g), deepened(0xD3));
     DOCTEST_CHECK_EQ(toHexByte(track->color.b), deepened(0x99));
 
-    const auto* thumb = ui.find("sw.on.thumb");
-    DOCTEST_REQUIRE(thumb != nullptr);
+    DOCTEST_REQUIRE_FIND(thumb, ui.find("sw.on.thumb"));
     // thumb = surface（浅 #FFFFFF / 暗 #232120）
     DOCTEST_CHECK(sameColor(thumb->color, t.colors.surface));
     // 滑块贴右：x = w - thumbD - padding = 44 - 20 - 2 = 22
@@ -199,14 +184,12 @@ REGISTER_TEST(ui_kit_wswitch_off_track_gray_not_green,
     ui_kit::wswitch(ui, "sw.off", false, 0.0f, 0.0f, kSw, kSh, t);
     ui.end();
 
-    const auto* track = ui.find("sw.off.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("sw.off.track"));
     // track = t.colors.hover（wswitch.cpp:17；S2.6 指定 #D1D5DB，当前代码未对齐——测试锚代码现状）
     DOCTEST_CHECK(sameColor(track->color, t.colors.hover));
     DOCTEST_CHECK(!sameColor(track->color, t.colors.primary));  // 不等于 primary 绿
 
-    const auto* thumb = ui.find("sw.off.thumb");
-    DOCTEST_REQUIRE(thumb != nullptr);
+    DOCTEST_REQUIRE_FIND(thumb, ui.find("sw.off.thumb"));
     // 滑块 surface（两态共用，§4.4）
     DOCTEST_CHECK(sameColor(thumb->color, t.colors.surface));
     // 滑块贴左：x = padding = 2
@@ -231,8 +214,7 @@ REGISTER_TEST(ui_kit_selection_unified_metrics,
     ui1.begin("w02c_metrics_sel");
     ui_kit::selectionBar(ui1, "m.sel", "x", 0.0f, 0.0f, 100.0f, 40.0f, t);
     ui1.end();
-    const auto* accent = ui1.find("m.sel.accent");
-    DOCTEST_REQUIRE(accent != nullptr);
+    DOCTEST_REQUIRE_FIND(accent, ui1.find("m.sel.accent"));
     DOCTEST_CHECK_EQ(accent->width.value, 3.0f);
     DOCTEST_CHECK_EQ(accent->width.value, ui_kit::kSelectionBarAccentWidth);
 
@@ -241,12 +223,10 @@ REGISTER_TEST(ui_kit_selection_unified_metrics,
     ui2.begin("w02c_metrics_tab");
     ui_kit::wtab(ui2, "m.tab", "x", true, 0.0f, 0.0f, 80.0f, 36.0f, t);
     ui2.end();
-    const auto* ind2 = ui2.find("m.tab.ind");
-    DOCTEST_REQUIRE(ind2 != nullptr);
+    DOCTEST_REQUIRE_FIND(ind2, ui2.find("m.tab.ind"));
     DOCTEST_CHECK_EQ(ind2->radius, 999.0f);
     DOCTEST_CHECK(floatEq(ind2->height.value, 2.5f));
-    const auto* bg2 = ui2.find("m.tab.bg");
-    DOCTEST_REQUIRE(bg2 != nullptr);
+    DOCTEST_REQUIRE_FIND(bg2, ui2.find("m.tab.bg"));
     DOCTEST_CHECK_EQ(bg2->radius, 8.0f);
     const auto* underline2 = ui2.find("m.tab.underline");
     DOCTEST_CHECK(underline2 == nullptr);
@@ -258,13 +238,11 @@ REGISTER_TEST(ui_kit_selection_unified_metrics,
     ui3.begin("w02c_metrics_sw");
     ui_kit::wswitch(ui3, "m.sw", true, 0.0f, 0.0f, kSw, kSh, t);
     ui3.end();
-    const auto* track = ui3.find("m.sw.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui3.find("m.sw.track"));
     DOCTEST_CHECK(floatEq(track->radius, kSh / 2.0f));
 
     // wswitch thumb radius = thumbD/2（圆形，§4.4 "圆形滑块"）
-    const auto* thumb = ui3.find("m.sw.thumb");
-    DOCTEST_REQUIRE(thumb != nullptr);
+    DOCTEST_REQUIRE_FIND(thumb, ui3.find("m.sw.thumb"));
     const float thumbD = kSh - 2.0f * ui_kit::kWswitchThumbPadding;
     DOCTEST_CHECK(floatEq(thumb->radius, thumbD / 2.0f));
     return true;
@@ -285,16 +263,14 @@ REGISTER_TEST(ui_kit_wtab_slide_interpolation,
         ui.end();
     };
     frame(true);
-    const auto* i0 = ui.find("sl.0.ind");
-    DOCTEST_REQUIRE(i0 != nullptr);
+    DOCTEST_REQUIRE_FIND(i0, ui.find("sl.0.ind"));
     // 组内首个激活：无动画初始位（rest），local x = restAbsX - 0
     const float startX = i0->x;  // .position 相对 stack 的 local x（无窗口无 layout，frame 恒 0）
 
     // 切激活后立即 compose：elapsed ≪ kSlideSeconds → 指示条未到目标
     frame(false);
     DOCTEST_CHECK(ui.find("sl.0.ind") == nullptr);  // 失活即无指示条
-    const auto* i1 = ui.find("sl.1.ind");
-    DOCTEST_REQUIRE(i1 != nullptr);
+    DOCTEST_REQUIRE_FIND(i1, ui.find("sl.1.ind"));
     // .x = .position 的 local x（相对所属 stack）；tab1 stack 原点 80 → 绝对 = .x + 80
     const float midAbsX = i1->x + 80.0f;
     DOCTEST_CHECK(midAbsX < startX + 20.0f);  // 仍在旧位附近（未瞬跳 80px）
@@ -302,8 +278,7 @@ REGISTER_TEST(ui_kit_wtab_slide_interpolation,
     // 落位帧：> kSlideSeconds(160ms) 后到达新 rest 位
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     frame(false);
-    const auto* i1s = ui.find("sl.1.ind");
-    DOCTEST_REQUIRE(i1s != nullptr);
+    DOCTEST_REQUIRE_FIND(i1s, ui.find("sl.1.ind"));
     const float endAbsX = i1s->x + 80.0f;
     DOCTEST_CHECK(endAbsX > startX + 60.0f);  // 目标 ≈ start + 80（tab 右移一位）
     return true;
@@ -324,8 +299,7 @@ REGISTER_TEST(ui_kit_wtab_row_padding_and_gap_per_level,
     ui_kit::wtabRow(uiPage, "p", {"全部"}, 0, "", 0.0f, 0.0f, 400.0f, 40.0f, t,
                     [](int) {}, ui_kit::kWtabFontSize);
     uiPage.end();
-    const auto* pageTab = uiPage.find("p.tab.0");
-    DOCTEST_REQUIRE(pageTab != nullptr);
+    DOCTEST_REQUIRE_FIND(pageTab, uiPage.find("p.tab.0"));
     const float pageTextW = ui_kit::cachedTextWidth(
         "全部", core::theme::scaled(ui_kit::kWtabFontSize), 400.0f);
     DOCTEST_CHECK_MESSAGE(
@@ -338,8 +312,7 @@ REGISTER_TEST(ui_kit_wtab_row_padding_and_gap_per_level,
     ui_kit::wtabRow(uiDialog, "d", {"全部"}, 0, "", 0.0f, 0.0f, 400.0f, 36.0f, t,
                     [](int) {}, ui_kit::kWtabSmallFontSize);
     uiDialog.end();
-    const auto* dlgTab = uiDialog.find("d.tab.0");
-    DOCTEST_REQUIRE(dlgTab != nullptr);
+    DOCTEST_REQUIRE_FIND(dlgTab, uiDialog.find("d.tab.0"));
     const float dlgTextW = ui_kit::cachedTextWidth(
         "全部", core::theme::scaled(ui_kit::kWtabSmallFontSize), 400.0f);
     DOCTEST_CHECK_MESSAGE(
@@ -388,8 +361,7 @@ REGISTER_TEST(ui_kit_wtab_indicator_width_matches_text,
     ui_kit::wtab(ui, "tab.w", label, true, 0.0f, 0.0f, 200.0f, 40.0f, t);
     ui.end();
 
-    const auto* ind = ui.find("tab.w.ind");
-    DOCTEST_REQUIRE(ind != nullptr);
+    DOCTEST_REQUIRE_FIND(ind, ui.find("tab.w.ind"));
     const float realW =
         ui_kit::cachedTextWidth(label, core::theme::scaled(ui_kit::kWtabFontSize), 400.0f);
     DOCTEST_CHECK_MESSAGE(std::fabs(ind->width.value - realW) < 0.5f,

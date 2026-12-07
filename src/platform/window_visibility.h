@@ -1,4 +1,3 @@
-// src/platform/window_visibility.h
 // 主窗口可见态查询（平台无关接口）：实现按平台拆文件
 // （_win = EnumWindows 捕获 HWND + IsIconic/IsWindowVisible + DWMWA_CLOAKED；
 //  _macos = 当前 GLFW 上下文窗口的 GLFW_ICONIFIED/GLFW_VISIBLE + NSWindow

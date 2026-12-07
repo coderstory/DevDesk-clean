@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/image_probe_macos.cpp
 // CGImageSource 头解码：只取宽高，不解码像素。
 // 失败一律返回 known=false（调用方语义 = 尺寸未知不过滤，见 image_probe.h）。
 //

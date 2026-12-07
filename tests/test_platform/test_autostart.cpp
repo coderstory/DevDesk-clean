@@ -1,4 +1,3 @@
-// tests/test_platform/test_autostart.cpp
 // platform::autostart 覆盖（UAT6 设置-通用「开机自启动」）：
 //   1. 纯 builder：Run 值「"<exe>" --minimized」格式钉死（引号 + 旗标后缀）；
 //      plist 最小字段集（Label / ProgramArguments[exe, --minimized] / RunAtLoad）
@@ -15,9 +14,6 @@
 #include "platform/autostart.h"
 #include "core/result.h"
 
-#include <memory>
-#include <string>
-#include <vector>
 
 namespace {
 

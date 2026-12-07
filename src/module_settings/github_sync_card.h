@@ -1,4 +1,3 @@
-// src/module_settings/github_sync_card.h
 // GitHub Sync 设置卡片（UAT5 方案 A 三段式：状态头部 / 仓库配置 / 操作+进度）。
 // 自由函数签名，与 settings_ui_cards 同模。
 #pragma once

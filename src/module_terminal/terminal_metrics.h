@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_metrics.h
 // 终端 cell 度量（need241 字体改造）：弃 fontSize×0.6/×1.25 估算，改主字体真实
 // advance / 行高（设计 §4.3）。查询走 EUI 文本度量面（monospace 解析 Win=Cascadia、
 // mac=Menlo），查询失败回落旧估算值（valid=false 标注，不阻塞可用性）。

@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_note_git.cpp
 // 笔记目录 git 自动提交：节流判定纯函数 + git 集成测试。
 // 前提：真实 git 可用环境。git 不在 PATH 场景做功能禁用验证。
 #include "doctest.h"
@@ -7,14 +6,7 @@
 #include "module_markdown/md_note_git.h"
 #include "platform/exec_capture.h"
 
-#include <chrono>
-#include <cstdlib>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
-#include <string>
-#include <thread>
-#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -78,35 +70,32 @@ bool gitSubprocessWorks() {
 
 // ========== 节流纯函数 ==========
 
+// 节流判定取值的共用入口（用例各自断言期望值，失败行仍在用例内）。
+static bool shouldCommitVerdict(std::time_t last, std::time_t now, int intervalSec) {
+    return NoteGitAutoCommit::shouldCommitNow(last, now, std::chrono::seconds(intervalSec));
+}
+
 REGISTER_TEST(notes_git_should_commit_null, "notes_git: shouldCommitNow last=0 (从未commit)", {
     // 从未 commit 过 → 总是 true
-    bool v = NoteGitAutoCommit::shouldCommitNow(0, 1000,
-                                                 std::chrono::seconds(300));
-    DOCTEST_CHECK(v);
+    DOCTEST_CHECK_EQ(shouldCommitVerdict(0, 1000, 300), true);
     return true;
 })
 
 REGISTER_TEST(notes_git_should_commit_recent, "notes_git: shouldCommitNow 刚提交(4分59秒)", {
     // 距上次 299 秒 < 300 秒 → false
-    bool v = NoteGitAutoCommit::shouldCommitNow(100, 399,
-                                                 std::chrono::seconds(300));
-    DOCTEST_CHECK(!v);
+    DOCTEST_CHECK_EQ(shouldCommitVerdict(100, 399, 300), false);
     return true;
 })
 
 REGISTER_TEST(notes_git_should_commit_just_over, "notes_git: shouldCommitNow 距上次恰好5分钟", {
     // 距上次恰好 300 秒 ≥ 300 秒 → true
-    bool v = NoteGitAutoCommit::shouldCommitNow(100, 400,
-                                                 std::chrono::seconds(300));
-    DOCTEST_CHECK(v);
+    DOCTEST_CHECK_EQ(shouldCommitVerdict(100, 400, 300), true);
     return true;
 })
 
 REGISTER_TEST(notes_git_should_commit_well_over, "notes_git: shouldCommitNow 距上次远超5分钟", {
     // 距上次 600 秒 ≫ 300 秒 → true
-    bool v = NoteGitAutoCommit::shouldCommitNow(100, 700,
-                                                 std::chrono::seconds(300));
-    DOCTEST_CHECK(v);
+    DOCTEST_CHECK_EQ(shouldCommitVerdict(100, 700, 300), true);
     return true;
 })
 

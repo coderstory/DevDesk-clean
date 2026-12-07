@@ -1,4 +1,3 @@
-// src/platform/window_visibility_macos.cpp
 // macOS 实现：主窗可见态 = GLFW 同源真值（GLFW_ICONIFIED=Cocoa isMiniaturized、
 // GLFW_VISIBLE=Cocoa isVisible）+ NSWindow occlusionState（bug#218：锁屏/被其他
 // 窗口完全遮挡/所在 Space 未显示时，窗口未最小化且 isVisible 仍 true，仅凭 GLFW

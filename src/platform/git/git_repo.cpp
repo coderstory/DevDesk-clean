@@ -1,4 +1,3 @@
-// src/platform/git/git_repo.cpp
 // 生产 Repo 实现：走系统 git 可执行文件（ProcessRunner 同源），公共接口见
 // git_repo.h（open / status / diff / isIgnored / blame）。
 //

@@ -3,8 +3,6 @@
 #include "doctest.h"
 
 #include <cstddef>
-#include <cstdio>
-#include <string>
 
 #include "module_mcp/html_to_markdown.h"
 

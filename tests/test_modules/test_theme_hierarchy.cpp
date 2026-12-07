@@ -1,4 +1,3 @@
-// tests/test_modules/test_theme_hierarchy.cpp
 // 主题层级回归：结构性面板=background，浮动卡片/弹窗=surface，浮层=surfaceElevated。
 // 对每类代表元素做无头 compose 后的色值断言（渲染色 == 预期 token），改错 token 即红。
 // 跨文件前提：
@@ -17,14 +16,9 @@
 #include "ui_kit/card.h"
 #include "ui_kit/glass.h"
 
-#include <eui/dsl_base.h>
-#include <eui/types.h>
 
 #include <cmath>
-#include <cstdio>
-#include <filesystem>
-#include <memory>
-#include <string>
+#include "frame_env.h"   // startModule
 
 extern "C" ::core::Module* create_todo_module();
 extern "C" ::core::Module* create_markdown_module();
@@ -90,8 +84,7 @@ REGISTER_TEST(theme_hierarchy_todo,
     auto task = svc.createTask(col.value().id, "层级任务");
     DOCTEST_REQUIRE(task.isOk());
 
-    std::unique_ptr<::core::Module> mod(create_todo_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_todo_module);
 
     // checkFrame 内的 DOCTEST_CHECK 带 return false（fail-fast），lambda
     // 必须显式 -> bool；调用点再 DOCTEST_CHECK 汇总
@@ -155,8 +148,7 @@ REGISTER_TEST(theme_hierarchy_markdown,
     test_support::TestEnv env(kDbPrefix, "md", true);
     DOCTEST_REQUIRE(env.ready);
 
-    std::unique_ptr<::core::Module> mod(create_markdown_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_markdown_module);
 
     // 默认 Edit 态不渲染预览列：Ctrl+Shift+P 循环切态，序为 编辑→实时→双栏→预览，
     // 故按两次才到双栏
@@ -198,8 +190,7 @@ REGISTER_TEST(theme_hierarchy_claude,
     module::claude::ClaudeService svc(env.db->db());
     module::claude::ClaudeService::setGlobal(&svc);
 
-    std::unique_ptr<::core::Module> mod(create_claude_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_claude_module);
 
     const auto checkFrame = [&](Frame& frame,
                                 const core::theme::Tokens& t) -> bool {
@@ -232,8 +223,7 @@ REGISTER_TEST(theme_hierarchy_home,
         DOCTEST_CHECK(frame.absent("home.pagebg"));
         // 五色实底退役：卡底统一卡面玻璃层，alpha 是唯一判据（RGB 与 surface 极近）
         DOCTEST_CHECK(frame.rgbaIs("home.stat.tokens.bg", ui_kit::cardSurface(t)));
-        const auto* bg = frame.ui.find("home.stat.tokens.bg");
-        DOCTEST_REQUIRE(bg != nullptr);
+        DOCTEST_REQUIRE_FIND(bg, frame.ui.find("home.stat.tokens.bg"));
         DOCTEST_CHECK(bg->color.a < 0.99f);   // 半透：动态背景必须能透上来
         return true;
     };

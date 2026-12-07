@@ -1,4 +1,3 @@
-// tests/test_platform/test_file_association.cpp
 // platform::file_association 覆盖（F-18 记事本多扩展关联，方案卡 §十；接管
 // F-06 单 .md 版）：
 //   1. 三态判定/多扩展聚合纯函数 + 注入缝配置/登记内容契约钉死（漂移即红）。
@@ -21,7 +20,6 @@
 #include "file_open_common.h" // platform::detail::wideToUtf8（测试直读转码）
 #endif
 
-#include <string>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/ui_kit/logo.h
 // DevDesk 品牌几何 logo（2026-10-20 C 方案「终端窗 >_」）的共享矢量绘制 helper。
 // 归属 ui_kit：需 EUI-NEO dsl 原语（stack/rect/polygon），三处消费方（侧边栏 brand 行 /
 // 自绘标题栏 / 启动 splash）共用；core / platform 不得反向依赖（本层铁律）。

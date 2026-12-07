@@ -1,4 +1,3 @@
-// tests/test_platform/test_file_association_api_map.cpp
 // F-09 mac 设默认「版本→API 路径」映射纯逻辑（win 可编译运行；ObjC 调用形态
 // 本机不可编译验证，真机接管定性 = UAT）。回退会红：改 api_map 分界常量或
 // 分支方向，本用例即红。

@@ -1,4 +1,3 @@
-// src/ui_kit/splash.h
 // 启动 splash：WeChat-minimal（D-11 反转，2026-10-19；H 批 2026-10-20 绿色印染；
 // UAT6 动态印染）——全屏微绿底(wechat.sidebarBgTinted) + 居中深绿 logo(wechat.
 // primaryPressed，AA 对比档) + 底部深绿细进度条 + 开场墨染径向扩散。

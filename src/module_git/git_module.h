@@ -1,4 +1,3 @@
-// src/module_git/git_module.h
 // Git 管理器模块（只读 v1，need:7）：Router 页面模块生命周期持有者。
 #pragma once
 

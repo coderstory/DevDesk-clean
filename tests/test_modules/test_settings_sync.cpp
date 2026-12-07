@@ -1,4 +1,3 @@
-// tests/test_modules/test_settings_sync.cpp
 // Claude Code settings.json 接管通道（takeOver / restore / 反向读）单测。
 // 跨文件前提：
 //   - 全部经 Paths 注入临时目录与临时库，绝不碰真实 ~/.claude；Paths.db 显式传入，
@@ -21,17 +20,10 @@
 
 #include <atomic>
 #include <barrier>
-#include <filesystem>
 #include <fstream>
-#include <map>
-#include <memory>
-#include <sstream>
 #include <stdexcept>
-#include <string>
 #include <thread>
 #include <type_traits>
-#include <utility>
-#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>  // 仅反例用例（独占句柄造「存在但打不开」）

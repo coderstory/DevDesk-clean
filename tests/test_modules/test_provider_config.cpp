@@ -1,4 +1,3 @@
-// tests/test_modules/test_provider_config.cpp
 // 供应商配置数据模型层：models_config / extra_env 序列化、反向同步（settings.json → profile）、
 // [1M] 标记三纯函数、槽位表派生面一致性。
 //
@@ -21,12 +20,7 @@
 #include "provider_config.h"
 
 #include <algorithm>
-#include <filesystem>
-#include <map>
-#include <memory>
 #include <stdexcept>
-#include <string>
-#include <vector>
 
 namespace {
 

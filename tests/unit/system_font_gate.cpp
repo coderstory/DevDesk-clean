@@ -11,9 +11,6 @@
 
 #include "core/render/text.h"
 
-#include <filesystem>
-#include <string>
-#include <vector>
 
 namespace {
 

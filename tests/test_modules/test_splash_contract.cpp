@@ -1,4 +1,3 @@
-// tests/test_modules/test_splash_contract.cpp
 // splash 源码契约测试（W2a，D-11 反转后新增）。
 //
 // 防的事故：splash 回归极光波 shadertoy 渐变（§8 禁项 #4：大面积渐变背景）；
@@ -17,10 +16,7 @@
 
 #include <ui_kit/splash.h>  // 墨染曲线纯函数（kInkDurationSec / inkFrontFraction / inkWashAlpha）
 
-#include <filesystem>
 #include <fstream>
-#include <sstream>
-#include <string>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// tests/test_modules/test_local_git_probe.cpp
 // 本地 git 可用性探测：只管**平台无关的排空决策规则**（pipeDrainStep）。
 //
 // 为什么不测真路径：macOS 实现是 fork/exec `/usr/bin/xcode-select -p` + 非阻塞读，

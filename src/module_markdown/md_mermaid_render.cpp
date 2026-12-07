@@ -1,4 +1,3 @@
-// src/module_markdown/md_mermaid_render.cpp
 // md 预览 mermaid 图渲染适配层（need559，路线 A：vendor pthom/imgui_rich_md mermaid
 // 后端 + EUI-NEO shim 重放）。管线：块源码 → scanFences 提 lang/content →
 // RichMd::Mermaid::Parse（失败/非 flowchart → 降级）→ Layout（EUI-NEO 真实测宽，

@@ -1,7 +1,7 @@
-// src/module_settings/settings_config.cpp
 #include "settings_config.h"
 
 #include <algorithm>
+#include <optional>
 
 #include <utility>
 
@@ -528,6 +528,52 @@ core::Result<platform::json::JsonValue> parseRow(const std::string& key,
     return parsed;
 }
 
+// 有键才取：缺键（ok(std::nullopt)）与坏 JSON（fail 上抛）严格区分——后者不许静默当
+// 默认值，否则一次坏写会把用户设置悄悄换掉。
+core::Result<std::optional<platform::json::JsonValue>> readJsonRow(
+    const std::vector<core::appconfig::Entry>& rows, const char* topKey) {
+    auto raw = rowValue(rows, configKey(topKey));
+    if (raw.isFail()) {
+        return core::Result<std::optional<platform::json::JsonValue>>::ok(
+            std::nullopt);
+    }
+    auto v = parseRow(configKey(topKey), raw.value());
+    if (v.isFail()) {
+        return core::Result<std::optional<platform::json::JsonValue>>::fail(
+            v.errorCode(), v.errorMessage());
+    }
+    return core::Result<std::optional<platform::json::JsonValue>>::ok(v.value());
+}
+
+// 类型不符 = 不动目标（沿用默认），与原 `if (isX()) assign` 语义一致。
+core::Result<bool> readBool(const std::vector<core::appconfig::Entry>& rows,
+                            const char* topKey, bool& out) {
+    auto v = readJsonRow(rows, topKey);
+    if (v.isFail()) return core::Result<bool>::fail(v.errorCode(), v.errorMessage());
+    if (!v.value() || !v.value()->isBool()) return core::Result<bool>::ok(false);
+    out = v.value()->asBool();
+    return core::Result<bool>::ok(true);
+}
+
+core::Result<bool> readInt(const std::vector<core::appconfig::Entry>& rows,
+                           const char* topKey, int& out) {
+    auto v = readJsonRow(rows, topKey);
+    if (v.isFail()) return core::Result<bool>::fail(v.errorCode(), v.errorMessage());
+    if (!v.value() || !v.value()->isNumber()) return core::Result<bool>::ok(false);
+    out = static_cast<int>(v.value()->asInt());
+    return core::Result<bool>::ok(true);
+}
+
+core::Result<bool> readString(const std::vector<core::appconfig::Entry>& rows,
+                              const char* topKey, std::string& out) {
+    auto v = readJsonRow(rows, topKey);
+    if (v.isFail()) return core::Result<bool>::fail(v.errorCode(), v.errorMessage());
+    if (!v.value() || !v.value()->isString()) return core::Result<bool>::ok(false);
+    out = v.value()->asString();
+    return core::Result<bool>::ok(true);
+}
+
+
 // JsonValue → 行文本。失败（序列化异常）如实报错。
 core::Result<std::string> encodeRow(const char* topKey,
                                     const platform::json::JsonValue& v) {
@@ -596,209 +642,107 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
             }
         }
     }
-    if (auto raw = readRow(kKeyFontScale); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyFontScale), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) cfg.fontScalePercent = static_cast<int>(v.value().asInt());
+    if (auto r = readInt(all, kKeyFontScale, cfg.fontScalePercent); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyLogRetention); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyLogRetention), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) {
-            cfg.logRetentionDays = static_cast<int>(v.value().asInt());
-        }
+    if (auto r = readInt(all, kKeyLogRetention, cfg.logRetentionDays); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // need380 C-5：加载处一次性归一到新 3 档（不丢用户原意图）
     cfg.logRetentionDays = normalizeLegacyLogRetention(cfg.logRetentionDays);
-    if (auto raw = readRow(kKeyEditorFontSize); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyEditorFontSize), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) {
-            cfg.editorFontSize = static_cast<int>(v.value().asInt());
-        }
+    if (auto r = readInt(all, kKeyEditorFontSize, cfg.editorFontSize); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyLogLevel); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyLogLevel), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.logLevel = v.value().asString();
+    if (auto r = readString(all, kKeyLogLevel, cfg.logLevel); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyProxyAutoStart); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyProxyAutoStart), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.claudeProxyAutoStart = v.value().asBool();
+    if (auto r = readBool(all, kKeyProxyAutoStart, cfg.claudeProxyAutoStart); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyAutostart); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyAutostart), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.autostartEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyAutostart, cfg.autostartEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // need575：防系统休眠；缺键（存量库/旧版本升级）→ 默认关
-    if (auto raw = readRow(kKeyPreventSleep); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyPreventSleep), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.preventSleepEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyPreventSleep, cfg.preventSleepEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyFullscreenPopup); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyFullscreenPopup), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.fullscreenPopup = v.value().asBool();
+    if (auto r = readBool(all, kKeyFullscreenPopup, cfg.fullscreenPopup); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyHourlyBackup); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyHourlyBackup), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.hourlyBackupEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyHourlyBackup, cfg.hourlyBackupEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyFluidBackground); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyFluidBackground), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.fluidBackgroundEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyFluidBackground, cfg.fluidBackgroundEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // 动态背景浓度滑杆（need#578）：键缺失（存量库）→ 默认 120；越界由 sanitized 钳回
-    if (auto raw = readRow(kKeyFluidBackgroundIntensity); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyFluidBackgroundIntensity), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) {
-            cfg.fluidBackgroundIntensityPercent =
-                static_cast<int>(v.value().asInt());
-        }
+    if (auto r = readInt(all, kKeyFluidBackgroundIntensity, cfg.fluidBackgroundIntensityPercent); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // need506 定稿：首页留白动画开关；缺键 → 默认开。
-    if (auto raw = readRow(kKeyHomeAnimEnabled); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyHomeAnimEnabled), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.homeAnimEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyHomeAnimEnabled, cfg.homeAnimEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyProxyPort); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyProxyPort), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) cfg.proxyPort = static_cast<int>(v.value().asInt());
+    if (auto r = readInt(all, kKeyProxyPort, cfg.proxyPort); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // MCP 端口：键缺失（存量库/旧版本升级）→ 默认 8931；越界由 sanitized 回落。
-    if (auto raw = readRow(kKeyMcpPort); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyMcpPort), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) cfg.mcpPort = static_cast<int>(v.value().asInt());
+    if (auto r = readInt(all, kKeyMcpPort, cfg.mcpPort); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyWindowEffect); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWindowEffect), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.windowEffect = v.value().asString();
+    if (auto r = readString(all, kKeyWindowEffect, cfg.windowEffect); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // 两档不透明度滑杆（键缺失 = 存量库 → 默认值；越界由 sanitized 钳回值域）
-    if (auto raw = readRow(kKeyWindowTranslucentOpacity); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWindowTranslucentOpacity), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) {
-            cfg.windowTranslucentOpacityPercent =
-                static_cast<int>(v.value().asInt());
-        }
+    if (auto r = readInt(all, kKeyWindowTranslucentOpacity, cfg.windowTranslucentOpacityPercent); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyWindowFrostedOpacity); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWindowFrostedOpacity), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) {
-            cfg.windowFrostedOpacityPercent = static_cast<int>(v.value().asInt());
-        }
+    if (auto r = readInt(all, kKeyWindowFrostedOpacity, cfg.windowFrostedOpacityPercent); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeySidebarCollapsed); raw.isOk()) {
-        auto v = parseRow(configKey(kKeySidebarCollapsed), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.sidebarCollapsed = v.value().asBool();
+    if (auto r = readBool(all, kKeySidebarCollapsed, cfg.sidebarCollapsed); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // 「记事本文件关联」（F-18）：键缺失（存量库/旧版本升级）→ 默认关/从未开过
-    if (auto raw = readRow(kKeyNotepadAssocEnabled); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyNotepadAssocEnabled), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.notepadAssocEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyNotepadAssocEnabled, cfg.notepadAssocEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyNotepadAssocEverEnabled); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyNotepadAssocEverEnabled), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.notepadAssocEverEnabled = v.value().asBool();
+    if (auto r = readBool(all, kKeyNotepadAssocEverEnabled, cfg.notepadAssocEverEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // need#583：键缺失（存量库/旧版本升级）→ 默认收起前的展开态按 false 处理
-    if (auto raw = readRow(kKeyWebBindDismissed); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWebBindDismissed), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.webBindDismissed = v.value().asBool();
+    if (auto r = readBool(all, kKeyWebBindDismissed, cfg.webBindDismissed); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // MCP 页「破坏性工具」开关：缺键 = 存量库 → 默认关；坏值原样 fail，不静默当 false
-    if (auto raw = readRow(kKeyMcpAllowDestructive); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyMcpAllowDestructive), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.mcpAllowDestructive = v.value().asBool();
+    if (auto r = readBool(all, kKeyMcpAllowDestructive, cfg.mcpAllowDestructive); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // 窗体记忆（UAT6）：键缺失（首启动/旧版本升级）→ 默认 0/0/false = 无记录
-    if (auto raw = readRow(kKeyWindowRestoreWidth); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWindowRestoreWidth), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) cfg.windowRestoreWidth = static_cast<int>(v.value().asInt());
+    if (auto r = readInt(all, kKeyWindowRestoreWidth, cfg.windowRestoreWidth); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyWindowRestoreHeight); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWindowRestoreHeight), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isNumber()) cfg.windowRestoreHeight = static_cast<int>(v.value().asInt());
+    if (auto r = readInt(all, kKeyWindowRestoreHeight, cfg.windowRestoreHeight); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyWindowMaximized); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyWindowMaximized), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isBool()) cfg.windowMaximized = v.value().asBool();
+    if (auto r = readBool(all, kKeyWindowMaximized, cfg.windowMaximized); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // need556：全局快捷键组合串（键缺失 = 空串 = 未绑定，属合法默认）
-    if (auto raw = readRow(kKeyGlobalHotkeyWinToggleWindow); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyGlobalHotkeyWinToggleWindow), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.globalHotkeyWinToggleWindow = v.value().asString();
+    if (auto r = readString(all, kKeyGlobalHotkeyWinToggleWindow, cfg.globalHotkeyWinToggleWindow); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyGlobalHotkeyWinJumpTerminal); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyGlobalHotkeyWinJumpTerminal), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.globalHotkeyWinJumpTerminal = v.value().asString();
+    if (auto r = readString(all, kKeyGlobalHotkeyWinJumpTerminal, cfg.globalHotkeyWinJumpTerminal); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyGlobalHotkeyMacToggleWindow); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyGlobalHotkeyMacToggleWindow), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.globalHotkeyMacToggleWindow = v.value().asString();
+    if (auto r = readString(all, kKeyGlobalHotkeyMacToggleWindow, cfg.globalHotkeyMacToggleWindow); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyGlobalHotkeyMacJumpTerminal); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyGlobalHotkeyMacJumpTerminal), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.globalHotkeyMacJumpTerminal = v.value().asString();
+    if (auto r = readString(all, kKeyGlobalHotkeyMacJumpTerminal, cfg.globalHotkeyMacJumpTerminal); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto raw = readRow(kKeyAccentTheme); raw.isOk()) {
-        auto v = parseRow(configKey(kKeyAccentTheme), raw.value());
-        if (v.isFail()) return core::Result<SettingsConfig>::fail(
-            v.errorCode(), v.errorMessage());
-        if (v.value().isString()) cfg.accentTheme = v.value().asString();
+    if (auto r = readString(all, kKeyAccentTheme, cfg.accentTheme); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     // 字符串数组；未知 ID 忽略 + WARN（防脏数据打死模块）；键缺失 → 默认全启用。
     bool enabledModulesStored = false;

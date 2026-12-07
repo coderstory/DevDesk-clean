@@ -1,4 +1,3 @@
-// tests/test_modules/test_terminal_keyencoder.cpp
 // 键表驱动断言（技术卡 §9）：方向键修饰变体、Enter=\r、C0 控制码、F 键、SS3、
 // 可打印键/修饰键单按/Cmd 系统键不出字节（走 TextInputEvent 通道）。纯函数零 IO。
 #include "doctest.h"

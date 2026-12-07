@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/arbiter.h
 // 让路仲裁：系统原因集合 + 手动暂停 → 单一 shouldPlay 决策。
 //
 // 契约：
@@ -38,7 +37,6 @@ public:
     bool shouldPlay() const { return !held(); }
     bool manuallyPaused() const { return manualPause_; }
     HoldReasonSet systemHolds() const { return systemHolds_; }
-    bool hasAnchor() const { return hasAnchor_; }
     float anchorSec() const { return anchorSec_; }
 
 private:

@@ -1,14 +1,10 @@
 #include "doctest.h"
 #include "core/result.h"
 
-#include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <string>
 #include <system_error>
 #include <type_traits>
-#include <utility>
-#include <vector>
 
 REGISTER_TEST(test_result_ok, "Result<int> ok", {
     auto r = core::Result<int>::ok(42);

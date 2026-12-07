@@ -1,4 +1,3 @@
-// src/module_git/git_worker.h
 // git 管理器后台任务队列（need:7 批次二；技术方案 §3 线程模型）：
 // 单 worker 线程串行消费任务；Repo handle 按 repo 路径缓存（批次一 POC 实测
 // open 均价 1300µs > 1ms 阈值，备选策略转正）。UI 线程零 libgit2 调用。
@@ -42,8 +41,6 @@ public:
     // open 失败返回 nullptr 且不保留半打开句柄。仅 worker 线程可调。
     platform::git::Repo* ensureHandle(const std::string& repoPathUtf8);
 
-    // 测试观察位：缓存句柄当前路径（空 = 无缓存）。仅 worker 空闲时可读。
-    const std::string& cachedRepoPathForTest() const { return cachedPath_; }
 
 private:
     void run();

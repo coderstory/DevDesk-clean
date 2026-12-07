@@ -1,4 +1,3 @@
-// src/module_settings/project_info_tool.cpp
 #include "project_info_tool.h"
 
 #include <cstddef>

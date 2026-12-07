@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/rotation.h
 // 轮换内核：「下一条播哪条、多久换一条」的唯一真相源。纯逻辑，时间由调用方传入。
 #pragma once
 
@@ -70,7 +69,6 @@ public:
     int intervalSec() const { return intervalSec_; }
     std::size_t itemCount() const { return items_.size(); }
     std::optional<std::string> currentPath() const;
-    std::size_t currentIndex() const { return currentIndex_; }
 
 private:
     enum class AdvanceReason { Elapsed, UserRequested };

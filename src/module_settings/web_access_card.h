@@ -1,4 +1,3 @@
-// src/module_settings/web_access_card.h
 // 「网页终端」设置卡（need#490 W6，need#2 整改，need#583 绑定面板重设计）：设置页
 // 独立 tab 全宽卡。数据只经 core::IWebTerminalService 只读快照（SettingsCardsIn::
 // webAccess），二维码矩阵由服务侧编码、按 rect 逐模块绘制（module_settings 不

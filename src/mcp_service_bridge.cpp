@@ -1,4 +1,3 @@
-// src/mcp_service_bridge.cpp
 // MCP 桥实现缝。独立 TU：只依赖 core（Result）与标准库，不链接 module_mcp——
 // devdesk_tests / probe / live 目标编译本文件时不产生模块边；真实现由 main.cpp
 // 装配段注入（转发 globalMcpService）。

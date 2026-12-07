@@ -1,4 +1,3 @@
-// tests/test_modules/test_github_sync_engine.cpp
 // GithubSyncEngine 编排层单测（编排层零覆盖欠账的偿还，见
 // docs/superpowers/plans/2026-10-16-sync-engine-extraction-plan.md ⑤）。
 // 零 UI、零真线程（run() 同步阻塞）、零真网：假发送器（GithubApi::setSender
@@ -25,13 +24,7 @@
 #include <array>
 #include <cctype>
 #include <cstddef>
-#include <cstdint>
-#include <filesystem>
 #include <fstream>
-#include <map>
-#include <string>
-#include <utility>
-#include <vector>
 
 namespace g = module::settings::gsync;
 using module::settings::GithubSyncEngine;

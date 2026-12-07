@@ -1,4 +1,3 @@
-// src/module_settings/web_access_card.cpp
 // 「网页终端」设置卡实现（need#490 W6，need#2 整改，need#583 绑定面板重设计）。
 // 面板状态机（need583 设计 §3）：S0 服务关 / S1 未绑定展开 / S2=S1+错误行 /
 // S3 错码锁定 / S4 未绑定收起 / S5 已绑定；D1 解绑弹窗为模块级 overlay
@@ -297,12 +296,8 @@ float webAccessCardHeight(const core::WebAccessSnapshot& snapshot,
 }
 
 void drawWebAccessCard(const CardDrawArgs& args) {
-    eui::Ui& ui = args.ui;
-    const std::string& id = args.id;
-    const float w = args.w;
-    const core::theme::Tokens& t = args.t;
-    const SettingsCardsIn& in = args.in;
-    const SettingsCardActions& a = args.a;
+    auto [ui, id, w, h, t, in, a] = args.ctx();
+    (void)h;
     const core::WebAccessSnapshot& s = in.webAccess;
     const Layout l = layout(s, w);
     const auto compTheme = core::theme::componentTokensWeChat(t);

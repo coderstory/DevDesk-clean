@@ -6,13 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
-#include <cstdlib>
 #include <future>
-#include <memory>
-#include <string>
 #include <thread>
-#include <utility>
 
 #include "module_agent/agent_store.h"
 #include "module_agent/agent_task_tools.h"

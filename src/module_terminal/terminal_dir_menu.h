@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_dir_menu.h
 // need#452 常用目录的纯几何/展示函数（设计 §4.1/§4.3/§4.4）：零 EUI 依赖，doctest 直测。
 // 页面按这些结果布局——几何规则改动必须先改这里，测试即契约。
 #pragma once

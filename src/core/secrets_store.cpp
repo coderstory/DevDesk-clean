@@ -1,4 +1,3 @@
-// src/core/secrets_store.cpp
 // app_secrets 读写实现（契约见 secrets_store.h）。值内容与密钥等价，任何失败
 // 路径都不得把它带进日志——本文件不 LOG 值，只上抛错误。
 #include "secrets_store.h"

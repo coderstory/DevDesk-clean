@@ -1,4 +1,3 @@
-// tests/test_core/test_logo_collapse_state.cpp
 // need#541 logo 坍缩态纯逻辑契约：触发×状态矩阵（含 D7 更正「反向请求挂起一条、
 // 同向忽略」）、I1 几何不变量、过渡 logo 恒定尺寸/钉位、双击阈值与超时、激活归类、
 // R1 clamp、退出账本取冻结尺寸。删掉任一分支或写坏边界时以下用例必红。

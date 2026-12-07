@@ -1,4 +1,3 @@
-// tests/test_modules/test_mcp_page.cpp
 // MCP 菜单页（UI 批）用例：PageId/registry 接线、卡片网格、详情弹窗（打开/关闭
 // 三通道）、「试一下」后台线程 + compose 收割、服务状态行、空态。
 // 防的事故：枚举插错位（侧栏序漂移）、表行与模块虚函数双副本漂移、UI 线程直调
@@ -25,13 +24,7 @@
 
 #include <chrono>
 #include <cmath>
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <string>
-#include <thread>
-#include <cstdio>
-#include <vector>
 
 namespace {
 
@@ -224,29 +217,24 @@ REGISTER_TEST(mcp_page_grid_cards,
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_grid");
 
-    const auto* grid = ui.find("mcp.grid");
-    DOCTEST_REQUIRE(grid != nullptr);
+    DOCTEST_REQUIRE_FIND(grid, ui.find("mcp.grid"));
     DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_alpha_tool"), nullptr);
     DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_beta_tool"), nullptr);
     DOCTEST_CHECK_EQ(ui.find("mcp.empty.message"), nullptr);  // 非空态：空态不得建
-    const auto* name = ui.find("mcp.card.test_alpha_tool.name");
-    DOCTEST_REQUIRE(name != nullptr);
+    DOCTEST_REQUIRE_FIND(name, ui.find("mcp.card.test_alpha_tool.name"));
     DOCTEST_CHECK_EQ(name->text, std::string("test_alpha_tool"));
-    const auto* desc = ui.find("mcp.card.test_alpha_tool.desc");
-    DOCTEST_REQUIRE(desc != nullptr);
+    DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.card.test_alpha_tool.desc"));
     DOCTEST_CHECK_EQ(desc->text, std::string("测试工具甲的说明"));
     DOCTEST_CHECK_EQ(desc->overflow, core::TextOverflow::Ellipsis);  // 单行截断
     DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_alpha_tool.tag.builtin"), nullptr);
     DOCTEST_REQUIRE_NE(ui.find("mcp.card.test_alpha_tool.tag.svc"), nullptr);
-    const auto* hit = ui.find("mcp.card.test_alpha_tool.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("mcp.card.test_alpha_tool.hit"));
     DOCTEST_REQUIRE(hit->onClick != nullptr);
     const auto* card = ui.find("mcp.card.test_alpha_tool");
     // 2026-11-01 F-13：卡宽不再定死 340，改为随内容宽自适应（区间 340–420）
     DOCTEST_CHECK((card->width.value >= 340.0f));
     DOCTEST_CHECK((card->width.value <= 420.0f));
-    const auto* count = ui.find("mcp.section.count");
-    DOCTEST_REQUIRE(count != nullptr);
+    DOCTEST_REQUIRE_FIND(count, ui.find("mcp.section.count"));
     DOCTEST_CHECK_EQ(count->text, std::string("2"));
     return true;
 })
@@ -280,8 +268,7 @@ REGISTER_TEST(mcp_page_card_text_all_left,
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_left_1");
 
-    const auto* card = ui.find("mcp.card.test_alpha_tool");
-    DOCTEST_REQUIRE(card != nullptr);
+    DOCTEST_REQUIRE_FIND(card, ui.find("mcp.card.test_alpha_tool"));
     DOCTEST_CHECK_EQ(card->height.value, mcpDesign::kCardH);
     const auto* nameEl = ui.find("mcp.card.test_alpha_tool.name");
     const auto* word = ui.find("mcp.card.test_alpha_tool.status.text");
@@ -296,8 +283,7 @@ REGISTER_TEST(mcp_page_card_text_all_left,
     // 单基线（§4.2/§4.3）：名称/描述左缘 = 卡左缘+16；状态行行首=点 x+16，
     // 词与双 chip 按 §4.3 间距右链（不另起左缘）。（frame 为窗口绝对坐标）
     const float baseX = card->frame.x + mcpDesign::kTextX;
-    const auto* dot = ui.find("mcp.card.test_alpha_tool.status.dot");
-    DOCTEST_REQUIRE(dot != nullptr);
+    DOCTEST_REQUIRE_FIND(dot, ui.find("mcp.card.test_alpha_tool.status.dot"));
     DOCTEST_CHECK(std::fabs(nameEl->frame.x - baseX) < mcpDesign::kEps);
     DOCTEST_CHECK(std::fabs(desc->frame.x - baseX) < mcpDesign::kEps);
     DOCTEST_CHECK(std::fabs(dot->frame.x - baseX) < mcpDesign::kEps);
@@ -336,8 +322,7 @@ REGISTER_TEST(mcp_page_card_no_right_track_or_arrow,
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_nortrack_1");
 
-    const auto* card = ui.find("mcp.card.test_alpha_tool");
-    DOCTEST_REQUIRE(card != nullptr);
+    DOCTEST_REQUIRE_FIND(card, ui.find("mcp.card.test_alpha_tool"));
     DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.icon") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.icon.bg") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.card.test_alpha_tool.cta") == nullptr);
@@ -386,8 +371,7 @@ REGISTER_TEST(mcp_page_no_purple_tag,
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_purple");
 
-    const auto* svc = ui.find("mcp.card.test_alpha_tool.tag.svc.bg");
-    DOCTEST_REQUIRE(svc != nullptr);
+    DOCTEST_REQUIRE_FIND(svc, ui.find("mcp.card.test_alpha_tool.tag.svc.bg"));
     // 精确判定：底色就是主题的 borderMuted（中性灰），而不是 purple
     const auto& expect = core::theme::current().colors.borderMuted;
     const auto& c = svc->color;
@@ -409,8 +393,7 @@ REGISTER_TEST(mcp_page_empty_state,
     DOCTEST_REQUIRE_NE(ui.find("mcp.empty.message"), nullptr);
     DOCTEST_REQUIRE_NE(ui.find("mcp.empty.guide"), nullptr);
     DOCTEST_CHECK_EQ(ui.find("mcp.card.test_alpha_tool"), nullptr);
-    const auto* count = ui.find("mcp.section.count");
-    DOCTEST_REQUIRE(count != nullptr);
+    DOCTEST_REQUIRE_FIND(count, ui.find("mcp.section.count"));
     DOCTEST_CHECK_EQ(count->text, std::string("0"));
     return true;
 })
@@ -425,30 +408,23 @@ REGISTER_TEST(mcp_page_card_click_opens_dialog,
     const eui::Screen screen = makeScreen();
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_open_1");
-    const auto* backdrop = ui.find("mcp.dialog.detail.backdrop");
-    DOCTEST_REQUIRE(backdrop != nullptr);
+    DOCTEST_REQUIRE_FIND(backdrop, ui.find("mcp.dialog.detail.backdrop"));
     DOCTEST_CHECK_EQ(backdrop->opacity, 0.0f);  // 初始关闭态
 
-    const auto* hit = ui.find("mcp.card.test_beta_tool.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("mcp.card.test_beta_tool.hit"));
     DOCTEST_REQUIRE(hit->onClick != nullptr);
     hit->onClick();
     composeFrame(mod, ui, screen, "mcp_open_2");
 
-    const auto* backdrop2 = ui.find("mcp.dialog.detail.backdrop");
-    DOCTEST_REQUIRE(backdrop2 != nullptr);
+    DOCTEST_REQUIRE_FIND(backdrop2, ui.find("mcp.dialog.detail.backdrop"));
     DOCTEST_CHECK_EQ(backdrop2->opacity, 1.0f);
-    const auto* heroName = ui.find("mcp.dialog.detail.hero.name");
-    DOCTEST_REQUIRE(heroName != nullptr);
+    DOCTEST_REQUIRE_FIND(heroName, ui.find("mcp.dialog.detail.hero.name"));
     DOCTEST_CHECK_EQ(heroName->text, std::string("test_beta_tool"));
-    const auto* schema = ui.find("mcp.dialog.detail.schema.text");
-    DOCTEST_REQUIRE(schema != nullptr);
+    DOCTEST_REQUIRE_FIND(schema, ui.find("mcp.dialog.detail.schema.text"));
     DOCTEST_CHECK(schema->text.find("\"required\"") != std::string::npos);
-    const auto* tryBtn = ui.find("mcp.dialog.detail.btn.try.bg");
-    DOCTEST_REQUIRE(tryBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(tryBtn, ui.find("mcp.dialog.detail.btn.try.bg"));
     DOCTEST_REQUIRE(tryBtn->onClick != nullptr);
-    const auto* closeBtn = ui.find("mcp.dialog.detail.btn.close.bg");
-    DOCTEST_REQUIRE(closeBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(closeBtn, ui.find("mcp.dialog.detail.btn.close.bg"));
     DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
     return true;
 })
@@ -473,19 +449,16 @@ REGISTER_TEST(mcp_page_dialog_desc_clip_overflow,
     const eui::Screen screen = makeScreen();
     eui::Ui ui;
     composeFrame(mod, ui, screen, "mcp_desc_1");
-    const auto* hit = ui.find("mcp.card.test_fat_desc_tool.hit");
-    DOCTEST_REQUIRE(hit != nullptr);
+    DOCTEST_REQUIRE_FIND(hit, ui.find("mcp.card.test_fat_desc_tool.hit"));
     hit->onClick();
     composeFrame(mod, ui, screen, "mcp_desc_2");
 
-    const auto* desc = ui.find("mcp.dialog.detail.desc");
-    DOCTEST_REQUIRE(desc != nullptr);
+    DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.dialog.detail.desc"));
     DOCTEST_CHECK_EQ(desc->text, longDesc);
     // 红证锚点：修前 desc 无 clip（溢出墨迹直铺）；修后必须按节点框 clip。
     DOCTEST_CHECK(desc->clip);
     // 几何不随内容漂移：desc 盒固定，下方 schema 标题不与其重叠。
-    const auto* schemaTitle = ui.find("mcp.dialog.detail.schema.title");
-    DOCTEST_REQUIRE(schemaTitle != nullptr);
+    DOCTEST_REQUIRE_FIND(schemaTitle, ui.find("mcp.dialog.detail.schema.title"));
     DOCTEST_CHECK((schemaTitle->frame.y >= desc->frame.y + desc->frame.height));
     return true;
 })
@@ -504,8 +477,7 @@ REGISTER_TEST(mcp_page_dialog_close_button,
     composeFrame(mod, ui, screen, "mcp_close_2");
     DOCTEST_REQUIRE_EQ(ui.find("mcp.dialog.detail.backdrop")->opacity, 1.0f);
 
-    const auto* closeBtn = ui.find("mcp.dialog.detail.btn.close.bg");
-    DOCTEST_REQUIRE(closeBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(closeBtn, ui.find("mcp.dialog.detail.btn.close.bg"));
     DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
     closeBtn->onClick();
     composeFrame(mod, ui, screen, "mcp_close_3");
@@ -637,8 +609,7 @@ REGISTER_TEST(mcp_page_param_form_validation_and_args,
     ui.find("mcp.dialog.detail.btn.try.bg")->onClick();
     composeFrame(mod, ui, screen, "mcp_form_3");
     DOCTEST_CHECK_EQ(tool->executeCalls, 0);
-    const auto* err = ui.find("mcp.dialog.detail.params.error");
-    DOCTEST_REQUIRE(err != nullptr);
+    DOCTEST_REQUIRE_FIND(err, ui.find("mcp.dialog.detail.params.error"));
     DOCTEST_CHECK(err->text.find("url") != std::string::npos);
 
     // 填参（TextInput 注入 input 的 .hit，走真实 onChange 草稿链）+ 拨开关
@@ -690,8 +661,7 @@ REGISTER_TEST(mcp_page_number_validation_and_result_lines,
     ui.find("mcp.dialog.detail.btn.try.bg")->onClick();
     composeFrame(mod, ui, screen, "mcp_num_3");
     DOCTEST_CHECK_EQ(tool->executeCalls, 0);
-    const auto* err = ui.find("mcp.dialog.detail.params.error");
-    DOCTEST_REQUIRE(err != nullptr);
+    DOCTEST_REQUIRE_FIND(err, ui.find("mcp.dialog.detail.params.error"));
     DOCTEST_CHECK(err->text.find("limit") != std::string::npos);
     DOCTEST_CHECK(err->text.find("整数") != std::string::npos);
 
@@ -715,8 +685,7 @@ REGISTER_TEST(mcp_page_number_validation_and_result_lines,
     ui.find("mcp.dialog.detail.btn.try.bg")->onClick();
     DOCTEST_CHECK(pollUntilResult(mod, ui, screen, "l1"));
     DOCTEST_REQUIRE_NE(ui.find("mcp.dialog.detail.result.scroll"), nullptr);
-    const auto* line0 = ui.find("mcp.dialog.detail.result.line.0");
-    DOCTEST_REQUIRE(line0 != nullptr);
+    DOCTEST_REQUIRE_FIND(line0, ui.find("mcp.dialog.detail.result.line.0"));
     DOCTEST_CHECK_EQ(line0->text, std::string("成功："));
     DOCTEST_REQUIRE_NE(ui.find("mcp.dialog.detail.result.line.3"), nullptr);
     DOCTEST_CHECK_EQ(ui.find("mcp.dialog.detail.result.line.3")->text,
@@ -757,8 +726,7 @@ REGISTER_TEST(mcp_page_status_line,
     {
         eui::Ui ui;  // 默认桩 = 未运行
         composeFrame(mod, ui, screen, "mcp_status_1");
-        const auto* text = ui.find("mcp.status.text");
-        DOCTEST_REQUIRE(text != nullptr);
+        DOCTEST_REQUIRE_FIND(text, ui.find("mcp.status.text"));
         DOCTEST_CHECK(text->text.find("已停止") != std::string::npos);
     }
     BridgeGuard guard;
@@ -768,12 +736,10 @@ REGISTER_TEST(mcp_page_status_line,
     {
         eui::Ui ui;
         composeFrame(mod, ui, screen, "mcp_status_2");
-        const auto* text = ui.find("mcp.status.text");
-        DOCTEST_REQUIRE(text != nullptr);
+        DOCTEST_REQUIRE_FIND(text, ui.find("mcp.status.text"));
         DOCTEST_CHECK(text->text.find("运行中") != std::string::npos);
         DOCTEST_CHECK(text->text.find("127.0.0.1:8931") != std::string::npos);
-        const auto* dot = ui.find("mcp.status.dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find("mcp.status.dot"));
         const auto& t = core::theme::current();
         DOCTEST_CHECK(dot->color.r == t.colors.success.r);
         DOCTEST_CHECK(dot->color.g == t.colors.success.g);
@@ -869,29 +835,23 @@ REGISTER_TEST(mcp_page_destructive_row,
     {
         eui::Ui ui;  // 默认桩（未装配）：开关 = 关
         DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_1"));
-        const auto* row = ui.find("mcp.module.destructive");
-        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE_FIND(row, ui.find("mcp.module.destructive"));
         DOCTEST_CHECK_EQ(row->width.value, 1136.0f - 2.0f * hostDesign::kHeadPad);
         DOCTEST_CHECK_EQ(row->height.value, 64.0f);
         // 行在页头卡内（x = 页边 32 + 卡内边距 24，y 在卡体 118..320 区间）
         DOCTEST_CHECK_EQ(row->frame.x, 32.0f + hostDesign::kHeadPad);
         DOCTEST_CHECK(row->frame.y > hostDesign::kCollapsedCardH);
         DOCTEST_CHECK(row->frame.y + row->height.value <= hostDesign::kCardH);
-        const auto* title = ui.find("mcp.module.destructive.title");
-        DOCTEST_REQUIRE(title != nullptr);
+        DOCTEST_REQUIRE_FIND(title, ui.find("mcp.module.destructive.title"));
         DOCTEST_CHECK_EQ(title->text, std::string("破坏性工具"));
-        const auto* desc = ui.find("mcp.module.destructive.desc");
-        DOCTEST_REQUIRE(desc != nullptr);
+        DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.module.destructive.desc"));
         DOCTEST_CHECK(desc->text.find("MCP 客户端") != std::string::npos);
-        const auto* toggle = ui.find("mcp.module.destructive.toggle.hit");
-        DOCTEST_REQUIRE(toggle != nullptr);
+        DOCTEST_REQUIRE_FIND(toggle, ui.find("mcp.module.destructive.toggle.hit"));
         DOCTEST_REQUIRE(toggle->onClick != nullptr);
-        const auto* track = ui.find("mcp.module.destructive.toggle.track");
-        DOCTEST_REQUIRE(track != nullptr);
+        DOCTEST_REQUIRE_FIND(track, ui.find("mcp.module.destructive.toggle.track"));
         DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 默认桩 = 关
         // 图标必须是警示三角（fa-triangle-exclamation）
-        const auto* icon = ui.find("mcp.module.destructive.icon");
-        DOCTEST_REQUIRE(icon != nullptr);
+        DOCTEST_REQUIRE_FIND(icon, ui.find("mcp.module.destructive.icon"));
         DOCTEST_CHECK_EQ(icon->text, eui::utf8(0xF071));
         // 折叠态整行不建（收在折叠区内）
         {
@@ -904,18 +864,15 @@ REGISTER_TEST(mcp_page_destructive_row,
     {
         eui::Ui ui;  // 桥未装配时点击：setAllowDestructive fail → 红字 + 轨道回弹
         DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_2"));
-        const auto* toggle2 = ui.find("mcp.module.destructive.toggle.hit");
-        DOCTEST_REQUIRE(toggle2 != nullptr);
+        DOCTEST_REQUIRE_FIND(toggle2, ui.find("mcp.module.destructive.toggle.hit"));
         DOCTEST_REQUIRE(toggle2->onClick != nullptr);
         toggle2->onClick();
         composeFrame(mod, ui, screen, "mcp_drow_3");
-        const auto* desc = ui.find("mcp.module.destructive.desc");
-        DOCTEST_REQUIRE(desc != nullptr);
+        DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.module.destructive.desc"));
         DOCTEST_CHECK(desc->text.find("保存失败") != std::string::npos);
         const auto& t = core::theme::current();
         DOCTEST_CHECK(desc->textColor.r == t.colors.errorText.r);
-        const auto* track = ui.find("mcp.module.destructive.toggle.track");
-        DOCTEST_REQUIRE(track != nullptr);
+        DOCTEST_REQUIRE_FIND(track, ui.find("mcp.module.destructive.toggle.track"));
         DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 回弹
     }
     {
@@ -923,17 +880,14 @@ REGISTER_TEST(mcp_page_destructive_row,
         g_allowDestructive = false;
         eui::Ui ui;  // 桥已装配：点击 → 成功 → 下一帧点亮、红字让位回说明
         DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_4"));
-        const auto* toggle2 = ui.find("mcp.module.destructive.toggle.hit");
-        DOCTEST_REQUIRE(toggle2 != nullptr);
+        DOCTEST_REQUIRE_FIND(toggle2, ui.find("mcp.module.destructive.toggle.hit"));
         DOCTEST_REQUIRE(toggle2->onClick != nullptr);
         toggle2->onClick();
         DOCTEST_CHECK_TRUE(g_allowDestructive);  // onChange(true) 真到达桥
         composeFrame(mod, ui, screen, "mcp_drow_5");
-        const auto* track = ui.find("mcp.module.destructive.toggle.track");
-        DOCTEST_REQUIRE(track != nullptr);
+        DOCTEST_REQUIRE_FIND(track, ui.find("mcp.module.destructive.toggle.track"));
         DOCTEST_CHECK_TRUE(trackIsPrimary(track));  // 点亮
-        const auto* desc = ui.find("mcp.module.destructive.desc");
-        DOCTEST_REQUIRE(desc != nullptr);
+        DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.module.destructive.desc"));
         DOCTEST_CHECK(desc->text.find("保存失败") == std::string::npos);
     }
     return true;
@@ -1084,22 +1038,19 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
 
     // 1. 默认折叠态：卡高 118 < 展开态 320；标题/副标题/状态行在场；宿主区与
     //    破坏性开关行均未挂（同收在折叠区内）
-    const auto* headCollapsed = ui.find("mcp.head");
-    DOCTEST_REQUIRE(headCollapsed != nullptr);
+    DOCTEST_REQUIRE_FIND(headCollapsed, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(headCollapsed->frame.height, hostDesign::kCollapsedCardH);
     DOCTEST_CHECK(headCollapsed->frame.height < hostDesign::kCardH);
     DOCTEST_CHECK_NE(ui.find("mcp.title"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.subtitle"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.status.text"), nullptr);
     DOCTEST_CHECK(ui.find("mcp.module.destructive") == nullptr);
-    const auto* collapseBtn = ui.find("mcp.head.collapse");
-    DOCTEST_REQUIRE(collapseBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(collapseBtn, ui.find("mcp.head.collapse"));
     DOCTEST_REQUIRE(collapseBtn->onClick != nullptr);
     // 整卡可点：hit 面覆盖整卡（need#572）
     DOCTEST_CHECK_EQ(collapseBtn->frame.width, headCollapsed->frame.width);
     DOCTEST_CHECK_EQ(collapseBtn->frame.height, headCollapsed->frame.height);
-    const auto* collapseIcon = ui.find("mcp.head.collapse.icon");
-    DOCTEST_REQUIRE(collapseIcon != nullptr);
+    DOCTEST_REQUIRE_FIND(collapseIcon, ui.find("mcp.head.collapse.icon"));
     DOCTEST_CHECK_EQ(collapseIcon->text, eui::utf8(0xF054u));  // fa-chevron-right
     DOCTEST_CHECK_EQ(collapseIcon->fontSize, core::theme::scaled(14.0f));
     // 真居中（bug#565 同族）：行盒 = 字高×1.15，钉在标题行盒内居中
@@ -1110,8 +1061,7 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     DOCTEST_CHECK(ui.find("mcp.head.host.label") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.head.host.zcode.btn.bg") == nullptr);
-    const auto* listCollapsed = ui.find("mcp.list.scroll");
-    DOCTEST_REQUIRE(listCollapsed != nullptr);
+    DOCTEST_REQUIRE_FIND(listCollapsed, ui.find("mcp.list.scroll"));
     const float expectedCollapsedListH =
         screen.height - hostDesign::kCollapsedHeaderH;
     DOCTEST_CHECK_EQ(listCollapsed->frame.height, expectedCollapsedListH);
@@ -1119,27 +1069,22 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     // 2. 点折叠区后展开：卡高 320，宿主安装区 + 破坏性开关行挂出，箭头旋 90°，
     //    列表区高相应收缩
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_2"));
-    const auto* headExpanded = ui.find("mcp.head");
-    DOCTEST_REQUIRE(headExpanded != nullptr);
+    DOCTEST_REQUIRE_FIND(headExpanded, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(headExpanded->frame.height, hostDesign::kCardH);
     DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.claude.btn.bg"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.btn.bg"), nullptr);
     // 破坏性开关行 = 折叠区末行（zcode 行下 + 行距 8）
-    const auto* destrRow = ui.find("mcp.module.destructive");
-    DOCTEST_REQUIRE(destrRow != nullptr);
-    const auto* zcodeBtn = ui.find("mcp.head.host.zcode.btn.bg");
-    DOCTEST_REQUIRE(zcodeBtn != nullptr);
+    DOCTEST_REQUIRE_FIND(destrRow, ui.find("mcp.module.destructive"));
+    DOCTEST_REQUIRE_FIND(zcodeBtn, ui.find("mcp.head.host.zcode.btn.bg"));
     const float zcodeRowBottom = zcodeBtn->frame.y - 2.0f +
                                  hostDesign::kRowH + hostDesign::kRowGap;
     DOCTEST_CHECK(std::fabs(destrRow->frame.y - zcodeRowBottom) < 1.0f);
     DOCTEST_CHECK_EQ(destrRow->frame.height, core::theme::scaled(hostDesign::kDestrRowH));
-    const auto* collapseIconOpen = ui.find("mcp.head.collapse.icon");
-    DOCTEST_REQUIRE(collapseIconOpen != nullptr);
+    DOCTEST_REQUIRE_FIND(collapseIconOpen, ui.find("mcp.head.collapse.icon"));
     DOCTEST_CHECK(std::fabs(collapseIconOpen->transform.rotate - 1.5707963f) < 0.01f);
-    const auto* listExpanded = ui.find("mcp.list.scroll");
-    DOCTEST_REQUIRE(listExpanded != nullptr);
+    DOCTEST_REQUIRE_FIND(listExpanded, ui.find("mcp.list.scroll"));
     const float expectedExpandedListH =
         screen.height - hostDesign::kExpandedHeaderH;
     DOCTEST_CHECK_EQ(listExpanded->frame.height, expectedExpandedListH);
@@ -1147,17 +1092,14 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
 
     // 3. 再点收起：回到 118，宿主安装区/破坏性开关行卸载，箭头归零，列表区恢复
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_3"));
-    const auto* headClosedAgain = ui.find("mcp.head");
-    DOCTEST_REQUIRE(headClosedAgain != nullptr);
+    DOCTEST_REQUIRE_FIND(headClosedAgain, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(headClosedAgain->frame.height, hostDesign::kCollapsedCardH);
     DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.module.destructive") == nullptr);
-    const auto* collapseIconClosed = ui.find("mcp.head.collapse.icon");
-    DOCTEST_REQUIRE(collapseIconClosed != nullptr);
+    DOCTEST_REQUIRE_FIND(collapseIconClosed, ui.find("mcp.head.collapse.icon"));
     DOCTEST_CHECK_EQ(collapseIconClosed->transform.rotate, 0.0f);
-    const auto* listClosedAgain = ui.find("mcp.list.scroll");
-    DOCTEST_REQUIRE(listClosedAgain != nullptr);
+    DOCTEST_REQUIRE_FIND(listClosedAgain, ui.find("mcp.list.scroll"));
     DOCTEST_CHECK_EQ(listClosedAgain->frame.height, expectedCollapsedListH);
 
     // 4. 展开后重新进页（onPageEnter）复位为收起态
@@ -1215,8 +1157,7 @@ REGISTER_TEST(mcp_page_host_rows_geometry,
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
     // 页头卡展开态（宿主区 + 破坏性开关行进折叠区，卡随内容长高）
-    const auto* head = ui.find("mcp.head");
-    DOCTEST_REQUIRE(head != nullptr);
+    DOCTEST_REQUIRE_FIND(head, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(head->frame.height, hostDesign::kCardH);
     // 钮在卡内（右缘不越卡内边距 24）
     DOCTEST_CHECK(claudeRight <= head->frame.x + head->frame.width -
@@ -1260,8 +1201,7 @@ REGISTER_TEST(mcp_page_host_install_then_uninstall,
     DOCTEST_CHECK(written.find("\"numStartups\"") != std::string::npos);
     // 审计 P1-4：安装成功就地提示「需重启 Claude Code 生效」（写入 ≠ 立即生效）
     {
-        const auto* hint = ui.find("mcp.head.host.claude.hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.claude.hint"));
         DOCTEST_CHECK(hint->text.find("重启 Claude Code") != std::string::npos);
     }
 
@@ -1294,8 +1234,7 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         composeFrame(mod, ui, screen, "mcp_cc_gate_1");
         DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_cc_gate_1_open"));
         DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg")->disabled);
-        const auto* hint = ui.find("mcp.head.host.claude.hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.claude.hint"));
         DOCTEST_CHECK(hint->text.find("请先启动 MCP 服务") != std::string::npos);
         // 两宿主各有一行提示槽（文案随宿主文件存在性而变化，只验在场）
         DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.hint"), nullptr);
@@ -1311,8 +1250,7 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         composeFrame(mod, ui, screen, "mcp_cc_gate_2");
         DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_cc_gate_2_open"));
         DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg")->disabled);
-        const auto* hint = ui.find("mcp.head.host.claude.hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.claude.hint"));
         DOCTEST_CHECK(hint->text.find("未检测到 Claude Code") != std::string::npos);
         // 禁自动创建
         DOCTEST_CHECK_FALSE(std::filesystem::exists(cfg.configFile()));
@@ -1341,8 +1279,7 @@ REGISTER_TEST(mcp_page_zcode_host_dir_detection,
         composeFrame(mod, ui, screen, "mcp_zc_dir_1");
         DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_zc_dir_1_open"));
         DOCTEST_CHECK(ui.find("mcp.head.host.zcode.btn.bg")->disabled);
-        const auto* hint = ui.find("mcp.head.host.zcode.hint");
-        DOCTEST_REQUIRE(hint != nullptr);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.zcode.hint"));
         DOCTEST_CHECK(hint->text.find("未检测到 ZCode") != std::string::npos);
         DOCTEST_CHECK(hint->text.find("目录不存在") != std::string::npos);
         DOCTEST_CHECK_FALSE(std::filesystem::exists(zc.configFile()));
@@ -1359,8 +1296,7 @@ REGISTER_TEST(mcp_page_zcode_host_dir_detection,
         eui::Ui ui;
         composeFrame(mod, ui, screen, "mcp_zc_dir_2");
         DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_zc_dir_2_open"));
-        const auto* btnBg = ui.find("mcp.head.host.zcode.btn.bg");
-        DOCTEST_REQUIRE(btnBg != nullptr);
+        DOCTEST_REQUIRE_FIND(btnBg, ui.find("mcp.head.host.zcode.btn.bg"));
         DOCTEST_CHECK_FALSE(btnBg->disabled);
         DOCTEST_CHECK_EQ(buttonLabel(ui, "mcp.head.host.zcode.btn")->text,
                          std::string("安装到 ZCode"));
@@ -1386,8 +1322,7 @@ REGISTER_TEST(mcp_page_zcode_host_dir_detection,
         // 状态翻已装（安装按钮变卸载文案）
         DOCTEST_CHECK_EQ(buttonLabel(ui, "mcp.head.host.zcode.btn")->text,
                          std::string("从 ZCode 卸载"));
-        const auto* stateWord = ui.find("mcp.head.host.zcode.state");
-        DOCTEST_REQUIRE(stateWord != nullptr);
+        DOCTEST_REQUIRE_FIND(stateWord, ui.find("mcp.head.host.zcode.state"));
         DOCTEST_CHECK_EQ(stateWord->text, std::string("已安装"));
     }
     return true;
@@ -1493,8 +1428,7 @@ REGISTER_TEST(mcp_page_dialog_no_install_rows,
     eui::Ui ui;
     openDetailOf(mod, ui, screen, "test_alpha_tool", "mcp_dlg_nofix");
 
-    const auto* panel = ui.find("mcp.dialog.detail.panel");
-    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_REQUIRE_FIND(panel, ui.find("mcp.dialog.detail.panel"));
     DOCTEST_CHECK_EQ(panel->frame.width, 600.0f);
     DOCTEST_CHECK_EQ(panel->frame.height, 480.0f);  // D-2：516→480
     // 安装行/hint 槽不做任何绘制（迁移非复制）
@@ -1503,11 +1437,9 @@ REGISTER_TEST(mcp_page_dialog_no_install_rows,
     DOCTEST_CHECK(ui.find("mcp.dialog.detail.claude.hint") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.dialog.detail.zcode.hint") == nullptr);
     // 结果区：盒高 94（480−318−52−16），滚动区高 86（480−326−52−16）
-    const auto* resultBox = ui.find("mcp.dialog.detail.result.box");
-    DOCTEST_REQUIRE(resultBox != nullptr);
+    DOCTEST_REQUIRE_FIND(resultBox, ui.find("mcp.dialog.detail.result.box"));
     DOCTEST_CHECK_EQ(resultBox->frame.height, 94.0f);
-    const auto* scroll = ui.find("mcp.dialog.detail.result.scroll");
-    DOCTEST_REQUIRE(scroll != nullptr);
+    DOCTEST_REQUIRE_FIND(scroll, ui.find("mcp.dialog.detail.result.scroll"));
     DOCTEST_CHECK_EQ(scroll->frame.height, 86.0f);
     // 操作行：关闭与试一下同行（h−52），右缘贴弹窗内边距 20
     const auto* close = ui.find("mcp.dialog.detail.btn.close.bg");
@@ -1633,26 +1565,20 @@ REGISTER_TEST(mcp_page_embed_task_section_register_toggle,
         g_probeStoreReady = true;
         eui::Ui ui;
         composeFrame(mod, ui, screen, "mcp_embed_on");
-        const auto* embed = ui.find("mcp.embed.task");
-        DOCTEST_REQUIRE(embed != nullptr);
-        const auto* probe = ui.find("mcp.embed.probe");
-        DOCTEST_REQUIRE(probe != nullptr);
+        DOCTEST_REQUIRE_FIND(embed, ui.find("mcp.embed.task"));
+        DOCTEST_REQUIRE_FIND(probe, ui.find("mcp.embed.probe"));
         DOCTEST_CHECK(std::fabs(probe->frame.height - embed->frame.height) <
                   mcpDesign::kEps);
-        const auto* tabsRow = ui.find("mcp.tabs.row");
-        DOCTEST_REQUIRE(tabsRow != nullptr);
+        DOCTEST_REQUIRE_FIND(tabsRow, ui.find("mcp.tabs.row"));
         DOCTEST_CHECK_NE(ui.find("mcp.tabs.tab.0.hit"), nullptr);
         DOCTEST_CHECK_NE(ui.find("mcp.tabs.tab.1.hit"), nullptr);
-        const auto* tabCount = ui.find("mcp.tabs.tabcount");
-        DOCTEST_REQUIRE(tabCount != nullptr);
+        DOCTEST_REQUIRE_FIND(tabCount, ui.find("mcp.tabs.tabcount"));
         DOCTEST_CHECK_EQ(tabCount->text, std::string("共 2 个"));
         // tab 形态下工具区降级区头不画（标题与计数归并 tab 行）
         DOCTEST_CHECK(ui.find("mcp.section.title") == nullptr);
         // tab 行在页头卡与滚动区之间（固定区，不随内容滚）
-        const auto* head = ui.find("mcp.head");
-        DOCTEST_REQUIRE(head != nullptr);
-        const auto* scroll = ui.find("mcp.list.scroll");
-        DOCTEST_REQUIRE(scroll != nullptr);
+        DOCTEST_REQUIRE_FIND(head, ui.find("mcp.head"));
+        DOCTEST_REQUIRE_FIND(scroll, ui.find("mcp.list.scroll"));
         DOCTEST_CHECK(tabsRow->frame.y >= head->frame.y + head->frame.height - 0.5f);
         DOCTEST_CHECK(tabsRow->frame.y + tabsRow->frame.height <=
                       scroll->frame.y + 0.5f);
@@ -1693,8 +1619,7 @@ REGISTER_TEST(mcp_page_tab_switch,
     DOCTEST_CHECK(ui.find("mcp.tabs.tab.1.ind") == nullptr);
 
     // 切 tab 1：工具 pane——任务区整块卸载，网格/空态属工具 pane，计数 = 工具数
-    const auto* tab1Hit = ui.find("mcp.tabs.tab.1.hit");
-    DOCTEST_REQUIRE(tab1Hit != nullptr);
+    DOCTEST_REQUIRE_FIND(tab1Hit, ui.find("mcp.tabs.tab.1.hit"));
     DOCTEST_REQUIRE(tab1Hit->onClick != nullptr);
     tab1Hit->onClick();
     composeFrame(mod, ui, screen, "mcp_tab_2");
@@ -1708,8 +1633,7 @@ REGISTER_TEST(mcp_page_tab_switch,
     DOCTEST_CHECK(ui.find("mcp.section.title") == nullptr);
 
     // 切回 tab 0：任务 pane 恢复
-    const auto* tab0Hit = ui.find("mcp.tabs.tab.0.hit");
-    DOCTEST_REQUIRE(tab0Hit != nullptr);
+    DOCTEST_REQUIRE_FIND(tab0Hit, ui.find("mcp.tabs.tab.0.hit"));
     tab0Hit->onClick();
     composeFrame(mod, ui, screen, "mcp_tab_3");
     DOCTEST_REQUIRE(ui.find("mcp.embed.task") != nullptr);
@@ -1798,8 +1722,7 @@ REGISTER_TEST(mcp_page_task_tool_projection_card_and_click,
     // 组件化后弹窗节点恒在场（open 驱动 opacity 显隐）——关态断言 = panel opacity 0
     eui::Ui ui2;
     composeFrame(mod, ui2, screen, "mcp_task_proj_2");
-    const auto* closedPanel = ui2.find("mcp.dialog.detail.panel");
-    DOCTEST_REQUIRE(closedPanel != nullptr);
+    DOCTEST_REQUIRE_FIND(closedPanel, ui2.find("mcp.dialog.detail.panel"));
     DOCTEST_CHECK_EQ(closedPanel->opacity, 0.0f);
     return true;
 })

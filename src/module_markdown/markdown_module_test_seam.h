@@ -1,4 +1,3 @@
-// src/module_markdown/markdown_module_test_seam.h
 // Markdown 模块无头测试缝（唯一消费方 tests/test_modules/test_markdown.cpp）。
 //
 // 为什么需要它：磁盘轮询周期（默认 5 秒）是**墙钟**判据。用例里「本窗口内不发生

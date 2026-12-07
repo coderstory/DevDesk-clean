@@ -1,4 +1,3 @@
-// tests/test_platform/test_process_runner.cpp
 // platform::process_runner 真实现覆盖（POSIX 族：macos posix_spawn / posix fork+exec）：
 //   ① 基础契约：echo 回显 / stderr 捕获 / stdin 输入 / 超时 SIGKILL。
 //   ② 大输出不互锁回归（3d59d076 病灶：>64KB 输出必须排空优先）。
@@ -14,8 +13,6 @@
 #include "platform/process_runner.h"
 
 #include <chrono>
-#include <string>
-#include <vector>
 
 #if !defined(_WIN32)
 

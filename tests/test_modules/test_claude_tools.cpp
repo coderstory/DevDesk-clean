@@ -1,4 +1,3 @@
-// tests/test_modules/test_claude_tools.cpp
 // ClaudeTools 用例：claude.list_profiles / claude.switch_profile（破坏性）/
 // claude.test_connection 三工具的注册、出参形状、参数校验与错误回喂，
 // 外加 setActiveProfile 的双线程并发烟测。
@@ -20,13 +19,8 @@
 
 #include <barrier>
 #include <chrono>
-#include <cstdint>
-#include <ctime>
-#include <memory>
 #include <stdexcept>
-#include <string>
 #include <thread>
-#include <vector>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/availability.h
 // 片库可用性判定：扫描结果 → Availability。纯函数，无 IO。
 #pragma once
 

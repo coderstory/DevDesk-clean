@@ -1,4 +1,3 @@
-// src/platform/file_trash_win.cpp
 // Windows：IFileOperation + FOFX_RECYCLEONDELETE 移入回收站（SHFileOperationW 已弃用）。
 // 两个必须记住的坑：
 //   ① IFileOperation 是 STA 对象，调用必须在本线程的 STA 套间里；上层调用方可能是

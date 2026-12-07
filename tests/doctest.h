@@ -60,6 +60,23 @@
 #define DOCTEST_REQUIRE_EQ(a, b) DOCTEST_CHECK_EQ(a, b)
 #define DOCTEST_REQUIRE_NE(a, b) DOCTEST_CHECK_NE(a, b)
 
+// find + 非空断言：声明变量并断言其非空，等价于
+//   const auto* v = expr; DOCTEST_REQUIRE(v != nullptr);
+// 失败语义与 REQUIRE 一致（同一处 return false，报同一调用行）；_MUT 变体产出
+// 可变指针（后续经指针改写元素）。避免各处重复两行样板。
+#define DOCTEST_FIND_FAIL(expr) \
+    do { std::cerr << "FAIL [" << __FILE__ << ":" << __LINE__ << "] " #expr " == nullptr" << std::endl; \
+         ::test_registry::lastFailNote() = std::string(__FILE__) + ":" + std::to_string(__LINE__) + " " #expr " == nullptr"; \
+         return false; } while (0)
+#define DOCTEST_REQUIRE_FIND(var, expr) \
+    const auto* var = (expr); \
+    if (var == nullptr) DOCTEST_FIND_FAIL(expr)
+#define DOCTEST_CHECK_FIND(var, expr) DOCTEST_REQUIRE_FIND(var, expr)
+#define DOCTEST_REQUIRE_FIND_MUT(var, expr) \
+    auto* var = (expr); \
+    if (var == nullptr) DOCTEST_FIND_FAIL(expr)
+#define DOCTEST_CHECK_FIND_MUT(var, expr) DOCTEST_REQUIRE_FIND_MUT(var, expr)
+
 // 带自定义消息的断言（失败时输出 message 便于定位）
 #define DOCTEST_CHECK_MESSAGE(expr, message) \
     do { if (!(expr)) { \

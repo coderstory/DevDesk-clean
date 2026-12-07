@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/settings.h
 // 壁纸设置持久化：路径 core::paths::appDataDir()/"wallpaper"/"settings.json"，
 // 键名/默认值严格照需求 §8；损坏/越界安全（不崩、不抛）。
 //

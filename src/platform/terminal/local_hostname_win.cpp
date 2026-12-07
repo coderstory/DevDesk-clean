@@ -1,4 +1,3 @@
-// src/platform/terminal/local_hostname_win.cpp
 // Windows 本机主机名查询（供 OSC 7 远端 host 校验使用；平台差异按文件拆分，禁 #ifdef）。
 #include "platform/terminal/terminal_vterm_core.h"
 

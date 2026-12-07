@@ -1,4 +1,3 @@
-// src/module_git/git_repo_store.cpp
 #include "git_repo_store.h"
 
 #include "core/logging.h"

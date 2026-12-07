@@ -1,4 +1,3 @@
-// src/mcp_service_bridge.h
 // app 层 MCP 服务桥：函数指针缝 + 默认桩 + static_assert 签名哨兵（模式同
 // module_toggle_bridge）。settings 模块只经此桥读状态 / 发指令，不 include
 // module_mcp；实现 TU 只依赖 core（Result）与标准库，settings 与 probe 编译它

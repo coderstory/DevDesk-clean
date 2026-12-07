@@ -1,4 +1,3 @@
-// tests/test_modules/test_claude_service.cpp
 // ClaudeService 单测：Profile CRUD / 凭据两段写补偿 / settings.json 反向同步 / 代理前置校验。
 // 跨文件前提：
 //   - 凭据本体只落 claude_profiles.api_key_encrypted 列（need305 起唯一来源）。
@@ -21,18 +20,10 @@
 
 #include <cctype>
 #include <chrono>
-#include <cstdlib>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
-#include <map>
-#include <memory>
-#include <sstream>
 #include <stdexcept>
-#include <string>
 #include <thread>
-#include <vector>
 
 #if !defined(_WIN32)
 #include <sys/stat.h>   // run-settings 权限位断言

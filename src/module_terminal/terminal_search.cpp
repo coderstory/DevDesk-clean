@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_search.cpp
 // 池#365：终端历史搜索实现。纯逻辑（collectMatchLines / scrollOffsetToCenter）
 // 与搜索条 UI（drawTerminalSearchBar）同居本 TU；屏上行拼串复用
 // terminal_grid_widget 的 rowSliceText（同口径：cell 序列 → UTF-8）。

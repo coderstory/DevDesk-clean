@@ -1,4 +1,3 @@
-// src/module_git/git_page_controller.cpp
 #include "git_page_controller.h"
 
 #include "core/logging.h"

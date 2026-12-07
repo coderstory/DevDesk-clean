@@ -8,14 +8,11 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <filesystem>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <system_error>
 #include <thread>
 #include <type_traits>
-#include <vector>
 
 #if !defined(_WIN32)
 #include <sys/stat.h>

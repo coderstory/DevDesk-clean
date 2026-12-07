@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_mermaid.cpp
 // need559 mermaid 预览分流模型层单测：分流决策（flowchart 出图 / 非 mermaid 不
 // 劫持 / parse 失败与 erDiagram、sequence 降级）+ 脏块缓存（命中/作废/回收/
 // 负结果缓存）+ 块高缩放（超宽只缩不放）。重放为 DSL 的真窗口观感属收口阶段
@@ -10,7 +9,6 @@
 #include "module_markdown/md_mermaid_render.h"
 
 #include <cmath>
-#include <string>
 
 using module::markdown::MdBlockKind;
 using module::markdown::MdMermaidCache;

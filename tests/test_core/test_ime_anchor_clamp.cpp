@@ -1,4 +1,3 @@
-// tests/test_core/test_ime_anchor_clamp.cpp
 // bug#570：IME 候选窗画到应用窗体外的根因是 EUI-NEO 把聚焦元素「光标滚出
 // 视口」时的原始 frame+imeRect 客户区坐标（实测负到 y=-1170）原样交给 OS IMM
 // （CFS_POINT 是客户区坐标，无系统级钳制）。修复 = updateImeCursorRect 下发前

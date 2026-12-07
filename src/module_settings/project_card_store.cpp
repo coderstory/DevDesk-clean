@@ -1,4 +1,3 @@
-// src/module_settings/project_card_store.cpp
 #include "project_card_store.h"
 
 #include <initializer_list>

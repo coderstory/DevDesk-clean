@@ -1,4 +1,3 @@
-// src/platform/credential_protection_win.cpp
 // Windows：与 POSIX 同口径——明文进列，保密靠文件权限（数据根在 %USERPROFILE% 下，
 // NTFS 默认 ACL 仅本用户 + Administrators/SYSTEM，见 core/file_perms.h 的 no-op 说明）。
 // 2026-11-03 拍板全平台明文直存；旧 DPAPI 密文（dpapi: 前缀 / bug #126 裸 hex 残角）

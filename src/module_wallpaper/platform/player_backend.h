@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/player_backend.h
 // 播放后端接口（平台无关）。P2 只有 Null 实现；P3 接 mpv 时实现同一接口，
 // WallpaperService 不感知进程/命名管道细节。
 //

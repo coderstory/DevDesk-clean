@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_text_util.h
 // 终端文本 → 列坐标的小工具（M2 Task 2 双击选词用）。纯函数、可单测。
 // 列口径：ASCII 1 列、3/4 字节 UTF-8（CJK/emoji）2 列、2 字节族 1 列——与 findMatchColumns 一致。
 #pragma once

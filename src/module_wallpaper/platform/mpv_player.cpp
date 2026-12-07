@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/mpv_player.cpp
 // PlayerBackend 到 MpvController 的委托实现（跨平台编译，行为随控制器平台实现）。
 #include "module_wallpaper/platform/mpv_player.h"
 

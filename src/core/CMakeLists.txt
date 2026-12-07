@@ -40,6 +40,7 @@ if(WIN32)
 elseif(APPLE)
     target_sources(devdesk_core PRIVATE
         paths_macos.cpp
+        paths_unix.cpp
         time_posix.cpp
         atomic_write_posix.cpp
         window_layout_macos.cpp
@@ -51,6 +52,7 @@ elseif(APPLE)
 else()
     target_sources(devdesk_core PRIVATE
         paths_posix.cpp
+        paths_unix.cpp
         time_posix.cpp
         atomic_write_posix.cpp
         window_layout_posix.cpp

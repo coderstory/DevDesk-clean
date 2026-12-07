@@ -1,4 +1,3 @@
-// src/ui_kit/text_metrics.h
 // presentation 能力层：统一估宽入口（need:296 D2 三套归一）。
 //
 // 归并三处各自为政的 measure 缓存：agent bug248 版（带字重）、terminal bug248 版

@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/image_probe_win.cpp
 // WIC 头解码：CreateDecoderFromFilename + 首帧 GetSize。只读元数据头，不解码像素。
 // 失败一律返回 known=false（调用方语义 = 尺寸未知不过滤，见 image_probe.h）。
 #ifndef WIN32_LEAN_AND_MEAN

@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_ui_detail.cpp
 // 右栏三 pane（基础信息 / 模型配置 / 环境变量）+ 操作按钮组；this 成员换成显式入参。
 // 布局原则：容器可用高单一来源、贴底元素锚容器底、越界判定用真实裁剪下沿
 //（本文件容器底 = bodyH，裁剪下沿 = drawDetailPanel 的 contentBottom）。

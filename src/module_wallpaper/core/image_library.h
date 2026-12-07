@@ -1,4 +1,3 @@
-// src/module_wallpaper/core/image_library.h
 // 图片片库扫描：递归、扩展名白名单、隐藏/符号链接跳过、目录包含性校验、入口上限。
 //
 // 像素档过滤（P3b 落地）：尺寸探针经 ImageSizeProbe 注入（core 零平台依赖，生产由

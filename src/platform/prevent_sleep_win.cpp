@@ -1,4 +1,3 @@
-// src/platform/prevent_sleep_win.cpp
 // Windows 实现：SetThreadExecutionState——开 = ES_CONTINUOUS|ES_SYSTEM_REQUIRED
 //（防休眠不阻息屏：ES_DISPLAY_REQUIRED 刻意不加，息屏时间表交给系统）；关 =
 // ES_CONTINUOUS 单独下发恢复线程默认。线程级请求：main 与设置页均在主线程

@@ -1,4 +1,3 @@
-// tests/test_modules/test_streaming_proxy.cpp
 // SSE 流式转发：
 //   [mock 上游 httplib::Server] ← libcurl(StreamingResponse) ← [ProxyRouter]
 //                                               ↓
@@ -35,11 +34,6 @@
 #include <httplib.h>
 
 #include <atomic>
-#include <chrono>
-#include <memory>
-#include <string>
-#include <thread>
-#include <vector>
 
 #ifndef _WIN32
 #include <arpa/inet.h>

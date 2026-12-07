@@ -3,10 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <string>
 #include <thread>
-#include <utility>
-#include <vector>
 
 #include <curl/curl.h>
 

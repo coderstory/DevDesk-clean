@@ -1,4 +1,3 @@
-// src/module_settings/app_tools.cpp
 // app.read_settings 实现：工厂 + 匿名命名空间小类。
 // 设计：只读非破坏；字段白名单取自 SettingsStore::load() 的 sanitized 结果；存储异常经
 // loadChecked() 报 isError，不把「读不到」静默当默认值回喂 LLM。

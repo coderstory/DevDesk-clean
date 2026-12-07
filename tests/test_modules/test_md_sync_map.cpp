@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_sync_map.cpp
 // MdSyncMap（同步滚动块模型）纯单测：块首行锚点精度 / 双向映射互逆 /
 // 块增删后锚点不漂 / memo 只对脏块重测。
 // 跨文件前提：
@@ -13,8 +12,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string>
-#include <vector>
 
 using module::markdown::MdBlock;
 using module::markdown::MdBlockModel;

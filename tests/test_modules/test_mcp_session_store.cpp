@@ -3,8 +3,6 @@
 #include "doctest.h"
 
 #include <cctype>
-#include <string>
-#include <vector>
 
 #include "module_mcp/mcp_session_store.h"
 

@@ -1,4 +1,3 @@
-// src/module_terminal/terminal_input_router.cpp
 #include "terminal_input_router.h"
 
 #include <algorithm>

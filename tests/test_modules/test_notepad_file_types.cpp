@@ -1,4 +1,3 @@
-// tests/test_modules/test_notepad_file_types.cpp
 // need:273 批 1 —— core 层扩展名单一真源（src/core/notepad_file_types.h）专测：
 // 清单 ↔ 判据一致性（notepadExtensions() 全量逐项过 isNotepadExtension）。
 // 装配侧（漏斗/托盘判据）断言在 test_app_assembly.cpp，本文件不重复。
@@ -6,8 +5,6 @@
 
 #include "core/notepad_file_types.h"
 
-#include <string>
-#include <vector>
 
 namespace np = core::notepad;
 

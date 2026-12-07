@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_loop.cpp
 // AgentLoop 主循环用例：tool_use → 工具执行 → tool_result 回喂 → end_turn 的消息累积与三表落库，
 // 外加状态机各分支（迭代上限 / stop_reason 受限 / LLM 失败 / 破坏性授权 / 工具失败回喂 /
 // tool_result 32KB 截断 / cancel / token 与墙钟上限）与 tool_result 文本形状、goal 转义契约。
@@ -14,7 +13,6 @@
 #include "core/tool.h"
 #include "platform/json.h"
 #include <atomic>
-#include <functional>
 
 namespace {
 using namespace module::agent;

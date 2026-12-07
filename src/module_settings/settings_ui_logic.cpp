@@ -1,4 +1,3 @@
-// src/module_settings/settings_ui_logic.cpp
 // settings 模块纯函数实现。
 #include "settings_ui_logic.h"
 

@@ -1,13 +1,9 @@
-// tests/test_modules/test_notepad_language.cpp
 // need263 批 2：notepad 语言层——10 类映射采样 + 清单外 None + 大小写不敏感
 // + provider None 空 / Json 非空与全文档坐标平移。
 #include "doctest.h"
 #include "module_notepad/notepad_language.h"
 
-#include <eui/types.h>
 
-#include <string>
-#include <string_view>
 
 using module::notepad::highlightLine;
 using module::notepad::languageForExtension;

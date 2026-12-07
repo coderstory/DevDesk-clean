@@ -9,14 +9,49 @@
 // 故三合一放本头。
 #pragma once
 
-#include <core/dsl_runtime.h> // core::dsl::Runtime（compose 帧末消费 requestFocus）
+#include <core/dsl_runtime.h>    // core::dsl::Runtime（compose 帧末消费 requestFocus）
+#include <core/module_interface.h> // ::core::Module（composePage 入参）
 #include <eui/dsl_base.h>          // eui::Ui / eui::Screen
 
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
 
 namespace test_support {
+
+// 无头基准画布：绝大多数用例用 1600x1000；layout 尺寸与物理窗口无关。
+inline eui::Screen screen1600() {
+    eui::Screen s;
+    s.width = 1600.0f;
+    s.height = 1000.0f;
+    return s;
+}
+
+// 一帧「begin → compose → end → layout」：pageId 进命名空间，顺序不可交换
+// （layout 必须在 end 之后；compose 内断言依赖元素已入索引）。
+inline void composePage(::core::Module& mod, eui::Ui& ui,
+                        const eui::Screen& screen, const char* pageId) {
+    ui.begin(pageId);
+    mod.compose(ui, screen);
+    ui.end();
+    ui.layout(screen.width, screen.height);
+}
+
+// 智能指针持有方（测试里绝大多数 mod 是 unique_ptr）
+template <typename M>
+inline void composePage(std::unique_ptr<M>& mod, eui::Ui& ui,
+                        const eui::Screen& screen, const char* pageId) {
+    composePage(*mod, ui, screen, pageId);
+}
+
+// 模块装配 + 启动两行合一：构造失败即抛（unique_ptr 空指针 deref 前必先有值），
+// onStart 必须在首帧 compose 之前。
+inline std::unique_ptr<::core::Module> startModule(::core::Module* (*create)()) {
+    std::unique_ptr<::core::Module> mod(create());
+    mod->onStart();
+    return mod;
+}
 
 // 无头帧驱动：唯一入口是 Runtime::compose（requestFocus 的帧末消费端在
 // Runtime::compose，plain Ui 不消费挂起请求）。pageId 恒定——state/焦点/

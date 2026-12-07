@@ -1,4 +1,3 @@
-// src/module_terminal/module_terminal.h
 // 终端模块（Router 页面模块，技术卡 §7）。
 #pragma once
 

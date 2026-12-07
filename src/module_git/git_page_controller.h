@@ -1,4 +1,3 @@
-// src/module_git/git_page_controller.h
 // Git 页面控制器（need:291 两栏重设计；need:299 搜索删除/列表过滤/最近仓下拉）：
 // N1~N5 流转状态机 + worker 结果回投泵。
 //  状态面：Empty（空态页/校验失败/记忆失效）→ Loading（校验中）→ Ready（两栏主界面）。
@@ -165,10 +164,8 @@ public:
     // 每行高亮 runs（行内字节偏移；load 完成时按当时主题一次性算好，主题切换
     // 到重新选择前保持——查看器口径，编辑器不做）
     const std::vector<std::vector<eui::TextRun>>& contentRuns() const { return contentRuns_; }
-    const std::string& contentPath() const { return contentPath_; }
     const std::string& contentError() const { return contentError_; }
     RightPaneState diffState() const { return diffState_; }
-    const std::string& diffPath() const { return diffPath_; }
     const std::string& diffError() const { return diffError_; }
     GitDiffModel& diffModel() { return diffModel_; }
     float contentScrollOffset() const { return contentScrollOffset_; }

@@ -1,4 +1,3 @@
-// tests/test_tray_dynamic.cpp
 // 应用级 toast 通知通道：show / clear / visible 的单实例覆盖语义。
 #include "doctest.h"
 
@@ -6,9 +5,6 @@
 #include "core/tray_menu_spec.h"
 
 #include <algorithm>
-#include <functional>
-#include <string>
-#include <vector>
 
 REGISTER_TEST(trayDynamicAppNoticeStateRoundtrip, "menu: tray 应用级 toast 通知状态读写", {
     DOCTEST_CHECK(!app::appNoticeVisible());

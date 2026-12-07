@@ -1,4 +1,3 @@
-// tests/test_modules/test_net_fetch_tool.cpp
 // net.fetch 行为契约。全程离线：本地 platform::http::Server（127.0.0.1 随机口）当
 // 假上游，绝不真外网请求（公司网环境 + 测试稳定性红线）。
 // 覆盖面（每条对应一个真实事故面）：
@@ -23,10 +22,6 @@
 #include "platform/http_server.h"
 #include "platform/json.h"
 
-#include <chrono>
-#include <functional>
-#include <string>
-#include <thread>
 
 namespace {
 

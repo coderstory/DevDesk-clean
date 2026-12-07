@@ -1,4 +1,3 @@
-// tests/test_modules/test_global_hotkey.cpp
 // 全局快捷键系统纯逻辑单测（need556，F1/F3/F12 应用内域）：
 //   · 应用内注册表：seed 遍历断言（登记清单以代码枚举为准）、重名拒绝、增删查
 //   · 禁绑规则（F12）：Win F12 含 F12 组合（mac 编译期不编入 = 不禁，bug#538）/
@@ -22,8 +21,6 @@
 #include "core/global_hotkey_registry.h"
 #include "core/platform_info.h"
 
-#include <string>
-#include <vector>
 
 namespace {
 

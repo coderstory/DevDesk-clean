@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_driver_checks.cpp
 // 债-18 UI 驱动入口：driver_checks.h 无头单测——命中判定四态 + 几何谓词 +
 // 文本匹配。树视图喂合成数据（不 compose、不开窗）。
 #include "doctest.h"

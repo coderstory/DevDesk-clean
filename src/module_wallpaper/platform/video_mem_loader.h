@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/video_mem_loader.h
 // macOS 内存喂数纯逻辑（need:311 / clue#309）：contentType（UTI）映射与资源
 // 加载器请求区间夹取。零 ObjC 依赖，跨平台单测；AVAssetResourceLoaderDelegate
 // 实现（mpv_controller_macos.mm）只消费这里的结果。

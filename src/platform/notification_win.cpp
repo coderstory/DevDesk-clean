@@ -1,4 +1,3 @@
-// src/platform/notification_win.cpp
 // Windows 系统通知：经 EUI-NEO 的托盘通知 API（Shell_NotifyIconW + NIF_INFO）。
 //
 // 行为边界（改动前先读）：

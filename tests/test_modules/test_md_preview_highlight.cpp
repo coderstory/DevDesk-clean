@@ -1,4 +1,3 @@
-// tests/test_modules/test_md_preview_highlight.cpp
 // 预览代码块高亮单测：逐行 code run / 受支持 lang 多色 / 与编辑器 MdHighlighter 在 fallback
 // 路径上同源等价 / 脏块缓存 (stableId, hash) 的命中与作废 / 非单围栏防御 / CRLF /
 // info 取首词 / 耗时记录。
@@ -11,12 +10,9 @@
 #include "ui_kit/text_highlight/md_highlight.h"
 #include "module_markdown/md_preview_highlight.h"
 
-#include <eui/types.h>
 
 #include <chrono>
 #include <ratio>
-#include <string>
-#include <vector>
 
 using module::markdown::MdHighlightColors;
 using module::markdown::MdHighlighter;

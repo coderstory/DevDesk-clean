@@ -1,4 +1,3 @@
-// tests/test_modules/test_notepad_preview.cpp
 // need263 批 3 棒 B（池 #286）：F-11 JSON 格式化 + F-13 md 预览纯函数面无头直测。
 // ①jsonLineColForPos 薄封装边界（首行/末行/行首/CJK 前码点计数/越界钳界/空文本，
 //   期望值经 yyjson 0.12.0 实测锚定）；②parse→stringify(pretty) 格式化幂等性
@@ -10,11 +9,9 @@
 #include "module_notepad/notepad_session.h"
 #include "platform/json.h"
 #include <components/markdown.h>  // need345 选区缝（displayTextOf/矩形/点反查）
-#include <eui/dsl_base.h>
 
 #include <algorithm>  // std::min（need345 码点计数步进）
 #include <cmath>
-#include <string>
 
 using module::notepad::NotepadSession;
 using module::notepad::notepadPreviewSelText;  // need345 选区文本构建单点直驱

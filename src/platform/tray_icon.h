@@ -1,4 +1,3 @@
-// src/platform/tray_icon.h
 // 托盘图标资产路径的平台分发：macOS 走 NSImage 的 22×22 template 蒙版；Windows ExtractIconExW 只认
 // .ico/.exe 资源位、给 PNG 必返 NULL。头平台无关，实现按平台拆，业务零平台宏。
 #pragma once

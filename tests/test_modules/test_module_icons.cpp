@@ -1,4 +1,3 @@
-// tests/test_modules/test_module_icons.cpp
 // 侧边栏与页内图标：iconGlyph() 返回约定的 FA7 Free-Solid 码点，icon() 把元素挂到 Icon 字体。
 // 跨文件前提：
 //   - glyph 是 FA 码点的 UTF-8 编码（eui::utf8(0xF...)），不是 emoji——emoji 在 Windows 上
@@ -12,10 +11,9 @@
 #include "core/module_interface.h"
 
 #include <eui/dsl_text.h>
-#include <eui/types.h>
 
 #include <memory>
-#include <string>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_home_module();
 extern "C" ::core::Module* create_markdown_module();
@@ -46,8 +44,7 @@ bool checkOneIcon(::core::Module* (*factory)(), unsigned int codepoint) {
     ui.begin("icon_frame");
     ui.text("probe.icon").icon(glyph).size(28.0f, 40.0f).build();
     ui.end();
-    const core::dsl::Element* el = ui.find("probe.icon");
-    DOCTEST_REQUIRE(el != nullptr);
+    DOCTEST_REQUIRE_FIND(el, ui.find("probe.icon"));
     DOCTEST_CHECK_EQ(el->fontFamily, std::string("Icon"));
     DOCTEST_CHECK_EQ(el->text, glyph);
     return true;
@@ -72,15 +69,12 @@ bool checkPageIcon(::core::Module* (*factory)(), const char* elId,
                    unsigned int codepoint) {
     std::unique_ptr<::core::Module> mod(factory());
     DOCTEST_REQUIRE(mod != nullptr);
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("probe_page");
     mod->compose(ui, screen);
     ui.end();
-    const core::dsl::Element* el = ui.find(elId);
-    DOCTEST_REQUIRE(el != nullptr);
+    DOCTEST_REQUIRE_FIND(el, ui.find(elId));
     DOCTEST_CHECK_EQ(el->fontFamily, std::string("Icon"));
     DOCTEST_CHECK_EQ(el->text, eui::utf8(codepoint));
     return true;
@@ -94,9 +88,7 @@ REGISTER_TEST(module_icons_page_emoji_replaced,
     // W9: 右上「设置」按钮已移除（与侧边栏入口重复），反证元素不存在
     {
         std::unique_ptr<::core::Module> mod(create_home_module());
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        eui::Screen screen = test_support::screen1600();
         eui::Ui ui;
         ui.begin("probe_home_no_settings");
         mod->compose(ui, screen);
@@ -111,15 +103,12 @@ REGISTER_TEST(module_icons_page_emoji_replaced,
     {
         std::unique_ptr<::core::Module> mod(create_claude_module());
         claude_test_force_show_guide(mod.get());
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        eui::Screen screen = test_support::screen1600();
         eui::Ui ui;
         ui.begin("probe_guide_icon");
         mod->compose(ui, screen);
         ui.end();
-        const core::dsl::Element* el = ui.find("claude.guide.icon");
-        DOCTEST_REQUIRE(el != nullptr);
+        DOCTEST_REQUIRE_FIND(el, ui.find("claude.guide.icon"));
         DOCTEST_CHECK_EQ(el->fontFamily, std::string("Icon"));
         DOCTEST_CHECK_EQ(el->text, eui::utf8(0xF05A));
     }

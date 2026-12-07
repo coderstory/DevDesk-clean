@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_tools.cpp
 // app.stats 只读统计 + ToolRegistry 行为 + AgentModule 生命周期（onStart/onStop、teardown
 // 顺序、UI 元素 id 契约、惰性装配、Scheduler 收口）。
 // 跨文件前提：
@@ -24,19 +23,11 @@
 #include "platform/json.h"
 #include "platform/process_runner.h"
 
-#include <eui/dsl_base.h>
 
 #include <atomic>
-#include <chrono>
-#include <filesystem>
 #include <fstream>
 #include <initializer_list>
-#include <memory>
-#include <optional>
-#include <sstream>
-#include <string>
-#include <thread>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 REGISTER_TEST(app_stats_counts_seeded_rows,
               "app.stats: 统计 todo_tasks/markdown_index/agent_tasks 三表行数", {
@@ -274,9 +265,7 @@ REGISTER_TEST(agent_module_onstop_cancels_and_joins,
 
     // compose 出任务行后点「启动」——手动触发路径就是 compose 的 onClick 回调
     {
-        eui::Screen screen;
-        screen.width = 1600.0f;
-        screen.height = 1000.0f;
+        eui::Screen screen = test_support::screen1600();
         eui::Ui ui;
         ui.begin("agent_stop");
         mod->prepareTaskFrame();
@@ -399,18 +388,15 @@ REGISTER_TEST(agent_module_ui_id_contract,
     DOCTEST_CHECK(ui.find("agent.task." + tid + ".title") != nullptr);
     // button 的文本挂在 <id>.text.normal 子元素上（逐态实现：core::Color 默认 alpha=1
     // 使单节点 .text 分支永不成立）
-    const auto* runText = ui.find("agent.task." + tid + ".run.text.normal");
-    DOCTEST_REQUIRE(runText != nullptr);
+    DOCTEST_REQUIRE_FIND(runText, ui.find("agent.task." + tid + ".run.text.normal"));
     DOCTEST_CHECK_EQ(runText->text, std::string("启动"));
     // 最近 run 完成 → 状态列含「成功」；状态元素恒存在（无 run 显示「—」）
-    const auto* status = ui.find("agent.task." + tid + ".status");
-    DOCTEST_REQUIRE(status != nullptr);
+    DOCTEST_REQUIRE_FIND(status, ui.find("agent.task." + tid + ".status"));
     DOCTEST_CHECK(status->text.find("成功") != std::string::npos);
     DOCTEST_CHECK(ui.find("agent.dialog.detail.msgs.body") == nullptr);
 
     {
-        const auto* detailBtn = ui.find("agent.task." + tid + ".detail");
-        DOCTEST_REQUIRE(detailBtn != nullptr);
+        DOCTEST_REQUIRE_FIND(detailBtn, ui.find("agent.task." + tid + ".detail"));
         DOCTEST_REQUIRE(detailBtn->onClick != nullptr);
         detailBtn->onClick();
         eui::Ui ui2;
@@ -427,8 +413,7 @@ REGISTER_TEST(agent_module_ui_id_contract,
         DOCTEST_CHECK(ui2.find("agent.dialog.detail.fact.trigger") != nullptr);
         // 切「运行详情」tab：消息区默认折叠，先点 .msgs.toggle 再看消息行
         DOCTEST_CHECK(ui2.find("agent.dialog.detail.msgs.body") == nullptr);
-        const auto* navTab1 = ui2.find("agent.dialog.detail.nav.item.1.bg");
-        DOCTEST_REQUIRE(navTab1 != nullptr);
+        DOCTEST_REQUIRE_FIND(navTab1, ui2.find("agent.dialog.detail.nav.item.1.bg"));
         DOCTEST_REQUIRE(navTab1->onClick != nullptr);
         navTab1->onClick();
         eui::Ui ui2a;
@@ -441,8 +426,7 @@ REGISTER_TEST(agent_module_ui_id_contract,
         mod->composeSectionInto(ui2a, 0.0f, 0.0f, screen.width, secH2a);
         mod->composeOverlaysInto(ui2a, screen);
         ui2a.end();
-        const auto* msgsToggle = ui2a.find("agent.dialog.detail.msgs.toggle");
-        DOCTEST_REQUIRE(msgsToggle != nullptr);
+        DOCTEST_REQUIRE_FIND(msgsToggle, ui2a.find("agent.dialog.detail.msgs.toggle"));
         DOCTEST_REQUIRE(msgsToggle->onClick != nullptr);
         msgsToggle->onClick();
         eui::Ui ui2b;
@@ -457,14 +441,11 @@ REGISTER_TEST(agent_module_ui_id_contract,
         ui2b.end();
         DOCTEST_CHECK(ui2b.find("agent.dialog.detail.msgs.body") != nullptr);
         // msg.<i> 是容器元素：role 在 .badge、预览文本在 .preview
-        const auto* badge0 = ui2b.find("agent.dialog.detail.msg.0.badge");
-        DOCTEST_REQUIRE(badge0 != nullptr);
+        DOCTEST_REQUIRE_FIND(badge0, ui2b.find("agent.dialog.detail.msg.0.badge"));
         DOCTEST_CHECK(badge0->text == std::string("用户"));
-        const auto* preview0 = ui2b.find("agent.dialog.detail.msg.0.preview");
-        DOCTEST_REQUIRE(preview0 != nullptr);
+        DOCTEST_REQUIRE_FIND(preview0, ui2b.find("agent.dialog.detail.msg.0.preview"));
         DOCTEST_CHECK(preview0->text.find("把逾期待办全部完成") != std::string::npos);
-        const auto* closeBtn = ui2b.find("agent.dialog.detail.cancel.bg");
-        DOCTEST_REQUIRE(closeBtn != nullptr);
+        DOCTEST_REQUIRE_FIND(closeBtn, ui2b.find("agent.dialog.detail.cancel.bg"));
         DOCTEST_REQUIRE(closeBtn->onClick != nullptr);
         closeBtn->onClick();
         eui::Ui ui3;
@@ -760,10 +741,8 @@ REGISTER_TEST(agent_module_hot_list_in_all_schemas,
     return true;
 })
 
-// ========================================================================
 // UAT6 内置工具 14 件测试（文件五件 + bash + git 八件）
 // 场景：用临时目录 fixture 做往返验证，禁全量套件
-// ========================================================================
 
 namespace {
 
@@ -812,10 +791,8 @@ struct TmpDir {
 
 } // namespace
 
-// ========================================================================
 // UAT6 内置工具 14 件测试（文件五件 + bash + git 八件）
 // 工具参数用原始 JSON 字符串构建（不经过 platform::json 工厂）
-// ========================================================================
 
 REGISTER_TEST(builtin_fs_glob_patterns,
               "fs.glob: 通配搜索（* / ** / {a,b}），mtime 降序，上限 1000", {

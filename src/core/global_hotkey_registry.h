@@ -1,4 +1,3 @@
-// src/core/global_hotkey_registry.h
 // 应用内冲突域注册表（need556 F6 底座）：单例含两个域——
 //   pageBindings_  静态登记的既有页面绑定（代码枚举实测，F-1 流程规则禁凭
 //                  文档/记忆）：用于录制冲突提示 + 登记清单遍历断言。

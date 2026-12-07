@@ -1,4 +1,3 @@
-// tests/test_modules/test_text_highlight_lexers.cpp
 // ui_kit/text_highlight 五类代码词法扫描器（need:10 批次三）：java/js/ts/sql/json
 //   的 keyword/string/comment/number 四类 span、跨行状态（块注释/反引号/文本块）、
 //   漏标回默认色不错标（未闭合串不产 span）、扩展名映射、行内偏移升序不重叠。
@@ -10,8 +9,6 @@
 #include "core/theme.h"
 #include "ui_kit/text_highlight/code_lexers.h"
 
-#include <string>
-#include <vector>
 
 using ui_kit::text_highlight::CodeHighlighter;
 using ui_kit::text_highlight::CodeLang;

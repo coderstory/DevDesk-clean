@@ -1,4 +1,3 @@
-// src/ui_kit/form_row.h
 // presentation 能力层：表单栅格 helper（spec §4.15）。
 // W2b 新增：label 定宽 110px + control 填满剩余宽；垂直居中对齐。
 // 与既有表单行渲染并存，逐页切换调用本 helper。

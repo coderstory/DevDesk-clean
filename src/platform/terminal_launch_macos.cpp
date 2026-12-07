@@ -1,4 +1,3 @@
-// src/platform/terminal_launch_macos.cpp
 // macOS：写 .command 脚本 → chmod 0755 → /usr/bin/open（LaunchServices 决定用户默认终端 app）。
 // 脚本只含 cd + 程序名，**不含密钥**。
 #include "terminal_launch.h"

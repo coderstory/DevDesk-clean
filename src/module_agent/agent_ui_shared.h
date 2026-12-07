@@ -80,15 +80,6 @@ inline void actionChip(::eui::Ui& ui, const std::string& id, const std::string& 
         .build();
 }
 
-// 「去 Claude 页」引导的跳转动作：Router 未装配时仅 LOG_WARN（测试 compose 无 router 不崩）
-inline void navigateToClaudePage() {
-    auto* router = ::core::appRouter();
-    if (router == nullptr) {
-        LOG_WARN("Agent: 跳转 Claude 页失败——Router 未装配");
-        return;
-    }
-    router->navigateTo(::core::PageId::ClaudeProxy);
-}
 
 // trigger_config 的 cron 原文（只读展示）；解析失败显示空串，但非空配置必须留痕
 inline std::string cronTextOf(const AgentTaskRow& task) {

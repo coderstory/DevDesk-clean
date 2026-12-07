@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_time_text.cpp
 // agent_time_text 纯函数单测（详情弹窗 P2，spec §12.3 前 2 条）：
 //   - 格式化/相对时间/时长/token 千分位/状态中文：期望值用 core::time::localTime
 //     从固定字段构造，避免时区/跨零点脆弱断言。
@@ -8,7 +7,6 @@
 #include "doctest.h"
 #include "module_agent/agent_time_text.h"
 
-#include <ctime>
 
 #include "core/time.h"
 

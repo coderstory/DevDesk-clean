@@ -1,4 +1,3 @@
-// src/platform/git/git_repo.h
 // git Repo 包装（PIMPL）：open / status / diff / isIgnored / blame（系统 git CLI 后端）
 // （git 管理器只读 v1，池 need:8 批次一；方案 §5 API 草案落地）。
 // 头文件零进程/命令细节（Impl 前置声明），git 子命令只在 git_repo.cpp。

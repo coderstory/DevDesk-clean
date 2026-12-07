@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_delete.cpp
 // need356 B3 删除链路：outcome→toast 文案纯映射、服务「先切后删 / 单项进空态 / 失败回滚
 // 不切下一个」、确认弹窗桥开态与取消零副作用。
 //
@@ -18,15 +17,8 @@
 #include <eui/app.h>
 
 #include <atomic>
-#include <chrono>
-#include <filesystem>
 #include <fstream>
-#include <functional>
-#include <string>
 #include <system_error>
-#include <thread>
-#include <utility>
-#include <vector>
 
 namespace {
 
@@ -244,8 +236,7 @@ REGISTER_TEST(wallpaper_delete_queued_close_rejects_late_window_created,
         reqsCancel[0].compose(ui, screen);
         ui.end();
         // components::button 把 onClick 挂在子元素 <id>.bg（根 stack 只承布局）
-        const auto* cancelBtn = ui.find("app.wallpaperdelete.cancel.bg");
-        DOCTEST_REQUIRE(cancelBtn != nullptr);
+        DOCTEST_REQUIRE_FIND(cancelBtn, ui.find("app.wallpaperdelete.cancel.bg"));
         DOCTEST_REQUIRE(cancelBtn->onClick != nullptr);
         cancelBtn->onClick();
     }
@@ -276,8 +267,7 @@ REGISTER_TEST(wallpaper_delete_queued_close_rejects_late_window_created,
         reqsConfirm[0].compose(ui, screen);
         ui.end();
         // components::button 把 onClick 挂在子元素 <id>.bg（根 stack 只承布局）
-        const auto* confirmBtn = ui.find("app.wallpaperdelete.confirm.bg");
-        DOCTEST_REQUIRE(confirmBtn != nullptr);
+        DOCTEST_REQUIRE_FIND(confirmBtn, ui.find("app.wallpaperdelete.confirm.bg"));
         DOCTEST_REQUIRE(confirmBtn->onClick != nullptr);
         confirmBtn->onClick();
     }

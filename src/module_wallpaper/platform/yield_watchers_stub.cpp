@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/yield_watchers_stub.cpp
 // 非 Windows 让路事件源 stub：没有 WTS 会话通知 / 电源状态查询的统一抽象，
 // start 失败并给出中文原因；事件通道永不回调、轮询恒 false（宁可不让路）。
 // 模块工厂在 supported()==false 的平台已不注册壁纸页；这里只保证接口符号不缺失。

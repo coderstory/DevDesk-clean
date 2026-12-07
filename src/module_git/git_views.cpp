@@ -1,4 +1,3 @@
-// src/module_git/git_views.cpp
 // Git 页两栏视图 compose（need:291 重设计；设计文档 docs/design/2026-11-17-git管理器重设计.md）：
 //   左卡=变更列表（320 可折叠，树/平铺双态+两组头+untracked lazy 行）；
 //   右卡=diff 常驻主区（头部 44px 粘顶：徽标+路径+统计+差异/内容 tab）。

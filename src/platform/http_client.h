@@ -1,4 +1,3 @@
-// src/platform/http_client.h
 // 基于 libcurl 的 HTTP 客户端。同步 send + 流式 sendStreaming（三线程 + 队列 + backpressure）。
 #pragma once
 

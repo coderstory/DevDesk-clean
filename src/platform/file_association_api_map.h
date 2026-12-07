@@ -1,4 +1,3 @@
-// src/platform/file_association_api_map.h
 // F-09 macOS 设默认「版本→API 路径」映射纯逻辑（方案卡 §二.F-09，预置 A=D-6）：
 // 平台无关小头——win 可编译可测（本单元唯一本机验证面），唯一消费者 =
 // file_association_macos.mm。版本源 = mac 侧运行期 kern.osproductversion

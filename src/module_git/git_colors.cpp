@@ -1,4 +1,3 @@
-// src/module_git/git_colors.cpp
 #include "git_colors.h"
 
 #include <components/theme.h>

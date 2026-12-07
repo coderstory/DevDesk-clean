@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_ui.cpp
 // 壁纸页 UI 无头契约：播放/片库两页、来源与 Tab、四类状态、空态三变体、折叠组、
 // 间隔禁用、图片专属卡、片库统计/扫描/目录缺失、1000×640 首屏无滚动条与几何数值。
 //
@@ -22,11 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <functional>
-#include <string>
-#include <vector>
 
-#include <eui/dsl_base.h>
 
 namespace {
 
@@ -175,13 +170,11 @@ REGISTER_TEST(wallpaper_ui_geometry_1600,
                      wp::PlayMode::LoopList);
     composeFrame(ui, kPage1600x1000, snapshot, {}, state);
 
-    const auto* page = ui.find("wallpaper.page");
-    DOCTEST_REQUIRE(page != nullptr);
+    DOCTEST_REQUIRE_FIND(page, ui.find("wallpaper.page"));
     DOCTEST_CHECK_EQ(page->frame.width, 1392.0f);
     DOCTEST_CHECK_EQ(page->frame.height, 960.0f);
 
-    const auto* title = ui.find("wallpaper.title");
-    DOCTEST_REQUIRE(title != nullptr);
+    DOCTEST_REQUIRE_FIND(title, ui.find("wallpaper.title"));
     DOCTEST_CHECK_EQ(title->text, std::string("壁纸"));
     DOCTEST_CHECK_EQ(title->fontSize, 24.0f);
     DOCTEST_CHECK_EQ(title->fontWeight, 600);  // need219 §2.1 页头 600（原 700 断言随 D1 同步）
@@ -202,33 +195,28 @@ REGISTER_TEST(wallpaper_ui_geometry_1600,
     DOCTEST_CHECK_EQ(scroll->frame.height, 816.0f);  // 960 - 32 - 40 - 16 - 40 - 16
     DOCTEST_CHECK(ui.find("wallpaper.scroll.scroll") == nullptr);
 
-    const auto* card = ui.find("wallpaper.card.status");
-    DOCTEST_REQUIRE(card != nullptr);
+    DOCTEST_REQUIRE_FIND(card, ui.find("wallpaper.card.status"));
     DOCTEST_CHECK_EQ(card->frame.x, 32.0f);
     DOCTEST_CHECK_EQ(card->frame.width, 1328.0f);
     DOCTEST_CHECK_EQ(rightOf(card), 1360.0f);        // 1392 - 32
     DOCTEST_CHECK_EQ(card->frame.height, 104.0f);
 
-    const auto* cardBg = ui.find("wallpaper.card.status.bg");
-    DOCTEST_REQUIRE(cardBg != nullptr);
+    DOCTEST_REQUIRE_FIND(cardBg, ui.find("wallpaper.card.status.bg"));
     DOCTEST_CHECK_EQ(cardBg->radius, t.sizes.radiusLarge);
     DOCTEST_CHECK_EQ(cardBg->border.width, 1.0f);
     DOCTEST_CHECK(sameColor(cardBg->color, t.colors.surface));
     DOCTEST_CHECK(cardBg->shadow.enabled);
 
-    const auto* dot = ui.find("wallpaper.status.dot");
-    DOCTEST_REQUIRE(dot != nullptr);
+    DOCTEST_REQUIRE_FIND(dot, ui.find("wallpaper.status.dot"));
     DOCTEST_CHECK_EQ(dot->frame.x - card->frame.x, 20.0f);  // 卡内 padding 20
     DOCTEST_CHECK_EQ(dot->frame.width, 8.0f);
     DOCTEST_CHECK(sameColor(dot->color, t.colors.success));
 
-    const auto* statusTitle = ui.find("wallpaper.status.title");
-    DOCTEST_REQUIRE(statusTitle != nullptr);
+    DOCTEST_REQUIRE_FIND(statusTitle, ui.find("wallpaper.status.title"));
     DOCTEST_CHECK_EQ(statusTitle->text, snapshot.statusTitle);
     DOCTEST_CHECK_EQ(statusTitle->fontSize, 15.0f);
     DOCTEST_CHECK_EQ(statusTitle->fontWeight, 600);
-    const auto* subtitle = ui.find("wallpaper.status.subtitle");
-    DOCTEST_REQUIRE(subtitle != nullptr);
+    DOCTEST_REQUIRE_FIND(subtitle, ui.find("wallpaper.status.subtitle"));
     DOCTEST_CHECK_EQ(subtitle->text, snapshot.statusSubtitle);
     DOCTEST_CHECK_EQ(subtitle->fontSize, 14.0f);
 
@@ -243,12 +231,10 @@ REGISTER_TEST(wallpaper_ui_geometry_1600,
     DOCTEST_CHECK_EQ(rightOf(intervalCard), 1360.0f);
     DOCTEST_CHECK_EQ(modeCard->frame.height, 148.0f);
 
-    const auto* modeTitle = ui.find("wallpaper.card.mode.title");
-    DOCTEST_REQUIRE(modeTitle != nullptr);
+    DOCTEST_REQUIRE_FIND(modeTitle, ui.find("wallpaper.card.mode.title"));
     DOCTEST_CHECK_EQ(modeTitle->fontSize, 15.0f);
     DOCTEST_CHECK_EQ(modeTitle->fontWeight, 600);
-    const auto* modeHint = ui.find("wallpaper.card.mode.hint");
-    DOCTEST_REQUIRE(modeHint != nullptr);
+    DOCTEST_REQUIRE_FIND(modeHint, ui.find("wallpaper.card.mode.hint"));
     DOCTEST_CHECK_EQ(modeHint->fontSize, 12.0f);
 
     const auto* pause = ui.find("wallpaper.status.pause");
@@ -312,8 +298,7 @@ REGISTER_TEST(wallpaper_ui_min_window_no_scroll,
                               std::string(scenario.name) +
                                   " 首屏不应出现纵向滚动条");
         // 所有可见卡片必须落在视口内（滚动视口顶 112、高 456）。
-        const auto* scroll = ui.find("wallpaper.scroll");
-        DOCTEST_REQUIRE(scroll != nullptr);
+        DOCTEST_REQUIRE_FIND(scroll, ui.find("wallpaper.scroll"));
         const float viewportBottom = scroll->frame.y + scroll->frame.height;
         std::vector<std::string> cardIds;
         walkTree(ui, [&](const core::dsl::Element& element) {
@@ -326,8 +311,7 @@ REGISTER_TEST(wallpaper_ui_min_window_no_scroll,
             }
         });
         for (const std::string& id : cardIds) {
-            const auto* element = ui.find(id);
-            DOCTEST_REQUIRE(element != nullptr);
+            DOCTEST_REQUIRE_FIND(element, ui.find(id));
             DOCTEST_CHECK_MESSAGE(element->frame.x >= 0.5f,
                                   std::string(scenario.name) + " " + id +
                                       " 左缘越界");
@@ -434,8 +418,7 @@ REGISTER_TEST(wallpaper_ui_status_four_states,
                          std::string("距下次换片"));
         DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.status.pause.text"),
                          std::string("暂停"));
-        const auto* dot = ui.find("wallpaper.status.dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find("wallpaper.status.dot"));
         DOCTEST_CHECK(sameColor(dot->color, t.colors.success));
     }
     {
@@ -457,8 +440,7 @@ REGISTER_TEST(wallpaper_ui_status_four_states,
                          std::string("等待恢复"));
         DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.status.pause.text"),
                          std::string("继续"));
-        const auto* dot = ui.find("wallpaper.status.dot");
-        DOCTEST_REQUIRE(dot != nullptr);
+        DOCTEST_REQUIRE_FIND(dot, ui.find("wallpaper.status.dot"));
         DOCTEST_CHECK(sameColor(dot->color, t.colors.warning));
     }
     {
@@ -471,8 +453,7 @@ REGISTER_TEST(wallpaper_ui_status_four_states,
             wp::WallpaperKind::Video, wp::Availability::Playing,
             wp::PlayMode::LoopList, /*manualPaused=*/false, holds);
         composeFrame(ui, kPage1600x1000, snapshot, {}, state);
-        const auto* reasons = ui.find("wallpaper.status.reasons");
-        DOCTEST_REQUIRE(reasons != nullptr);
+        DOCTEST_REQUIRE_FIND(reasons, ui.find("wallpaper.status.reasons"));
         const std::string reasonsText =
             elementText(ui, "wallpaper.status.reasons.text");
         DOCTEST_CHECK(contains(reasonsText, "检测到全屏/最大化窗口"));
@@ -494,8 +475,7 @@ REGISTER_TEST(wallpaper_ui_status_four_states,
             wp::PlayMode::LoopSingle);
         composeFrame(ui, kPage1600x1000, snapshot, {}, state);
         DOCTEST_CHECK(ui.find("wallpaper.card.status") == nullptr);
-        const auto* empty = ui.find("wallpaper.card.empty");
-        DOCTEST_REQUIRE(empty != nullptr);
+        DOCTEST_REQUIRE_FIND(empty, ui.find("wallpaper.card.empty"));
         const auto copy =
             wp::presentation::emptyStateCopy(snapshot.availability,
                                              snapshot.kind);
@@ -512,8 +492,7 @@ REGISTER_TEST(wallpaper_ui_status_four_states,
         DOCTEST_CHECK(ui.find("wallpaper.card.speed") == nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.card.audio") == nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.card.holds") != nullptr);
-        const auto* primary = ui.find("wallpaper.empty.primary");
-        DOCTEST_REQUIRE(primary != nullptr);
+        DOCTEST_REQUIRE_FIND(primary, ui.find("wallpaper.empty.primary"));
         DOCTEST_CHECK_EQ(primary->frame.height, 40.0f);
     }
     return true;
@@ -726,8 +705,7 @@ REGISTER_TEST(wallpaper_ui_interval_and_modes,
         DOCTEST_CHECK(state.intervalOpen);
         eui::Ui openUi;
         composeFrame(openUi, kPage1600x1000, snapshot, actions, state);
-        const auto* popupOpen = openUi.find("wallpaper.interval.dropdown.popup");
-        DOCTEST_REQUIRE(popupOpen != nullptr);
+        DOCTEST_REQUIRE_FIND(popupOpen, openUi.find("wallpaper.interval.dropdown.popup"));
         DOCTEST_CHECK_EQ(popupOpen->zIndex, 900);  // 展开态弹层升 900
         DOCTEST_CHECK(fireClick(openUi, "wallpaper.interval.dropdown.item.3"));
         DOCTEST_CHECK_EQ(requestedSeconds, 1800);
@@ -892,8 +870,7 @@ REGISTER_TEST(wallpaper_ui_library_folder_states,
         DOCTEST_CHECK(ui.find("wallpaper.folder.stat.videos") == nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.folder.select.disabled") != nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.folder.rescan.disabled") != nullptr);
-        const auto* selectBg = ui.find("wallpaper.folder.select.bg");
-        DOCTEST_REQUIRE(selectBg != nullptr);
+        DOCTEST_REQUIRE_FIND(selectBg, ui.find("wallpaper.folder.select.bg"));
         DOCTEST_CHECK_FALSE(static_cast<bool>(selectBg->onClick));
     }
     {
@@ -961,8 +938,7 @@ REGISTER_TEST(wallpaper_ui_import_no_access_dialog,
     DOCTEST_CHECK_MESSAGE(contains(body, "未安装完整"), body);
     DOCTEST_CHECK_MESSAGE(contains(body, "完全磁盘访问"), body);
     // 打开系统设置 = 经 UiActions 出口（平台缝注入）。
-    auto* confirmEl = ui.find("wallpaper.dialog.import.noaccess.confirm.bg");
-    DOCTEST_REQUIRE(confirmEl != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(confirmEl, ui.find("wallpaper.dialog.import.noaccess.confirm.bg"));
     DOCTEST_REQUIRE(static_cast<bool>(confirmEl->onClick));
     confirmEl->onClick();
     DOCTEST_CHECK_EQ(openSettingsCalls, 1);
@@ -1002,8 +978,7 @@ REGISTER_TEST(wallpaper_ui_no_access_confirm_outlives_actions,
         actions.openPrivacySettings = [&openSettingsCalls] { ++openSettingsCalls; };
         eui::Ui ui;
         composeFrame(ui, kPage1600x1000, snapshot, actions, state);
-        auto* confirmEl = ui.find("wallpaper.dialog.import.noaccess.confirm.bg");
-        DOCTEST_REQUIRE(confirmEl != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(confirmEl, ui.find("wallpaper.dialog.import.noaccess.confirm.bg"));
         DOCTEST_REQUIRE(static_cast<bool>(confirmEl->onClick));
         savedConfirm = confirmEl->onClick;
     }
@@ -1160,11 +1135,9 @@ REGISTER_TEST(wallpaper_ui_holds_active_state,
     composeFrame(activeUi, kPage1600x1000, active, {}, state);
     DOCTEST_CHECK_EQ(elementText(activeUi, "wallpaper.holds.summary"),
                      std::string("让路中"));
-    const auto* fullscreenBg = activeUi.find("wallpaper.holds.reason.0.bg");
-    DOCTEST_REQUIRE(fullscreenBg != nullptr);
+    DOCTEST_REQUIRE_FIND(fullscreenBg, activeUi.find("wallpaper.holds.reason.0.bg"));
     DOCTEST_CHECK(sameColor(fullscreenBg->color, t.colors.background));
-    const auto* sleepBg = activeUi.find("wallpaper.holds.reason.2.bg");
-    DOCTEST_REQUIRE(sleepBg != nullptr);
+    DOCTEST_REQUIRE_FIND(sleepBg, activeUi.find("wallpaper.holds.reason.2.bg"));
     DOCTEST_CHECK(sameColor(sleepBg->color, t.colors.surface));
 
     // 电池开关翻起：无让路时摘要 = 电池供电时暂停。
@@ -1229,14 +1202,11 @@ REGISTER_TEST(wallpaper_ui_fontscale_130_scroll,
     DOCTEST_REQUIRE(ui.find("wallpaper.scroll") != nullptr);
     DOCTEST_CHECK_MESSAGE(ui.find("wallpaper.scroll.scroll") != nullptr,
                           "130% 档首屏应出现滚动条（显式口径：仅默认档承诺无滚动）");
-    const auto* status = ui.find("wallpaper.card.status");
-    DOCTEST_REQUIRE(status != nullptr);
+    DOCTEST_REQUIRE_FIND(status, ui.find("wallpaper.card.status"));
     DOCTEST_CHECK_EQ(status->frame.height, 135.0f);  // round(104 × 1.3)
-    const auto* modeCard = ui.find("wallpaper.card.mode");
-    DOCTEST_REQUIRE(modeCard != nullptr);
+    DOCTEST_REQUIRE_FIND(modeCard, ui.find("wallpaper.card.mode"));
     DOCTEST_CHECK_EQ(modeCard->frame.height, 192.0f);  // round(148 × 1.3)
-    const auto* effects = ui.find("wallpaper.card.speed");
-    DOCTEST_REQUIRE(effects != nullptr);
+    DOCTEST_REQUIRE_FIND(effects, ui.find("wallpaper.card.speed"));
     DOCTEST_CHECK_EQ(effects->frame.height, 73.0f);  // round(56 × 1.3)
     ::core::theme::setFontScale(1.0f);  // 恢复默认档：不污染同进程后续用例
     return true;

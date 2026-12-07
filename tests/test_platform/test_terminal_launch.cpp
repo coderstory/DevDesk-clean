@@ -1,4 +1,3 @@
-// tests/test_platform/test_terminal_launch.cpp
 // platform::terminal 覆盖：
 //   ① 跨平台纯函数（terminal_launch_common.cpp）：wt/powershell 参数向量、
 //      PowerShell 正文、UTF-16LE→base64 载荷（**解码后**与期望正文逐字比对）、
@@ -14,12 +13,8 @@
 #include "platform/terminal_launch_common.h"
 
 #include <chrono>
-#include <ctime>
-#include <filesystem>
 #include <fstream>
-#include <string>
 #include <system_error>
-#include <vector>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// tests/test_main.cpp
 // 唯一定义 main() 的文件
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
@@ -21,19 +20,10 @@
 #include "ui_kit/splash.h"
 #include <core/platform/platform.h>
 #include <algorithm>
-#include <chrono>
-#include <cstdlib>
 #include <exception>
 #include <string_view>
-#include <filesystem>
-#include <iostream>
-#include <string>
-#include <vector>
 #include <csignal>
-#include <cstdint>
-#include <cstdio>
 #include <cstring>
-#include <cstdlib>
 
 namespace {
 

@@ -1,4 +1,3 @@
-// src/module_settings/settings_ui_cards.h
 // settings 模块 7 张卡的绘制单元（+ GitHub Sync 卡在 github_sync_card.h，共 8 卡），
 // 全部是自由函数：吃只读入参（SettingsCardsIn）与回调（SettingsCardActions），
 // 不捕获 this、不写模块成员。
@@ -15,6 +14,7 @@
 #include "settings_ui_logic.h"
 #include "project_card_store.h"
 
+#include <components/theme.h>
 #include <core/claude_proxy_service.h>
 #include <core/theme.h>
 #include <core/web_terminal_service.h>
@@ -188,7 +188,27 @@ struct CardDrawArgs {
     // 窄窗（内容宽 < kHalfPairStackBreakpoint）：半宽卡已改全宽单列堆叠，
     // 说明文案可容 2 行、模块网格降 2 列（review 260 P2-2 / P3-2）
     bool narrow = false;
+
+    // 卡片绘制函数共用的 7 个入参视图。12 张卡开头都是逐字相同的 7 行解包；
+    // 用结构化绑定 `auto [ui, id, w, h, t, in, a] = args.ctx();` 换掉。
+    struct Ctx {
+        eui::Ui& ui;
+        const std::string& id;
+        float w;
+        float h;
+        const core::theme::Tokens& t;
+        const SettingsCardsIn& in;
+        const SettingsCardActions& a;
+    };
+    Ctx ctx() const { return {ui, id, w, h, t, in, a}; }
 };
+
+// 设置卡统一底（白卡 + Sm 阴影 + 1px 描边）：13 张卡此前逐字重复同一段 lossless
+// 链；阴影参数与 ui_kit::cardFrame 的 panelShadow 不同（这里 3/1/0.04/0.02），
+// 合并会改视觉，故只收敛副本、不换实现。
+void drawCardBg(eui::Ui& ui, const std::string& id, float w, float h,
+                const core::theme::Tokens& t,
+                const components::theme::ThemeColorTokens& compTheme);
 
 // 6 张卡（签名统一，注册表按 tab 分派；绘制顺序 = 注册表顺序）
 void drawAppearanceCard(const CardDrawArgs& args);   // 通用：外观（主题/字号/窗口效果）

@@ -1,4 +1,3 @@
-// src/platform/process_runner_macos.cpp
 // macOS 进程执行器：posix_spawn + 管道全捕获（stdin/stdout/stderr）。
 // 超时 = 输出管道排空 + waitpid WNOHANG 轮询并行（排空优先，防 >64KB 输出互锁）；超时到期 kill 强杀。
 // 线程安全：每次调用独立 posix_spawn，runner 自身无共享状态。
@@ -31,21 +30,8 @@ namespace platform {
 
 namespace {
 
-void closeFdSafe(int& fd) {
-    if (fd >= 0) {
-        close(fd);
-        fd = -1;
-    }
-}
-
-// 构建 argv 的 const char* 数组（posix_spawn 需要）
-std::vector<const char*> buildArgvPtr(const std::vector<std::string>& argv) {
-    std::vector<const char*> ptrs;
-    ptrs.reserve(argv.size() + 1);
-    for (const auto& a : argv) ptrs.push_back(a.c_str());
-    ptrs.push_back(nullptr);
-    return ptrs;
-}
+using process_runner::detail::buildArgvPtr;
+using process_runner::detail::closeFdSafe;
 
 // 裸命令名（不含 '/'）按 PATH 查找解析为可执行文件路径。
 // 为什么在执行器层做：posix_spawn 语义等同 execv，不做 PATH 查找，裸命令名

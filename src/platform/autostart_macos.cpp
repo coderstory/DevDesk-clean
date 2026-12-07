@@ -1,4 +1,3 @@
-// src/platform/autostart_macos.cpp
 // macOS 开机自启动：~/Library/LaunchAgents/com.coderstory.devdesk.plist 写/删/查。
 // 内容 = Label / ProgramArguments[exe, --minimized] / RunAtLoad 最小字段集（组装见
 // autostart.h buildPlistContent）；exe 走 _NSGetExecutablePath（.app bundle 内真实

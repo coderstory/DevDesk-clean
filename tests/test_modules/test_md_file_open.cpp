@@ -1,14 +1,10 @@
-// tests/test_modules/test_md_file_open.cpp
 // 「打开方式」文件分发路径解析无头单测：目录内相对化 / 目录外复制捕获 / 撞名编号 / 非法输入拒绝。
 // captureFileIntoNotesDir 对三种坏输入（不存在 / 目录 / 空串）都只 fail，不区分错误码。
 #include "doctest.h"
 #include "test_support.h"
 #include "module_markdown/md_file_open.h"
 
-#include <filesystem>
 #include <fstream>
-#include <sstream>
-#include <string>
 #include <system_error>
 
 namespace fs = std::filesystem;

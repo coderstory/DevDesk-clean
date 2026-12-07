@@ -33,12 +33,7 @@
 #include "core/render/text_internal.h"
 
 #include <cmath>
-#include <cstdint>
-#include <filesystem>
 #include <fstream>
-#include <iostream>
-#include <string>
-#include <vector>
 
 namespace {
 

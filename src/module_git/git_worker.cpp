@@ -1,4 +1,3 @@
-// src/module_git/git_worker.cpp
 #include "git_worker.h"
 
 #include "platform/git/git_paths.h"

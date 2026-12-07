@@ -1,4 +1,3 @@
-// tests/test_modules/test_ui_driver_keys.cpp
 // 债-18 UI 驱动入口：driver_keys.h 全表无头单测。
 // 语义键名 → GLFW 键码 + 修饰位（键码 → InputKey 层在 probe_harness 内，
 // 不在无头单测射程——include probe_harness 即拉 png.h，见方案卡 §3 分层纪律）。

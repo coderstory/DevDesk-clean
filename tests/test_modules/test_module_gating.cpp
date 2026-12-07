@@ -1,4 +1,3 @@
-// tests/test_modules/test_module_gating.cpp
 // 模块插拔单测：enabledModules 配置语义（缺省/往返/脏数据/未知 ID）+ 注册门控 + Home 降级渲染。
 // 跨文件前提：
 //   - home 与 settings 恒启用：moduleEnabled 谓词里硬编码，sanitized 也会强制补齐，
@@ -20,12 +19,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <string>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_home_module();
 
@@ -494,9 +489,7 @@ REGISTER_TEST(gating_home_all_modules_off, "gating: Home 三模块全关 → 统
     test_support::ScopedAppRouter scoped(&router);
 
     std::unique_ptr<::core::Module> mod(create_home_module());
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("home_gated_all_off");
     mod->compose(ui, screen);
@@ -532,9 +525,7 @@ REGISTER_TEST(gating_home_partial_modules, "gating: Home 部分模块关闭 → 
     test_support::ScopedAppRouter scoped(&router);
 
     std::unique_ptr<::core::Module> mod(create_home_module());
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("home_gated_md_only");
     mod->compose(ui, screen);
@@ -570,9 +561,7 @@ REGISTER_TEST(gating_home_all_on_unchanged, "gating: 全注册时 Home 与现状
     test_support::ScopedAppRouter scoped(&router);
 
     std::unique_ptr<::core::Module> mod(create_home_module());
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("home_gated_all_on");
     mod->compose(ui, screen);
@@ -597,9 +586,7 @@ REGISTER_TEST(gating_home_all_on_unchanged, "gating: 全注册时 Home 与现状
 // contentW 两次 compose 间不变（同 screen 尺寸同代码路径），①②可互推。
 REGISTER_TEST(gating_home_actions_row_collapse,
               "gating: Home 快捷按钮联动收缩（等宽）/ 全关整行隐藏", {
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     float rowW = 0.0f;   // ① 行宽（= contentW，跨档复算用）
     float noteW = 0.0f;  // ① newnote 紧凑宽（② 档比对「不被拉伸」用）
 
@@ -620,13 +607,9 @@ REGISTER_TEST(gating_home_actions_row_collapse,
 
         std::unique_ptr<::core::Module> mod(create_home_module());
         eui::Ui ui;
-        ui.begin("act_all3");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "act_all3");
 
-        const auto* row = ui.find("home.actions");
-        DOCTEST_REQUIRE(row != nullptr);
+        DOCTEST_REQUIRE_FIND(row, ui.find("home.actions"));
         const auto* note = ui.find("home.act.newnote");
         const auto* td = ui.find("home.act.newtodo");
         DOCTEST_REQUIRE(note != nullptr);
@@ -657,15 +640,10 @@ REGISTER_TEST(gating_home_actions_row_collapse,
 
         std::unique_ptr<::core::Module> mod(create_home_module());
         eui::Ui ui;
-        ui.begin("act_md_only");
-        mod->compose(ui, screen);
-        ui.end();
-        ui.layout(screen.width, screen.height);
+        test_support::composePage(mod, ui, screen, "act_md_only");
 
-        const auto* row = ui.find("home.actions");
-        DOCTEST_REQUIRE(row != nullptr);
-        const auto* note = ui.find("home.act.newnote");
-        DOCTEST_REQUIRE(note != nullptr);
+        DOCTEST_REQUIRE_FIND(row, ui.find("home.actions"));
+        DOCTEST_REQUIRE_FIND(note, ui.find("home.act.newnote"));
         // 紧凑契约：幸存按钮保持原宽（不随兄弟数联动拉伸），行仍占 contentW
         DOCTEST_CHECK_MESSAGE(
             std::fabs(note->frame.width - noteW) < 1.0f,
@@ -722,10 +700,7 @@ REGISTER_TEST(home_stats_grid_card_width_stable,
     screen.width = 1400.0f;
     screen.height = 800.0f;
     eui::Ui ui;
-    ui.begin("home_grid_3cards");
-    mod->compose(ui, screen);
-    ui.end();
-    ui.layout(screen.width, screen.height);
+    test_support::composePage(mod, ui, screen, "home_grid_3cards");
 
     const auto* notes = ui.find("home.stat.notes");
     const auto* pending = ui.find("home.stat.todo");

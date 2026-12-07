@@ -1,4 +1,3 @@
-// tests/test_modules/test_dialog_geometry.cpp
 // B-0 护栏（批次 B 弹窗几何四步的前置）：把弹窗壳三段几何钉成可测契约，
 // 否则后续改壳（常量字号化 / compact 转默认 / 最小高下调）无自证。
 //
@@ -21,12 +20,8 @@
 #include "ui_kit/dialog_shell.h"
 #include "ui_kit/metrics.h"
 
-#include <eui/dsl_base.h>
-#include <eui/types.h>
 
 #include <cmath>
-#include <functional>
-#include <string>
 
 namespace {
 

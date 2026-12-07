@@ -1,4 +1,3 @@
-// src/platform/folder_picker.h
 // 平台无关目录选择器：弹出原生系统目录选择对话框，阻塞等待用户操作。
 // 上游候选：若 EUI-NEO 未来提供原生目录对话框可上移至此层。
 #pragma once

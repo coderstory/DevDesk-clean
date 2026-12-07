@@ -1,4 +1,3 @@
-// src/core/sql_dump.cpp
 // SQLite 导出/导入实现。
 // 导出：遍历 sqlite_master 拿表名 + DDL，每表 SELECT * 生成 INSERT。
 // 导入：逐 SQL 语句 exec，一个事务。

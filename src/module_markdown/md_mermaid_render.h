@@ -1,4 +1,3 @@
-// src/module_markdown/md_mermaid_render.h
 // need559：CodeFence(mermaid) → vendored RichMd::Mermaid 引擎 parse/layout/draw，
 // Draw 命令经 imgui shim 落成 ImDrawCmd 流，由本文件的重放器画成 EUI-NEO DSL。
 // 分层：vendor（third_party/imgui_rich_md_mermaid，纯 C++17 零 EUI 依赖）→

@@ -1,4 +1,3 @@
-// src/module_terminal/web/web_grid.cpp
 #include "web_grid.h"
 
 #include <algorithm>

@@ -1,4 +1,3 @@
-// tests/test_modules/test_project_cards.cpp
 // 需-11 项目卡存储层 + schema 迁移用例。防的事故：
 // - 建卡→重启→卡丢（F-01）：持久化断言用**重新 open 同一路径**模拟重启，不是
 //   同一连接上再查一次（后者证不了落盘）。
@@ -17,10 +16,7 @@
 #include "project_cards_test_util.h"
 
 #include <chrono>
-#include <filesystem>
-#include <string>
 #include <thread>
-#include <vector>
 
 namespace {
 

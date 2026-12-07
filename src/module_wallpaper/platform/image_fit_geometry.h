@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/image_fit_geometry.h
 // 图片四种铺法的落位几何（纯值计算，零平台依赖，跨平台单测直接覆盖）。
 //
 // 坐标系：**左上角原点、y 向下**，与 CGImage 的绘制方向一致。真正落笔的 CGContext

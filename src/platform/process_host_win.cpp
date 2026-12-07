@@ -1,4 +1,3 @@
-// src/platform/process_host_win.cpp
 // Windows 实现：CreateProcessW（CREATE_NO_WINDOW + 新进程组，环境块重写）+
 // taskkill 树杀 + OpenProcess 探活。
 #include "process_host.h"

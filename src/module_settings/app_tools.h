@@ -1,4 +1,3 @@
-// src/module_settings/app_tools.h
 // Settings 模块的智能体工具集：app.read_settings 只读工具，供 module_agent 经
 // core::ToolRegistry 按名调用（模块隔离：只依赖 core/tool.h + 标准库）。
 // 契约：输出是 SettingsConfig 白名单字段集（清单见 app_tools.cpp），非整份配置转储，无凭据键；

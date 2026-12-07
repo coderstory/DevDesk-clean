@@ -1,4 +1,3 @@
-// src/app_logo_collapse.h
 // 主窗 logo 坍缩态控制器（need541）：状态机/几何在 core/logo_collapse_anim（headless
 // 可测），本层只做窗口胶水。既有文件只留调用行（install / 回调 / composeOverlay /
 // 账本记账），功能逻辑一律在本模块内。

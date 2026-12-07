@@ -1,4 +1,3 @@
-// src/module_schedule/channels/alarm_channel.cpp
 // 闹钟渠道（内置渠道 "alarm"）：规则动作选「闹钟」时的唯一呈现面（PRD doc#36 F-03）。
 //
 // 契约：

@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_module.cpp
 // 壁纸模块（P1-A）契约：枚举序、注册表行、默认关闭、门控、持久化、开关即时生效。
 // 跨文件前提：
 //   - 枚举序 == kModuleRegistry 表序 == 侧边栏顺序，wallpaper 插在 Agent 与 Settings 之间。
@@ -20,16 +19,13 @@
 #include "core/theme.h"
 #include "platform/wallpaper_capability.h"
 
-#include <eui/dsl_base.h>
 
 #include <ui_kit/columns.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <memory>
-#include <string>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
 
@@ -277,11 +273,8 @@ REGISTER_TEST(wallpaper_settings_card_visible,
     test_support::TestEnv env(kCfgPrefix, "cardvisible", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "cardvisible_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
     eui::Ui ui;
     composeModulesTab(*mod, screen, ui);
@@ -304,8 +297,7 @@ REGISTER_TEST(wallpaper_settings_card_visible,
     DOCTEST_CHECK_EQ(track->frame.width, 44.0f);
     DOCTEST_CHECK_EQ(track->frame.height, 24.0f);
     // 默认配置不含 wallpaper → 开关为关：wswitch 关态滑块贴左（padding 2）。
-    const auto* thumb = ui.find("settings.card.wallpaper.sw.thumb");
-    DOCTEST_REQUIRE(thumb != nullptr);
+    DOCTEST_REQUIRE_FIND(thumb, ui.find("settings.card.wallpaper.sw.thumb"));
     DOCTEST_CHECK(std::fabs(thumb->x - 2.0f) < 0.01f);
     mod->onStop();
     return true;
@@ -323,17 +315,13 @@ REGISTER_TEST(wallpaper_settings_card_toggle_persists,
     test_support::TestEnv env(kCfgPrefix, "cardtoggle", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "cardtoggle_cfg"));
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
 
     eui::Ui ui;
     composeModulesTab(*mod, screen, ui);
-    const auto* track = ui.find("settings.card.wallpaper.sw.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.wallpaper.sw.track"));
     DOCTEST_REQUIRE(track->onClick != nullptr);
     track->onClick();   // off → on（wswitch 回调 = applyModuleEnabled(wallpaper, true)）
 

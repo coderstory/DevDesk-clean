@@ -1,4 +1,3 @@
-// src/platform/notification_posix.cpp
 // 其它 POSIX 平台：无原生系统通知后端，诚实降级为 BackendUnavailable。
 // 与 file_open_posix / tray_icon_posix 同一策略：不伪造成功，上层据此决定是否
 // 回退到应用内 toast。

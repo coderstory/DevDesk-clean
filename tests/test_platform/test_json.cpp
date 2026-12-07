@@ -1,9 +1,6 @@
 #include "doctest.h"
 #include "platform/json.h"
 
-#include <cstdio>
-#include <utility>
-#include <vector>
 
 using namespace platform::json;
 

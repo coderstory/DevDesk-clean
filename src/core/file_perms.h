@@ -1,4 +1,3 @@
-// src/core/file_perms.h
 // 凭据落点文件权限（平台适配：实现拆 _posix.cpp / _win.cpp，没有 _macos.cpp，macOS 走 _posix）。
 // API key 迁进 SQLite 列后 macOS/POSIX 上列里就是明文，保护级别 = 文件权限级，故承载凭据的主库
 // 与 -wal/-shm 必须收紧到「仅属主可读写」（WAL 会把凭据页复制进 -wal；-wal/-shm 是首次写事务才

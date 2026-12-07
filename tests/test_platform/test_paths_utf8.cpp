@@ -1,4 +1,3 @@
-// tests/test_platform/test_paths_utf8.cpp
 // core::paths::toUtf8 覆盖（bug362）：fs::path → UTF-8 std::string 的跨平台口径。
 //
 // 守的不变式：喂给「要求 UTF-8 的 C API」（sqlite3_open_v2 / mpv JSON 命令 / libcurl）
@@ -8,8 +7,6 @@
 
 #include "core/paths.h"
 
-#include <filesystem>
-#include <string>
 
 REGISTER_TEST(to_utf8_preserves_ascii,
               "paths: toUtf8 对纯 ASCII 路径逐字节原样", {

@@ -1,4 +1,3 @@
-// src/module_claude_proxy/claude_tools.cpp
 // ClaudeTools 实现。出参形状约定：结构化数据组对象再 stringify；数组用「逐元素
 // stringify + 文本拼接 + parse 校验」组装（platform::json 没有数组追加 API）。
 #include "claude_tools.h"

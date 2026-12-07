@@ -1,4 +1,3 @@
-// tests/test_core/test_db_backup.cpp
 // core::dbmaint：在线备份（need#387 每小时备份的唯一实现）/ quick_check 损坏检测 / 滚动清理。
 // need#386 已删启动一次性备份与损坏自动还原链（覆盖用例见本文件末尾的「能力不存在」断言）。
 #include "doctest.h"
@@ -7,11 +6,7 @@
 #include "core/db_backup.h"
 
 #include <algorithm>
-#include <cstdint>
-#include <filesystem>
 #include <fstream>
-#include <string>
-#include <vector>
 
 #include <sqlite3.h>
 

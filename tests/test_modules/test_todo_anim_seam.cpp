@@ -1,4 +1,3 @@
-// tests/test_modules/test_todo_anim_seam.cpp
 // 池15 归档折叠动画观察缝：快照查询 + 「在途重复触发收编回插」帧边界断言。
 // 守卫实义以方案卡 §一 为准（H20 权威口径）：在途重触发被状态机收编为单一动画段
 //（目标翻转、进度连续不回跳），完成后瞬时重触发放行新动画。
@@ -12,12 +11,8 @@
 #include "core/module_interface.h"
 #include "module_todo/todo_observability.h"
 
-#include <eui/dsl_base.h>
 
 #include <chrono>
-#include <iostream>
-#include <memory>
-#include <string>
 
 extern "C" ::core::Module* create_todo_module();
 

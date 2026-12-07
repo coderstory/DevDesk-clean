@@ -1,4 +1,3 @@
-// tests/test_modules/test_hot_tool.cpp
 // hot.list 工具契约（fake fetcher + fake clock，绝不联网）：
 //   1) 微博成功：请求 URL/Referer/UA/8s 超时、top10、rank、hot null、本地时间格式；
 //   2) 源链降级：微博 403 → hot_band / 百度 / 头条，degraded + attempted + fallbackFrom；
@@ -16,13 +15,7 @@
 
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
-#include <ctime>
-#include <map>
-#include <string>
 #include <thread>
-#include <utility>
-#include <vector>
 
 namespace {
 

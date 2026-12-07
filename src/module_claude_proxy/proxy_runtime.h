@@ -1,4 +1,3 @@
-// src/module_claude_proxy/proxy_runtime.h
 // 代理运行时：HTTP 代理 server 生命周期 + 在途流登记 + 端口镜像 + 终态事件邮箱。
 // 停机顺序不可变：cancelActiveStreams → server->stop（否则退出留幽灵进程）；stop() 幂等。
 // worker 线程写登记表 / UI 线程发起 cancel，streamsMutex_ 保护。

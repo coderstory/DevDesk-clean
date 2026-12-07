@@ -1,4 +1,3 @@
-// tests/test_modules/test_notepad_encoding.cpp
 // need:273 批 1 —— 编码/行尾纯函数无头直测（断言面 = 技术方案卡 §十一
 // test_notepad_encoding.cpp 行）：BOM 三型与剥离 / 严格 UTF-8 边界 / 推测标签 /
 // 二进制扫描窗 / EOL 四态 / LF 归一与回写 / 干净直通 vs 脏重编码 / 文本度量。
@@ -7,7 +6,6 @@
 #include "module_notepad/notepad_encoding.h"
 #include "module_notepad/notepad_file_io.h"  // notepadEncodeBuffer（脏缓冲重编码）
 
-#include <string>
 
 namespace np = module::notepad;
 

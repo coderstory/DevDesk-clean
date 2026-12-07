@@ -1,4 +1,3 @@
-// src/platform/file_open_win.cpp
 // Windows：GetCommandLineW + CommandLineToArgvW 拿宽字符 argv 再转 UTF-8，非 ASCII
 // 路径不经 ANSI 代码页。main 在 EUI-NEO，拿不到形参。
 #include "file_open.h"

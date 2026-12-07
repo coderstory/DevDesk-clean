@@ -1,4 +1,3 @@
-// tests/test_modules/test_mcp_settings.cpp
 // MCP 设置面三组：配置（解析/默认/回落/过滤/18 键往返）、app::mcp 桥（桩/注入/复位）、
 // 设置卡（模块卡开关 / 门控显隐 / 状态三态 / 反馈四态 / 命令端口来源 / 三档几何）。
 // 防的事故：开关被当未知 ID 清掉、端口脏数据落库、未装配时设置页崩溃、
@@ -18,9 +17,7 @@
 #include <eui/dsl_app.h>
 
 #include <cmath>
-#include <memory>
-#include <string>
-#include <vector>
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 extern "C" ::core::Module* create_settings_module();
 
@@ -44,8 +41,7 @@ bool clickSettingsTab(::core::Module& mod, const eui::Screen& screen, int tab) {
 }
 
 std::unique_ptr<::core::Module> makeStartedSettingsModule() {
-    std::unique_ptr<::core::Module> mod(create_settings_module());
-    mod->onStart();
+    auto mod = test_support::startModule(create_settings_module);
     return mod;
 }
 
@@ -345,9 +341,7 @@ REGISTER_TEST(mcp_card_modules_card_toggle_off_by_default_and_hit_wiring,
         test_support::tempConfigFile(kCfgPrefix, "toggle_cfg"));
     McpToggleGuard toggleGuard;
     app::toggle::setToggleHandler(&mcpToggleRecord);
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     std::unique_ptr<::core::Module> mod = makeStartedSettingsModule();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));  // 模块 tab
     eui::Ui ui;
@@ -355,8 +349,7 @@ REGISTER_TEST(mcp_card_modules_card_toggle_off_by_default_and_hit_wiring,
     ui.layout(screen.width, screen.height);  // frame 断言必须真 layout
     // 池151：MCP 开关从标题行归位模块格阵常规格。bug372：格节点 sw 段改
     // 模块 id（.sw.<moduleId>.track），表序增删不再影响定位，直接按 id 取。
-    const auto* track = ui.find("settings.card.modules.sw.mcp.track");
-    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.modules.sw.mcp.track"));
     DOCTEST_REQUIRE(track->onClick != nullptr);
     // 标题行不再让位右半镜像（池151 起开关归位常规格，标题恢复全内容宽 w−56）
     const auto* title = ui.find("settings.card.modules.title");
@@ -385,9 +378,7 @@ REGISTER_TEST(mcp_card_gated_hidden_when_module_off,
     test_support::TestEnv env(kCfgPrefix, "gate", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "gate_cfg"));
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     {
         std::unique_ptr<::core::Module> mod = makeStartedSettingsModule();
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));  // 通用 tab
@@ -428,31 +419,26 @@ REGISTER_TEST(mcp_card_status_row_three_states,
         module::settings::SettingsStore::keyNamespace(),
         std::string("{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
                     "\"claude_proxy\", \"settings\", \"mcp\"]}")));
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     std::unique_ptr<::core::Module> mod = makeStartedSettingsModule();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     eui::Ui ui;
     // ① 出厂桩：未运行 → 已停止
     composeFrame(*mod, ui, screen, "mcp_status_stopped");
-    const auto* stopped = ui.find("settings.card.mcp.status");
-    DOCTEST_REQUIRE(stopped != nullptr);
+    DOCTEST_REQUIRE_FIND(stopped, ui.find("settings.card.mcp.status"));
     DOCTEST_CHECK(stopped->text.find("已停止") != std::string::npos);
     // ② 运行中：快照端口进文案
     g_mcpBridge.running = true;
     g_mcpBridge.livePort = 8800;
     app::mcp::setHandlers(nullptr, nullptr, nullptr, &mcpRecStatus);
     composeFrame(*mod, ui, screen, "mcp_status_running");
-    const auto* running = ui.find("settings.card.mcp.status");
-    DOCTEST_REQUIRE(running != nullptr);
+    DOCTEST_REQUIRE_FIND(running, ui.find("settings.card.mcp.status"));
     DOCTEST_CHECK(running->text.find("运行中 127.0.0.1:8800") != std::string::npos);
     // ③ 启动失败：lastError 透出
     g_mcpBridge.running = false;
     g_mcpBridge.liveError = "端口 8800 被占用或无法监听";
     composeFrame(*mod, ui, screen, "mcp_status_failed");
-    const auto* failed = ui.find("settings.card.mcp.status");
-    DOCTEST_REQUIRE(failed != nullptr);
+    DOCTEST_REQUIRE_FIND(failed, ui.find("settings.card.mcp.status"));
     DOCTEST_CHECK(failed->text.find("启动失败：端口 8800 被占用或无法监听") !=
                   std::string::npos);
     mod->onStop();
@@ -470,9 +456,7 @@ REGISTER_TEST(mcp_card_port_feedback_four_states_and_persist_gate,
         module::settings::SettingsStore::keyNamespace(),
         std::string("{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
                     "\"claude_proxy\", \"settings\", \"mcp\"]}")));
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     std::unique_ptr<::core::Module> mod = makeStartedSettingsModule();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     eui::Ui ui;
@@ -540,16 +524,14 @@ REGISTER_TEST(mcp_card_port_feedback_four_states_and_persist_gate,
     // ⑥ Esc 丢草稿：回落已应用端口显示
     typeDraft("mcp_fb_t6", "7777");
     composeFrame(*mod, ui, screen, "mcp_fb_a6");
-    auto* input = ui.find("settings.card.mcp.port.input.hit");
-    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(input, ui.find("settings.card.mcp.port.input.hit"));
     DOCTEST_REQUIRE(input->onKeyEvent != nullptr);
     eui::KeyEvent esc;
     esc.key = eui::InputKey::Escape;
     esc.action = eui::KeyAction::Press;
     DOCTEST_CHECK(input->onKeyEvent(esc));  // 被 onCancel 消费
     composeFrame(*mod, ui, screen, "mcp_fb_v6");
-    const auto* shown = ui.find("settings.card.mcp.port.input.text");
-    DOCTEST_REQUIRE(shown != nullptr);
+    DOCTEST_REQUIRE_FIND(shown, ui.find("settings.card.mcp.port.input.text"));
     DOCTEST_CHECK_EQ(shown->text, std::string("9000"));
     mod->onStop();
     return true;
@@ -567,16 +549,13 @@ REGISTER_TEST(mcp_card_command_port_source_running_vs_configured,
         std::string("{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
                     "\"claude_proxy\", \"settings\", \"mcp\"], "
                     "\"mcpPort\": 9800}")));
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     std::unique_ptr<::core::Module> mod = makeStartedSettingsModule();
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
     eui::Ui ui;
     // 未运行：命令用已配置端口 9800
     composeFrame(*mod, ui, screen, "mcp_cmd_stopped");
-    const auto* stopped = ui.find("settings.card.mcp.command");
-    DOCTEST_REQUIRE(stopped != nullptr);
+    DOCTEST_REQUIRE_FIND(stopped, ui.find("settings.card.mcp.command"));
     DOCTEST_CHECK(stopped->text.find("claude mcp add --transport http devdesk") !=
                   std::string::npos);
     DOCTEST_CHECK(stopped->text.find("http://127.0.0.1:9800/mcp") !=
@@ -586,8 +565,7 @@ REGISTER_TEST(mcp_card_command_port_source_running_vs_configured,
     g_mcpBridge.livePort = 8801;
     app::mcp::setHandlers(nullptr, nullptr, nullptr, &mcpRecStatus);
     composeFrame(*mod, ui, screen, "mcp_cmd_running");
-    const auto* running = ui.find("settings.card.mcp.command");
-    DOCTEST_REQUIRE(running != nullptr);
+    DOCTEST_REQUIRE_FIND(running, ui.find("settings.card.mcp.command"));
     DOCTEST_CHECK(running->text.find("http://127.0.0.1:8801/mcp") !=
                   std::string::npos);
     mod->onStop();

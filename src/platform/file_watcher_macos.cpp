@@ -1,4 +1,3 @@
-// src/platform/file_watcher_macos.cpp
 // macOS：FSEvents（FSEventStreamCreate + 专属后台线程的 CFRunLoop）。契约（错误码、事件映射、
 // 回调线程、stop 语义）见 file_watcher.h。
 // 停止唤醒用有界 tick 而非跨线程 CFRunLoopStop：CFRunLoopRef 不可 retain/release，跨线程持有有悬垂

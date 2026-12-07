@@ -7,13 +7,8 @@
 #include "module_schedule/db_backup_watcher.h"
 
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
-#include <filesystem>
 #include <fstream>
 #include <optional>
-#include <string>
-#include <vector>
 
 namespace {
 

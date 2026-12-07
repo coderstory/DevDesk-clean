@@ -1,4 +1,3 @@
-// tests/test_modules/test_wallpaper_tray.cpp
 // 托盘壁纸组（P5 尾）：spec 形状（关=无组/开=组+项序+文案口径）、打开页映射、
 // 壁纸托盘桥的注入/路由/复位、让路态下播放暂停的真实语义。
 // 每条用例描述含 ASCII "wallpaper"（--filter 只认 ASCII）。
@@ -20,8 +19,6 @@
 #include "module_wallpaper/platform/player_backend.h"
 #include "module_wallpaper/wallpaper_service.h"
 
-#include <string>
-#include <vector>
 
 namespace {
 

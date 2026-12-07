@@ -1,4 +1,3 @@
-// tests/test_modules/test_schedule_channels_ui.cpp
 // need527（A-9 后半 / P0-2）：schedule_channel 的生产写入路径 + 行级渠道物化。
 //
 // 两条 P0 事实（本文件逐条守）：
@@ -21,10 +20,7 @@
 #include "module_schedule/schedule_ui_list.h"
 #include "module_schedule/schedule_provider.h"
 
-#include <eui/dsl_base.h>
 
-#include <string>
-#include <vector>
 
 namespace {
 

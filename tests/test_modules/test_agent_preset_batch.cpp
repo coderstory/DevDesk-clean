@@ -1,4 +1,3 @@
-// tests/test_modules/test_agent_preset_batch.cpp
 // need 219 预设批新工具的断言级用例：schedule.runs / agent.runs / mcp.health
 // 各 1 条（临时库/临时目录夹具，不触真机数据）。
 // 用例名前缀 agent_preset_（--filter agent 可定向命中）。
@@ -14,10 +13,6 @@
 #include "module_schedule/schedule_store.h"
 #include "platform/json.h"
 
-#include <filesystem>
-#include <memory>
-#include <optional>
-#include <string>
 #include <system_error>
 
 // schedule.runs（F-01）：failed/success 过滤互斥命中，错误与状态字段透出

@@ -15,9 +15,7 @@
 #include "core/sqlite_db.h"
 
 #include <atomic>
-#include <string>
 #include <thread>
-#include <vector>
 
 namespace {
 

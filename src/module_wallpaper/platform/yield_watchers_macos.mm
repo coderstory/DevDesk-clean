@@ -1,4 +1,3 @@
-// src/module_wallpaper/platform/yield_watchers_macos.mm
 // macOS 让路事件源：锁屏 / 熄屏 / 系统睡眠走系统通知，电池走 IOKit 事件源 + 轮询，
 // 全屏走「workspace 事件（Space 切换 / 应用激活·失活）+ 服务轮询」双驱动。
 //

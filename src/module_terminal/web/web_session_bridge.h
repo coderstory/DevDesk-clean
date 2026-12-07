@@ -1,4 +1,3 @@
-// src/module_terminal/web/web_session_bridge.h
 // 网页 ↔ 桌面会话桥（need#490 技术卡 v9 §3/§5）：网页与桌面共享同一 SessionController
 // ——tab 列表/新建/关闭/激活同一份，激活 tab 共享；网页可改终端尺寸（20–200 列 /
 // 8–200 行钳制，桌面路径不钳制、跟随最后写入者）；退出/失败态带 exitCode 与重开入口。

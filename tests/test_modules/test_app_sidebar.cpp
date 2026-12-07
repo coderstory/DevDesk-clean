@@ -1,4 +1,3 @@
-// tests/test_modules/test_app_sidebar.cpp
 // 侧边栏单测：sidebarCollapsed 持久化 / setSidebarCollapsed 内存态+落盘 / 无头 compose 几何 /
 // 页面区原点写入 Router / 注册表变化的当帧反映。
 // 跨文件前提：
@@ -23,11 +22,9 @@
 #include <eui/dsl_text.h>
 
 #include <cmath>
-#include <filesystem>
 #include <fstream>
-#include <memory>
-#include <string>
 #include <thread>  // need172 粒子生命期（480ms）壁钟快进
+#include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
 
@@ -276,14 +273,12 @@ REGISTER_TEST(fluid_background_intensity_drives_alpha,
     app::setFluidBackgroundIntensity(170);   // 满格
     FluidComposeFixture fx;
     fx.frame();
-    const auto* haloMax = fx.ui.find("app.fluid.halo.0");
-    DOCTEST_REQUIRE(haloMax != nullptr);
+    DOCTEST_REQUIRE_FIND(haloMax, fx.ui.find("app.fluid.halo.0"));
     DOCTEST_CHECK(floatEq(haloMax->opacity, 0.323f));  // 0.19 × 1.7
 
     app::setFluidBackgroundIntensity(80);    // 下限
     fx.frame();
-    const auto* haloLow = fx.ui.find("app.fluid.halo.0");
-    DOCTEST_REQUIRE(haloLow != nullptr);
+    DOCTEST_REQUIRE_FIND(haloLow, fx.ui.find("app.fluid.halo.0"));
     DOCTEST_CHECK(floatEq(haloLow->opacity, 0.152f));  // 0.19 × 0.8（仍 > 旧 0.11 基线）
 
     app::resetFluidBackgroundForTests();  // 复位：进程级镜像不拖尾污染后续用例
@@ -424,8 +419,7 @@ REGISTER_TEST(sidebar_collapsed_compose,
     ui.end();
 
     // 侧边栏宽 72；分隔线落在 x=71（宽 1，贴右边）
-    const auto* sidebar = ui.find("app.sidebar");
-    DOCTEST_CHECK(sidebar != nullptr);
+    DOCTEST_CHECK_FIND(sidebar, ui.find("app.sidebar"));
     DOCTEST_CHECK(floatEq(sidebar->width.value, 72.0f));
     DOCTEST_CHECK(floatEq(ui.find("app.sidebar.divider")->x, 71.0f));
 
@@ -433,10 +427,8 @@ REGISTER_TEST(sidebar_collapsed_compose,
     // 换 ui_kit::drawDevDeskLogo 矢量瓦，几何契约同 assets/icon.ico）。行 box 是
     // (0, 40, 72, 56)；bug165 宽×高自适应 + 折叠上限 48：W=1600→宽档 56、H=1000
     // 正常档不设限 → min=56 → 折叠钳 48——.mark 行内居中：(72-48)/2=12、(56-48)/2=4
-    const auto* collapsedBrand = ui.find("app.sidebar.brand");
-    DOCTEST_CHECK(collapsedBrand != nullptr);
-    const auto* collapsedMark = ui.find("app.sidebar.brand.mark");
-    DOCTEST_CHECK(collapsedMark != nullptr);
+    DOCTEST_CHECK_FIND(collapsedBrand, ui.find("app.sidebar.brand"));
+    DOCTEST_CHECK_FIND(collapsedMark, ui.find("app.sidebar.brand.mark"));
     DOCTEST_CHECK(floatEq(collapsedMark->x, 12.0f));  // (72-48)/2
     DOCTEST_CHECK(floatEq(collapsedMark->y, 4.0f));   // (56-48)/2
     DOCTEST_CHECK(floatEq(collapsedMark->width.value, 48.0f));
@@ -444,8 +436,7 @@ REGISTER_TEST(sidebar_collapsed_compose,
     // 顶部留白 = spacingLarge×2(32)，与页面主区上 padding 同档（S4.2 弹性）；折叠/展开两态必须同值，
     // 否则切换时 logo 会纵向跳
     DOCTEST_CHECK(floatEq(collapsedBrand->y, 32.0f));
-    const auto* firstHit = ui.find("app.sidebar.item.Home.hit");
-    DOCTEST_CHECK(firstHit != nullptr);
+    DOCTEST_CHECK_FIND(firstHit, ui.find("app.sidebar.item.Home.hit"));
     // §11：导航行进滚动画布，builder y = 画布坐标（= 旧侧栏 y − navStart 116）；
     // 首行贴视口顶（offset=0）→ 画布 y=0，侧栏坐标仍 32+56+28=116
     DOCTEST_CHECK(floatEq(firstHit->y, 0.0f));
@@ -458,16 +449,14 @@ REGISTER_TEST(sidebar_collapsed_compose,
     DOCTEST_CHECK(ui.find("app.sidebar.item.Home.tip") == nullptr);
 
     // 图标在 72 内水平居中：(72 - 28) / 2
-    const auto* icon = ui.find("app.sidebar.item.Home.icon");
-    DOCTEST_CHECK(icon != nullptr);
+    DOCTEST_CHECK_FIND(icon, ui.find("app.sidebar.item.Home.icon"));
     DOCTEST_CHECK(floatEq(icon->x, 22.0f));
 
     // 折叠开关（2026-12-02 老板令 bug582：折叠态回 need562 前原值——need562 两态
     // 都放大是改宽了）：正常档直径 32 正圆（radius=16）、常态 1px 圆框描边、
     // 50.6 预留区内垂直居中后上提 4px：toggleY = H−50.6+9.3−4 = 954.7；折叠态
     // 水平居中：(72−32)/2=20。热区 = 绘制区外扩 4px：40×40
-    const auto* toggle = ui.find("app.sidebar.toggle");
-    DOCTEST_CHECK(toggle != nullptr);
+    DOCTEST_CHECK_FIND(toggle, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(toggle->x, 20.0f));
     DOCTEST_CHECK(floatEq(toggle->y, 954.7f));  // 1000 − 50.6 + 9.3 − 4
     DOCTEST_CHECK(floatEq(toggle->width.value, 32.0f));
@@ -476,8 +465,7 @@ REGISTER_TEST(sidebar_collapsed_compose,
     DOCTEST_CHECK(floatEq(toggle->border.width, 1.0f));
     DOCTEST_CHECK(floatEq(toggle->border.color.r,
                           ::core::theme::current().colors.borderDefault.r));
-    const auto* hot = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hot != nullptr);
+    DOCTEST_REQUIRE_FIND(hot, ui.find("app.sidebar.toggle.hot"));
     DOCTEST_CHECK(floatEq(hot->x, 16.0f));  // 20 − 4
     DOCTEST_CHECK(floatEq(hot->y, 950.7f));  // 954.7 − 4
     DOCTEST_CHECK(floatEq(hot->width.value, 40.0f));  // 32 + 8
@@ -543,13 +531,11 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     const float viewportH = 410.0f - 53.0f - 96.68f;  // 260.32（展开态导航起点 96.68）
 
     // 藏行退役：7 行全部在树，滚动触达
-    const auto* mcpHit = ui.find("app.sidebar.item.Mcp.hit");
-    DOCTEST_REQUIRE(mcpHit != nullptr);
+    DOCTEST_REQUIRE_FIND(mcpHit, ui.find("app.sidebar.item.Mcp.hit"));
     DOCTEST_CHECK(floatEq(mcpHit->y, 228.0f));  // 画布坐标 6×38（行全保留）
 
     // offset clamp 收敛：9999 → 2.38 = contentH − viewportH（§11.6 建议②）
-    const auto* nav = ui.find("app.sidebar.nav");
-    DOCTEST_REQUIRE(nav != nullptr);
+    DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
     DOCTEST_CHECK(floatEq(nav->scrollOffset, 3.68f));
     DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, contentH - viewportH));
 
@@ -565,8 +551,7 @@ REGISTER_TEST(sidebar_fold_reserves_toggle_zone,
     // 行永不进按钮预留区：滚到底可见内容底 ≤ toggle 上缘（141 结论保留，机制换
     // viewport）。视口裁剪下的有效判据 = 内容底 − offset：
     // 96.68+264−3.68=357.0 ≤ 钮上缘 362.1
-    const auto* toggle = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(toggle, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(toggle->y, 362.1f));  // H−53.0+9.1−4（极紧档展开，钮 34.8）
     DOCTEST_CHECK(nav->y + contentH - nav->scrollOffset <= toggle->y + 0.01f);
 
@@ -592,8 +577,7 @@ REGISTER_TEST(sidebar_expanded_compose,
     app::compose(ui, screen);
     ui.end();
 
-    const auto* sidebar = ui.find("app.sidebar");
-    DOCTEST_CHECK(sidebar != nullptr);
+    DOCTEST_CHECK_FIND(sidebar, ui.find("app.sidebar"));
     DOCTEST_CHECK(floatEq(sidebar->width.value, 200.0f));
 
     // UAT3 #9 + 图标批 2026-10-20：brand 行展开态 = 折叠态同款居中几何 logo
@@ -601,11 +585,9 @@ REGISTER_TEST(sidebar_expanded_compose,
     // 标题栏承载（app.titlebar.brand）。
     // need562：logo 64.68（槽位 38.5%）；品牌块加高 80.68（=64.68+16）、
     // topPad −4=28——(200−64.68)/2=67.66、(80.68−64.68)/2=8
-    const auto* brand = ui.find("app.sidebar.brand");
-    DOCTEST_CHECK(brand != nullptr);
+    DOCTEST_CHECK_FIND(brand, ui.find("app.sidebar.brand"));
     DOCTEST_CHECK(floatEq(brand->y, 28.0f));
-    const auto* mark = ui.find("app.sidebar.brand.mark");
-    DOCTEST_CHECK(mark != nullptr);
+    DOCTEST_CHECK_FIND(mark, ui.find("app.sidebar.brand.mark"));
     DOCTEST_CHECK(floatEq(mark->x, 67.66f));  // (200-64.68)/2，行内水平居中
     DOCTEST_CHECK(floatEq(mark->y, 8.0f));   // (80.68-64.68)/2，行内垂直居中
     DOCTEST_CHECK(floatEq(mark->width.value, 64.68f));
@@ -613,11 +595,9 @@ REGISTER_TEST(sidebar_expanded_compose,
     // 导航起点 28+80.68+24=132.68（logo≥56 块加高 + topPad/gap −4 补偿链）；§11 行 y 为
     // 画布坐标（−navStart），首行贴视口顶
     DOCTEST_CHECK(floatEq(ui.find("app.sidebar.item.Home.hit")->y, 0.0f));
-    const auto* label = ui.find("app.sidebar.item.Home.label");
-    DOCTEST_CHECK(label != nullptr);
+    DOCTEST_CHECK_FIND(label, ui.find("app.sidebar.item.Home.label"));
     DOCTEST_CHECK(label->text == "首页");
-    const auto* icon = ui.find("app.sidebar.item.Home.icon");
-    DOCTEST_CHECK(icon != nullptr);
+    DOCTEST_CHECK_FIND(icon, ui.find("app.sidebar.item.Home.icon"));
     DOCTEST_CHECK(floatEq(icon->x, 28.0f));  // padX 16 + inset 12
 
     DOCTEST_CHECK(ui.find("app.sidebar.item.Home.tip") == nullptr);
@@ -648,9 +628,7 @@ REGISTER_TEST(sidebar_top_padding_stays_inside_sidebar,
     ::core::Router router = makeStubRouter(home, md);
     test_support::ScopedAppRouter scoped(&router);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("sidebar_top_padding");
     app::compose(ui, screen);
@@ -699,9 +677,7 @@ REGISTER_TEST(sidebar_compose_writes_page_origin,
     ::core::Router router = makeStubRouter(home, md);
     test_support::ScopedAppRouter scoped(&router);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     // 原点 = 侧边栏占宽；模块把窗口坐标换算成页面坐标时减本值。
     // compose 不写入 → 右键菜单整体右移一个侧边栏宽，跑进右侧详情区。
@@ -749,9 +725,7 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
     router.registerModule(&wallpaper);
     test_support::ScopedAppRouter scoped(&router);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     // 基础 id（"app.sidebar.item." + pageIdToString(page)）自身不构成元素，
     // 直接 find 必为空；元素本体是 .hit/.icon/.label 三个。
@@ -761,11 +735,9 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
         ui.begin("live_toggle_on");
         app::compose(ui, screen);
         ui.end();
-        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
-        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
         DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
-        const auto* wallpaperLabel = ui.find("app.sidebar.item.Wallpaper.label");
-        DOCTEST_REQUIRE(wallpaperLabel != nullptr);
+        DOCTEST_REQUIRE_FIND(wallpaperLabel, ui.find("app.sidebar.item.Wallpaper.label"));
         DOCTEST_CHECK(wallpaperLabel->text == "壁纸");
     }
 
@@ -794,8 +766,7 @@ REGISTER_TEST(sidebar_live_toggle_reflects_registration,
         ui.begin("live_toggle_re_on");
         app::compose(ui, screen);
         ui.end();
-        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
-        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
         DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
         const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
         const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
@@ -822,9 +793,7 @@ REGISTER_TEST(sidebar_re_register_lands_table_order,
     ::core::Router router;
     test_support::ScopedAppRouter scoped(&router);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
 
     // 只注册 Wallpaper → 它是唯一条目，画布 y=0（侧栏 116）
     router.registerModule(&wallpaper);
@@ -833,8 +802,7 @@ REGISTER_TEST(sidebar_re_register_lands_table_order,
         ui.begin("re_register_wallpaper_only");
         app::compose(ui, screen);
         ui.end();
-        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
-        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
         DOCTEST_CHECK(floatEq(wallpaperHit->y, 0.0f));
     }
 
@@ -865,11 +833,9 @@ REGISTER_TEST(sidebar_re_register_lands_table_order,
         ui.begin("re_register_off_on");
         app::compose(ui, screen);
         ui.end();
-        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
-        DOCTEST_REQUIRE(wallpaperHit != nullptr);
+        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
         DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
-        const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
-        DOCTEST_REQUIRE(homeHit != nullptr);
+        DOCTEST_REQUIRE_FIND(homeHit, ui.find("app.sidebar.item.Home.hit"));
         DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
     }
     app::setSidebarCollapsed(false);  // 还原，不污染后续用例
@@ -894,9 +860,7 @@ REGISTER_TEST(sidebar_w3_grouping_and_selectionbar,
     test_support::ScopedAppRouter scoped(&router);
     router.navigateTo(::core::PageId::Home);  // 让 Home = active，验证 SelectionBar 渲染
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("sidebar_w3_grouping");
     app::compose(ui, screen);
@@ -920,8 +884,7 @@ REGISTER_TEST(sidebar_w3_grouping_and_selectionbar,
             fx.begin("sidebar_w3_fx_off");
             app::compose(fx, screen);
             fx.end();
-            const auto* bg = fx.find("app.sidebar.bg");
-            DOCTEST_REQUIRE(bg != nullptr);
+            DOCTEST_REQUIRE_FIND(bg, fx.find("app.sidebar.bg"));
             DOCTEST_CHECK(std::abs(bg->color.a - 1.0f) < 1e-3f);
             DOCTEST_CHECK(std::abs(bg->color.r - t.colors.sidebarBg.r) < 1e-3f);
             DOCTEST_CHECK(std::abs(bg->color.g - t.colors.sidebarBg.g) < 1e-3f);
@@ -934,8 +897,7 @@ REGISTER_TEST(sidebar_w3_grouping_and_selectionbar,
             fx.begin("sidebar_w3_fx_frosted");
             app::compose(fx, screen);
             fx.end();
-            const auto* bg = fx.find("app.sidebar.bg");
-            DOCTEST_REQUIRE(bg != nullptr);
+            DOCTEST_REQUIRE_FIND(bg, fx.find("app.sidebar.bg"));
             DOCTEST_CHECK(std::abs(bg->color.a - 0.15f) < 1e-3f);
         }
         // translucent 档：0.72 半透（UAT6 调值，见 window_effect_state.h）
@@ -945,8 +907,7 @@ REGISTER_TEST(sidebar_w3_grouping_and_selectionbar,
             fx.begin("sidebar_w3_fx_translucent");
             app::compose(fx, screen);
             fx.end();
-            const auto* bg = fx.find("app.sidebar.bg");
-            DOCTEST_REQUIRE(bg != nullptr);
+            DOCTEST_REQUIRE_FIND(bg, fx.find("app.sidebar.bg"));
             DOCTEST_CHECK(std::abs(bg->color.a - 0.72f) < 1e-3f);
         }
         core::window_effect_state::setCurrent("off");  // 尾档复位
@@ -954,8 +915,7 @@ REGISTER_TEST(sidebar_w3_grouping_and_selectionbar,
 
     // Home（work 组、active）首行贴视口顶（画布 y=0，侧栏坐标 116）；
     // active 项应有 SelectionBar 三件套（§4.3）
-    const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
-    DOCTEST_REQUIRE(homeHit != nullptr);
+    DOCTEST_REQUIRE_FIND(homeHit, ui.find("app.sidebar.item.Home.hit"));
     DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
     DOCTEST_CHECK(ui.find("app.sidebar.item.Home.sel.bg") != nullptr);
     DOCTEST_CHECK(ui.find("app.sidebar.item.Home.sel.accent") != nullptr);
@@ -993,28 +953,23 @@ REGISTER_TEST(sidebar_w3_grouping_and_selectionbar,
     // footerTop = 970 − 56(toggleZone) − 109(footerZone) = 805；分隔线 footerTop+8；
     // 设置行 footerTop+17、关于行 +44；全部以 nav 视口底（= footerTop）为锚做相对断言。
     // 本用例未调 ui.layout → 读 builder 几何（y/height.value），frame 全是 0
-    const auto* w3Nav = ui.find("app.sidebar.nav");
-    DOCTEST_REQUIRE(w3Nav != nullptr);
+    DOCTEST_REQUIRE_FIND(w3Nav, ui.find("app.sidebar.nav"));
     const float footerTop = w3Nav->y + w3Nav->height.value;
 
-    const auto* groupdiv = ui.find("app.sidebar.groupdiv");
-    DOCTEST_REQUIRE(groupdiv != nullptr);
+    DOCTEST_REQUIRE_FIND(groupdiv, ui.find("app.sidebar.groupdiv"));
     DOCTEST_CHECK(floatEq(groupdiv->y, footerTop + 8.0f));
     DOCTEST_CHECK(floatEq(groupdiv->x, 16.0f));
     DOCTEST_CHECK(floatEq(groupdiv->width.value, 168.0f));  // 200 − 32
     DOCTEST_CHECK(floatEq(groupdiv->height.value, 1.0f));
 
     // Settings / About 不再在滚动画布坐标系里，而是侧栏局部坐标（锚底块）
-    const auto* settingsHit = ui.find("app.sidebar.item.Settings.hit");
-    DOCTEST_REQUIRE(settingsHit != nullptr);
+    DOCTEST_REQUIRE_FIND(settingsHit, ui.find("app.sidebar.item.Settings.hit"));
     DOCTEST_CHECK(floatEq(settingsHit->y, footerTop + 17.0f));
 
-    const auto* aboutHit = ui.find("app.sidebar.item.About.hit");
-    DOCTEST_REQUIRE(aboutHit != nullptr);
+    DOCTEST_REQUIRE_FIND(aboutHit, ui.find("app.sidebar.item.About.hit"));
     DOCTEST_CHECK(floatEq(aboutHit->y, footerTop + 61.0f));  // 17 + 40 + 4
     // 关于行底不侵入折叠钮预留区（底呼吸 8 + 让位 4）
-    const auto* w3Toggle = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(w3Toggle != nullptr);
+    DOCTEST_REQUIRE_FIND(w3Toggle, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(aboutHit->y + 40.0f <= w3Toggle->y - 4.0f + 0.01f);
 
     // 系统组任一行都不在滚动区视口内
@@ -1044,9 +999,7 @@ REGISTER_TEST(sidebar_w3_no_divider_when_only_work,
     ::core::Router router = makeStubRouter(home, md);
     test_support::ScopedAppRouter scoped(&router);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("sidebar_w3_no_divider");
     app::compose(ui, screen);
@@ -1074,9 +1027,7 @@ REGISTER_TEST(sidebar_custom_titlebar_compose,
     ::core::Router router = makeStubRouter(home, md);
     test_support::ScopedAppRouter scoped(&router);
 
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("sidebar_titlebar");
     app::compose(ui, screen);
@@ -1096,8 +1047,7 @@ REGISTER_TEST(sidebar_custom_titlebar_compose,
         DOCTEST_CHECK(ui.find("app.titlebar.close.hit") == nullptr);
         DOCTEST_CHECK(ui.find("app.titlebar.minimize.hit") == nullptr);
     } else {
-        const auto* bar = ui.find("app.titlebar");
-        DOCTEST_REQUIRE(bar != nullptr);
+        DOCTEST_REQUIRE_FIND(bar, ui.find("app.titlebar"));
         DOCTEST_CHECK(floatEq(bar->width.value, 1600.0f));
         DOCTEST_CHECK(floatEq(bar->height.value, 40.0f));
         DOCTEST_CHECK(floatEq(bar->frame.x, 0.0f));
@@ -1368,8 +1318,7 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     ui.begin("toggle_idle");
     app::compose(ui, screen);
     ui.end();
-    const auto* idle = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(idle != nullptr);
+    DOCTEST_REQUIRE_FIND(idle, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(ui.find("app.sidebar.toggle.particle.0") == nullptr);
     DOCTEST_CHECK(ui.find("app.sidebar.toggle.particle.driver") == nullptr);
     DOCTEST_CHECK(floatEq(idle->border.width, 1.0f));
@@ -1380,11 +1329,9 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     DOCTEST_CHECK(idle->shadow.enabled);
     DOCTEST_CHECK(floatEq(idle->shadow.blur, 4.0f));
     DOCTEST_CHECK(floatEq(idle->shadow.offset.y, 1.0f));
-    const auto* idleIcon = ui.find("app.sidebar.toggle.icon");
-    DOCTEST_REQUIRE(idleIcon != nullptr);
+    DOCTEST_REQUIRE_FIND(idleIcon, ui.find("app.sidebar.toggle.icon"));
     DOCTEST_CHECK(floatEq(idleIcon->fontSize, 19.2f));  // 码点=钮径 50%（38.4×0.5；2026-12-02 老板令：展开态 48 再缩 20%）
-    const auto* idleHot = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(idleHot != nullptr);
+    DOCTEST_REQUIRE_FIND(idleHot, ui.find("app.sidebar.toggle.hot"));
     DOCTEST_CHECK(idleHot->onHoverChanged != nullptr);  // 交互回调在热区
 
     // hover 进入沿（热区）→ F2：hover 目标值 + 粒子起爆 + 生命泵。
@@ -1393,15 +1340,13 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     ui.begin("toggle_hover");
     app::compose(ui, screen);
     ui.end();
-    const auto* hov = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(hov != nullptr);
+    DOCTEST_REQUIRE_FIND(hov, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(hov->border.color.r, colors.primaryHover.r));
     DOCTEST_CHECK(floatEq(hov->transform.scale.x, 1.09f));  // v3.1 果冻加强
     DOCTEST_CHECK(hov->shadow.enabled);  // v3：hover 阴影浮起
     DOCTEST_CHECK(floatEq(hov->shadow.blur, 8.0f));
     DOCTEST_CHECK(floatEq(hov->shadow.offset.y, 2.0f));
-    const auto* hovIcon = ui.find("app.sidebar.toggle.icon");
-    DOCTEST_REQUIRE(hovIcon != nullptr);
+    DOCTEST_REQUIRE_FIND(hovIcon, ui.find("app.sidebar.toggle.icon"));
     DOCTEST_CHECK(floatEq(hovIcon->textColor.r, colors.primary.r));
     DOCTEST_CHECK(floatEq(hov->color.g, colors.primarySoftBg.g));  // 绿底
     DOCTEST_REQUIRE(ui.find("app.sidebar.toggle.particle.driver") != nullptr);
@@ -1435,14 +1380,12 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     DOCTEST_CHECK(particleCount == 12);
 
     // 按压 → F3：scale 0.90 + primary 描边 + 阴影消失（贴回桌面）
-    const auto* hotNow = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hotNow != nullptr);
+    DOCTEST_REQUIRE_FIND(hotNow, ui.find("app.sidebar.toggle.hot"));
     hotNow->onPress(core::PointerEvent{}, core::Rect{});
     ui.begin("toggle_pressed");
     app::compose(ui, screen);
     ui.end();
-    const auto* pressed = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(pressed != nullptr);
+    DOCTEST_REQUIRE_FIND(pressed, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(pressed->transform.scale.x, 0.90f));  // v3.1 果冻加强
     DOCTEST_CHECK(floatEq(pressed->border.color.r, colors.primary.r));
     // bug146 dd0f28db 三轮③：阴影三态 = 常态淡 / hover 加深 / pressed 收起——
@@ -1452,14 +1395,12 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     // 松开 → F4：回 hover 视觉；粒子不受按压影响（迸发一次未被重置）。
     // 松手回弹走 280ms 强 OutBack：目标从 0.90 回 1.09 时标准超调 ~10% 行程
     //（峰值 ~1.11 再回落），此处只断言终值目标，超调属 transition 曲线行为
-    const auto* hotReleased = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hotReleased != nullptr);
+    DOCTEST_REQUIRE_FIND(hotReleased, ui.find("app.sidebar.toggle.hot"));
     hotReleased->onRelease(core::PointerEvent{}, core::Rect{});
     ui.begin("toggle_released");
     app::compose(ui, screen);
     ui.end();
-    const auto* released = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(released != nullptr);
+    DOCTEST_REQUIRE_FIND(released, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(released->transform.scale.x, 1.09f));
     DOCTEST_CHECK(ui.find("app.sidebar.toggle.particle.0") != nullptr);
 
@@ -1470,8 +1411,7 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     app::compose(ui, screen);
     ui.end();
     DOCTEST_CHECK(ui.find("app.sidebar.toggle.particle.0") != nullptr);
-    const auto* stillHover = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(stillHover != nullptr);
+    DOCTEST_REQUIRE_FIND(stillHover, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(stillHover->transform.scale.x, 1.09f));  // hover 视觉保持
 
     // 超过粒子生命（1600ms+延迟 80ms ≤1760ms）→ F5：粒子自止消失、零泵
@@ -1484,8 +1424,7 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     DOCTEST_CHECK(ui.find("app.sidebar.toggle.particle.driver") == nullptr);
 
     // 移出再进（false→true 沿）→ F6：粒子重新触发
-    const auto* hotRe = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hotRe != nullptr);
+    DOCTEST_REQUIRE_FIND(hotRe, ui.find("app.sidebar.toggle.hot"));
     hotRe->onHoverChanged(false);
     hotRe->onHoverChanged(true);
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
@@ -1498,16 +1437,14 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     // focus 态（v3 §3，§9-5）：热区 onFocusChanged → 1.5px primary 描边环；
     // 不染色底、不变图标色、不缩放（focus 单独成立时其余同常态）。先移出 hover
     // 再聚焦，断言 focus 单独态视觉
-    const auto* hotFocus = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hotFocus != nullptr);
+    DOCTEST_REQUIRE_FIND(hotFocus, ui.find("app.sidebar.toggle.hot"));
     DOCTEST_CHECK(hotFocus->onFocusChanged != nullptr);  // v3 焦点接线在热区
     hotFocus->onHoverChanged(false);
     hotFocus->onFocusChanged(true);
     ui.begin("toggle_focused");
     app::compose(ui, screen);
     ui.end();
-    const auto* focused = ui.find("app.sidebar.toggle");
-    DOCTEST_REQUIRE(focused != nullptr);
+    DOCTEST_REQUIRE_FIND(focused, ui.find("app.sidebar.toggle"));
     DOCTEST_CHECK(floatEq(focused->border.width, 1.5f));
     DOCTEST_CHECK(floatEq(focused->border.color.r, colors.primary.r));
     DOCTEST_CHECK(floatEq(focused->transform.scale.x, 1.0f));
@@ -1516,8 +1453,7 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     // index_.clear()（EUI-NEO core/dsl.h:1430-1440）销毁上一帧整棵树，上文的
     // hotFocus 指针在 focused compose 后已悬垂——跨帧调悬垂元素回调即
     // std::bad_function_call。同用例其余回调点均「当帧取当帧调」，此处曾漏。
-    const auto* hotUnfocus = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hotUnfocus != nullptr);
+    DOCTEST_REQUIRE_FIND(hotUnfocus, ui.find("app.sidebar.toggle.hot"));
     hotUnfocus->onFocusChanged(false);
     ui.begin("toggle_unfocused");
     app::compose(ui, screen);
@@ -1530,8 +1466,7 @@ REGISTER_TEST(sidebar_toggle_button_states_and_particles,
     // 包络内（W=72 → x∈[3,69]；正常档折叠 foldLimit=1000−50.6−4=945.4，bug582
     // 折叠区回原 50.6）
     app::setSidebarCollapsed(true);
-    const auto* hotFold = ui.find("app.sidebar.toggle.hot");
-    DOCTEST_REQUIRE(hotFold != nullptr);
+    DOCTEST_REQUIRE_FIND(hotFold, ui.find("app.sidebar.toggle.hot"));
     hotFold->onHoverChanged(true);
     std::this_thread::sleep_for(std::chrono::milliseconds(120));
     ui.begin("toggle_collapsed_hover");
@@ -1608,8 +1543,7 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         app::compose(ui, screen);
         ui.end();
         ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
+        DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
         DOCTEST_CHECK(floatEq(nav->y, 104.68f));  // navStart（紧凑档，展开态 logo 64.68）
         DOCTEST_CHECK(floatEq(nav->frame.height, 413.32f));  // 518 − 104.68
         DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, 0.0f));  // 视口 413.32 ≥ 392 不溢出
@@ -1627,8 +1561,7 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         app::compose(ui, screen);
         ui.end();
         ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
+        DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
         DOCTEST_CHECK(floatEq(nav->y, 96.68f));  // navStart（极紧档）
         DOCTEST_CHECK(floatEq(nav->frame.height, 311.32f));  // footerTop 408 − 96.68
         // bug188：滚动条零宽（视觉全无），滚动能力保留（offset/maxOffset 下方断言）
@@ -1643,12 +1576,10 @@ REGISTER_TEST(sidebar_nav_scroll_overflow_matrix,
         DOCTEST_CHECK(floatEq(nav->scrollMaxOffset, contentHTight - 311.32f));
         DOCTEST_CHECK(floatEq(nav->scrollOffset, contentHTight - 311.32f));  // clamp 收敛
         // 滚到底最后一条工作行（Terminal，画布 y 304..340）完整可见
-        const auto* lastWorkHit = ui.find("app.sidebar.item.Terminal.hit");
-        DOCTEST_REQUIRE(lastWorkHit != nullptr);
+        DOCTEST_REQUIRE_FIND(lastWorkHit, ui.find("app.sidebar.item.Terminal.hit"));
         DOCTEST_CHECK(floatEq(lastWorkHit->y + 36.0f, contentHTight));  // 内容底=末行底
         // 设置/关于在锚底块里，不随滚动、不被视口裁剪
-        const auto* aboutHit = ui.find("app.sidebar.item.About.hit");
-        DOCTEST_REQUIRE(aboutHit != nullptr);
+        DOCTEST_REQUIRE_FIND(aboutHit, ui.find("app.sidebar.item.About.hit"));
         DOCTEST_CHECK(aboutHit->y >= nav->y + nav->frame.height);
     }
     app::setNavScrollOffsetForTests(0.0f);  // offset 复位（进程级态）
@@ -1679,9 +1610,7 @@ REGISTER_TEST(sidebar_fullscreen_hidden_zero_width,
     DOCTEST_CHECK(floatEq(app::sidebarWidth(), 0.0f));
 
     // 当帧 compose：整棵侧栏子树早退（容器/品牌行/矢量瓦三层全不建）
-    eui::Screen screen;
-    screen.width = 1600.0f;
-    screen.height = 1000.0f;
+    eui::Screen screen = test_support::screen1600();
     eui::Ui ui;
     ui.begin("sidebar_fs_hidden");
     app::compose(ui, screen);
@@ -1798,8 +1727,7 @@ REGISTER_TEST(sidebar_system_group_anchored_bottom,
         DOCTEST_CHECK(floatEq(settingsHit->width.value, 40.0f));
         DOCTEST_CHECK(floatEq(groupdiv->x, 16.0f));
         DOCTEST_CHECK(floatEq(groupdiv->width.value, 40.0f));
-        const auto* setIcon = ui.find("app.sidebar.item.Settings.icon");
-        DOCTEST_REQUIRE(setIcon != nullptr);
+        DOCTEST_REQUIRE_FIND(setIcon, ui.find("app.sidebar.item.Settings.icon"));
         DOCTEST_CHECK(floatEq(setIcon->x, 22.0f));  // (72 − 28) / 2
         // 折叠态不画 label
         DOCTEST_CHECK(ui.find("app.sidebar.item.Settings.label") == nullptr);
@@ -1812,8 +1740,7 @@ REGISTER_TEST(sidebar_system_group_anchored_bottom,
         DOCTEST_CHECK(floatEq(aboutHit->y, footerTop + 61.0f));
         DOCTEST_CHECK(aboutHit->y + 40.0f <= toggle->y + 0.01f);
         // chevron 折叠态落 28..44（设计 §5.4）
-        const auto* downHit = ui.find("app.sidebar.chevron.down.hit");
-        DOCTEST_REQUIRE(downHit != nullptr);
+        DOCTEST_REQUIRE_FIND(downHit, ui.find("app.sidebar.chevron.down.hit"));
         DOCTEST_CHECK(floatEq(downHit->x, 28.0f));
         DOCTEST_CHECK(floatEq(downHit->width.value, 16.0f));
     }
@@ -1874,14 +1801,12 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
         app::compose(ui, screen);
         ui.end();
         ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
+        DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
         DOCTEST_CHECK(nav->scrollMaxOffset > 0.0f);
         DOCTEST_CHECK(nav->scrollOffset > 0.0f);  // 首帧即滚入，无闪烁
         DOCTEST_CHECK(floatEq(nav->scrollOffset, nav->scrollMaxOffset));
         // 末项完整入视口（±4px 缓冲被 clamp 吞掉不越界）
-        const auto* termHit = ui.find("app.sidebar.item.Terminal.hit");
-        DOCTEST_REQUIRE(termHit != nullptr);
+        DOCTEST_REQUIRE_FIND(termHit, ui.find("app.sidebar.item.Terminal.hit"));
         DOCTEST_CHECK(termHit->y + 36.0f -
                           nav->scrollOffset <= nav->frame.height + 0.01f);
     }
@@ -1894,8 +1819,7 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
         app::compose(ui, screen);
         ui.end();
         ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
+        DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
         DOCTEST_CHECK(floatEq(nav->scrollOffset, 0.0f));
     }
     {
@@ -1904,8 +1828,7 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
         app::compose(ui, screen);
         ui.end();
         ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
+        DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
         DOCTEST_CHECK(floatEq(nav->scrollOffset, 0.0f));  // 下一帧仍不被拉回
     }
 
@@ -1917,8 +1840,7 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
         app::compose(ui, screen);
         ui.end();
         ui.layout(screen.width, screen.height);
-        const auto* nav = ui.find("app.sidebar.nav");
-        DOCTEST_REQUIRE(nav != nullptr);
+        DOCTEST_REQUIRE_FIND(nav, ui.find("app.sidebar.nav"));
         DOCTEST_CHECK(floatEq(nav->scrollOffset, 0.0f));
     }
 

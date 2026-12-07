@@ -1,4 +1,3 @@
-// src/platform/file_open.h
 // 平台无关接口：①从进程命令行捕获传入的文件路径（main 在 EUI-NEO，拿不到 argc/argv，各平台自读）；
 // ②在系统文件管理器中打开目录；③接住不经 argv 的系统「打开文件」请求的进程内队列。
 #pragma once
@@ -44,11 +43,6 @@ inline std::vector<std::string>& pendingOpenFileQueue() {
 }
 
 } // namespace detail
-
-inline void enqueueOpenFile(std::string path) {
-    if (path.empty()) return;
-    detail::pendingOpenFileQueue().push_back(std::move(path));
-}
 
 inline std::vector<std::string> takePendingOpenFiles() {
     std::vector<std::string> taken;

@@ -1,4 +1,3 @@
-// src/platform/system_theme_win.cpp
 // Windows 深色检测：注册表 AppsUseLightTheme。
 #include "system_theme.h"
 

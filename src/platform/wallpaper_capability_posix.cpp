@@ -1,4 +1,3 @@
-// src/platform/wallpaper_capability_posix.cpp
 #include "wallpaper_capability.h"
 
 namespace platform::wallpaper {
