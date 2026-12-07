@@ -13,27 +13,32 @@
 //   * 并发：deliver 任意线程（互斥量保护队列）；flushToMainThread 与
 //     notifyWindowClosed 仅主线程（触 UI）。开窗回调在锁外调用——回调可能
 //     同步触发 notifyWindowClosed，锁内调用会自锁。
-//   * 关窗判定：用户点「关闭」按钮 / Alt+F4 等一切窗口销毁路径统一走
+//   * 关窗判定：点击窗内任意位置 / Esc / Alt+F4 等一切窗口销毁路径统一走
 //     onWindowDestroyed → notifyWindowClosed，冷却口径一致。
 //   * 弹窗总开关（默认关）：respectGlobalGate=true（生产工厂）时 deliver 读
 //     fullscreenPopupEnabled()，关 = 抑制投递（日志 + ok Receipt，不入队）。
-//
-// 本波为独立置顶窗的最小实现；真全屏（无边框最大化）与视觉细化由 UI 波完成。
+//   * 呈现（bug555）：主屏工作区铺满 + 无边框 + 不可缩放 + 置顶；文本显式取主题色。
 #include "module_schedule/channel_registry.h"
 
-#include <components/button.h>
 #include <core/window/window_backend.h>
-#include <eui/dsl_layout.h>
-#include <eui/dsl_text.h>
 #include <eui/dsl_app.h>
+#include <eui/dsl_layout.h>
+#include <eui/dsl_shapes.h>
+#include <eui/dsl_text.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "core/logging.h"
+#include "core/render/text.h"  // TextPrimitive::measureTextSize（正文显式高）
 #include "core/theme.h"
 #include "core/time.h"
 
@@ -45,20 +50,130 @@ namespace {
 bool g_popupEnabled = false;
 
 constexpr std::int64_t kCooldownSeconds = 300;  // 关闭后冷却 5 分钟（§4.9）
+constexpr int kFallbackWorkWidth = 1280;
+constexpr int kFallbackWorkHeight = 800;
+constexpr float kMaxContentWidth = 760.0f;  // 正文限宽：宽屏下不拉成一整行
+constexpr float kContentPadding = 48.0f;
 
 // 主线程帧共享态：compose 每帧读 items 渲染；开窗/刷新/关窗只写 handle。
 struct FrameState {
     std::vector<Delivery> items;
     core::window::Handle handle = nullptr;
     std::function<void()> onClosed;  // 最近一次开窗接线；窗口销毁时调用
-    // 置顶降层状态机：开窗抢注意置顶，8 秒后或任意点击后让位回普通层。
-    // 判定与置顶切换都必须在 compose（主线程）里做——GLFW 窗口操作跨线程未定义。
+    // 置顶降层状态机：开窗抢注意置顶，8 秒后让位回普通层。判定与置顶切换
+    // 都必须在 compose（主线程）里做——GLFW 窗口操作跨线程未定义。
     std::chrono::steady_clock::time_point openedAt{std::chrono::steady_clock::now()};
     bool topDemoted = false;
 };
 
+}  // namespace
+
+// 工作区 → 开窗配置（可测纯函数）：无效工作区退回固定尺寸。
+app::DslWindowConfig fullscreenWindowConfig(int workX, int workY, int workW,
+                                            int workH, const eui::Color& background) {
+    eui::Color fill = background;
+    fill.a = 1.0f;  // 不透明底：不叠窗口材质、不漏桌面
+    app::DslWindowConfig config;
+    if (workW > 0 && workH > 0) {
+        config.windowPosition(workX, workY).windowSize(workW, workH);
+    } else {
+        config.windowPosition(0, 0).windowSize(kFallbackWorkWidth, kFallbackWorkHeight);
+    }
+    config.decorated(false)
+        .resizable(false)
+        .alwaysOnTop(true)
+        .focusOnShow(true)
+        .clearColor(fill)
+        .ignoreClearColorOverride()
+        .windowEffect(core::platform::WindowEffect::None);
+    return config;
+}
+
+bool fullscreenKeyRequestsClose(const eui::KeyEvent& key) {
+    return key.isDown() && key.key == eui::InputKey::Escape;
+}
+
+// 可测缝：按键 → 关窗动作（生产传真窗口的 requestWindowClose；测试传计数）。
+void fullscreenHandleKey(const eui::KeyEvent& key,
+                         const std::function<void()>& requestClose) {
+    if (fullscreenKeyRequestsClose(key) && requestClose) requestClose();
+}
+
+// 可测缝：compose 只依赖 items 与关窗动作。
+void composeReminderContent(eui::Ui& ui, const eui::Screen& screen,
+                            const std::vector<Delivery>& items,
+                            const std::function<void()>& requestClose) {
+    eui::Color background = core::theme::current().colors.background;
+    background.a = 1.0f;  // 不透明底：不叠窗口材质、不漏桌面
+    const float width = screen.width;
+    const float height = screen.height;
+    const float maxWidth =
+        std::max(240.0f, std::min(width - kContentPadding * 2.0f, kMaxContentWidth));
+    const auto& t = core::theme::current();
+    // 显式宽高（bug555 根因）：只设 maxWidth+wrap 时测量取固有宽、渲染又拿 frame
+    // 宽当折行界——两界不一致即误折行，列布局按单行记账、第二行压到提示行。改为
+    // 显式宽 = maxWidth（两界同源）、显式高 = 同引擎测量行数 × 行高。
+    const auto addLine = [&](const std::string& id, const std::string& text,
+                             core::theme::ScaledText st, int weight,
+                             const eui::Color& color) {
+        // 与渲染同引擎量行数；字体不可用（测高 0）按 1 行退行。
+        core::TextStyle style;
+        style.text = text;
+        style.fontSize = st.fontSize;
+        style.lineHeight = st.lineHeight;
+        style.maxWidth = maxWidth;
+        style.wrap = true;
+        const float h = core::TextPrimitive::measureTextSize(style).y;
+        const float lines =
+            h > 0.0f ? std::max(1.0f, std::round(h / st.lineHeight)) : 1.0f;
+        ui.text(id)
+            .text(text)
+            .size(maxWidth, st.lineHeight * lines)
+            .fontSize(st.fontSize)
+            .lineHeight(st.lineHeight)
+            .fontWeight(weight)
+            .color(color)
+            .wrap(true)
+            .horizontalAlign(eui::HorizontalAlign::Center)
+            .build();
+    };
+    ui.stack("reminder.root")
+        .size(width, height)
+        .onClick([requestClose] {
+            if (requestClose) requestClose();
+        })
+        .content([&] {
+            ui.rect("reminder.bg").size(width, height).color(background).build();
+            ui.column("reminder.content")
+                .size(width, height)
+                .padding(kContentPadding)
+                .justifyContent(eui::Align::CENTER)
+                .alignItems(eui::Align::CENTER)
+                .gap(12.0f)
+                .content([&] {
+                    int row = 0;
+                    for (const Delivery& item : items) {
+                        const std::string prefix =
+                            "reminder.item." + std::to_string(row);
+                        addLine(prefix + ".title", item.title,
+                                ::core::theme::scaledText(30.0f, 40.0f), 600,
+                                t.colors.textPrimary);
+                        addLine(prefix + ".body", item.body,
+                                ::core::theme::scaledText(17.0f, 26.0f), 400,
+                                t.colors.textSecondary);
+                        ++row;
+                    }
+                    addLine("reminder.hint", "点击任意位置或按 Esc 关闭",
+                            ::core::theme::scaledText(13.0f, 20.0f), 400,
+                            t.colors.textTertiary);
+                })
+                .build();
+        })
+        .build();
+}
+
 namespace {
-// 8 秒足够读完提醒标题；超时/点击都走这一个出口，幂等（topDemoted 单向闩）。
+// 8 秒足够读完提醒标题；超时走这一个出口，幂等（topDemoted 单向闩）。
 void demoteReminderWindow(const std::shared_ptr<FrameState>& frame) {
     if (frame->topDemoted) return;
     frame->topDemoted = true;
@@ -66,56 +181,18 @@ void demoteReminderWindow(const std::shared_ptr<FrameState>& frame) {
         core::window::setWindowAlwaysOnTop(frame->handle, false);
     }
 }
-}  // namespace
 
-// 生产默认开窗接线：独立置顶窗，compose 每帧渲染 FrameState::items，
-// 关闭按钮走 requestWindowClose（与 Alt+F4 同路，统一由 onWindowDestroyed
-// 触发 notifyClosed）。全部回调主线程。
 void composeReminderWindow(eui::Ui& ui, const eui::Screen& screen,
                            const std::shared_ptr<FrameState>& frame) {
     if (std::chrono::steady_clock::now() - frame->openedAt > std::chrono::seconds(8)) {
         demoteReminderWindow(frame);
     }
-    ui.column("reminder.root")
-        .onClick([frame] { demoteReminderWindow(frame); })
-        .position(0.0f, 0.0f)
-        .size(screen.width, screen.height)
-        .content([&] {
-            const float pad = 24.0f;
-            const float textWidth = screen.width - pad * 2.0f;
-            int row = 0;
-            for (const auto& item : frame->items) {
-                ui.text("reminder.item." + std::to_string(row))
-                    .position(pad, pad + row * 88.0f)
-                    .text(item.title)
-                    .fontSize(::core::theme::scaled(20.0f))
-                    .maxWidth(textWidth)
-                    .wrap(true)
-                    .build();
-                ++row;
-                ui.text("reminder.item." + std::to_string(row))
-                    .position(pad, pad + (row - 1) * 88.0f + 30.0f)
-                    .text(item.body)
-                    .fontSize(::core::theme::scaled(15.0f))
-                    .maxWidth(textWidth)
-                    .wrap(true)
-                    .build();
-                ++row;
-            }
-            components::button(ui, "reminder.btn.close")
-                .position(pad, screen.height - 64.0f)
-                .size(120.0f, 40.0f)
-                .text(" 关闭")
-                .onClick([frame] {
-                    if (frame->handle != nullptr) {
-                        core::window::requestWindowClose(frame->handle);
-                    }
-                })
-                .build();
-        })
-        .build();
+    composeReminderContent(ui, screen, frame->items, [frame] {
+        if (frame->handle != nullptr) {
+            core::window::requestWindowClose(frame->handle);
+        }
+    });
 }
-
 }  // namespace
 
 void setFullscreenPopupEnabled(bool on) { g_popupEnabled = on; }
@@ -232,25 +309,34 @@ std::unique_ptr<Channel> makeFullscreenChannel() {
             frame->items = items;
             frame->onClosed = notifyClosed;
             if (frame->handle != nullptr) return;  // 已开窗：compose 每帧读 items 即刷新
-            app::openWindow(
-                app::DslWindowConfig{}
-                    .title("定时提醒")
-                    .pageId("schedule.reminder")
-                    .windowSize(760, 520)
-                    .alwaysOnTop(true)
-                    .focusOnShow(true)
-                    .onWindowCreated([frame](core::window::Handle handle) {
-                        frame->handle = handle;
-                        frame->openedAt = std::chrono::steady_clock::now();
-                        frame->topDemoted = false;
-                    })
-                    .onWindowDestroyed([frame](core::window::Handle handle) {
-                        if (frame->handle == handle) frame->handle = nullptr;
-                        if (frame->onClosed) frame->onClosed();
-                    }),
-                [frame](eui::Ui& ui, const eui::Screen& screen) {
-                    composeReminderWindow(ui, screen, frame);
+            int wx = 0;
+            int wy = 0;
+            int ww = 0;
+            int wh = 0;
+            core::window::getPrimaryMonitorWorkArea(wx, wy, ww, wh);
+            app::DslWindowConfig config = fullscreenWindowConfig(
+                wx, wy, ww, wh, core::theme::current().colors.background);
+            config.title("定时提醒")
+                .pageId("schedule.reminder")
+                .onWindowCreated([frame](core::window::Handle handle) {
+                    frame->handle = handle;
+                    frame->openedAt = std::chrono::steady_clock::now();
+                    frame->topDemoted = false;
+                })
+                .onWindowDestroyed([frame](core::window::Handle handle) {
+                    if (frame->handle == handle) frame->handle = nullptr;
+                    if (frame->onClosed) frame->onClosed();
+                })
+                .onKeyEvent([frame](const eui::KeyEvent& key) {
+                    fullscreenHandleKey(key, [frame] {
+                        if (frame->handle != nullptr) {
+                            core::window::requestWindowClose(frame->handle);
+                        }
+                    });
                 });
+            app::openWindow(config, [frame](eui::Ui& ui, const eui::Screen& screen) {
+                composeReminderWindow(ui, screen, frame);
+            });
         });
     return channel;
 }

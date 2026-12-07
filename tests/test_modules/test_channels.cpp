@@ -12,11 +12,31 @@
 #include "quit_save_bridge.h"  // need:291 退出丢稿 guard 两路径用例
 #include "app_assembly.h"  // need:291 迁移失败弹窗文案构造用例
 
+#include <eui/dsl_app.h>   // DslWindowConfig（开窗配置纯函数断言面）
+#include <eui/dsl_base.h>  // Ui/Screen（全屏窗 compose 断言）
+#include <eui/types.h>     // KeyEvent / InputKey / Color
+
+#include "core/theme.h"
+
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
+
+// bug555：全屏渠道的开窗配置 / compose / 关窗缝（定义在
+// fullscreen_channel.cpp，外部链接无头文件，测试侧按需声明）。
+namespace module::schedule {
+app::DslWindowConfig fullscreenWindowConfig(int workX, int workY, int workW,
+                                            int workH, const eui::Color& background);
+bool fullscreenKeyRequestsClose(const eui::KeyEvent& key);
+void fullscreenHandleKey(const eui::KeyEvent& key,
+                         const std::function<void()>& requestClose);
+void composeReminderContent(eui::Ui& ui, const eui::Screen& screen,
+                            const std::vector<Delivery>& items,
+                            const std::function<void()>& requestClose);
+}  // namespace module::schedule
 
 namespace {
 
@@ -442,6 +462,174 @@ REGISTER_TEST(channelsFullscreenPopupGate, "schedule 全屏渠道：弹窗总开
     DOCTEST_CHECK_EQ(probe.calls, 1);
     module::schedule::setFullscreenPopupEnabled(false);  // 还原默认
     registry2.resetForTest();
+    return true;
+});
+
+// 防：全屏提醒退回成 760×520 带边框可缩放小窗——开窗配置必须铺满主屏工作区、
+// 无边框、不可缩放、置顶，且工作区取不到时有确定兜底。
+REGISTER_TEST(schedule_fullscreen_window_covers_work_area,
+              "schedule 全屏渠道：开窗配置铺满工作区 + 无边框不可缩放置顶", {
+    eui::Color bg = core::theme::current().colors.background;
+    const app::DslWindowConfig cfg =
+        module::schedule::fullscreenWindowConfig(120, 40, 1600, 1000, bg);
+    DOCTEST_CHECK_FALSE(cfg.decoratedValue);
+    DOCTEST_CHECK_FALSE(cfg.resizableValue);
+    DOCTEST_CHECK_TRUE(cfg.alwaysOnTopValue);
+    DOCTEST_CHECK_TRUE(cfg.focusOnShowValue);
+    DOCTEST_CHECK_TRUE(cfg.windowPositionSetValue);
+    DOCTEST_CHECK_EQ(cfg.windowXValue, 120);
+    DOCTEST_CHECK_EQ(cfg.windowYValue, 40);
+    DOCTEST_CHECK_EQ(cfg.windowWidthValue, 1600);
+    DOCTEST_CHECK_EQ(cfg.windowHeightValue, 1000);
+    // 窗底色 = 主题背景且不透明（不叠材质/不漏桌面），且不吃全局清屏色广播
+    DOCTEST_CHECK(std::fabs(cfg.clearColorValue.r - bg.r) < 0.001f);
+    DOCTEST_CHECK(std::fabs(cfg.clearColorValue.a - 1.0f) < 0.001f);
+    DOCTEST_CHECK_TRUE(cfg.ignoreClearColorOverrideValue);
+    DOCTEST_CHECK(cfg.windowEffectOverrideValue.has_value());
+    DOCTEST_CHECK(*cfg.windowEffectOverrideValue == core::platform::WindowEffect::None);
+
+    // 工作区无效（后端降级 0 宽高）→ 确定兜底尺寸，仍是同一套视觉契约
+    const app::DslWindowConfig fallback =
+        module::schedule::fullscreenWindowConfig(0, 0, 0, 0, bg);
+    DOCTEST_CHECK_EQ(fallback.windowWidthValue, 1280);
+    DOCTEST_CHECK_EQ(fallback.windowHeightValue, 800);
+    DOCTEST_CHECK_FALSE(fallback.decoratedValue);
+    return true;
+});
+
+// 防：浅色主题下白字白底——标题/正文/提示行必须显式取主题色，且都落在窗内。
+REGISTER_TEST(schedule_fullscreen_text_uses_theme_colors,
+              "schedule 全屏渠道：标题/正文/提示行显式取主题色、居中落在窗内", {
+    const core::theme::Tokens& t = core::theme::current();
+    eui::Screen screen;
+    screen.width = 1440.0f;
+    screen.height = 900.0f;
+    std::vector<Delivery> items;
+    Delivery d = makeDelivery();
+    d.title = "提醒标题";
+    d.body = "提醒正文";
+    items.push_back(d);
+
+    eui::Ui ui;
+    ui.begin("schedule.reminder.test");
+    module::schedule::composeReminderContent(ui, screen, items,
+                                             std::function<void()>{});
+    ui.end();
+    ui.layout(screen);
+
+    const auto* title = ui.find("reminder.item.0.title");
+    const auto* body = ui.find("reminder.item.0.body");
+    const auto* hint = ui.find("reminder.hint");
+    DOCTEST_REQUIRE(title != nullptr);
+    DOCTEST_REQUIRE(body != nullptr);
+    DOCTEST_REQUIRE(hint != nullptr);
+    const auto same = [](const eui::Color& a, const eui::Color& b) {
+        return std::fabs(a.r - b.r) < 0.001f && std::fabs(a.g - b.g) < 0.001f &&
+               std::fabs(a.b - b.b) < 0.001f;
+    };
+    DOCTEST_CHECK(same(title->textColor, t.colors.textPrimary));
+    DOCTEST_CHECK(same(body->textColor, t.colors.textSecondary));
+    DOCTEST_CHECK(same(hint->textColor, t.colors.textTertiary));
+    DOCTEST_CHECK_EQ(title->text, std::string("提醒标题"));
+    DOCTEST_CHECK_EQ(body->text, std::string("提醒正文"));
+    for (const auto* node : {title, body, hint}) {
+        DOCTEST_CHECK(node->frame.x >= 0.0f);
+        DOCTEST_CHECK(node->frame.y >= 0.0f);
+        DOCTEST_CHECK(node->frame.x + node->frame.width <= screen.width + 0.5f);
+        DOCTEST_CHECK(node->frame.y + node->frame.height <= screen.height + 0.5f);
+    }
+    // bug555 排版根因回归（非恒真：断言落在显式尺寸上，不依赖字体测量）：
+    // 只设 maxWidth + wrap 时节点宽被收缩到文字固有宽，渲染折行界随之卡在固有
+    // 宽，末字误折行压到提示行。显式宽 = 限宽后 frame 宽必须取到显式值。
+    const float shortBodyLine = core::theme::scaled(26.0f);
+    DOCTEST_CHECK(body->width.value >= screen.width * 0.4f);
+    DOCTEST_CHECK(std::fabs(body->frame.width - body->width.value) < 0.5f);
+    DOCTEST_CHECK(std::fabs(title->frame.width - title->width.value) < 0.5f);
+    DOCTEST_CHECK(std::fabs(hint->frame.width - hint->width.value) < 0.5f);
+    // 短正文单行：显式高 = 1 行行高（不随固有宽收缩）
+    DOCTEST_CHECK(std::fabs(body->height.value - shortBodyLine) < 0.5f);
+    // 纵向顺序：正文底边不越过提示行顶边（折行/重叠的几何事实）
+    DOCTEST_CHECK(body->frame.y + body->frame.height <= hint->frame.y + 0.5f);
+    return true;
+});
+
+// 防：长正文折行后与提示行重叠——显式高按测量行数，正文底边必须仍在提示行顶边
+// 之上（字体不可用时退 1 行，断言同样成立；真实多行由探针在真字体下实证）。
+REGISTER_TEST(schedule_fullscreen_long_body_no_overlap,
+              "schedule 全屏渠道：长正文（折行）底边不压提示行", {
+    eui::Screen screen;
+    screen.width = 1440.0f;
+    screen.height = 900.0f;
+    std::vector<Delivery> items;
+    Delivery d = makeDelivery();
+    d.title = "长正文提醒";
+    // 远超限宽（760）的正文：真实字体下必折成多行
+    d.body = "这是一条很长的提醒正文，用来验证正文在多行折行之后依然不会和下方的"
+             "提示行发生重叠，也不会因为限宽之外的内容把排版撑出窗口边界。"
+             "再补一段同义内容：这是一条很长的提醒正文，用来验证正文在多行折行之后"
+             "依然不会和下方的提示行发生重叠。";
+    items.push_back(d);
+
+    eui::Ui ui;
+    ui.begin("schedule.reminder.long.test");
+    module::schedule::composeReminderContent(ui, screen, items,
+                                             std::function<void()>{});
+    ui.end();
+    ui.layout(screen);
+
+    const auto* body = ui.find("reminder.item.0.body");
+    const auto* hint = ui.find("reminder.hint");
+    DOCTEST_REQUIRE(body != nullptr);
+    DOCTEST_REQUIRE(hint != nullptr);
+    const float bodyLine = core::theme::scaled(26.0f);
+    // 显式宽生效（没被收缩回文字固有宽）
+    DOCTEST_CHECK(body->width.value >= screen.width * 0.4f);
+    DOCTEST_CHECK(std::fabs(body->frame.width - body->width.value) < 0.5f);
+    // 高至少一行、且不超过窗内限高——行数 × 行高而非固有高
+    DOCTEST_CHECK(body->height.value >= bodyLine - 0.5f);
+    DOCTEST_CHECK(body->height.value <= screen.height * 0.8f);
+    // 几何不重叠：正文底边不高于提示行顶边
+    DOCTEST_CHECK(body->frame.y + body->frame.height <= hint->frame.y + 0.5f);
+    // 且都在窗内
+    DOCTEST_CHECK(body->frame.x >= 0.0f);
+    DOCTEST_CHECK(body->frame.y + body->frame.height <= screen.height + 0.5f);
+    return true;
+});
+
+// 防：Esc / 点击关不掉全屏提醒——按键缝与根节点 onClick 都必须触发关窗回调。
+REGISTER_TEST(schedule_fullscreen_esc_and_click_close,
+              "schedule 全屏渠道：Esc 按下与根点击都触发关窗", {
+    int closeCalls = 0;
+    const std::function<void()> close = [&closeCalls] { ++closeCalls; };
+
+    eui::KeyEvent esc;
+    esc.key = eui::InputKey::Escape;
+    esc.action = eui::KeyAction::Press;
+    DOCTEST_CHECK_TRUE(module::schedule::fullscreenKeyRequestsClose(esc));
+    module::schedule::fullscreenHandleKey(esc, close);
+    DOCTEST_CHECK_EQ(closeCalls, 1);
+
+    // 其它键不触发
+    eui::KeyEvent other;
+    other.key = eui::InputKey::Enter;
+    other.action = eui::KeyAction::Press;
+    module::schedule::fullscreenHandleKey(other, close);
+    DOCTEST_CHECK_EQ(closeCalls, 1);
+
+    // 根节点点击 = 关窗（点任意位置）
+    eui::Screen screen;
+    screen.width = 800.0f;
+    screen.height = 600.0f;
+    eui::Ui ui;
+    ui.begin("schedule.reminder.click");
+    module::schedule::composeReminderContent(ui, screen, std::vector<Delivery>{}, close);
+    ui.end();
+    ui.layout(screen);
+    const auto* root = ui.find("reminder.root");
+    DOCTEST_REQUIRE(root != nullptr);
+    DOCTEST_REQUIRE(root->onClick != nullptr);
+    root->onClick();
+    DOCTEST_CHECK_EQ(closeCalls, 2);
     return true;
 });
 
