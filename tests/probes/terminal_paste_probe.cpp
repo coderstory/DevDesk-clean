@@ -6,15 +6,16 @@
 // 与真 app 同一条通道——含 queueKeyInput 内的剪贴板读取）。
 //
 // 覆盖四条事实（修复契约，terminal_page.cpp 页闸 + module_terminal.cpp 模块兜底）：
-//   U 无焦点 Ctrl+V（报障主场景：进页未点网格，EUI pasteText 只派发聚焦元素会
-//     整链落空）→ 键落 main.cpp 全局兜底 → TerminalModule::onKeyEvent → 读剪贴板
-//     直写 PTY（paste=true，bracketed）。
+//   U 进页未点网格 Ctrl+V（报障主场景）。bug#596 起首帧焦点即回网格（由
+//     terminal_focus_probe 钉），本段走 EUI pasteText 通道；无焦点时的模块级兜底
+//     （TerminalModule::onKeyEvent 读剪贴板直写 PTY）由单测
+//     moduleCtrlVPasteFallbackConsumes（test_terminal_controller.cpp）钉。
 //   F 网格聚焦后 Ctrl+V → EUI pasteText 通道送达 onTextInput；页闸吞键防
 //     encodeKey 把 Ctrl+V 编成 \x16 泄进 PTY（bash quoted-insert = 吞粘贴流首
 //     字节，等价「无输入」）。全链断言零 \x16。
 //   C Ctrl+L 仍走 C0 编码 \x0c——页闸不过度吞键的回归锚。
 //   M 右键菜单「粘贴」项（独立链，clipboardText 直写）好使；菜单项点击清焦后
-//     Ctrl+V 靠模块兜底仍可达（夜批 062a3e35 右键菜单清焦陷阱）。
+//     下一帧焦点回网格（bug#596），菜单用后 Ctrl+V 仍可达。
 //
 // 剪贴板为真实系统剪贴板：probe 写入哨兵串，跑完即被后续剪贴板操作覆盖，
 // 与其他 probe 的截图/点击同属开发机操作。
@@ -160,8 +161,7 @@ int main(int argc, char* argv[]) {
     const float cx = kW * 0.5f;
     const float cy = kH * 0.5f;
 
-    // ── U. 无焦点 Ctrl+V（报障主场景：EUI pasteText 只派发聚焦元素，无焦点=落空；
-    //    修复后键落模块兜底，读剪贴板直写 PTY）──
+    // ── U. 进页未点网格 Ctrl+V（报障主场景；bug#596 起首帧即回焦网格，走聚焦通道）──
     core::window::setClipboardText(kSentinel);  // GLFW 实现内部取当前上下文
     probe::queueKey(window, runtime, GLFW_KEY_V, core::KeyAction::Press,
                     GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
@@ -169,7 +169,7 @@ int main(int argc, char* argv[]) {
                     GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
     composeFrame();
     check(hasWrite(*backend.last, kSentinel, true),
-          "U0 无焦点 Ctrl+V → 模块兜底粘贴（哨兵+paste=true 送达 PTY）");
+          "U0 进页未点网格 Ctrl+V → 粘贴送达 PTY（哨兵+paste=true）");
     check(!anyLeak16(*backend.last), "U1 全链零 \\x16（keyencoder C0 泄漏已由页闸拦截）");
 
     // ── F. 网格聚焦后 Ctrl+V：EUI pasteText 通道送达 + 页闸吞键 ──
@@ -202,7 +202,7 @@ int main(int argc, char* argv[]) {
               hasWrite(*backend.last, "\x0c", false),
           "C0 Ctrl+L 仍走 C0 编码 \\x0c（页闸不过度吞键）");
 
-    // ── M. 右键菜单「粘贴」项（独立链）+ 清焦后 Ctrl+V 兜底 ──
+    // ── M. 右键菜单「粘贴」项（独立链）+ 菜单项点击后焦点回网格（bug#596）──
     probe::click(window, runtime, cx, cy, core::PointerButton::Right);
     composeFrame();
     const core::dsl::Element* pasteItem = uiPtr ? uiPtr->find("term.ctx.level.0.item.1")
@@ -217,9 +217,9 @@ int main(int argc, char* argv[]) {
               "M1 菜单「粘贴」项 → 剪贴板直写（右键独立链好使——报障分叉实证）");
         check(uiPtr != nullptr && uiPtr->find("term.ctx") == nullptr,
               "M2 点「粘贴」后菜单关闭");
-        check(uiPtr != nullptr && !uiPtr->isFocused("term.input"),
-              "M3 菜单项点击清焦（非 focusable 交互元素命中 → 焦点置空）");
-        // 清焦陷阱：夜批右键菜单用后 Ctrl+V 仍要可达（模块兜底）
+        check(uiPtr != nullptr && uiPtr->isFocused("term.input"),
+              "M3 菜单项点击清焦后焦点回网格（bug#596：无文本入口在用时恒回网格）");
+        // 菜单用后 Ctrl+V 仍要可达且只粘贴一次（聚焦通道）
         const std::size_t beforeM = backend.last->writes.size();
         probe::queueKey(window, runtime, GLFW_KEY_V, core::KeyAction::Press,
                         GLFW_MOD_CONTROL | GLFW_MOD_SUPER);
@@ -228,7 +228,7 @@ int main(int argc, char* argv[]) {
         composeFrame();
         check(backend.last->writes.size() == beforeM + 1 &&
                   hasWrite(*backend.last, kSentinel, true),
-              "M4 清焦后 Ctrl+V → 模块兜底仍粘贴（菜单清焦陷阱闭合）");
+              "M4 回焦后 Ctrl+V → 粘贴一次（菜单用后输入链闭合）");
     }
 
     bool passed = g_failures == 0;

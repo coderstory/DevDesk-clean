@@ -334,6 +334,17 @@ GridLayout TerminalPage::compose(
     }
     lastTabCount_ = sessionCount;
 
+    // bug#596/#597：终端页键盘主战场——有会话且没有文本入口在用时，焦点恒回网格。
+    // 焦点一离开网格（按下重定焦、元素消失后的陈旧焦点），文本输入与输入法提交全部
+    // 落空、IME 锚点停更。不抢：改名框、搜索框（搜索框到本帧后段才建，只能按状态判，
+    // 不能查元素树）；设置面板 / 目录弹层 / 确认卡开着时不动——Esc 关闭走模块级兜底，
+    // 模态卡背后也不能收键。
+    const bool searchTyping = search_.open && ui.isFocused("term.search.input.hit");
+    if (act != nullptr && renamingTab_ < 0 && !settingsOpen_ && !dirMenuOpen_ &&
+        !confirmOpen() && !searchTyping && !ui.isFocused("term.input")) {
+        ui.requestFocus("term.input");
+    }
+
     // 全屏 = 侧栏 0 宽全隐（clue92 终裁，72px 折叠已作废），TAB 栏带保留 → gridTop 恒 44
     const float gridTop = kToolbarH;
     const float bodyH = std::max(0.0f, screen.height - gridTop);

@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <unordered_map>
+#include <utility>
 
 #include "core/logging.h"
 #include "core/render/text.h"
@@ -371,6 +373,50 @@ bool rowTraceWorthy(const platform::TerminalCell* row, int cols) {
     return false;
 }
 
+namespace {
+// bug#598：文本段测宽缓存（两代替换、容量封顶）。屏上没变的行逐帧原样重排，同一文本段
+// 每帧重测是纯浪费（一次 shaping 远贵于建一个节点）。键空间无界（滚动输出不断换行），
+// ui_kit「128 条满则整体清空」会把常驻行一起清掉，故这里分两代：当前代满 → 整体降为
+// 旧代，旧代里仍被量到的键迁回当前代，没再被量的随下一次换代出局。上限取「一屏内不同
+// 非 ASCII 段」现实上限（行 × 段，百级）之上，超出才会逐帧重测。仅 UI 线程（compose）
+// 调用；离开终端页后残留在代内的条目随之稳定不再增长。
+constexpr std::size_t kSegmentWidthCacheCap = 4096;
+
+float cachedSegmentWidth(const std::string& text, const std::string& fontFamily,
+                         float fontSize) {
+    struct Cache {
+        std::unordered_map<std::string, float> cur;
+        std::unordered_map<std::string, float> prev;
+        std::string family;
+        float size = 0.0f;
+    };
+    static Cache c;
+    if (c.family != fontFamily || c.size != fontSize) { // 字体/字号变了：旧值全废
+        c.cur.clear();
+        c.prev.clear();
+        c.family = fontFamily;
+        c.size = fontSize;
+    }
+    auto it = c.cur.find(text);
+    if (it != c.cur.end()) return it->second;
+    it = c.prev.find(text);
+    const bool fromPrev = it != c.prev.end();
+    const float w = fromPrev
+                        ? it->second
+                        : core::TextPrimitive::measureTextWidth(text, fontFamily, fontSize, 400);
+    if (c.cur.size() >= kSegmentWidthCacheCap) c.prev = std::move(c.cur);
+    c.cur.emplace(text, w);
+    return w;
+}
+
+bool rowAllBlank(const platform::TerminalCell* row, int cols) {
+    for (int c = 0; c < cols; c++) {
+        if (row[c].cp != 0) return false;
+    }
+    return true;
+}
+} // namespace
+
 float segmentLetterSpacing(const std::string& text, float span, const std::string& fontFamily,
                            float fontSize) {
     int glyphs = 0;
@@ -382,7 +428,7 @@ float segmentLetterSpacing(const std::string& text, float span, const std::strin
     }
     // 纯 ASCII 段零测量：等宽字体下 advance 本就贴格，且这是绝大多数行。
     if (!nonAscii || glyphs == 0) return 0.0f;
-    const float gap = span - core::TextPrimitive::measureTextWidth(text, fontFamily, fontSize, 400);
+    const float gap = span - cachedSegmentWidth(text, fontFamily, fontSize);
     return (gap > 0.5f || gap < -0.5f) ? gap / static_cast<float>(glyphs) : 0.0f;
 }
 
@@ -443,6 +489,15 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
 
     for (int v = 0; v < viewRows; v++) {
         const int lineIdx = start + v;
+        const int frameRow = lineIdx - scrollbackCount;
+        // bug#598：帧行先定位 cell 指针；全空行 / 越界行不建容器（空提示符屏的大片空白
+        // 每帧白建 viewRows 个 stack）。行容器只是内容载体——光标、选区、搜索带由页另画。
+        const platform::TerminalCell* cells = nullptr;
+        if (frameRow >= 0) {
+            if (frameRow >= frame.rows || frame.cells.empty()) continue;
+            cells = &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
+            if (rowAllBlank(cells, std::min(viewCols, frame.cols))) continue;
+        }
         const std::string id = "term.grid.row." + std::to_string(v);
         // 行容器：固定高 stack，run 元素按列前缀宽绝对定位（列漂移根除）
         ui.stack(id)
@@ -461,10 +516,6 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         .build();
                     return;
                 }
-                const int frameRow = lineIdx - scrollbackCount;
-                if (frameRow >= frame.rows || frame.cells.empty()) return;
-                const platform::TerminalCell* cells =
-                    &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
                 const int drawCols = std::min(viewCols, frame.cols);
                 // 绝对网格定位（clue103，bug244 ②）：段 x/宽一律由 cellXOf/cellSpanOf
                 // 从列 0 前缀宽和直算（=列号×cellW 乘法口径；宽字 ×2cellW、spacer 零宽

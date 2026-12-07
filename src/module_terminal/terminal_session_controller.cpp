@@ -8,6 +8,7 @@
 #include "core/logging.h"
 #include "platform/terminal_launch.h"
 #include "terminal_settings.h"
+#include "terminal_text_util.h"
 
 namespace terminal {
 
@@ -325,8 +326,11 @@ void SessionController::pollAll() {
         }
         // M2 Task 6：OSC 0/2 标题 → 标签名（空值/未接后端保持原名；改名代数触发页缓存重建）
         // OSC 标题只写 oscTitle：用户改名（title）优先，不能被每帧 OSC 覆盖
+        // bug#599：纯状态符轮换（emoji/符号变、文字不变）不采纳——否则 tab 文本闪、
+        // 测宽随字形回退漂移、整栏 tab 平移
         const std::string handleTitle = s.handle->title();
-        if (!handleTitle.empty() && handleTitle != s.oscTitle) {
+        if (!handleTitle.empty() && handleTitle != s.oscTitle &&
+            (s.oscTitle.empty() || !titleTextEqual(s.oscTitle, handleTitle))) {
             s.oscTitle = handleTitle;
             if (s.title.empty()) ++titleRevision_; // 展示名实际变化才刷新缓存
         }

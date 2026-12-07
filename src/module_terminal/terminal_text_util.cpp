@@ -1,5 +1,7 @@
 #include "terminal_text_util.h"
 
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace terminal {
@@ -72,6 +74,56 @@ std::pair<int, int> wordBoundsAt(const std::string& text, int col) {
     size_t hi = at;
     while (hi + 1 < chars.size() && chars[hi + 1].word) ++hi;
     return {chars[lo].begin, chars[hi].end};
+}
+
+namespace {
+bool isTitleGlyphCp(uint32_t cp) {
+    return (cp >= 0x1F000 && cp <= 0x1FFFF) || (cp >= 0x2190 && cp <= 0x21FF) ||
+           (cp >= 0x2300 && cp <= 0x23FF) || (cp >= 0x2580 && cp <= 0x27BF) ||
+           (cp >= 0x2800 && cp <= 0x28FF) || (cp >= 0x2B00 && cp <= 0x2BFF) ||
+           (cp >= 0xFE00 && cp <= 0xFE0F);
+}
+
+// 下一个「算文字」字符的字节区间（跳过状态符；非法/截断序列按单字节原样参与比较）
+const char* nextTitleTextChar(const char* p, const char* end, int& len) {
+    while (p < end) {
+        const int n = utf8LeadLen(static_cast<unsigned char>(*p));
+        const int take = (static_cast<size_t>(n) <= static_cast<size_t>(end - p))
+                             ? n
+                             : static_cast<int>(end - p);
+        uint32_t cp = static_cast<unsigned char>(*p);
+        if (take > 1) {
+            cp &= 0xFFu >> (take + 1);
+            for (int k = 1; k < take; ++k)
+                cp = (cp << 6) | (static_cast<unsigned char>(p[k]) & 0x3Fu);
+        }
+        if (!isTitleGlyphCp(cp)) {
+            len = take;
+            return p;
+        }
+        p += take;
+    }
+    len = 0;
+    return end;
+}
+} // namespace
+
+bool titleTextEqual(const std::string& a, const std::string& b) {
+    const char* pa = a.data();
+    const char* pb = b.data();
+    const char* ea = pa + a.size();
+    const char* eb = pb + b.size();
+    while (true) {
+        int la = 0;
+        int lb = 0;
+        pa = nextTitleTextChar(pa, ea, la);
+        pb = nextTitleTextChar(pb, eb, lb);
+        if (la != lb) return false;
+        if (la == 0) return true; // 两边同时到尾
+        if (std::memcmp(pa, pb, static_cast<size_t>(la)) != 0) return false;
+        pa += la;
+        pb += lb;
+    }
 }
 
 } // namespace terminal

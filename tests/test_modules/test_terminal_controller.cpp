@@ -71,6 +71,8 @@ public:
         ++workingDirCalls;
         return reportedWorkDir;
     }
+    std::string oscTitle;  // bug#599：OSC 0/2 上报标题（pollAll 采信口）
+    std::string title() const override { return oscTitle; }
     // bug249 输出/退出唤醒缝：与平台后端同形状（reader 线程调一次 → 宿主出这一帧）
     std::function<void()> notify_;
     int notifyCalls = 0;
@@ -363,6 +365,61 @@ REGISTER_TEST(moduleCtrlVPasteFallbackConsumes,
     other.key = eui::InputKey::G;
     other.action = eui::KeyAction::Press;
     DOCTEST_CHECK(!m.onKeyEvent(other));
+    return true;
+})
+
+// bug#599：标题比较跳过 emoji/符号类码点——CLI 状态符轮换（✳/✢、⏺、emoji、盲文进度、
+// 箭头、变体选择符）不算变化；文字/数字/标点、零宽连接符与 CJK/假名/韩文变化照常算。
+REGISTER_TEST(titleTextEqualSkipsStatusGlyphs,
+              "terminal text util: 标题比较跳过 emoji/符号类码点（bug#599）", {
+    DOCTEST_CHECK(terminal::titleTextEqual("\xE2\x9C\xB3 Task A", "\xE2\x9C\xA2 Task A"));
+    DOCTEST_CHECK(terminal::titleTextEqual("\xE2\x8F\xBA Task A", "\xE2\x9C\xB3 Task A"));
+    DOCTEST_CHECK(terminal::titleTextEqual("build \xF0\x9F\x9A\x80", "build \xF0\x9F\x94\xA5"));
+    DOCTEST_CHECK(terminal::titleTextEqual("\xE2\xA0\x8B 12%", "\xE2\xA0\x99 12%"));
+    DOCTEST_CHECK(!terminal::titleTextEqual("a\xE2\x80\x8D" "b", "ab"));       // ZWJ 属文字，不跳
+    DOCTEST_CHECK(terminal::titleTextEqual("x\u2764\xEF\xB8\x8F", "x"));         // VS16
+    DOCTEST_CHECK(terminal::titleTextEqual("\xE2\x86\x92" "go", "go"));      // 箭头
+    DOCTEST_CHECK(terminal::titleTextEqual("\xF0\x9F\x9A\x80", "\xE2\x9C\xB3")); // 都只剩状态符
+    DOCTEST_CHECK(terminal::titleTextEqual("", ""));
+    DOCTEST_CHECK(!terminal::titleTextEqual("\xE2\x9C\xB3 Task A", "\xE2\x9C\xB3 Task B"));
+    DOCTEST_CHECK(!terminal::titleTextEqual("12%", "13%"));
+    DOCTEST_CHECK(!terminal::titleTextEqual("", "x"));
+    DOCTEST_CHECK(!terminal::titleTextEqual("\xE7\xBB\x88\xE7\xAB\xAF", "\xE7\xBB\x88\xE7\xAB\xAF "));
+    DOCTEST_CHECK(!terminal::titleTextEqual("\xE3\x81\x82", "\xE3\x81\x84"));            // あ/い
+    DOCTEST_CHECK(!terminal::titleTextEqual("\xED\x95\x9C\xEA\xB8\x80", "\xED\x95\x9C\xEA\xB8\x80\xEC\x96\xB4"));
+    // 截断的尾字节不是合法序列：按原字节参与比较（不越界读）
+    DOCTEST_CHECK(!terminal::titleTextEqual("a\xE2\x9C", "a\xE2\x9D"));
+    DOCTEST_CHECK(terminal::titleTextEqual("a\xE2\x9C", "a\xE2\x9C"));
+    return true;
+})
+
+// bug#599：OSC 标题纯状态符轮换不采纳——tab 文本不闪、测宽不随字形回退漂移、整栏 tab
+// 不平移；文字变化照常生效并推进改名代数（页标题缓存失效信号）。
+REGISTER_TEST(oscTitleGlyphOnlyChangeIgnored,
+              "terminal controller: OSC 标题纯符号轮换不刷新、文字变化照常（bug#599）", {
+    FakeBackend backend;
+    terminal::TerminalModule m(&backend);
+    auto& c = m.controllerForTest();
+    c.startSession();
+    DOCTEST_CHECK(backend.last != nullptr);
+    if (backend.last == nullptr) return false;
+    FakeHandle* h = backend.last;
+    const int rev0 = c.titleRevision();
+    h->oscTitle = "\xE2\x9C\xB3 Task A"; // ✳ Task A
+    ++h->generation;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->oscTitle == h->oscTitle);
+    DOCTEST_CHECK(c.titleRevision() == rev0 + 1);
+    h->oscTitle = "\xE2\x9C\xA2 Task A"; // ✢ Task A：仅状态符轮换
+    ++h->generation;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->oscTitle == "\xE2\x9C\xB3 Task A");
+    DOCTEST_CHECK(c.titleRevision() == rev0 + 1);
+    h->oscTitle = "\xE2\x9C\xA2 Task B"; // 文字变了
+    ++h->generation;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->oscTitle == h->oscTitle);
+    DOCTEST_CHECK(c.titleRevision() == rev0 + 2);
     return true;
 })
 
