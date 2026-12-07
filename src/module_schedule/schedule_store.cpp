@@ -469,6 +469,19 @@ core::Result<void> ScheduleStore::purgeRule(int64_t id) {
     return core::Result<void>::ok();
 }
 
+core::Result<void> ScheduleStore::deleteAllRuns() {
+    return db_.transaction([&]() -> core::Result<void> {
+        for (const char* sql : {"DELETE FROM schedule_delivery",
+                                "DELETE FROM schedule_run"}) {
+            auto prep = db_.prepare(sql);
+            if (prep.isFail()) return core::propagate<void>(prep);
+            auto step = prep.value().step();
+            if (step.isFail()) return core::propagate<void>(step);
+        }
+        return core::Result<void>::ok();
+    });
+}
+
 core::Result<void> ScheduleStore::archiveRule(int64_t id) {
     const int64_t now = nowUnix();
     // 归档即停用（enabled=0）：重启后引擎不再排它（§4.4/验收 4）

@@ -140,6 +140,8 @@ public:
     // ①need:300：确认弹窗开态判据 = 有挂起删除 id。原名非空判据会让「未命名
     // 规则」永远弹不出确认窗 = UI 上删不掉。
     bool deleteConfirmOpen() const { return pendingDeleteId_ != 0; }
+    // 清空运行历史二次确认弹窗开态（need554）：点「清空历史」只置位，确认后才落库
+    bool clearHistoryConfirmOpen() const { return clearHistoryConfirm_; }
 
     // ---- 通知渠道管理（need527）----
     // 打开渠道管理弹窗：重读 schedule_channel 行 + 每行密钥存在性（只读是否
@@ -177,6 +179,9 @@ private:
     // 弹窗宿主装配：渠道选项（ChannelRegistry 注册键 + DB 行）与 taskKeys 在
     // 每次打开弹窗时刷新（注册只在启动装配段变化，刷新成本可忽略）。
     void refreshEditHost();
+    // 清空运行历史落库点（need554）：schedule_run + schedule_delivery 单事务清空，
+    // 成功后重载抽屉留在空态；失败标 error_ 保留数据。二次确认由弹窗负责。
+    void clearHistoryNow();
     // 通知中心弹窗绘制（need382）：数据直读 appNoticeInbox 单例
     void drawNoticesDialog(eui::Ui& ui, const eui::Screen& screen,
                            const core::theme::Tokens& t);
@@ -208,6 +213,9 @@ private:
     // 纯实现态（审计 P2：tests 走 requestDelete+deleteConfirmOpen 断言面，不直读）。
     int64_t deferredDeleteId_ = 0;
     bool pendingDeletePurge_ = false;      // 「彻底删除」勾选态
+    // 清空运行历史二次确认（need554）：点「清空历史」只置位，弹窗 confirm 才落库。
+    // 抽屉保持打开、确认弹窗叠在它之上 compose（不同帧开壳，避开同帧双壳冻结）。
+    bool clearHistoryConfirm_ = false;
     // 分类 TAB 状态与一次性标记（compose 消费后清零）：滚动回顶走
     // ui.setScrollOffset 帧末取件；淡入走 opacity 目标值翻转 + 120ms 过渡。
     int activeTab_ = 0;

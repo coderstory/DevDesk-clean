@@ -64,6 +64,7 @@ struct HistoryDrawerHost {
     std::vector<RunHistoryItem> items;
     std::function<void(int64_t runId)> retryRun;  // 可为空 = 隐藏重试按钮
     std::function<void()> close;
+    std::function<void()> clearHistory;  // 可为空 = 隐藏「清空历史」
     // 渠道配置 id → 展示名（如「全屏提醒」）。为空 = 回落「渠道 #id」。
     // schedule_delivery.channel_id 存的是 schedule_channel.id（数字），
     // 直接给用户看 #3 无意义，由宿主查渠道表注入可读名。

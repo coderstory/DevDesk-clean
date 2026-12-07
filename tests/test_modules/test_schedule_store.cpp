@@ -567,3 +567,51 @@ REGISTER_TEST(schedule_runs_tool_since_hours_int_truthy,
     DOCTEST_CHECK(res.value().contentJson.find("system:stale") == std::string::npos);
     return true;
 })
+
+// 清空全量运行历史（need554）：deleteAllRuns 单事务清 schedule_run +
+// schedule_delivery，规则配置不动。删掉第二条 DELETE（留下投递孤儿）或漏事务
+// 后本用例必红。
+REGISTER_TEST(schedule_store_delete_all_runs,
+              "schedule store: deleteAllRuns 清空两表且不动规则配置", {
+    auto opened = openMigrated("delallruns");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    module::schedule::ScheduleStore store(db);
+
+    module::schedule::RuleRecord rule;
+    rule.name = "保留规则";
+    rule.kind = "once";
+    rule.specJson = R"({"at":1761000000})";
+    rule.actionKind = "remind";
+    const auto created = store.createRule(rule);
+    DOCTEST_REQUIRE(created.isOk());
+    const int64_t ruleId = created.value().id;
+
+    module::schedule::RunRecord run;
+    run.origin = "user";
+    run.originKey = "rule:" + std::to_string(ruleId);
+    run.ruleId = ruleId;
+    run.plannedAt = 1760000000;
+    run.status = "success";
+    const auto runRow = store.insertRun(run);
+    DOCTEST_REQUIRE(runRow.isOk());
+    module::schedule::DeliveryRecord d;
+    d.runId = runRow.value().id;
+    d.channelId = 1;
+    d.attempt = 0;
+    d.status = "success";
+    DOCTEST_REQUIRE(store.insertDelivery(d).isOk());
+
+    DOCTEST_CHECK_EQ(countRows(db, "schedule_run"), 1);
+    DOCTEST_CHECK_EQ(countRows(db, "schedule_delivery"), 1);
+
+    DOCTEST_CHECK(store.deleteAllRuns().isOk());
+    DOCTEST_CHECK_EQ(countRows(db, "schedule_run"), 0);
+    DOCTEST_CHECK_EQ(countRows(db, "schedule_delivery"), 0);
+    // 规则配置不受影响
+    const auto kept = store.getRule(ruleId);
+    DOCTEST_REQUIRE(kept.isOk());
+    DOCTEST_CHECK_EQ(kept.value().name, std::string("保留规则"));
+    DOCTEST_CHECK_EQ(countRows(db, "schedule_rule"), 1);
+    return true;
+})

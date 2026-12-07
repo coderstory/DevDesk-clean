@@ -476,6 +476,8 @@ ScheduleListUi::ScheduleListUi(ScheduleStore& store,
                                ScheduleEngine* engine)
     : store_(store), providers_(providers), tasks_(tasks), engine_(engine) {
     historyHost_.close = [this] { historyState_.open = false; };
+    // 清空历史入口（need554）：只置待确认位——二次确认弹窗确认后才落库。
+    historyHost_.clearHistory = [this] { clearHistoryConfirm_ = true; };
     // 重试按钮：引擎在位才接（无引擎时抽屉隐藏重试按钮）。
     if (engine_ != nullptr) {
         historyHost_.retryRun = [this](int64_t runId) { retryHistoryRun(runId); };
@@ -593,6 +595,16 @@ void ScheduleListUi::toggleRuleEnabled(int64_t ruleId, bool enabled) {
     }
     error_.clear();
     reload(static_cast<int64_t>(core::time::nowUnix()));
+}
+
+void ScheduleListUi::clearHistoryNow() {
+    const auto r = store_.deleteAllRuns();
+    if (r.isFail()) {
+        error_ = "清空运行历史失败：" + r.errorMessage();
+        return;
+    }
+    error_.clear();
+    openHistory();  // 重载抽屉：历史空 → 空态
 }
 
 void ScheduleListUi::setTab(int tab) {
@@ -961,6 +973,7 @@ void ScheduleListUi::resetForTest() {
     // 三件套——headless「requestDelete→reset→再 compose」会幽灵开确认窗）
     deferredDeleteId_ = 0;
     cancelPendingDelete();
+    clearHistoryConfirm_ = false;
 }
 
 void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
@@ -1540,6 +1553,35 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
 
     // 运行历史抽屉（关闭态也常驻构建，EUI 收起过渡依赖节点存在；zIndex 990 盖过列表）
     ui::drawHistoryDrawer(ui, screen, t, historyState_, historyHost_);
+
+    // 清空运行历史二次确认（need554）：抽屉保持打开、本弹窗叠在其上（z 更高），
+    // 不同帧开壳天然错开——点「清空历史」只置位，确认后才落库。
+    {
+        const auto themeTokens = core::theme::componentTokensWeChat(t);
+        ui_kit::DialogShellSpec shell;
+        shell.id = "schedule.history.clearConfirm";
+        shell.width = ui_kit::DialogWidth::Standard;
+        shell.contentHeightProvider = ui_kit::dialogAutoHeight(20.0f);
+        shell.zIndex = 1300;  // 高于历史抽屉 990，盖在抽屉之上
+        shell.open = clearHistoryConfirm_;
+        shell.title = "清空运行历史";
+        shell.dangerConfirm = true;
+        shell.cancel = {"取消", [this] { clearHistoryConfirm_ = false; }};
+        shell.confirm = {"清空", [this] {
+            clearHistoryConfirm_ = false;
+            clearHistoryNow();
+        }};
+        shell.onOpenChange = [this](bool v) { clearHistoryConfirm_ = v; };
+        ui_kit::drawDialogShell(ui, screen, shell, t, themeTokens,
+                                [&](const ui_kit::DialogContentArea& area) {
+            ui_kit::drawDialogText(
+                ui, "schedule.history.clearConfirm.body",
+                area.w + ui_kit::kDialogBodyInsetX,
+                "运行记录清空后不可恢复。",
+                t.sizes.fontSizeSmall, t.colors.textSecondary,
+                {.x = area.x, .y = area.y, .height = 20.0f, .lineHeight = 20.0f});
+        });
+    }
 
     // 删除确认小弹窗（need294：迁标准壳 Danger 变体——主钮删除走 error 底
     // 白字，标题色保持 textPrimary；DialogBuilder 契约：open(false) 时节点

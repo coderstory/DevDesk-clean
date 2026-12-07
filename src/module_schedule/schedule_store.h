@@ -108,6 +108,8 @@ public:
     // 彻底删除规则行（「彻底删除」二次确认由 UI 层做）。schedule_run 无 FK，
     // 历史记录保留。已软删的行也可以 purge（清除保留期数据）。
     core::Result<void> purgeRule(int64_t id);
+    // 清空全部运行历史（schedule_run + schedule_delivery，单事务）。规则配置不动。
+    core::Result<void> deleteAllRuns();
     // 一次性规则执行后归档：archived_at = now 且 enabled = 0（§4.4/验收 4）。
     core::Result<void> archiveRule(int64_t id);
 

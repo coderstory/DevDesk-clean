@@ -1007,3 +1007,111 @@ REGISTER_TEST(schedule_notices_dialog_clear_all,
     inbox.resetForTest();
     return true;
 })
+
+// need#554：清空运行历史二次确认。删掉确认环节（点「清空历史」直接清）或
+// 落库/重载接线后本用例必红：
+//   ① 无历史时抽屉无「清空历史」按钮；
+//   ② 点「清空历史」只置确认位、库未变，确认弹窗叠在抽屉之上出现；
+//   ③ 取消 → 库仍未变、弹窗关；
+//   ④ 确认 → schedule_run 与 schedule_delivery 清空、规则配置不变、抽屉回空态。
+REGISTER_TEST(schedule_history_clear_requires_confirm,
+              "schedule 清空运行历史：二次确认、取消不动库、确认后两表清空规则保留", {
+    auto opened = openMigrated("histclear");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+
+    // 空历史：开抽屉 → 无「清空历史」按钮
+    listUi.openHistory();
+    const eui::Screen screen = makeScreen();
+    {
+        eui::Ui frame;
+        composeFrame(listUi, frame, screen, "hclear_empty");
+        DOCTEST_CHECK(frame.find("schedule.history.drawer.third.bg") == nullptr);
+    }
+
+    // 造数据：一条规则 + 两条 run（含投递）
+    const auto created = store.createRule(makeRule("清空历史规则", 0, 1761000000));
+    DOCTEST_REQUIRE(created.isOk());
+    const int64_t ruleId = created.value().id;
+    auto insertRunRow = [&](int64_t plannedAt) {
+        module::schedule::RunRecord run;
+        run.origin = "user";
+        run.originKey = "rule:" + std::to_string(ruleId);
+        run.ruleId = ruleId;
+        run.plannedAt = plannedAt;
+        run.startedAt = plannedAt;
+        run.status = "success";
+        return store.insertRun(run);
+    };
+    const auto runA = insertRunRow(1760001000);
+    DOCTEST_REQUIRE(runA.isOk());
+    const auto runB = insertRunRow(1760002000);
+    DOCTEST_REQUIRE(runB.isOk());
+    module::schedule::DeliveryRecord d;
+    d.runId = runB.value().id;
+    d.channelId = 1;
+    d.attempt = 0;
+    d.status = "success";
+    DOCTEST_REQUIRE(store.insertDelivery(d).isOk());
+
+    listUi.openHistory();
+    DOCTEST_REQUIRE_EQ(listUi.historyItems().size(), static_cast<size_t>(2));
+
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "hclear_full");
+    const auto* third = frame.find("schedule.history.drawer.third.bg");
+    DOCTEST_REQUIRE(third != nullptr);
+    DOCTEST_REQUIRE(third->onClick != nullptr);
+
+    // ② 点「清空历史」：只置确认位，库未变
+    third->onClick();
+    DOCTEST_CHECK(listUi.clearHistoryConfirmOpen());
+    DOCTEST_CHECK_FALSE(store.listRunsByRule(ruleId, 10).value().empty());
+    DOCTEST_CHECK(listUi.historyOpen());   // 抽屉仍开着
+
+    // 确认弹窗叠在抽屉之上出现（下一帧）
+    composeFrame(listUi, frame, screen, "hclear_confirm");
+    const auto* confirmPanel = frame.find("schedule.history.clearConfirm.panel");
+    DOCTEST_REQUIRE(confirmPanel != nullptr);
+    DOCTEST_CHECK_EQ(confirmPanel->opacity, 1.0f);
+    DOCTEST_CHECK(frame.find("schedule.history.clearConfirm.confirm.bg") != nullptr);
+
+    // ③ 取消：库未变、弹窗关
+    const auto* cancel = frame.find("schedule.history.clearConfirm.cancel.bg");
+    DOCTEST_REQUIRE(cancel != nullptr);
+    DOCTEST_REQUIRE(cancel->onClick != nullptr);
+    cancel->onClick();
+    DOCTEST_CHECK_FALSE(listUi.clearHistoryConfirmOpen());
+    DOCTEST_CHECK_EQ(store.listRunsByRule(ruleId, 10).value().size(), static_cast<size_t>(2));
+
+    // ④ 再点「清空历史」→ 确认：两表清空、规则保留、抽屉空态
+    composeFrame(listUi, frame, screen, "hclear_reopen");
+    const auto* third2 = frame.find("schedule.history.drawer.third.bg");
+    DOCTEST_REQUIRE(third2 != nullptr);
+    DOCTEST_REQUIRE(third2->onClick != nullptr);
+    third2->onClick();
+    composeFrame(listUi, frame, screen, "hclear_confirm2");
+    const auto* ok = frame.find("schedule.history.clearConfirm.confirm.bg");
+    DOCTEST_REQUIRE(ok != nullptr);
+    DOCTEST_REQUIRE(ok->onClick != nullptr);
+    ok->onClick();
+    DOCTEST_CHECK_FALSE(listUi.clearHistoryConfirmOpen());
+    DOCTEST_CHECK(listUi.errorText().empty());
+    DOCTEST_CHECK_EQ(store.listRunsByRule(ruleId, 10).value().size(), static_cast<size_t>(0));
+    DOCTEST_CHECK_EQ(store.listDeliveriesByRun(runB.value().id).value().size(),
+                     static_cast<size_t>(0));
+    // 规则配置不受影响（软删/归档也未被碰）
+    const auto rule = store.getRule(ruleId);
+    DOCTEST_REQUIRE(rule.isOk());
+    DOCTEST_CHECK_EQ(rule.value().name, std::string("清空历史规则"));
+    // 抽屉回空态且「清空历史」按钮消失
+    DOCTEST_CHECK(listUi.historyOpen());
+    DOCTEST_CHECK(listUi.historyItems().empty());
+    composeFrame(listUi, frame, screen, "hclear_after");
+    DOCTEST_CHECK(frame.find("schedule.history.drawer.third.bg") == nullptr);
+    DOCTEST_CHECK(frame.find("schedule.history.empty") != nullptr);
+    return true;
+})

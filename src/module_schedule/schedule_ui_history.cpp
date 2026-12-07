@@ -447,6 +447,12 @@ void drawHistoryDrawer(eui::Ui& ui, const eui::Screen& screen, const core::theme
         if (host.close) host.close();
     }};
     shell.onOpenChange = [&st](bool v) { st.open = v; };
+    if (!host.items.empty() && host.clearHistory) {
+        // 延迟回调在下一次输入事件帧才执行，compose 帧栈上的 host 引用那时已失效
+        // ——先拷贝 std::function 再值捕获（EUI delayed callback 悬垂崩溃先例）。
+        const auto clearHistory = host.clearHistory;
+        shell.thirdAction = {"清空历史", [clearHistory] { clearHistory(); }};
+    }
     ui_kit::drawDialogShell(ui, screen, shell, t, themeTokens,
                             [&](const ui_kit::DialogContentArea& area) {
         const float x0 = area.x;
