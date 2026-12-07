@@ -1427,19 +1427,19 @@ void drawDatabaseBackupCard(const CardDrawArgs& args) {
             cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "数据备份");
             cardDesc(ui, id, t, 40.0f, std::max(0.0f, w - 56.0f), 16.0f,
                      "每小时整点备份数据库，滚动保留最近 24 份");
-            // 字高真居中（同 statusPill）：开关已按行盒居中，label 须同口径。
-            const float labelTextH = fs(13.0f) * 1.15f;
+            // 行盒整高承载 + 垂直居中（need#549）：字高盒 13×1.15≈15 小于 CJK 字面高，
+            // 配 clip 会截掉字底。
             ui.text(id + ".label")
-                .position(28.0f, rowY + (rowH - labelTextH) * 0.5f)
-                .size(labelW, labelTextH)
+                .position(28.0f, rowY)
+                .size(labelW, rowH)
                 .text("自动备份")
                 .fontSize(fs(13.0f))
-                .lineHeight(labelTextH)
+                .lineHeight(rowH)
                 .fontWeight(600)
                 .color(t.colors.textPrimary)
+                .verticalAlign(core::VerticalAlign::Center)
                 .maxWidth(labelW)
                 .overflow(core::TextOverflow::Ellipsis)
-                .clip()
                 .build();
             ui_kit::wswitch(ui, id + ".sw", in.cfg.hourlyBackupEnabled,
                             28.0f + labelW + roundFs(16.0f),
@@ -1476,7 +1476,7 @@ void drawLogViewCard(const CardDrawArgs& args) {
                 .build();
 
             const float btnW = 96.0f;
-            cardTitle(ui, id, t, 16.0f, w - 56.0f - btnW - 12.0f, 22.0f, 22.0f,
+            cardTitle(ui, id, t, 16.0f, w - 56.0f - (btnW + 8.0f) * 2.0f, 22.0f, 22.0f,
                       "运行日志（末尾 100 行）");
             components::button(ui, id + ".refresh")
                 .position(w - 28.0f - btnW, 14.0f)
@@ -1491,6 +1491,21 @@ void drawLogViewCard(const CardDrawArgs& args) {
                 .radius(t.sizes.radiusSmall)
                 .border(1.0f, t.colors.borderDefault)
                 .onClick([f = a.requestLogTailReload] { f(); })
+                .build();
+            // 清理日志（need#549）：清空日志文件，与刷新同排同规格
+            components::button(ui, id + ".clear")
+                .position(w - 28.0f - (btnW + 8.0f) * 2.0f, 14.0f)
+                .size(btnW, 28.0f)
+                .text("清理日志")
+                .icon(0xF2ED)  // fa-trash-can
+                .fontSize(fs(12.0f))
+                .theme(compTheme, /*primary=*/false)
+                .colors(t.colors.surfaceElevated, t.colors.hover,
+                        t.colors.active)
+                .textColor(t.colors.textPrimary)
+                .radius(t.sizes.radiusSmall)
+                .border(1.0f, t.colors.borderDefault)
+                .onClick([f = a.clearLogFile] { f(); })
                 .build();
             const float areaTop = roundFs(48.0f);
             components::scrollView(ui, id + ".scroll")

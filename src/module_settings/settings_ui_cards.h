@@ -125,6 +125,7 @@ struct SettingsCardActions {
     std::function<void(bool)> applyPreventSleepEnabled;        // need575 防系统休眠开关（仅 Windows 真实生效）
     std::function<void(bool)> applyNotepadAssocEnabled;      // 记事本文件关联开关（F-18）
     std::function<void()> requestLogTailReload;               // 日志查看卡刷新
+    std::function<void()> clearLogFile;                       // 清理运行日志文件（need#549）
     std::function<void(float)> logViewScrolled;               // 日志查看卡内滚动
 
     // GitHub Sync 回调

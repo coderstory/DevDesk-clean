@@ -18,6 +18,7 @@
 #include "core/claude_proxy_service.h"
 #include "core/database.h"
 #include "core/event_bus.h"
+#include "core/logging.h"        // need#549 清理日志：clearFileOutput / addFileOutput / setLevel
 #include "core/module_interface.h"
 #include "core/paths.h"
 #include "core/service_locator.h"
@@ -6077,5 +6078,123 @@ REGISTER_TEST(settings_proxy_status_pills_match_title_row,
     DOCTEST_REQUIRE(checkAtScale("bug524_pill_130", 36.0f));
 
     mod->onStop();
+    return true;
+})
+
+// 清理日志（need#549）：日志查看卡必须有「清理日志」按钮且挂回调；点回调后
+// 日志文件被清空、查看区回空态。删掉按钮或 onClick 接线后本用例必红。
+REGISTER_TEST(settings_log_clear_button_empties_view,
+              "settings: 日志查看卡清理日志按钮存在且点击后查看区回空态", {
+    test_support::TestEnv env(kCfgPrefix, "logclear", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "logclear_cfg"));
+    test_support::AppDataEnv appdata("logclear");   // 日志文件隔离到临时 HOME
+
+    writeLogFile("CLEAR-SEED\n");
+    core::log::addFileOutput(::core::paths::logFile());
+    const core::log::Level prev = core::log::level();
+    core::log::setLevel(core::log::Level::Info);
+
+    std::unique_ptr<::core::Module> mod(create_settings_module());
+    mod->onStart();
+    eui::Screen screen{1600.0f, 1000.0f};
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 2));
+
+    eui::Ui ui;
+    ui.begin("logclear1");
+    mod->compose(ui, screen);
+    ui.end();
+    ui.layout(screen.width, screen.height);   // frame 断言必须真 layout
+    const auto* clear = ui.find("settings.tab.log.clear.bg");
+    DOCTEST_REQUIRE(clear != nullptr);
+    DOCTEST_REQUIRE(clear->onClick != nullptr);
+    // 与刷新同排且不重叠（清理在刷新左侧）
+    const auto* refresh = ui.find("settings.tab.log.refresh.bg");
+    DOCTEST_REQUIRE(refresh != nullptr);
+    DOCTEST_CHECK(std::fabs(clear->frame.y - refresh->frame.y) < 0.5f);
+    DOCTEST_CHECK(clear->frame.x + clear->frame.width <= refresh->frame.x + 0.5f);
+
+    // 点击：日志文件被清空（原内容不在了；后台线程可能有零星新行，不作 0 字节硬断言）
+    clear->onClick();
+    {
+        std::ifstream in(::core::paths::logFile(), std::ios::binary);
+        const std::string content((std::istreambuf_iterator<char>(in)),
+                                  std::istreambuf_iterator<char>());
+        DOCTEST_CHECK(content.find("CLEAR-SEED") == std::string::npos);
+    }
+
+    // 下一帧 compose 收割重读 → 旧内容从查看区消失；文件为空时走 empty 占位
+    auto renderedLines = [&]() -> std::vector<std::string> {
+        eui::Ui frame;
+        frame.begin("logclear2");
+        mod->compose(frame, screen);
+        frame.end();
+        frame.layout(screen.width, screen.height);
+        std::vector<std::string> out;
+        for (size_t i = 0;; ++i) {
+            const auto* e = frame.find("settings.tab.log.line." + std::to_string(i));
+            if (e == nullptr) break;
+            out.push_back(e->text);
+        }
+        return out;
+    };
+    bool seedGone = false;
+    for (int i = 0; i < 200 && !seedGone; ++i) {
+        bool hasSeed = false;
+        for (const auto& l : renderedLines()) {
+            if (l.find("CLEAR-SEED") != std::string::npos) hasSeed = true;
+        }
+        seedGone = !hasSeed;
+        if (!seedGone) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(seedGone);
+    // 旧内容清空后若无新行，查看区必须走空态占位（不是空白滚动区）
+    if (renderedLines().empty()) {
+        eui::Ui frame;
+        frame.begin("logclear3");
+        mod->compose(frame, screen);
+        frame.end();
+        frame.layout(screen.width, screen.height);
+        DOCTEST_CHECK(frame.find("settings.tab.log.empty") != nullptr);
+    }
+
+    mod->onStop();
+    core::log::setLevel(prev);
+    ::core::theme::setDark();
+    return true;
+})
+
+// 自动备份标签盒（need#549）：「自动备份」文本盒必须整行高承载 + 垂直居中、
+// 不被 clip 截字底——行盒高 28 而非旧字高盒 13×1.15≈15。
+REGISTER_TEST(settings_backup_label_box_fits_text,
+              "settings: 数据备份卡「自动备份」标签盒整行高 + 垂直居中 + 不 clip", {
+    namespace ms = module::settings;
+    test_support::TestEnv env(kCfgPrefix, "backuplabel", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "backuplabel_cfg"));
+
+    ms::SettingsConfig cfg;
+    std::string draft;
+    std::vector<std::string> tail;
+    ms::SettingsCardsIn in{cfg, draft, tail};
+    ms::SettingsCardActions a;
+
+    const float w = 1000.0f;
+    const float h = ms::roundFs(ms::kDatabaseBackupCardHeight);
+    eui::Ui ui;
+    ui.begin("backuplabel");
+    ms::CardDrawArgs args{ui, "settings.card.backup", w, h,
+                          ::core::theme::current(), 0.0f, 1000.0f, in, a};
+    ms::drawDatabaseBackupCard(args);
+    ui.end();
+    ui.layout(w, h);
+
+    const auto* label = ui.find("settings.card.backup.label");
+    DOCTEST_REQUIRE(label != nullptr);
+    DOCTEST_CHECK_EQ(label->text, std::string("自动备份"));
+    // 整行盒：盒高 = 行盒 28（非 15 字高盒），垂直居中，不 clip
+    DOCTEST_CHECK(std::fabs(label->frame.height - ms::roundFs(28.0f)) < 0.5f);
+    DOCTEST_CHECK(label->verticalAlign == core::VerticalAlign::Center);
+    DOCTEST_CHECK_FALSE(label->clip);
     return true;
 })

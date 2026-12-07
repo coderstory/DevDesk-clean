@@ -624,7 +624,7 @@ public:
     }
 
     // need506 定稿：留白动画开关——写运行时镜像（home_anim 缝）+ 落库 + 唤醒 compose。
-    // 即时生效：下一帧首页重画/移除；泵随 pumpWanted 自动挂/撤。
+    // 即时生效：下一帧首页重画/移除；泵随 wantsPlay 自动挂/撤。
     void applyHomeAnimEnabled(bool on) {
         cfg_.homeAnimEnabled = on;
         ::home_anim::setEnabled(on);
@@ -2188,6 +2188,12 @@ private:
         a.applyPreventSleepEnabled = [this](bool on) { applyPreventSleepEnabled(on); };
         a.applyNotepadAssocEnabled = [this](bool on) { applyNotepadAssocEnabled(on); };
         a.requestLogTailReload = [this] { logTailDirty_ = true; };
+        a.clearLogFile = [this] {
+            ::core::log::clearFileOutput();
+            logViewScrollOffset_ = 0.0f;
+            logTailDirty_ = true;
+            setStatus("运行日志已清理");
+        };
         a.logViewScrolled = [this](float v) { logViewScrollOffset_ = v; };
 
         // GitHub Sync 回调

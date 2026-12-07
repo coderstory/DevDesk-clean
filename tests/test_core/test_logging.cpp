@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
 #include <system_error>
 
 REGISTER_TEST(logging_set_get_level, "logging: set/get level", {
@@ -88,5 +90,51 @@ REGISTER_TEST(logging_rotate_by_size, "logging: 超阈值轮转 + 保留份数�
     std::filesystem::remove(r1, ec);
     std::filesystem::remove(r2, ec);
     std::filesystem::remove(base, ec);
+    return true;
+})
+
+// 清理日志（need#549）：clearFileOutput 必须清掉当前文件与 .1/.2 轮转副本，
+// 且写句柄原样恢复——清完再写的新行落回同一路径（否则「清理」后再也不记日志）。
+REGISTER_TEST(logging_clear_file_output, "logging: clearFileOutput 截空主文件与轮转副本并可继续写", {
+    const auto base = test_temp::tempPath("devdesk_test_clear.log");
+    const auto r1 = std::filesystem::path(base.string() + ".1");
+    const auto r2 = std::filesystem::path(base.string() + ".2");
+    std::error_code ec;
+    std::filesystem::remove(base, ec);
+    std::filesystem::remove(r1, ec);
+    std::filesystem::remove(r2, ec);
+    { std::ofstream(r1, std::ios::trunc) << "OLD-1"; }
+    { std::ofstream(r2, std::ios::trunc) << "OLD-2"; }
+
+    core::log::addFileOutput(base);
+    core::log::setLevel(core::log::Level::Info);
+    core::log::logMessage(core::log::Level::Info, "before-clear");
+    {
+        std::ifstream in(base, std::ios::binary);
+        std::string got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        DOCTEST_CHECK(got.find("before-clear") != std::string::npos);
+    }
+
+    core::log::clearFileOutput();
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(r1));  // 轮转副本一并清
+    DOCTEST_CHECK_FALSE(std::filesystem::exists(r2));
+    {
+        std::ifstream in(base, std::ios::binary);
+        DOCTEST_CHECK(in.peek() == std::ifstream::traits_type::eof());  // 主文件已截空
+    }
+
+    // 写句柄已重开：清完继续写，新行落回同一路径
+    core::log::logMessage(core::log::Level::Info, "after-clear");
+    std::string after;
+    {
+        std::ifstream in(base, std::ios::binary);
+        after.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }
+    DOCTEST_CHECK(after.find("after-clear") != std::string::npos);
+    DOCTEST_CHECK(after.find("before-clear") == std::string::npos);
+
+    std::filesystem::remove(base, ec);
+    std::filesystem::remove(r1, ec);
+    std::filesystem::remove(r2, ec);
     return true;
 })

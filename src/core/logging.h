@@ -13,6 +13,9 @@ Level level();
 
 void addFileOutput(const std::filesystem::path& file);
 
+// 清空当前日志文件及其轮转副本（.1/.2），写句柄原样恢复。
+void clearFileOutput();
+
 void addConsoleOutput();
 
 void logMessage(Level level, const std::string& message,
