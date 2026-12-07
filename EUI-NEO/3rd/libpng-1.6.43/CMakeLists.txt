@@ -616,7 +616,6 @@ set(libpng_sources
     pngerror.c
     pngget.c
     pngmem.c
-    pngpread.c
     pngread.c
     pngrio.c
     pngrtran.c

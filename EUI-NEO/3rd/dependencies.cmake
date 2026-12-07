@@ -486,19 +486,12 @@ endif()
 
 add_library(eui_zlib STATIC
     "${EUI_ZLIB_DIR}/adler32.c"
-    "${EUI_ZLIB_DIR}/compress.c"
     "${EUI_ZLIB_DIR}/crc32.c"
     "${EUI_ZLIB_DIR}/deflate.c"
-    "${EUI_ZLIB_DIR}/gzclose.c"
-    "${EUI_ZLIB_DIR}/gzlib.c"
-    "${EUI_ZLIB_DIR}/gzread.c"
-    "${EUI_ZLIB_DIR}/gzwrite.c"
     "${EUI_ZLIB_DIR}/inflate.c"
-    "${EUI_ZLIB_DIR}/infback.c"
     "${EUI_ZLIB_DIR}/inftrees.c"
     "${EUI_ZLIB_DIR}/inffast.c"
     "${EUI_ZLIB_DIR}/trees.c"
-    "${EUI_ZLIB_DIR}/uncompr.c"
     "${EUI_ZLIB_DIR}/zutil.c"
 )
 target_include_directories(eui_zlib PUBLIC
