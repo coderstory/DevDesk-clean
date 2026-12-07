@@ -19,6 +19,7 @@
 #include "ui_kit/glass.h"
 #include "ui_kit/jelly.h"
 #include "ui_kit/metrics.h"
+#include "ui_kit/wswitch.h"
 #include "ui_kit/wtab.h"
 
 #include <components/button.h>
@@ -584,6 +585,16 @@ core::Result<void> ScheduleListUi::setRuleEnabled(int64_t ruleId, bool enabled) 
     return core::Result<void>::ok();
 }
 
+void ScheduleListUi::toggleRuleEnabled(int64_t ruleId, bool enabled) {
+    const auto r = setRuleEnabled(ruleId, enabled);
+    if (r.isFail()) {
+        error_ = (enabled ? "启用失败：" : "停用失败：") + r.errorMessage();
+        return;
+    }
+    error_.clear();
+    reload(static_cast<int64_t>(core::time::nowUnix()));
+}
+
 void ScheduleListUi::setTab(int tab) {
     const int clamped = std::clamp(tab, 0, 1);
     if (clamped == activeTab_) {
@@ -1068,9 +1079,13 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                         .build();
                     nameX += core::theme::scaled(24.0f);
                 }
+                // 启停开关（need552）：用户规则且未归档才有；占位从名称宽里扣
+                const bool showEnableSwitch = interactive && !row.archived;
+                const float switchFootprint =
+                    showEnableSwitch ? core::theme::scaled(52.0f) : 0.0f;
                 const float nameW = std::max(
                     core::theme::scaled(60.0f),
-                    innerW - (nameX - padX) - chipW - tagW -
+                    innerW - (nameX - padX) - chipW - tagW - switchFootprint -
                         core::theme::scaled(tagText != nullptr ? 16.0f : 8.0f));
                 ui.text(id + ".name")
                     .position(nameX, padY)
@@ -1118,6 +1133,15 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                         .color(t.colors.textSecondary)
                         .build();
                 }
+                // 启停开关（need552）的几何在此算好（名称宽已按占位扣除），元素
+                // 本体在命中面之后建（见 content 尾部）——EUI 兄弟命中逆序，排在
+                // 命中面前面会被整卡命中面吃掉点击，拨开关变成开编辑弹窗。
+                const float switchX = cardW - padX - chipW -
+                    (chipW > 0.0f ? core::theme::scaled(8.0f) : 0.0f) -
+                    core::theme::scaled(44.0f);
+                const float switchY =
+                    padY + (core::theme::scaled(kNameRowH) -
+                            core::theme::scaled(24.0f)) * 0.5f;
 
                 // ---- 摘要（12/400 textSecondary，最多 2 行省略）----
                 const int lines = estimateLines(row.summary, innerW,
@@ -1269,9 +1293,10 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                     .build();
 
                 // 命中面（池140：卡面零控件，命中面即整卡；bug 150 口径）——
-                // EUI 兄弟命中逆序遍历、后建者先命中，命中面必须建在卡 stack
-                // 内**最后**。用户/归档卡 = 点击开编辑弹窗 + cursor Hand；系统卡
-                // 只读 = 无 onClick、cursor Arrow、仅 hover 浏览反馈。
+                // EUI 兄弟命中逆序遍历、后建者先命中，命中面须建在卡内布局内容
+                // 之后；need552 起用户卡启停开关再叠在命中面之后（否则开关点击
+                // 被命中面吞掉）。用户/归档卡 = 点击开编辑弹窗 + cursor Hand；
+                // 系统卡只读 = 无 onClick、cursor Arrow、仅 hover 浏览反馈。
                 auto hit = ui.rect(id + ".hit")
                                .position(0.0f, 0.0f)
                                .size(cardW, cardH)
@@ -1288,6 +1313,16 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                     });
                 }
                 hit.build();
+                // 启停开关必须建在命中面之后（EUI 兄弟命中逆序）：排在前面会被
+                // 整卡命中面吃掉点击。
+                if (showEnableSwitch) {
+                    ui_kit::wswitch(
+                        ui, id + ".enabled", row.enabled, switchX, switchY,
+                        core::theme::scaled(44.0f), core::theme::scaled(24.0f), t,
+                        [this, ruleId = row.ruleId](bool v) {
+                            toggleRuleEnabled(ruleId, v);
+                        });
+                }
             })
             .build();
     };

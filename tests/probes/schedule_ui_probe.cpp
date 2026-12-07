@@ -363,10 +363,19 @@ int main(int argc, char* argv[]) {
                       << ".hit 命中面 ≠ 整卡几何\n";
             *ok = false;
         }
-        if (card->children.empty() ||
-            card->children.back()->id != cardId + ".hit") {
+        // need552：用户卡启停开关必须建在命中面之后（同 z 逆序命中），命中面
+        // 因此退到倒数第二；无开关卡命中面仍是最后子级。
+        const bool lastIsSwitch =
+            !card->children.empty() &&
+            card->children.back()->id == cardId + ".enabled";
+        const bool hitIsLast = !card->children.empty() &&
+                               card->children.back()->id == cardId + ".hit";
+        const bool hitIsSecondLast =
+            lastIsSwitch && card->children.size() >= 2 &&
+            card->children[card->children.size() - 2]->id == cardId + ".hit";
+        if (!hitIsLast && !hitIsSecondLast) {
             std::cerr << "schedule_ui_probe: " << cardId
-                      << ".hit 不是卡 stack 最后子级（EUI 兄弟命中逆序，命中面"
+                      << ".hit 不是卡 stack 尾/尾二子级（EUI 兄弟命中逆序，命中面"
                          "被截走 = 果冻/点卡实机失效，bug 150 口径）\n";
             *ok = false;
         }
@@ -533,6 +542,7 @@ int main(int argc, char* argv[]) {
     expectNoNode("schedule.list.user.0.edit", &passed);
     expectNoNode("schedule.list.user.0.delete", &passed);
     expectNoNode("schedule.list.user.0.switch", &passed);
+    expectNode("schedule.list.user.0.enabled.track", &passed);  // need552 卡头启停开关
     expectHitSurface("schedule.list.user.0", /*clickable=*/true, &passed);
     // 列数断点（池140 §3.1）：列数由当前窗口内容宽推导，列宽走瀑布公式
     {
@@ -560,7 +570,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (passed) std::cout << "B PASS TAB 切换 + 列数断点（列数 " << cols
-                              << "）+ 卡面零操作钮\n";
+                              << "）+ 卡面仅卡头启停开关（need552）\n";
     }
 
     // ---------- C. 用户卡果冻命中面级断言（bug 150 核心）----------

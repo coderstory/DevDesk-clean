@@ -1,8 +1,9 @@
 // src/module_schedule/schedule_ui_list.h
 // 定时页（池140 瀑布流重设计）：页头（标题/运行历史/新建唯一入口）固定 +
 // 「系统定时/用户定时」tab 行（wtab，need501 B 底部下划线式）+ 唯一滚动区内瀑布流卡片（列数随宽
-// 断点）。卡面零操作钮：用户/归档卡整卡可点开编辑弹窗（启停/删除收进弹窗），
-// 系统卡只读不可点。一次性已执行折叠区并入用户 TAB 滚动区尾部 + 运行历史抽屉。
+// 断点）。卡面操作面：仅卡头启停开关（need552，用户规则可用；归档与系统项无），
+// 整卡点击开编辑弹窗，删除等其余动作收进弹窗；系统卡只读不可点。一次性已执行
+// 折叠区并入用户 TAB 滚动区尾部 + 运行历史抽屉。
 //
 // 分层：装配/摘要/时刻文本是纯函数（无 IO 无时钟，「现在」由调用方注入），
 // 测试直接驱动；ScheduleListUi 持有 store/providers 引用做 IO 与绘制。
@@ -96,6 +97,8 @@ public:
     // 开关切换落库（compose 的 toggleSwitch onChange 调用点）。
     // 失败 → fail（调用方弹提示），列表状态不变、不回写假开关。
     core::Result<void> setRuleEnabled(int64_t ruleId, bool enabled);
+    // 卡头开关入口（need552）：落库 + 重载；失败标 error_
+    void toggleRuleEnabled(int64_t ruleId, bool enabled);
 
     // 打开运行历史抽屉：经 store 读全部未软删规则（含归档行）的 runs+投递，
     // assembleHistory 装配后置 open。规则清单读失败 → error_ 且不开抽屉；

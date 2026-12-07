@@ -242,14 +242,20 @@ REGISTER_TEST(schedule_list_card_hit_hover_wired,
     DOCTEST_CHECK(std::fabs(hit->frame.y - card->frame.y) < 0.01f);
     DOCTEST_CHECK(std::fabs(hit->frame.width - card->frame.width) < 0.01f);
     DOCTEST_CHECK(std::fabs(hit->frame.height - card->frame.height) < 0.01f);
-    // z 序：命中面是卡 stack 最后一个直接子级（后建者先命中）。
+    // z 序：静态内容在前，命中面其后；need552 起用户卡头启停开关又排在命中面
+    // 之后（EUI 兄弟命中逆序，后建者先命中——开关在命中面前面会被整卡点击吞掉）。
     // children 持全路径 id（frame scope 前缀），比对尾段。
-    DOCTEST_REQUIRE(!card->children.empty());
+    DOCTEST_REQUIRE(card->children.size() >= 2);
+    auto endsWith = [](const std::string& id, const std::string& suffix) {
+        return id.size() >= suffix.size() &&
+               id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
     const std::string wantHit = "schedule.list.user.0.hit";
+    const std::string wantSwitch = "schedule.list.user.0.enabled";
     const std::string& lastId = card->children.back()->id;
-    DOCTEST_CHECK(lastId.size() >= wantHit.size() &&
-                  lastId.compare(lastId.size() - wantHit.size(), wantHit.size(),
-                                 wantHit) == 0);
+    DOCTEST_CHECK(endsWith(lastId, wantSwitch));
+    const std::string& secondLastId = card->children[card->children.size() - 2]->id;
+    DOCTEST_CHECK(endsWith(secondLastId, wantHit));
     // 进/出 hover 双向触发不崩（卡 hover 集合维护路径贯通）
     hit->onHoverChanged(true);
     hit->onHoverChanged(false);
@@ -289,7 +295,8 @@ REGISTER_TEST(schedule_list_empty_provider_registry_ok,
 })
 
 // 防：TAB/瀑布重设计后结构回归（池140）——默认「系统定时」TAB、切换渲染
-// 用户卡、列数随内容宽断点（520/1080/1660 → 1/2/3/4 列）、卡面零操作钮、
+// 用户卡、列数随内容宽断点（520/1080/1660 → 1/2/3/4 列）、编辑/删除钮仍收进
+// 弹窗（need552 卡头启停开关除外）、
 // 列宽 = (内容宽 − 列距×(列数−1))/列数。
 REGISTER_TEST(schedule_list_tabs_and_masonry_columns,
               "schedule TAB 与瀑布列数：默认系统 TAB、切换渲染、断点与列宽公式", {
@@ -332,7 +339,7 @@ REGISTER_TEST(schedule_list_tabs_and_masonry_columns,
     DOCTEST_CHECK(frame.find("schedule.list.tab.1.text") != nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.tabcount") != nullptr);
 
-    // 切用户 TAB：卡出现，卡面零操作钮（编辑/删除/开关都收进弹窗）
+    // 卡面：编辑/删除钮仍收进弹窗；need552 起卡头有启停开关（.enabled）
     listUi.setTab(1);
     composeFrame(listUi, frame, screen, "tabs_user");
     auto* card = frame.find("schedule.list.user.0");
@@ -341,6 +348,7 @@ REGISTER_TEST(schedule_list_tabs_and_masonry_columns,
     DOCTEST_CHECK(frame.find("schedule.list.user.0.edit") == nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.user.0.delete") == nullptr);
     DOCTEST_CHECK(frame.find("schedule.list.user.0.switch") == nullptr);
+    DOCTEST_CHECK(frame.find("schedule.list.user.0.enabled.track") != nullptr);
     // 列几何：内容宽 1160 → 3 列，列宽 = (1160 − 2×8)/3（卡距 8，need219 §4.3）
     const float expectColW = (1160.0f - 16.0f) / 3.0f;
     DOCTEST_CHECK(std::fabs(card->frame.width - expectColW) < 0.01f);
@@ -831,5 +839,108 @@ REGISTER_TEST(schedule_list_card_jelly_layer_and_tint,
         // 不跳回时间线基线 12）
         DOCTEST_CHECK(bg->radius >= 13.5f);
     }
+    return true;
+})
+
+// need552：用户规则卡头启停开关。删除 showEnableSwitch 分支或接线后本用例必红。
+//   ① 用户卡有 .enabled 开关，归档卡与系统项没有；
+//   ② 拨关 → 落库 enabled=0 + 卡面出现「已停用」tag；
+//   ③ 拨开 → 落库 enabled=1 + tag 消失。
+REGISTER_TEST(schedule_list_header_enable_switch,
+              "schedule 卡头启停开关：用户卡有/归档与系统无、关启落库并翻卡面 tag", {
+    auto opened = openMigrated("hdrenable");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+
+    // 用户规则（启用态默认开）
+    const auto userRule = store.createRule(makeRule("可停用", 0, 1761000000));
+    DOCTEST_REQUIRE(userRule.isOk());
+    const int64_t userRuleId = userRule.value().id;
+    // 归档规则：一次性已执行归档（enabled=0）
+    RuleRecord once = makeRule("已归档", 0, 1761500000);
+    once.kind = "once";
+    once.specJson = R"({"at":1761500000})";
+    once.archivedAt = 1761000060;
+    DOCTEST_REQUIRE(store.createRule(once).isOk());
+
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    eui::Ui frame;
+    listUi.setTab(1);
+    composeFrame(listUi, frame, screen, "hdrenable_user");
+
+    // ① 用户卡有开关（track 节点），且开关打开态
+    DOCTEST_CHECK(frame.find("schedule.list.user.0.enabled.track") != nullptr);
+    DOCTEST_CHECK(frame.find("schedule.list.user.0.tag") == nullptr);  // 启用态无「已停用」tag
+    // 归档卡展开后仍无开关
+    listUi.setArchiveExpanded(true);
+    composeFrame(listUi, frame, screen, "hdrenable_archive");
+    DOCTEST_CHECK(frame.find("schedule.list.archive.0") != nullptr);
+    DOCTEST_CHECK(frame.find("schedule.list.archive.0.enabled.track") == nullptr);
+
+    // ② 拨关：点轨道 → toggleRuleEnabled(false) → 落库 + 重载
+    const auto* track = frame.find("schedule.list.user.0.enabled.track");
+    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_CHECK(track->id.rfind("schedule.list.user.0.enabled.track") != std::string::npos);
+    // wswitch 轨道挂 onClick，next = !on = false
+    DOCTEST_REQUIRE(track->onClick != nullptr);
+    track->onClick();
+    const auto off = store.getRule(userRuleId);
+    DOCTEST_REQUIRE(off.isOk());
+    DOCTEST_CHECK_FALSE(off.value().enabled);
+    DOCTEST_CHECK(listUi.errorText().empty());
+    composeFrame(listUi, frame, screen, "hdrenable_off");
+    DOCTEST_CHECK(frame.find("schedule.list.user.0.tag") != nullptr);  // 卡面「已停用」
+    const auto* offTag = frame.find("schedule.list.user.0.tag.label");
+    DOCTEST_REQUIRE(offTag != nullptr);
+    DOCTEST_CHECK_EQ(offTag->text, std::string("已停用"));
+
+    // ③ 拨开：再点一次 → 落库 enabled=1 + tag 消失
+    const auto* trackOn = frame.find("schedule.list.user.0.enabled.track");
+    DOCTEST_REQUIRE(trackOn != nullptr);
+    DOCTEST_REQUIRE(trackOn->onClick != nullptr);
+    trackOn->onClick();
+    const auto on = store.getRule(userRuleId);
+    DOCTEST_REQUIRE(on.isOk());
+    DOCTEST_CHECK(on.value().enabled);
+    composeFrame(listUi, frame, screen, "hdrenable_on");
+    DOCTEST_CHECK(frame.find("schedule.list.user.0.tag") == nullptr);
+    return true;
+})
+
+// need552：系统项（只读）无启停开关——锁图标名行不得出现 .enabled。
+REGISTER_TEST(schedule_list_system_row_has_no_enable_switch,
+              "schedule 系统项卡：只读无启停开关", {
+    auto opened = openMigrated("sysnsw");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    struct StaticSource : module::schedule::ScheduleProvider {
+        std::vector<module::schedule::ScheduleItemView> items() const override {
+            module::schedule::ScheduleItemView v;
+            v.source = "release";
+            v.key = "release:task:1:precheck";
+            v.title = "上线提醒";
+            v.summary = "每工作日 09:30";
+            v.nextFireAt = 1763000000;
+            return {v};
+        }
+    };
+    DOCTEST_REQUIRE(providers.registerProvider(std::make_unique<StaticSource>()).isOk());
+    ScheduleListUi listUi(store, providers);
+    listUi.reload(1760000000);
+    DOCTEST_REQUIRE_EQ(listUi.assembly().systemRows.size(), static_cast<size_t>(1));
+
+    const eui::Screen screen = makeScreen();
+    eui::Ui frame;
+    listUi.setTab(0);
+    composeFrame(listUi, frame, screen, "sysnsw");
+    DOCTEST_CHECK(frame.find("schedule.list.sys.0") != nullptr);
+    DOCTEST_CHECK(frame.find("schedule.list.sys.0.enabled.track") == nullptr);
+    DOCTEST_CHECK(frame.find("schedule.list.sys.0.lock") != nullptr);
     return true;
 })
