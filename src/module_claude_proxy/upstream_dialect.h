@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 
+#include "core/llm_upstream_url.h"
 #include "provider_config.h"   // AuthField（鉴权头三态）
 
 namespace module::claude {
@@ -55,5 +56,12 @@ std::string stripOneMSuffix(const std::string& model);
 // 请求体顶层 "model" 按 stripOneMSuffix 归一。解析失败/无 model/无标记 → false
 // 且 body 不变（字节级零扰动）。
 bool normalizeModelInBody(std::string& body);
+
+// 上游 URL 拼接（探测 / 缓冲转发 / 流式转发三处同源）；口径在 core，与 agent 直连
+// 通道共用（bug#544）。
+inline std::string joinUpstreamUrl(const std::string& baseUrl,
+                                   const std::string& pathOrUrl) {
+    return core::joinLlmUpstreamUrl(baseUrl, pathOrUrl);
+}
 
 } // namespace module::claude

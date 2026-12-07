@@ -232,6 +232,18 @@ REGISTER_TEST(direct_llm_client_upstream_status_and_network_errors,
     return true;
 })
 
+REGISTER_TEST(direct_llm_client_base_url_with_v1,
+              "direct_llm_client: base 自带 /v1（OpenCode Go）不重复拼 /v1/v1/messages", {
+    test_support::FakeProfileSource profile;
+    profile.profile.baseUrl = "https://opencode.ai/zen/go/v1";
+    Capture cap;
+    module::agent::DirectLlmClient client(profile, cap.fn());
+    DOCTEST_REQUIRE(client.send({{"user", "[]"}}, "[]", "", "default").isOk());
+    DOCTEST_CHECK_EQ(cap.req.url, std::string("https://opencode.ai/zen/go/v1/messages"));
+    DOCTEST_CHECK_EQ(cap.req.headers.count("x-opencode-session"), size_t(1));
+    return true;
+})
+
 REGISTER_TEST(direct_llm_client_opencode_dialect,
               "direct_llm_client: opencode 方言 host 推断（x-opencode-session）+ [1M] 全网关剥", {
     const auto sendOnce = [](test_support::FakeProfileSource& profile,

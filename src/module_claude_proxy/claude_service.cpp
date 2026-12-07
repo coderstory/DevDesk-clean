@@ -218,7 +218,7 @@ ClaudeService::probeProfile(const Profile& profile, int timeoutMs,
     // base+path）。GET /v1/models 是 OpenAI 惯例，Anthropic-compatible 网关常不实现
     // ——实测 bailian 网关带有效 key 也 404，旧探测把好配置误报成「连通异常」。
     req.method = "POST";
-    req.url = stripTrailingSlash(profile.baseUrl) + "/v1/messages";
+    req.url = joinUpstreamUrl(profile.baseUrl, "/v1/messages");
     // 1-token ping；模型取该 profile 实际会用的（models_config 的 default 槽回落
     // profile.model），都没有则发占位名——上游 4xx 仍可区分「可达+鉴权已过」与
     // 「密钥/网络问题」（无 key 请求会被鉴权中间件 401 挡在路由之前）。

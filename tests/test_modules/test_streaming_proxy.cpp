@@ -30,6 +30,7 @@
 #include "platform/json.h"
 #include "proxy_router.h"
 #include "streaming_proxy.h"
+#include "upstream_dialect.h"
 
 #include <httplib.h>
 
@@ -425,6 +426,18 @@ REGISTER_TEST(streaming_path_and_url_join,
     DOCTEST_CHECK_EQ(buildUpstreamUrl("https://ignored.example",
                                       "http://127.0.0.1:1234/v1/messages"),
                      std::string("http://127.0.0.1:1234/v1/messages"));
+
+    // bug#544：base 自带 /v1（OpenCode Go）时不重复拼出 /v1/v1/messages
+    using module::claude::joinUpstreamUrl;
+    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://opencode.ai/zen/go/v1", "/v1/messages"),
+                     std::string("https://opencode.ai/zen/go/v1/messages"));
+    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://opencode.ai/zen/go/v1/", "v1/messages"),
+                     std::string("https://opencode.ai/zen/go/v1/messages"));
+    // 非 /v1/ 开头的路径不动 base
+    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://opencode.ai/zen/go/v1", "/health"),
+                     std::string("https://opencode.ai/zen/go/v1/health"));
+    DOCTEST_CHECK_EQ(joinUpstreamUrl("https://api.anthropic.com", "/v1/messages"),
+                     std::string("https://api.anthropic.com/v1/messages"));
     return true;
 })
 

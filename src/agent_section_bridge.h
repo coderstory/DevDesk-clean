@@ -27,8 +27,9 @@ namespace app::agent_section {
 struct SectionMeasure {
     int taskCount = -1;
     bool storeReady = false;
-    // 区头下错误/引导行占位（agent 侧 pageError_ 非空时网格体被压低的行数）
-    int errorRows = 0;   // 0=无 1=错误行 2=错误行+引导行
+    // 区头下错误行占位（agent 侧 pageError_ 非空时网格体被压低的行数）；
+    // 主页不再渲染「去 Claude 页」引导行（老板令 2026-12-06）
+    int errorRows = 0;   // 0=无 1=错误行
 };
 
 // ── 布局协议常量（宿主与 agent 端共用唯一真源；均为 scaled 前基准 px）──

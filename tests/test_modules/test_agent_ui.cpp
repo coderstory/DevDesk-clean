@@ -3982,25 +3982,20 @@ REGISTER_TEST(agent_ui_detail_error_hint_only_two_classes,
     return true;
 })
 
-REGISTER_TEST(agent_ui_page_error_hint_navigates_to_claude,
-              "agent_ui: 页内错误行同属「LLM 配置不可用」→ 同样「去 Claude 页」引导（弹窗外路径）", {
-    test_support::TestDb tdb("agentui", "pagehint");
+REGISTER_TEST(agent_ui_page_no_llm_config_check,
+              "agent_ui: 主页不校验 LLM 配置——run 的「LLM 配置不可用」错误不上页内错误行（刷新后仍不上）", {
+    test_support::TestDb tdb("agentui", "pagenollmcheck");
     test_support::FakeProfileSource profile;
     ToolGuard statsGuard{"app.stats", "app.notify"};
     core::ToolRegistry::instance().unregisterTool("app.stats");
     core::ToolRegistry::instance().unregisterTool("app.notify");
     module::agent::AgentStore store(tdb.handle());
-    auto created = store.createTask("页内引导任务", "g", "manual", "default", 10, false);
+    auto created = store.createTask("主页不校验任务", "g", "manual", "default", 10, false);
     DOCTEST_REQUIRE(created.isOk());
     const std::string tid = std::to_string(created.value());
-    // 配置不可用类错误两条 run（同一任务，最新在前）
-    auto r1 = store.startRun(created.value());
-    DOCTEST_REQUIRE(r1.isOk());
-    DOCTEST_REQUIRE(store.finishRun(r1.value(), "failed", 1, int64_t(10),
-                                    int64_t(1), kSlotResolveErr).isOk());
-    auto r2 = store.startRun(created.value());
-    DOCTEST_REQUIRE(r2.isOk());
-    DOCTEST_REQUIRE(store.finishRun(r2.value(), "limited", 1, int64_t(10),
+    auto r = store.startRun(created.value());
+    DOCTEST_REQUIRE(r.isOk());
+    DOCTEST_REQUIRE(store.finishRun(r.value(), "failed", 1, int64_t(10),
                                     int64_t(1), kNoProfileErr).isOk());
 
     module::agent::AgentModule::Deps deps;
@@ -4009,161 +4004,18 @@ REGISTER_TEST(agent_ui_page_error_hint_navigates_to_claude,
     module::agent::AgentModule mod(deps);
     mod.onStart();
 
+    // 首帧：任务卡片照常在，错误行与「去 Claude 页」引导都不出现
     eui::Ui ui;
-    composeTo(ui, mod, kScreen, "agent_ui_pagehint1");
-    const auto* pageErr = ui.find("agent.section.error");
-    DOCTEST_REQUIRE_MESSAGE(pageErr != nullptr,
-                            "run 的配置不可用错误未同步到页内错误行（弹窗外零可见出口）");
-    DOCTEST_CHECK(pageErr->text.rfind("LLM 配置不可用", 0) == 0);
-    const auto* hint = ui.find("agent.section.error.hint");
-    DOCTEST_REQUIRE_MESSAGE(hint != nullptr, "页内错误行下缺「去 Claude 页」引导");
-    DOCTEST_CHECK_MESSAGE(hint->text.find("去 Claude 页") != std::string::npos,
-                          "引导文案缺「去 Claude 页」，实测: " + hint->text);
-    DOCTEST_REQUIRE_MESSAGE(hint->onClick != nullptr, "页内引导不可点（缺 onClick）");
+    composeTo(ui, mod, kScreen, "agent_ui_pagenollmcheck1");
+    DOCTEST_CHECK(ui.find("agent.task." + tid + ".toggle") != nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.error") == nullptr);
+    DOCTEST_CHECK(ui.find("agent.section.error.hint") == nullptr);
 
-    // 几何：引导行在错误行之下、网格体在其下（need#533 组件骨架同序）
-    const auto* gridBody = ui.find("agent.section.body");
-    DOCTEST_REQUIRE(gridBody != nullptr);
-    DOCTEST_CHECK(pageErr->frame.y + pageErr->frame.height <=
-                  hint->frame.y + 0.5f);
-    DOCTEST_CHECK(hint->frame.y + hint->frame.height <=
-                  gridBody->frame.y + 0.5f);   // 引导行底 ≤ 网格体顶（下一个块）
-
-    // 点击引导 → Router 切 Claude 页（AgentModule 为非 Router 组件）
-    ::core::Router router;
-    StubPageModule claudePage(core::PageId::ClaudeProxy);
-    router.registerModule(&claudePage);
-    test_support::ScopedAppRouter scoped(&router);
-    DOCTEST_REQUIRE(clickId(ui, "agent.section.error.hint"));
-    DOCTEST_CHECK_MESSAGE(router.currentPage() == ::core::PageId::ClaudeProxy,
-                          "点击页内引导未跳转 Claude 页，实测: " +
-                              std::string(::core::pageIdToString(
-                                  router.currentPage())));
-
-    mod.onStop();
-    return true;
-})
-
-// Task 4 补：页内错误行「已展示过的 run 不再回弹」——用户用成功动作清掉错误行后，
-// 只要那条 run 还是任务的最近一次 run，后续 refreshData（启停/事件/轮询任一触发）
-// 不得把同一份旧错误重新顶回来（旧行为：轮询见 pageError_ 为空即重新同步，粘到有新
-// run 为止）。判据三段：①首帧出现；②清除 + **触发一次 refreshData** 后仍为空；
-// ③真来了新 run 的失败 → 必须重新出现（防「一律静默」把诊断出口也修死）。
-// ②必须带触发条件：只清不刷新时 refreshData 根本不跑（既有用例的绿灯是巧合），
-// 回弹只在「清除 + 任一刷新触发」同时成立时发生。
-REGISTER_TEST(agent_ui_page_error_no_rebound_until_new_run,
-              "agent_ui: 页内错误行已展示的 run 不回弹（清除后刷新仍空；新 run 失败要重现）", {
-    test_support::TestDb tdb("agentui", "pagenorebound");
-    test_support::FakeProfileSource profile;
-    ToolGuard statsGuard{"app.stats", "app.notify"};
-    core::ToolRegistry::instance().unregisterTool("app.stats");
-    core::ToolRegistry::instance().unregisterTool("app.notify");
-    module::agent::AgentStore store(tdb.handle());
-    auto created = store.createTask("回弹检查任务", "g", "manual", "default", 10, false);
-    DOCTEST_REQUIRE(created.isOk());
-    const std::string tid = std::to_string(created.value());
-    auto r1 = store.startRun(created.value());
-    DOCTEST_REQUIRE(r1.isOk());
-    DOCTEST_REQUIRE(store.finishRun(r1.value(), "failed", 1, int64_t(10),
-                                    int64_t(1), kNoProfileErr).isOk());
-
-    module::agent::AgentModule::Deps deps;
-    deps.db = &tdb.handle();
-    deps.profileSource = &profile;
-    module::agent::AgentModule mod(deps);
-    mod.onStart();
-
-    // ① 首帧：run 的配置不可用错误同步到页内错误行（既有行为，别修坏）
-    eui::Ui ui1;
-    composeTo(ui1, mod, kScreen, "agent_ui_pagenorebound1");
-    DOCTEST_REQUIRE_MESSAGE(ui1.find("agent.section.error") != nullptr,
-                            "首帧页内错误行缺失（同步路径被修坏）");
-
-    // ② 用户清除 + 触发刷新：启停成功会清错误行并置 tasksDirty_，下一帧必进
-    //    refreshData —— 旧行为下同一份旧错误就在这里回弹。
-    DOCTEST_REQUIRE_MESSAGE(clickId(ui1, "agent.task." + tid + ".toggle"),
-                            "启停 chip 缺失");
+    // 触发一次刷新（启停成功）后仍不出现
+    DOCTEST_REQUIRE(clickId(ui, "agent.task." + tid + ".toggle"));
     eui::Ui ui2;
-    composeTo(ui2, mod, kScreen, "agent_ui_pagenorebound2");
-    DOCTEST_CHECK_MESSAGE(ui2.find("agent.section.error") == nullptr,
-                          "清除后旧 run 的错误回弹（同一条 run 被重复同步）");
-
-    // ③ 任务真跑了新一次且又失败 → 新错误必须重新出现（否则是「一律静默」）
-    auto r2 = store.startRun(created.value());
-    DOCTEST_REQUIRE(r2.isOk());
-    DOCTEST_REQUIRE(store.finishRun(r2.value(), "failed", 1, int64_t(10),
-                                    int64_t(1), kNoProfileErr).isOk());
-    DOCTEST_REQUIRE_MESSAGE(clickId(ui2, "agent.task." + tid + ".toggle"),
-                            "启停 chip 缺失（第二段）");
-    eui::Ui ui3;
-    composeTo(ui3, mod, kScreen, "agent_ui_pagenorebound3");
-    const auto* again = ui3.find("agent.section.error");
-    DOCTEST_REQUIRE_MESSAGE(again != nullptr,
-                            "新 run 的失败没有重新出现在页内错误行（诊断出口被误静默）");
-    DOCTEST_CHECK(again->text.find("LLM 配置不可用") != std::string::npos);
-
-    mod.onStop();
-    return true;
-})
-
-// Task 4 剩余项（「多任务同错时取 map 迭序第一条、不可复现」）—— 把语义钉死，
-// 使它可复现、可回归：① 多个任务各有「配置不可用」类错误时，页内错误行取
-// **taskId 最小者**（`latestRuns_` 是 `std::map<int64_t, ...>`，迭序确定 = 升序，
-// 不是随机）；② 用户清掉后同步循环**接着找别的任务**的错（不是「遇错即停」），
-// 另一个任务的错误顶上来；③ 两条都展示过 → 不再循环回第一条（`pageErrorRunId_`
-// 逐个记住已展示的 run）。
-REGISTER_TEST(agent_ui_page_error_multi_task_order,
-              "agent_ui: 页内错误行多任务语义（取 taskId 最小者 / 清除后下一个顶上 / 不循环）", {
-    test_support::TestDb tdb("agentui", "pagemulti");
-    test_support::FakeProfileSource profile;
-    ToolGuard statsGuard{"app.stats", "app.notify"};
-    core::ToolRegistry::instance().unregisterTool("app.stats");
-    core::ToolRegistry::instance().unregisterTool("app.notify");
-    module::agent::AgentStore store(tdb.handle());
-    // 两个任务 + 两条**文案不同**的配置不可用错误：可据文案分辨当前展示的是哪一条。
-    auto ta = store.createTask("多任务 A", "g", "manual", "default", 10, false);
-    DOCTEST_REQUIRE(ta.isOk());
-    auto tb = store.createTask("多任务 B", "g", "manual", "default", 10, false);
-    DOCTEST_REQUIRE(tb.isOk());
-    auto ra = store.startRun(ta.value());
-    DOCTEST_REQUIRE(ra.isOk());
-    DOCTEST_REQUIRE(store.finishRun(ra.value(), "failed", 1, int64_t(10),
-                                    int64_t(1), kNoProfileErr).isOk());
-    auto rb = store.startRun(tb.value());
-    DOCTEST_REQUIRE(rb.isOk());
-    DOCTEST_REQUIRE(store.finishRun(rb.value(), "failed", 1, int64_t(10),
-                                    int64_t(1), kSlotResolveErr).isOk());
-
-    module::agent::AgentModule::Deps deps;
-    deps.db = &tdb.handle();
-    deps.profileSource = &profile;
-    module::agent::AgentModule mod(deps);
-    mod.onStart();
-
-    // ① 首帧：取 taskId 最小（A）的错
-    eui::Ui ui1;
-    composeTo(ui1, mod, kScreen, "agent_ui_pagemulti1");
-    const auto* err1 = ui1.find("agent.section.error");
-    DOCTEST_REQUIRE(err1 != nullptr);
-    DOCTEST_CHECK_MESSAGE(err1->text.find(kNoProfileErr) != std::string::npos,
-                          "首帧未取 taskId 最小者的错误，实测: " + err1->text);
-
-    // ② 清除 + 触发一次 refreshData（启停成功）→ 同步循环接着找 → B 的错顶上
-    DOCTEST_REQUIRE(clickId(ui1, "agent.task." + std::to_string(ta.value()) + ".toggle"));
-    eui::Ui ui2;
-    composeTo(ui2, mod, kScreen, "agent_ui_pagemulti2");
-    const auto* err2 = ui2.find("agent.section.error");
-    DOCTEST_REQUIRE_MESSAGE(err2 != nullptr,
-                            "清除后未接着报另一个任务的错（遇错即停？）");
-    DOCTEST_CHECK_MESSAGE(err2->text.find(kSlotResolveErr) != std::string::npos,
-                          "顶上来的不是 B 任务的错误，实测: " + err2->text);
-
-    // ③ 再清一次 + 再刷新：两条都已展示过 → 错误行保持空（不循环回 A）
-    DOCTEST_REQUIRE(clickId(ui2, "agent.task." + std::to_string(ta.value()) + ".toggle"));
-    eui::Ui ui3;
-    composeTo(ui3, mod, kScreen, "agent_ui_pagemulti3");
-    DOCTEST_CHECK_MESSAGE(ui3.find("agent.section.error") == nullptr,
-                          "两条已展示过的错误循环回了（回弹 / 兜圈）");
+    composeTo(ui2, mod, kScreen, "agent_ui_pagenollmcheck2");
+    DOCTEST_CHECK(ui2.find("agent.section.error") == nullptr);
 
     mod.onStop();
     return true;

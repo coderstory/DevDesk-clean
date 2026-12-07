@@ -173,16 +173,7 @@ bool isStreamablePath(const std::string& path) {
 
 std::string buildUpstreamUrl(const std::string& baseUrl,
                              const std::string& pathOrUrl) {
-    const std::string p = json_scan::trim(pathOrUrl);
-    if (p.compare(0, 7, "http://") == 0 || p.compare(0, 8, "https://") == 0) {
-        return p;  // 已是绝对 URL
-    }
-    std::string base = baseUrl;
-    while (!base.empty() && base.back() == '/') base.pop_back();
-    std::string path = p;
-    if (path.empty()) path = "/";
-    if (path.front() != '/') path = "/" + path;
-    return base + path;
+    return module::claude::joinUpstreamUrl(baseUrl, json_scan::trim(pathOrUrl));
 }
 
 std::string buildUpstreamErrorFrame(const std::string& upstreamError) {

@@ -1236,42 +1236,6 @@ void AgentModule::refreshData() {
             taskRuns_[*detailTaskId_] = std::move(list);
         }
     }
-    // 配置不可用类错误（无激活 profile / 未配 Base URL / 未配 API Key / 槽位未配置）
-    // 同步到页内错误行：run 线程失败只 LOG_ERROR，不落 pageError_，弹窗外将零可见出口。
-    // 仅 pageError_ 为空时同步（用户动作的错误优先），且只认 needsClaudePageHint 那一类
-    // 前缀——普通失败（网络 / 上游 4xx）不上页内错误行。
-    // 已展示过的 runId 先剪枝：只保留「仍是某任务最近一次 run」的条目（任务再跑出新
-    // run → 旧 id 永不再匹配，留着只是无界增长）。
-    if (!pageErrorRunIds_.empty()) {
-        for (auto it = pageErrorRunIds_.begin(); it != pageErrorRunIds_.end();) {
-            bool stillLatest = false;
-            for (const auto& [taskId, run] : latestRuns_) {
-                (void)taskId;
-                if (run.id == *it) {
-                    stillLatest = true;
-                    break;
-                }
-            }
-            if (stillLatest) {
-                ++it;
-            } else {
-                it = pageErrorRunIds_.erase(it);
-            }
-        }
-    }
-    // 集合命中即跳过：那条 run 的错误用户已经看过（并被清除），同一份旧错误不回弹；
-    // 有别的任务/新 run 的错，循环照常接着找（不是「遇错即停」）。
-    if (pageError_.empty()) {
-        for (const auto& [taskId, run] : latestRuns_) {
-            (void)taskId;
-            if (pageErrorRunIds_.count(run.id) != 0) continue;
-            if (run.error && needsClaudePageHint(*run.error)) {
-                pageError_ = *run.error;
-                pageErrorRunIds_.insert(run.id);
-                break;
-            }
-        }
-    }
     // run 完成通知：本次轮询 vs 上次轮询的 running→failed/limited 迁移必响；
     // completed/cancelled 静默；同一 runId 只通知一次（notifiedRunIds_，投递有结论后记账）。
     // 只看 latestRuns_ 即可：刚结束的 run 必是其任务的最近一次 run，不会漏迁移。

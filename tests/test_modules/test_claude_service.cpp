@@ -740,6 +740,39 @@ REGISTER_TEST(claude_service_test_connection,
     return true;
 })
 
+// bug#544：ANTHROPIC_BASE_URL 自带 /v1（OpenCode Go 这类配置）时探测不得拼出
+// /v1/v1/messages——上游真收到的是 404，会把好配置误报成不通。
+REGISTER_TEST(claude_service_probe_base_url_with_v1,
+              "claude_service: testConnection 的 base 自带 /v1 时不重复拼 /v1/v1/messages", {
+    platform::http::Server upstream("127.0.0.1", 0);
+    std::string lastPath;
+    upstream.route("POST", ".*",
+                   [&](const platform::http::RequestCtx& ctx,
+                       platform::http::ResponseWriter& w) {
+                       lastPath = ctx.path;
+                       w.setStatus(200);
+                       w.setHeader("Content-Type", "application/json");
+                       w.write(R"({"id":"probe-v1"})");
+                       w.end();
+                   });
+    DOCTEST_REQUIRE(upstream.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    test_support::TestDb tdb(kDbPrefix, "conn_v1base");
+    module::claude::ClaudeService svc(tdb.handle());
+    auto created = svc.createProfile(
+        "V1Base", "http://127.0.0.1:" + std::to_string(upstream.actualPort()) + "/v1",
+        "sk-ant-probe-v1-0001", "claude-sonnet-4-5");
+    DOCTEST_REQUIRE(created.isOk());
+
+    auto resp = svc.testConnection(created.value());
+    DOCTEST_REQUIRE(resp.isOk());
+    DOCTEST_CHECK_EQ(lastPath, std::string("/v1/messages"));
+
+    upstream.stop();
+    return true;
+})
+
 // bug212 回归：联通测试 400 根因——model/models_config 里的 [1M] 是 DevDesk 本地
 // 上下文标记，bailian 系网关带标记回 400 InvalidParameter（实测「The model `null`
 // does not exist」），剥掉即 200。探测体必须与真实转发同源剥标记。

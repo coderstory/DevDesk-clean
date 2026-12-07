@@ -251,6 +251,43 @@ REGISTER_TEST(proxy_router_upstream_401,
     return true;
 })
 
+REGISTER_TEST(proxy_router_base_url_with_v1,
+              "proxy_router: base 自带 /v1 时缓冲转发不拼出 /v1/v1/messages（bug#544）", {
+    platform::http::Server upstream("127.0.0.1", 0);
+    std::string upstreamPath;
+    upstream.route("POST", ".*",
+                   [&](const platform::http::RequestCtx& ctx,
+                       platform::http::ResponseWriter& w) {
+                       upstreamPath = ctx.path;
+                       w.setStatus(200);
+                       w.setHeader("Content-Type", "application/json");
+                       w.write(R"({"id":"msg_v1","type":"message","content":[]})");
+                       w.end();
+                   });
+    DOCTEST_REQUIRE(upstream.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+
+    test_support::TestDb tdb(kDbPrefix, "fwdv1");
+    module::claude::ClaudeService svc(tdb.handle());
+    auto created = svc.createProfile(
+        "V1Base", "http://127.0.0.1:" + std::to_string(upstream.actualPort()) + "/v1",
+        "sk-ant-upstream-key-v1", "claude-sonnet-4-5");
+    DOCTEST_REQUIRE(created.isOk());
+    DOCTEST_REQUIRE(svc.setActiveProfile(created.value().id).isOk());
+
+    platform::http::Server proxyServer("127.0.0.1", 0);
+    module::claude::ProxyRouter router(svc, proxyServer);
+    router.registerRoutes();
+
+    auto r = directCall(router, "POST", "/v1/messages",
+                        R"({"model":"m","messages":[]})");
+    DOCTEST_CHECK_EQ(r.status, 200);
+    DOCTEST_CHECK_EQ(upstreamPath, std::string("/v1/messages"));
+
+    upstream.stop();
+    return true;
+})
+
 REGISTER_TEST(proxy_router_upstream_404,
               "proxy_router: 上游 404 原样透传", {
     // 只注册 /v1/messages；请求 /v1/unknown 会 404

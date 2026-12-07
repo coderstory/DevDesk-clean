@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/llm_upstream_url.h"
 #include "model_slots.h"
 #include "platform/json.h"
 
@@ -60,11 +61,6 @@ core::Result<platform::json::JsonValue> parseJoinedArray(
 int64_t usageInt(const platform::json::JsonObject& usage, const char* key) {
     platform::json::JsonValue v = usage.get(key);
     return v.isNumber() ? v.asInt() : -1;
-}
-
-std::string stripTrailingSlash(const std::string& s) {
-    if (!s.empty() && s.back() == '/') return s.substr(0, s.size() - 1);
-    return s;
 }
 
 std::string toLowerAscii(const std::string& s) {
@@ -268,7 +264,7 @@ core::Result<core::LlmResponse> DirectLlmClient::send(
     // 4. 请求：直发上游（不经 127.0.0.1 代理），鉴权头由本处按 authField 注入
     platform::http::Request req;
     req.method = "POST";
-    req.url = stripTrailingSlash(profile.baseUrl) + "/v1/messages";
+    req.url = core::joinLlmUpstreamUrl(profile.baseUrl, "/v1/messages");
     req.headers["content-type"] = "application/json";
     req.headers["anthropic-version"] = kAnthropicVersion;
     req.headers["User-Agent"] = kClaudeCliUserAgent;

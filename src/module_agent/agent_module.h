@@ -210,7 +210,7 @@ public:
     // 桥投影/判定跳板用的只读查询（tasks_ 私有，跳板在本 TU 类外）：
     // 该名字是否为本模块已注册的动态任务工具（R2-lite 投影卡闸）
     bool hasTaskToolForBridge(const std::string& toolName) const;
-    // 桥量取用：区头下错误/引导行数（0/1/2，needsClaudePageHint 口径）
+    // 桥量取用：区头下错误行数（0/1；主页不渲染「去 Claude 页」引导）
     int sectionErrorRowsForBridge() const;
     // 桥量取跳板用的两个只读投影（tasks_/store_ 私有，跳板在本 TU 类外）
     int taskCountForBridge() const { return static_cast<int>(tasks_.size()); }
@@ -546,16 +546,6 @@ private:
     bool oncePreviewIsError_ = false;
     // 页内错误行：弹窗之外动作失败唯一可见出口（弹窗内走 editError_）；下一次成功动作清
     std::string pageError_;
-    // 已同步到页内错误行的 runId 集合。用来阻断**回弹**：用户清掉错误行后，只要那些
-    // run 还是各自任务的最近一次 run，后续 refreshData 不得把同一份旧错误重新顶回来
-    //（旧行为：见 pageError_ 为空即重新同步，粘到有新 run 为止）。
-    // 为什么是集合而不是单个 id：多任务各有配置不可用时（A 的错展示 → 清除 → B 的错
-    // 顶上），只记最后一个会让 A 的错在下一轮兜回来 —— 循环展示（用例
-    // agent_ui_page_error_multi_task_order ③ 钉死）。
-    // 有界性 = 任务数：每次 refreshData 按最新 run 表剪枝（任务再跑出新 run → 旧 id
-    // 永不再匹配，留着只是无界增长 —— `notifiedRunIds_` 同款教训）。
-    // 不在 onStop 清：换页回来也不该再弹用户已看过的旧错误。
-    std::set<int64_t> pageErrorRunIds_;
     bool tasksDirty_ = false;   // onStart/写操作/markTasksDirtyForTest 置位 → 下帧重查
     bool uiPolling_ = false;    // 有 run 期间每帧跟进状态/消息，全终止后停
 

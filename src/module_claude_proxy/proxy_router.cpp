@@ -22,19 +22,6 @@ namespace module::claude {
 
 namespace {
 
-// 去除 path 末尾的 '/'
-std::string stripTrailingSlash(const std::string& s) {
-    if (!s.empty() && s.back() == '/') return s.substr(0, s.size() - 1);
-    return s;
-}
-
-// 去除 path 前导的 '/'（用于 baseUrl + path 拼接）
-std::string ensureLeadingSlash(const std::string& s) {
-    if (s.empty()) return "/";
-    if (s.front() != '/') return "/" + s;
-    return s;
-}
-
 // 把 std::map<string,string> 复制成 platform::http::Request.headers
 std::map<std::string, std::string> copyHeaders(
     const std::map<std::string, std::string>& src) {
@@ -246,7 +233,7 @@ void ProxyRouter::handleRequest(
     const auto buildUpstream = [&](const Profile& p) {
         platform::http::Request up;
         up.method = method;
-        up.url = stripTrailingSlash(p.baseUrl) + ensureLeadingSlash(path);
+        up.url = joinUpstreamUrl(p.baseUrl, path);
         up.body = body;
         up.timeoutMs = 120000;     // 2 分钟
         up.verifyTls = true;

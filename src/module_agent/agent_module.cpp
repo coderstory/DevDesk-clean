@@ -536,8 +536,8 @@ void AgentModule::composeSectionInto(::eui::Ui& ui, float x, float y, float w,
                 })
                 .build();
 
-            // 错误行 + 「去 Claude 页」引导（embed 宿主失败可见面；数据与行盒同源
-            // 原页内 agent.page.error/.error.hint——needsClaudePageHint 口径不变）
+            // 用户动作类错误行（读库失败 / 启停失败）。run 的失败不上这里：配置不可用
+            // 类只在任务详情弹窗提示（老板令 2026-12-06：主页不校验、不提示）。
             float bodyTop = headH;
             if (!pageError_.empty()) {
                 const float errH = core::theme::scaled(16.0f);
@@ -551,19 +551,6 @@ void AgentModule::composeSectionInto(::eui::Ui& ui, float x, float y, float w,
                     .color(t.colors.errorText)
                     .build();
                 bodyTop += errH;
-                if (needsClaudePageHint(pageError_)) {
-                    ui.text("agent.section.error.hint")
-                        .position(0.0f, bodyTop)
-                        .size(w, errH)
-                        .text("去 Claude 页 →")
-                        .fontSize(core::theme::scaled(12.0f))
-                        .lineHeight(errH)
-                        .verticalAlign(eui::VerticalAlign::Center)
-                        .color(t.colors.primary)
-                        .onClick([] { navigateToClaudePage(); })
-                        .build();
-                    bodyTop += errH;
-                }
             }
 
             // 网格体（flow 换行自理，溢出由宿主 clip 兜底）
@@ -680,8 +667,7 @@ void AgentModule::prepareTaskFrame() {
 }
 
 int AgentModule::sectionErrorRowsForBridge() const {
-    if (pageError_.empty()) return 0;
-    return needsClaudePageHint(pageError_) ? 2 : 1;
+    return pageError_.empty() ? 0 : 1;
 }
 
 void AgentModule::composeTaskGridContent(::eui::Ui& inner, float cw,
