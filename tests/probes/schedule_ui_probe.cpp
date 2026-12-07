@@ -237,7 +237,9 @@ int main(int argc, char* argv[]) {
     // 系统卡类别种子（池140：系统 TAB 需要一张真实系统卡供只读/命中面断言）。
     // 必须先于 onStart 注册：reload 只在 onStart/存档操作触发，onStart 后注册的
     // 来源要等下一次 reload 才装载（首轮探针实证：sys.0 恒缺位）。
-    {
+    // --empty-rules 档跳过：该档 S1 断言系统 TAB 是 kit 标准空态（sys.empty.message
+    // 且 sys.0 不存在），注册系统来源会造出一张真卡，两者恒矛盾（bug543）。
+    if (!emptyRules) {
         struct ProbeSystemSource : module::schedule::ScheduleProvider {
             std::vector<module::schedule::ScheduleItemView> items() const override {
                 module::schedule::ScheduleItemView v;
