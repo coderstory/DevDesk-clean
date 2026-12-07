@@ -41,6 +41,7 @@ Point g_plateDragOrigin{};  // 按下时窗位（物理屏幕坐标）：拖动�
 core::ticker::Handle g_animTick = 0, g_hoverTick = 0;
 std::chrono::steady_clock::time_point g_lastTick{}, g_hoverSince{};
 bool g_plateHovered = false, g_brandHovered = false, g_tooltipVisible = false;
+int g_plateHoverInEvents = 0;  // 测试缝：surface onHover 触发计数（探针断言管线用）
 
 double nowMs() {
     static const auto origin = std::chrono::steady_clock::now();
@@ -163,29 +164,33 @@ void enterLogoSteadyState() {
     if (g_styledHandle == g_handle) return;
     g_styledHandle = g_handle;
     g_plateClick.cancel();  // 清上一 logo 期残留半程，免与本期首击凑成双击
+    g_plateHovered = false;  // 坍缩入口双击的动画期 hover 残留不带入稳态底色
     const int tile = units(kLogoWindow * unitScale());  // 窗口单位：Retina 上仍是 72 点
     core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);  // 稳态锁死
     // 悬浮置顶（老板令 2026-12-04）：logo 态是桌面悬浮件，压不住别的窗口就没法
     // 当快速入口用；展开终帧在 finishExpand 对称还原。
     core::window::setWindowAlwaysOnTop(g_handle, true);
-    // 整窗面回调仅 macOS NSView 覆盖层消费（Windows 实现为 no-op）：hover 态。
-    // Windows 拖动/双击由 plate onDrag/onPress 承接（caption 已让位客户区）
+    // 整窗面回调：mac = NSView 覆盖层、Windows = chrome proc NC 消息（bug#595
+    // 实装）——稳态交互（hover/双击/右键/拖动）全部走平台原生层，EUI 客户区
+    // 派发链在 Windows 真机上不可达（合成事件清 hover + 边缘热区吞命中）。
+    // 拖动两平台都由系统原生承接（mac performWindowDrag / win SC_MOVE）。
     core::window::setCustomWindowChromeSurface(
         g_handle, true,
         core::platform::CustomChromeSurfaceCallbacks{
-            [](double, double) { g_plateHovered = true; app::requestUpdate(); },
+            [](double, double) { g_plateHovered = true; ++g_plateHoverInEvents; app::requestUpdate(); },
             [] { g_plateHovered = true; app::requestUpdate(); },
             [] { if (g_animator.request(Trigger::DoubleClick) == Action::Expand) startAnimation(); },
-            [] { g_plateHovered = false; app::requestUpdate(); }});
+            [] { g_plateHovered = false; app::requestUpdate(); },
+            [](double screenX, double screenY) {
+                if (g_animator.state() != State::Logo || !g_contextMenu) return;
+                // Windows 传屏幕物理像素（托盘菜单锚同口径）
+                g_contextMenu(static_cast<int>(std::lround(screenX)),
+                              static_cast<int>(std::lround(screenY)));
+            }});
     // 最小化请求否决（E4，Windows 任务栏按钮）：logo 态改展开并吞掉
     core::window::setWindowMinimizeRequestHandler(g_handle, [] {
         if (g_animator.state() != State::Logo) return false;
         if (g_animator.request(Trigger::MinimizeRequest) == Action::Expand) startAnimation();
-        return true;
-    });
-    // 稳态标题区双击改判展开；动画期不注册，期间双击落空而非最大化（D7）
-    core::window::setWindowCaptionDoubleClickHandler(g_handle, [] {
-        if (g_animator.request(Trigger::DoubleClick) == Action::Expand) startAnimation();
         return true;
     });
     LOG_INFO("logo 坍缩：进入 logo 态");
@@ -210,6 +215,9 @@ void finishExpand() {
     LOG_INFO("logo 坍缩：已展开");
 }
 }  // namespace
+
+bool plateHoveredForTest() { return g_plateHovered; }
+int plateHoverInEventsForTest() { return g_plateHoverInEvents; }
 
 void install() {
     app::setMainWindowFocusChangedHandler(
@@ -331,45 +339,55 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
         root->opacity = static_cast<float>(contentOpacity(state, g_animator.elapsedMs()));
     const double p = g_animator.progress();
     const bool steady = state == State::Logo;
-    // 稳态全透明、hover 才显底色：alpha=0 仍参与命中，整窗双击/右击由本 rect
-    // 承接（caption 命中已让位客户区）
+    // 稳态全透明、hover 才显底色（hover 态由整窗面回调维护，非 EUI hover）：
+    // 稳态交互在平台原生层，动画期保留本 rect 回调兜底（见下方分支）
     const eui::Color plate = (steady && g_plateHovered) ? t.colors.hover : t.colors.sidebarBg;
     const double plateAlpha =
         steady ? (g_plateHovered ? 1.0 : 0.0) : (state == State::Expanding ? 1.0 - p : p);
-    ui.rect("app.logo.plate")
+    auto plateBuilder = ui.rect("app.logo.plate")
         .size(screen.width, screen.height)
-        .color(eui::Color{plate.r, plate.g, plate.b, static_cast<float>(plateAlpha)})
-        .onHover([](bool hovered) { g_plateHovered = hovered; app::requestUpdate(); })
-        .onPress([](const eui::PointerEvent& e, const eui::Rect&) {
-            // 仅 logo 稳态记拖动原点：动画期陈旧 origin 会让落定后首次拖动窗跳
-            if (g_animator.state() == State::Logo) {
+        .color(eui::Color{plate.r, plate.g, plate.b, static_cast<float>(plateAlpha)});
+    if (steady) {
+        // bug#595：稳态交互面 = 平台原生层（mac NSView 覆盖层 / Windows chrome
+        // proc NC 消息，见 enterLogoSteadyState）——plate 退化为纯视觉底色。
+        // Windows 真机上 EUI 客户区派发链不可达（空队列合成事件反复清 hover
+        // 目标 + 边缘 resize 热区吞 45% 命中），保留本组回调只会互相打架。
+        plateBuilder.build();
+    } else {
+        // 动画期（Collapsing/Expanding）：整窗面未启用、消息仍走客户区，保留
+        // 入口回调兜底半程手势（坍缩触发点击的余波 release 等）。
+        plateBuilder
+            .onHover([](bool hovered) { g_plateHovered = hovered; app::requestUpdate(); })
+            .onPress([](const eui::PointerEvent& e, const eui::Rect&) {
+                if (g_animator.state() == State::Logo) {
+                    int wx = 0, wy = 0;
+                    core::window::getWindowPos(g_handle, wx, wy);
+                    g_plateDragOrigin = Point{double(wx), double(wy)};
+                }
+                if (platePress(g_animator, g_plateClick, Point{e.x, e.y}, e.scale, nowMs()))
+                    startAnimation();
+            })
+            .onDrag([](const core::dsl::DragEvent& e) {
+                // slop 守卫：低于双击位移阈值的微抖动不 cancel 不移窗（EUI onDrag
+                // 派发无 slop，dragThreshold 不参与，守卫必须在本侧）
+                if (!plateDrag(g_animator, g_plateClick, Point{e.totalX, e.totalY}, e.scale)) return;
+                // 动画期兜底移窗。totalX/Y = framebuffer 物理px：mac 窗位单位是
+                // 点（÷contentScale），win 同物理px
+                const double k = core::window_layout::dragDeltaToWindowUnits(e.scale);
+                const Point t = dragTarget(g_plateDragOrigin, Point{e.totalX * k, e.totalY * k});
+                core::window::setWindowPos(g_handle, units(t.x), units(t.y));
+            })
+            .onContextMenu([](const eui::PointerEvent& e, const eui::Rect&) {
+                if (g_animator.state() == State::Logo || !g_contextMenu) return;
+                // onContextMenu 坐标=逻辑（U1 契约）；菜单锚=物理屏幕坐标（窗位+点击偏移）
                 int wx = 0, wy = 0;
                 core::window::getWindowPos(g_handle, wx, wy);
-                g_plateDragOrigin = Point{double(wx), double(wy)};
-            }
-            if (platePress(g_animator, g_plateClick, Point{e.x, e.y}, e.scale, nowMs()))
-                startAnimation();
-        })
-        .onDrag([](const core::dsl::DragEvent& e) {
-            // slop 守卫：低于双击位移阈值的微抖动不 cancel 不移窗（EUI onDrag 派发
-            // 无 slop，dragThreshold 不参与，守卫必须在本侧）
-            if (!plateDrag(g_animator, g_plateClick, Point{e.totalX, e.totalY}, e.scale)) return;
-            // caption 让位客户区后系统原生拖动不存在，整窗拖动由此承接。
-            // totalX/Y = framebuffer 物理px：mac 窗位单位是点（÷contentScale），win 同物理px
-            const double k = core::window_layout::dragDeltaToWindowUnits(e.scale);
-            const Point t = dragTarget(g_plateDragOrigin, Point{e.totalX * k, e.totalY * k});
-            core::window::setWindowPos(g_handle, units(t.x), units(t.y));
-        })
-        .onContextMenu([](const eui::PointerEvent& e, const eui::Rect&) {
-            if (g_animator.state() != State::Logo || !g_contextMenu) return;
-            // onContextMenu 坐标=逻辑（U1 契约）；菜单锚=物理屏幕坐标（窗位+点击偏移）
-            int wx = 0, wy = 0;
-            core::window::getWindowPos(g_handle, wx, wy);
-            const double s = e.scale > 0.0f ? e.scale : 1.0;
-            g_contextMenu(wx + static_cast<int>(std::lround(e.x * s)),
-                          wy + static_cast<int>(std::lround(e.y * s)));
-        })
-        .build();
+                const double s = e.scale > 0.0f ? e.scale : 1.0;
+                g_contextMenu(wx + static_cast<int>(std::lround(e.x * s)),
+                              wy + static_cast<int>(std::lround(e.y * s)));
+            })
+            .build();
+    }
     // 过渡 logo：缩放只给窗体，logo 恒 48 且钉在 logo 屏幕位置；几何口径见
     // transitionLogoRect 头文件契约，不透明度与主界面淡入/淡出互补。
     const double u = unitScale();

@@ -17,6 +17,9 @@ void install();
 // logo 稳态查询（state==Logo）：标题条/窗环退场、caption 命中让位客户区
 //（双击展开改由 plate onPress 承接，HTCAPTION 拖拽模态循环会吞快速第二击）。
 bool logoSteady();
+// 测试缝：plate hover 态（NC 面回调维护）——探针断言 hover 链用，产品代码勿读
+bool plateHoveredForTest();
+int plateHoverInEventsForTest();
 
 // 窗体本体未展开（logo 稳态或收起/展开动画期）：流质与首页动画据此一律暂停。
 bool bodyCollapsed();

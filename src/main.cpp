@@ -964,6 +964,12 @@ const DslAppConfig& dslAppConfig() {
     ::core::ticker::pump(::core::time::nowUnix());
 
     // 单实例互斥：二次运行 → 唤起首个实例窗口 → 快速退出（DB/日志/窗口等任何副作用之前）
+    // 隔离实例通道（诊断/QA）：DEVDESK_INSTANCE_ROOT 覆写命名根，允许开发机在
+    // 真实例旁再起一个互不干扰的实例（数据另用 DEVDESK_DATA_ROOT 隔离）；生产不设即默认。
+    if (const char* instanceRoot = std::getenv("DEVDESK_INSTANCE_ROOT");
+        instanceRoot != nullptr && *instanceRoot != '\0') {
+        ::platform::single_instance::setSingleInstanceRootForTest(instanceRoot);
+    }
     if (!::platform::single_instance::acquireInstanceLock()) {
         // F-01：退出前把 argv 文件路径带给首实例（持发送互斥写共享 section → 唤醒 →
         // 等专名 ack 封顶 5s）。送达失败（首实例僵死等）也要退——单实例不变式优先，

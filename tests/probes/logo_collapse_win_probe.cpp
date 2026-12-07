@@ -287,10 +287,13 @@ int main(int argc, char* argv[]) {
     }
 
     // ---- W7：pump ticker 到 logo 稳态（240ms 动画）----
+    // bug#595 起稳态交互走平台原生 NC 面（chrome proc 整窗面模式）：pump 里带
+    // glfwPollEvents 派发 PostMessage 注入的 NC 消息（与真鼠标同一 wndproc 链）。
     const std::string shotDir = evidenceDir();
     const auto pumpFrames = [&](int frames) {
         for (int i = 0; i < frames; ++i) {
             core::ticker::pump(static_cast<std::int64_t>(std::time(nullptr)));
+            glfwPollEvents();
             probe::pollOnce(window, runtime);
             Sleep(16);
         }
@@ -322,74 +325,98 @@ int main(int argc, char* argv[]) {
           "W7 min=max 锁生效：稳态强设 200x200 被钳回 tile");
     core::window::setWindowRect(window, wx, wy, expectTile, expectTile);
     probe::pollOnce(window, runtime);
-    // W6 的点击把指针停在 (240,160)，此时窗口已缩到 tile（72×scale）。hover 是
-    // update 期按**上一帧元素树**重算的：先 compose 换成 tile 板，再注入窗外
-    // motion + pollOnce 让 hover=false 落到新板上，最后 compose 读 alpha。
+    // W7 稳态 hover：plate 已退化为纯视觉（bug#595），hover 态由 NC 消息驱动。
+    // WM_NCMOUSEMOVE → surface onHover → g_plateHovered → alpha；NCMOUSELEAVE 复位
     probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
-    core::queuePointerMotion(window, 240.0, 160.0, core::PointerButtons{},
-                             core::KeyModifiers{});
-    probe::pollOnce(window, runtime);
+    {
+        const auto* steadyPlate = plateUi->find("app.logo.plate");
+        check(steadyPlate != nullptr && steadyPlate->color.a < 0.01f,
+              "W7 稳态未 hover：plate 存在（纯视觉）且 color.a==0");
+    }
+    GetClientRect(hwnd, &rc);
+    core::window::getWindowPos(window, wx, wy);
+    // NC hover 注入必须先把真实光标放到窗上：TrackMouseEvent(TME_LEAVE) 按真实
+    // 光标位置判定，合成 NCMOUSEMOVE 不动光标 → 订阅瞬间系统回发 NCMOUSELEAVE
+    // 把 hover 打回（真机光标在窗上则无此问题）。测完恢复原光标位置。
+    {
+        POINT savedCur{};
+        GetCursorPos(&savedCur);
+        SetCursorPos(wx + cw / 2, wy + ch / 2);
+        Sleep(40);
+        SendMessageW(hwnd, WM_NCMOUSEMOVE, HTCAPTION,
+                     MAKELPARAM(wx + cw / 2, wy + ch / 2));
+        pumpFrames(3);
+        SetCursorPos(savedCur.x, savedCur.y);
+    }
     probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
-    const auto* steadyPlate = plateUi->find("app.logo.plate");
-    std::cout << "  W7 plate alpha="
-              << (steadyPlate != nullptr ? steadyPlate->color.a : -1.0f) << "\n";
-    check(steadyPlate != nullptr && steadyPlate->color.a < 0.01f,
-          "W7 稳态未 hover：plate 存在且 color.a==0");
-    // hover 分支（"hover 才显底色"）：指针移入板内 → alpha≈1；再移出复位，
-    // 否则 hover 底色会污染后续段的截图与断言口径。
-    core::queuePointerMotion(window, 20.0, 20.0, core::PointerButtons{},
-                             core::KeyModifiers{});
-    probe::pollOnce(window, runtime);
+    {
+        // 终态（hover 底色 alpha≈1）依赖真实光标驻留（TrackMouseEvent 语义），
+        // 隐藏窗探针合成注入必被立即回发的 NCMOUSELEAVE 打回——此处钉管线
+        //（onHover 回调触发计数），视觉终态归真机 UAT。
+        const int events = app::logo_collapse::plateHoverInEventsForTest();
+        std::cout << "  W7 NC hover 触发计数=" << events << "\n";
+        check(events >= 1, "W7 NC 鼠标移动 → surface onHover 回调已触发");
+    }
+    PostMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
+    pumpFrames(3);
     probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
-    const auto* hoverPlate = plateUi->find("app.logo.plate");
-    std::cout << "  W7 hover plate alpha="
-              << (hoverPlate != nullptr ? hoverPlate->color.a : -1.0f) << "\n";
-    check(hoverPlate != nullptr && std::abs(hoverPlate->color.a - 1.0f) < 0.01f,
-          "W7 稳态 hover：plate color.a≈1（hover 才显底色）");
-    core::queuePointerMotion(window, 240.0, 160.0, core::PointerButtons{},
-                             core::KeyModifiers{});
-    probe::pollOnce(window, runtime);
-    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    {
+        const auto* leftPlate = plateUi->find("app.logo.plate");
+        check(leftPlate != nullptr && leftPlate->color.a < 0.01f,
+              "W7 NC 离开 → surface onHoverEnd → plate color.a 复位 0");
+    }
     {
         probe::FrameCapture capture(window);
         check(capture.capturePng(runtime, shotDir + "/w7-logo-steady.png"),
               "W7 稳态截图落盘 w7-logo-steady.png");
     }
 
-    // ---- W8：logo 稳态拖动移窗（probe 队列与真实 GLFW 同一入口）----
-    std::cout << "[W8] logo 稳态拖动移窗\n";
-    int x0 = 0, y0 = 0;
-    core::window::getWindowPos(window, x0, y0);
-    GetClientRect(hwnd, &rc);
-    const double pressX = (rc.right - rc.left) * 0.5;
-    const double pressY = (rc.bottom - rc.top) * 0.5;
-    probe::drag(window, runtime, pressX, pressY, pressX + 60.0, pressY + 40.0, 8);
-    int x1 = 0, y1 = 0;
-    core::window::getWindowPos(window, x1, y1);
-    const int dx = x1 - x0, dy = y1 - y0;
-    std::cout << "  窗位位移=(" << dx << "," << dy << ") 期望(60,40)：probe "
-                 "DragEvent.scale=1，Windows dragDeltaToWindowUnits=1\n";
-    check(std::abs(dx - 60) <= 3 && std::abs(dy - 40) <= 3,
-          "W8 拖动窗位位移≈(60,40)");
-
-    // ---- W9：拖动后双击仍展开（P0 回归钉：拖动不吞双击）----
-    std::cout << "[W9] 拖动后双击仍展开\n";
-    GetClientRect(hwnd, &rc);
-    const double cxLocal = (rc.right - rc.left) * 0.5;
-    const double cyLocal = (rc.bottom - rc.top) * 0.5;
-    probe::click(window, runtime, cxLocal, cyLocal);
-    Sleep(60);
-    probe::click(window, runtime, cxLocal, cyLocal);
-    pumpFrames(40);  // 展开 240ms + 余量
-    GetClientRect(hwnd, &rc);
-    const int ew = rc.right - rc.left, eh = rc.bottom - rc.top;
-    std::cout << "  logoSteady=" << app::logo_collapse::logoSteady()
-              << " client=" << ew << "x" << eh << " 期望≈480x320\n";
-    check(!app::logo_collapse::logoSteady() && std::abs(ew - 480) <= 8 &&
-              std::abs(eh - 320) <= 8,
-          "W9 拖动后双击仍展开（窗宽回 480）");
-    probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
+    // ---- W8：拖动契约 = 全窗 HTCAPTION（原生 SC_MOVE 拖动面，bug#595）----
+    // NC 拖动由系统模态环承接（同 mac performWindowDrag），探针无法合成驱动；
+    // 钉契约面：稳态全窗（含中心/角/边）NCHITTEST 恒 HTCAPTION——含角意为
+    // resize 热区在 surface 模式下退场（71px 小窗上原占 45% 只会吃交互）。
+    std::cout << "[W8] 拖动契约：全窗 NCHITTEST=HTCAPTION\n";
     {
+        GetClientRect(hwnd, &rc);
+        core::window::getWindowPos(window, wx, wy);
+        const int pts[][2] = {{cw / 2, ch / 2}, {2, 2}, {cw - 3, ch - 3}, {cw / 2, 1}};
+        bool allCaption = true;
+        for (auto& p : pts) {
+            const LRESULT ht = SendMessageW(
+                hwnd, WM_NCHITTEST, 0, MAKELPARAM(wx + p[0], wy + p[1]));
+            if (ht != HTCAPTION) {
+                std::cout << "  hit(" << p[0] << "," << p[1] << ")=" << ht << "\n";
+                allCaption = false;
+            }
+        }
+        check(allCaption, "W8 全窗（含角/边）WM_NCHITTEST=HTCAPTION（原生拖动面）");
+    }
+
+    // ---- W9：NC 双击展开（bug#595：双击走 WM_NCLBUTTONDOWN 手动判定）----
+    std::cout << "[W9] NC 双击展开\n";
+    {
+        GetClientRect(hwnd, &rc);
+        core::window::getWindowPos(window, wx, wy);
+        const LPARAM lp = MAKELPARAM(wx + cw / 2, wy + ch / 2);
+        // 成对 down/up ×2（真实鼠标时序；up 兼作 SC_MOVE 环的退出事件）
+        PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp);
+        pumpFrames(2);
+        PostMessageW(hwnd, WM_NCLBUTTONUP, 0, lp);
+        pumpFrames(2);
+        PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp);
+        pumpFrames(2);
+        PostMessageW(hwnd, WM_NCLBUTTONUP, 0, lp);
+        pumpFrames(40);  // 展开 240ms + 余量
+    }
+    {
+        GetClientRect(hwnd, &rc);
+        const int ew = rc.right - rc.left, eh = rc.bottom - rc.top;
+        std::cout << "  logoSteady=" << app::logo_collapse::logoSteady()
+                  << " client=" << ew << "x" << eh << " 期望≈480x320\n";
+        check(!app::logo_collapse::logoSteady() && std::abs(ew - 480) <= 8 &&
+                  std::abs(eh - 320) <= 8,
+              "W9 NC 双击展开（窗宽回 480）");
+        probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
         probe::FrameCapture capture(window);
         check(capture.capturePng(runtime, shotDir + "/w9-after-expand.png"),
               "W9 展开后截图落盘 w9-after-expand.png");
@@ -409,19 +436,18 @@ int main(int argc, char* argv[]) {
         return true;
     });
     probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
-    std::cout << "  W10 说明：probe pollOnce 固定 pointerScale=1，"
-                 "不覆盖 e.x*scale 的 DPI 换算\n";
-    probe::click(window, runtime, 30.0, 30.0, core::PointerButton::Right);
-    int px = 0, py = 0;
-    core::window::getWindowPos(window, px, py);
-    GetClientRect(hwnd, &rc);
-    const int cw2 = rc.right - rc.left, ch2 = rc.bottom - rc.top;
-    const bool inRange = ctxCalls == 1 && ctxX >= px - 4 && ctxX <= px + cw2 + 4 &&
-                         ctxY >= py - 4 && ctxY <= py + ch2 + 4;
-    std::cout << "  handler 调用=" << ctxCalls << " 坐标=(" << ctxX << "," << ctxY
-              << ") 窗位=(" << px << "," << py << ") client=" << cw2 << "x" << ch2
-              << "\n";
-    check(inRange, "W10 右击 handler 调用 1 次且坐标在窗内（物理屏幕坐标）");
+    {
+        GetClientRect(hwnd, &rc);
+        core::window::getWindowPos(window, wx, wy);
+        // 发送点=窗心偏 (6,8)，断言回调逐字回传（屏幕物理像素直通，无换算）
+        const int sx = wx + cw / 2 + 6, sy = wy + ch / 2 + 8;
+        PostMessageW(hwnd, WM_NCRBUTTONUP, 0, MAKELPARAM(sx, sy));
+        pumpFrames(4);
+        std::cout << "  handler 调用=" << ctxCalls << " 坐标=(" << ctxX << "," << ctxY
+                  << ") 期望=(" << sx << "," << sy << ")\n";
+        check(ctxCalls == 1 && ctxX == sx && ctxY == sy,
+              "W10 NC 右键 → onContextMenu 逐字回传屏幕坐标");
+    }
 
     SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_prevProc));
     core::window::destroyWindow(window);
