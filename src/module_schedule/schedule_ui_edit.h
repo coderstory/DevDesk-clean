@@ -76,8 +76,8 @@ struct EditFormState {
     int64_t eventCooldownSec = 0;
 
     // 通用：动作（§4.3）/ 渠道多选 / 错过策略（§4.6）
-    std::string actionKind = "remind";   // remind/remind_open/run_task/webhook_only/alarm
-    std::string actionJson;              // remind/remind_open/alarm: {"title","body"}（alarm 仅 body，title 取规则名）；remind_open 另有 {"deeplink":...}；run_task: {"key":...}（键名与 action_runner.cpp extract("key") 对齐，禁用别名）
+    std::string actionKind = "remind";   // remind/remind_open/webhook_only/alarm（run_task 已下线）
+    std::string actionJson;              // remind/remind_open/alarm: {"title","body"}（alarm 仅 body，title 取规则名）；remind_open 另有 {"deeplink":...}
     std::vector<int64_t> channelIds;
     std::string missedPolicy = "once";   // once/skip/all
 
@@ -122,7 +122,7 @@ core::Result<EditFormState> formFromRecord(const RuleRecord& rec);
 // 宿主模块注入的通道：渠道列表项 + 保存回调（空串 = 成功，非空 = 弹窗内嵌红字）+ 关闭。
 struct EditDialogHost {
     std::vector<ChannelOption> channels;
-    std::vector<std::string> taskKeys;  // run_task 下拉候选 = InternalTaskRegistry 已注册 key（禁自由输入，防键名错写）；空 = 下拉只出灰字空态
+    std::vector<std::string> taskKeys;  // 引擎任务注册表快照（宿主仍装配；编辑弹窗已不消费）
     std::function<std::string(const RuleRecord&)> saveRule;  // 模块侧同事务落库
     std::function<void()> close;
     // 弹窗头部右缘「删除」danger chip（need336 归位；仅编辑既有规则时出现）：
