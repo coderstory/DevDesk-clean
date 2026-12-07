@@ -10,7 +10,7 @@
 
 | 维度 | 现状 |
 |---|---|
-| 技术栈 | C++20 / CMake；GUI 框架 = 仓内 submodule **EUI-NEO**（C++17：DSL + Runtime + 渲染 + 窗口，coderstory fork） |
+| 技术栈 | C++20 / CMake；GUI 框架 = 仓内 vendor 目录 **EUI-NEO**（C++17：DSL + Runtime + 渲染 + 窗口，源码源自 coderstory fork；need#561 起随主仓提交） |
 | 版本 | 0.5.0（`VERSION` 单源） |
 | 模块数 | 15 个 `src/module_*` 业务模块目录；`kModuleRegistry` 16 行侧边栏条目（含 release 分组父项 + 2 子页） |
 | 源码规模 | `src/` 共 158,772 行（.cpp/.h/.mm） |

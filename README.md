@@ -97,11 +97,12 @@ FTS5 全文搜索（中文可用）、目录树、标签、大纲面板；编辑
 <h2 align="center"><a name="快速开始"></a>🚀 快速开始</h2>
 
 > [!IMPORTANT]
-> DevDesk 依赖 **[coderstory/EUI-NEO](https://github.com/coderstory/EUI-NEO)**（**修改版 fork**，非上游）—— 它是本仓库的 **git submodule**（`.gitmodules`），指向 fork 的特定提交。**直接用上游 `sudoevolve/EUI-NEO` 会编译失败**（缺本项目依赖的 API）。
+> DevDesk 的 GUI 框架 **EUI-NEO**（源码源自 **[coderstory/EUI-NEO](https://github.com/coderstory/EUI-NEO)** 修改版 fork，非上游）已作为**仓内 vendor 目录**（`EUI-NEO/`）随本仓库提交，无需额外拉取。**不要换成上游 `sudoevolve/EUI-NEO` 源码，会编译失败**（缺本项目依赖的 API）。
 
 ```bash
-git clone --recurse-submodules https://github.com/coderstory/DevDesk.git
-# 已有仓库：git submodule update --init
+git clone https://github.com/coderstory/DevDesk.git
+# 已有仓库：git pull --ff-only（EUI-NEO 随主仓同批更新）
+# third_party/{Corta,libvterm,libgit2} 三个 submodule 仍需：git submodule update --init
 ```
 
 ### 装依赖

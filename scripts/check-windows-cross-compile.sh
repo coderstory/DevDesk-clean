@@ -144,8 +144,8 @@ build_incs() {
                # GLFW_KEY_*/GLFW_MOD_* 常量（GLFW_INCLUDE_NONE）；eui_neo PUBLIC
                # 链 glfw，CMake 侧经传递 include 可达，这里静态补同一路径
                # bug208：font_metrics_gate.cpp:31 直引 EUI 内部头 text_internal.h，
-               # 其 :16 #include <ft2build.h>——freetype 头随 EUI-NEO submodule
-               # vendored（3rd/freetype/include，与 dependencies.cmake 拉取源同布局），
+               # 其 :16 #include <ft2build.h>——freetype 头随 EUI-NEO vendor 目录
+               # （3rd/freetype/include，与 dependencies.cmake 拉取源同布局），
                # CMake 构建经 Freetype::Freetype 传递 include 可达，这里静态补同一路径
                -I "${EUI_DIR}/3rd/freetype/include"
                -I "${EUI_DIR}/3rd/glfw/include")
@@ -165,7 +165,7 @@ build_incs() {
 }
 
 # EUI-NEO 定位（与 scripts/build-test-run.sh 同一套优先级，避免两边各认一份）：
-#   显式参数 → $EUI_NEO_DIR → 仓库根 ./EUI-NEO（仓内 submodule，git rev-parse
+#   显式参数 → $EUI_NEO_DIR → 仓库根 ./EUI-NEO（仓内 vendor 目录，git rev-parse
 #   --show-toplevel 拼接；worktree 下 show-toplevel 即 worktree 根，同样命中）
 find_eui() {
     local c
@@ -214,7 +214,7 @@ if [ -z "$EUI_DIR" ]; then
     # 绝大多数 TU 都 include eui/*.h，缺它继续编只会把整片文件记成「编不过」，
     # 产出长得像代码回归的假红。按文件头退出码口径走 2 = 环境错，绝不装成代码错。
     echo "❌ 找不到 EUI-NEO —— 环境错（退出 2），不是源码编不过。" >&2
-    echo "   探测顺序：--eui-neo 参数 → \$EUI_NEO_DIR → 仓库根 ./EUI-NEO submodule" >&2
+    echo "   探测顺序：--eui-neo 参数 → \$EUI_NEO_DIR → 仓库根 ./EUI-NEO" >&2
     echo "   显式指定后重跑：bash scripts/check-windows-cross-compile.sh --eui-neo <EUI-NEO 路径>" >&2
     exit 2
 fi

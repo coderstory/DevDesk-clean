@@ -27,10 +27,10 @@ env:
   # PROBE_SKIP_NO_DISPLAY 起源判环境豁免（scripts/build-test-run.sh G1），
   # 既不判红也不静默。单测全量与静态守卫照跑；全量 probe 真门禁仍在本地（默认全量）。
   DEVDESK_BUILD_PROBES: "headless"
-  # EUI-NEO submodule 统一定位（workflow 全局）：msys2/UCRT64 壳下脚本的
-  # git rev-parse 仓库根判定不可靠（2026-11-03 双次实证）；显式指给全部步——
-  # 构建/clang-tidy/覆盖率各步都独立跑 build 脚本，逐步 export 会漏（clang-tidy
-  # 步曾因此死在 configure）。mac 侧 rev-parse 本可用，显式值同路径无副作用。
+  # EUI-NEO 定位（workflow 全局）：need#561 起 EUI-NEO 是仓内 vendor 目录，随主仓
+  # checkout 一并检出。仍显式指给全部步——msys2/UCRT64 壳下脚本的 git rev-parse
+  # 仓库根判定不可靠（2026-11-03 双次实证），构建/clang-tidy/覆盖率各步都独立跑
+  # build 脚本，逐步 export 会漏（clang-tidy 步曾因此死在 configure）。
   EUI_NEO_DIR: ${{ github.workspace }}/DevDesk/EUI-NEO
 
 jobs:
@@ -38,18 +38,15 @@ jobs:
     name: macOS · 构建 + 测试
     runs-on: xcode-27
     steps:
-      # EUI-NEO 是仓内 submodule（.gitmodules，url 指向 coderstory fork），
-      # submodules: recursive 随 checkout 一并检出
+      # EUI-NEO 已 vendor 进仓（need#561，随 checkout 直接检出）；其余第三方
+      # submodule（Corta / libvterm / libgit2）仍需显式拉取——libgit2 的移除在 B3。
       - uses: actions/checkout@v7
         with:
           path: DevDesk
-          submodules: recursive
+          submodules: false
 
-      # bug355：gitlink 不锁版本（AGENTS §一 2026-11-09 契约）——checkout 只按
-      # gitlink 检出，会停在 fork/main 最新之前的祖先，业务代码引用新 API 即红。
-      # 检出后强制追 fork/main 最新。
-      - name: EUI-NEO 取 fork/main 最新（不锁版本，AGENTS §一）
-        run: git -C DevDesk submodule update --init --remote -- EUI-NEO
+      - name: 检出第三方 submodule（Corta / libvterm / libgit2）
+        run: git -C DevDesk submodule update --init -- third_party/Corta third_party/libvterm third_party/libgit2
 
       - name: 切到镜像上最新的 Xcode
         run: |
@@ -166,15 +163,14 @@ jobs:
     name: Windows · 构建 + 测试
     runs-on: windows-2025
     steps:
-      # 同 macOS job：EUI-NEO submodule 随 checkout 检出
+      # 同 macOS job：EUI-NEO 已 vendor 进仓随 checkout 检出；其余第三方 submodule 显式拉取
       - uses: actions/checkout@v7
         with:
           path: DevDesk
-          submodules: recursive
+          submodules: false
 
-      # 同 macOS job（bug355）：gitlink 不锁版本，检出后强制追 fork/main 最新
-      - name: EUI-NEO 取 fork/main 最新（不锁版本，AGENTS §一）
-        run: git -C DevDesk submodule update --init --remote -- EUI-NEO
+      - name: 检出第三方 submodule（Corta / libvterm / libgit2）
+        run: git -C DevDesk submodule update --init -- third_party/Corta third_party/libvterm third_party/libgit2
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -280,8 +276,7 @@ jobs:
       # 独立目录 build-coverage/ Debug 构建 + 全量单测，scripts/coverage.sh 的 Windows
       # 路线汇总 core/platform 层行覆盖（纯 gcov + awk，无 Python 依赖，msys2 环境直接跑）。
       # 报告模式非阻塞：覆盖率数字只进 artifact 供人看，不影响合入信号（同上 clang-tidy）。
-      # EUI-NEO 是仓内 submodule，checkout 的 submodules: recursive 已检出，
-      # 脚本按 仓库根 ./EUI-NEO 直接命中；
+      # EUI-NEO 是仓内 vendor 目录（随 checkout 检出），脚本按 仓库根 ./EUI-NEO 直接命中；
       # OpenSSL 用 MINGW_PREFIX（setup-msys2 一定导出），不写死安装路径。
       - name: 覆盖率报告（报告模式，非阻塞）
         continue-on-error: true

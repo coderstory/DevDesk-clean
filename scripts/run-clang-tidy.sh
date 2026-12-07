@@ -97,7 +97,7 @@ elif [ "$DEVDESK_OS" = "darwin" ]; then
   OPENSSL_ARGS=(-DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3)
 fi
 
-# EUI-NEO 定位：与 build-test-run.sh 同优先级（环境变量 > 仓库根 ./EUI-NEO submodule）
+# EUI-NEO 定位：与 build-test-run.sh 同优先级（环境变量 > 仓库根 ./EUI-NEO vendor 目录）
 EUI_DIR="${EUI_NEO_DIR:-}"
 if [ -z "$EUI_DIR" ]; then
   REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
@@ -106,7 +106,7 @@ if [ -z "$EUI_DIR" ]; then
   fi
 fi
 if [ -z "$EUI_DIR" ]; then
-  echo "❌ 找不到 EUI-NEO（试过 \$EUI_NEO_DIR / 仓库根 ./EUI-NEO submodule；未检出先跑 git submodule update --init EUI-NEO）" >&2
+  echo "❌ 找不到 EUI-NEO（试过 \$EUI_NEO_DIR / 仓库根 ./EUI-NEO；仓内 vendor 目录缺失——检查检出是否完整）" >&2
   exit 1
 fi
 

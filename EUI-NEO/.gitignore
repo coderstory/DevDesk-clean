@@ -1,0 +1,24 @@
+/build
+/build-*/
+/build_*/
+/build-sdl2
+/参考
+/build-check
+.DS_Store
+/docs/releases/*
+!/docs/releases/v0.6.6.md
+!/docs/releases/v0.6.7.md
+/tmp/
+/temp/
+/.github/skills/
+/.idea/
+/Android/.deps/
+/Android/.gradle/
+/Android/app/.cxx/
+/Android/app/build/
+/Android/build/
+/Android/local.properties
+spike/build/
+
+# CTest 产物（2026-11-30 加）
+Testing/

@@ -25,18 +25,16 @@ jobs:
     name: macOS · 制品
     runs-on: xcode-27
     steps:
-      # EUI-NEO 是仓内 submodule，submodules: recursive 随 checkout 一并检出
+      # EUI-NEO 已 vendor 进仓（need#561，随 checkout 直接检出）；其余第三方
+      # submodule（Corta / libvterm / libgit2）仍需显式拉取——libgit2 的移除在 B3。
       - uses: actions/checkout@v7
         with:
           path: DevDesk
           fetch-depth: 0          # 汇总提交信息要用完整历史
-          submodules: recursive
+          submodules: false
 
-      # bug355：gitlink 不锁版本（AGENTS §一 2026-11-09 契约）——checkout 只按
-      # gitlink 检出，会停在 fork/main 最新之前的祖先，业务代码引用新 API 即红。
-      # 检出后强制追 fork/main 最新。
-      - name: EUI-NEO 取 fork/main 最新（不锁版本，AGENTS §一）
-        run: git -C DevDesk submodule update --init --remote -- EUI-NEO
+      - name: 检出第三方 submodule（Corta / libvterm / libgit2）
+        run: git -C DevDesk submodule update --init -- third_party/Corta third_party/libvterm third_party/libgit2
 
       - name: 切到镜像上最新的 Xcode
         run: |
@@ -78,16 +76,15 @@ jobs:
     name: Windows · 制品
     runs-on: windows-2025
     steps:
-      # 同 macOS job：EUI-NEO submodule 随 checkout 检出
+      # 同 macOS job：EUI-NEO 已 vendor 进仓随 checkout 检出；其余第三方 submodule 显式拉取
       - uses: actions/checkout@v7
         with:
           path: DevDesk
           fetch-depth: 0
-          submodules: recursive
+          submodules: false
 
-      # 同 macOS job（bug355）：gitlink 不锁版本，检出后强制追 fork/main 最新
-      - name: EUI-NEO 取 fork/main 最新（不锁版本，AGENTS §一）
-        run: git -C DevDesk submodule update --init --remote -- EUI-NEO
+      - name: 检出第三方 submodule（Corta / libvterm / libgit2）
+        run: git -C DevDesk submodule update --init -- third_party/Corta third_party/libvterm third_party/libgit2
 
       - uses: msys2/setup-msys2@v2
         with:

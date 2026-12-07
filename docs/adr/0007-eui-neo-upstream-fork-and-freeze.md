@@ -45,3 +45,7 @@ DevDesk 消费的 GUI 框架 EUI-NEO 是 coderstory fork（`origin`，已与本�
 **重估信号：`upstream/main` 出现新提交（即上游复活）。**
 
 信号出现后不自动恢复跟随，重开一次决策：评估上游新内容的价值、cherry-pick 与整体 merge/rebase 的成本（125+ 提交分叉面上的 rebase 成本需实测），再定恢复跟随、按需取用还是继续 freeze。信号出现之前，本策略零维护动作。
+
+## 2026-12-07 注记（need#561 vendor 化后）
+
+EUI-NEO 已由仓内 submodule 改为 `EUI-NEO/` vendor 目录（随 DevDesk 单仓提交，见 ADR 0006 同日注记）。本 ADR 里「CI 取框架步骤」「`scripts/check-eui-neo-version.sh` 内容级守卫」相关表述随承载形态作废：CI 不再有取框架步骤（随主仓 checkout），跨仓守卫已退役。**freeze 策略本体不变**——不跟随 upstream；上游贡献政策（push 方向、可向上游发 PR）同样不变。

@@ -1,0 +1,271 @@
+# EUI-NEO
+
+> EUI-NEO is a lightweight C++17 desktop UI framework. It provides a declarative UI DSL, retained rendering, built-in controls, and GLFW or SDL2 window backends with OpenGL or Vulkan rendering. These docs describe the current source tree; check release tags when targeting a published SDK.
+
+Use this file as the starting point when answering questions or generating EUI-NEO applications. Prefer the public facade and current examples over inferred APIs.
+
+Canonical sources:
+
+- Website: https://sudoevolve.github.io/EUI-NEO/
+- Repository: https://github.com/sudoevolve/EUI-NEO
+- Releases and SDKs: https://github.com/sudoevolve/EUI-NEO/releases
+- Public umbrella header: https://github.com/sudoevolve/EUI-NEO/blob/main/include/eui_neo.h
+- Exported components: https://github.com/sudoevolve/EUI-NEO/blob/main/components/components.h
+
+## Fastest Correct Path
+
+For a normal application:
+
+1. Use C++17 and CMake 3.14 or newer.
+2. Include only `eui_neo.h` in application UI code.
+3. Put application functions in namespace `app`.
+4. Define `const DslAppConfig& dslAppConfig()` and `void compose(eui::Ui&, const eui::Screen&)`.
+5. Create the executable and call `eui_neo_configure_app(target)`. Do not add a framework app-main source manually.
+6. Compose structure with `ui.row`, `ui.column`, `ui.stack`, and `ui.flow`; use `components::*` for standard controls.
+7. Give every element a stable, unique ID and finish every builder with `.build()`.
+
+Minimal source-tree integration:
+
+```cmake
+cmake_minimum_required(VERSION 3.14)
+project(MyProject LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_subdirectory(3rd/EUI-NEO)
+
+add_executable(my_app main.cpp)
+eui_neo_configure_app(my_app)
+```
+
+Minimal application:
+
+```cpp
+#include "eui_neo.h"
+
+namespace app {
+
+const DslAppConfig& dslAppConfig() {
+    static const DslAppConfig config = DslAppConfig{}
+        .title("My App")
+        .pageId("my_app")
+        .windowSize(960, 640);
+    return config;
+}
+
+void compose(eui::Ui& ui, const eui::Screen& screen) {
+    ui.column("root")
+        .size(screen.width, screen.height)
+        .padding(32.0f)
+        .gap(12.0f)
+        .content([&] {
+            ui.text("title")
+                .text("Hello EUI-NEO")
+                .fontSize(28.0f)
+                .build();
+
+            components::button(ui, "primary_action")
+                .text("Continue")
+                .onClick([] {
+                    // Update application-owned state here.
+                })
+                .build();
+        })
+        .build();
+}
+
+} // namespace app
+```
+
+Build:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+```
+
+For a downloaded SDK, replace `add_subdirectory(...)` with:
+
+```cmake
+find_package(EuiNeo CONFIG REQUIRED)
+```
+
+Keep `add_executable(...)` and `eui_neo_configure_app(...)` unchanged. Configure with `-DCMAKE_PREFIX_PATH=/path/to/eui-neo-sdk`.
+
+## Public Programming Model
+
+- Public namespace: `eui` for DSL and shared types; `components` for controls and themed surfaces; `app` for the application contract.
+- App contract: `app::dslAppConfig()` describes the window and `app::compose()` declaratively rebuilds the UI.
+- Primitive builders: `ui.rect`, `ui.text`, `ui.image`, `ui.svg`, `ui.polygon`, and `ui.shadertoy`.
+- Text overflow: `.overflow(eui::overflow::Visible|Clip|Ellipsis)`, `.maxLines(n)` (0 means unlimited), and `.wrap()`. Supply a width or constrained fill/flex space; wrapping remeasures height. The default remains visible overflow. Truncation preserves source text; see the DSL guide for Unicode limits and `examples/text_overflow.cpp` for a runnable comparison.
+- Layout builders: `ui.row`, `ui.column`, `ui.stack`, and `ui.flow`.
+- Page/runtime state: `ui.state<T>(stableId)` persists a value across composition. Business state may also live in a page/controller object.
+- Controlled values: pass the current value to a component and update owner state in `onChange`, or use `eui::Signal<T>` with the component's `bind(...)` method when supported.
+- Animation: create a short `eui::Transition`, pass it with `.transition(...)`, and select animated properties with `.animate(...)` when required.
+- Multiple windows: use `app::openWindow(DslWindowConfig, composeFn)`.
+
+Composition is declarative. Do not create backend drawing objects in UI code, and do not poll GLFW or SDL input from a component.
+
+## Layout Rules
+
+- Use `Row` for horizontal toolbars, button groups, and split panes.
+- Use `Column` for forms, pages, sidebars, and vertically stacked sections.
+- Use `Stack` for local overlays, backgrounds, badges, and absolute positioning.
+- Use `Flow` for one continuous wrapping group such as chips or cards.
+- Prefer `.padding(...)`, `.gap(...)`, `.fill()`, `SizeValue::wrapContent()`, flex sizing, and min/max constraints over manual coordinates.
+- Use `components::scrollView` for ordinary scrollable content. It creates its own wrap-content measurement root; make its children report their real heights and do not add a viewport-height wrapper around variable content.
+- Use `components::virtualList`, `components::virtualMasonry`, or `components::dataTable` for large data sets.
+- `zIndex` changes draw and hit-test order; it does not remove an element from layout. Use `ignoreLayout()` only for genuine overlays or decoration.
+- Branch at explicit width thresholds when a multi-column layout must become a single column.
+
+## Component Selection
+
+Prefer built-in components before assembling controls from primitives:
+
+- Commands: `components::button`
+- Boolean values: `components::checkbox`, `components::toggleSwitch`
+- Exclusive choices: `components::radio`, `components::segmented`, `components::tabs`
+- Numeric values: `components::slider`, `components::stepper`, `components::progress`
+- Text entry: `components::input`
+- Menus and pickers: `components::dropdown`, `components::datePicker`, `components::timePicker`, `components::colorPicker`, `components::contextMenu`
+- Navigation: `components::navbar`, `components::sidebar`
+- Overlays and feedback: `components::dialog`, `components::toast`, `components::tooltip`
+- Data: `components::dataTable`, `components::lineChart`, `components::barChart`, `components::pieChart`
+- Media/content: `components::image`, `components::carousel`, `components::markdown`
+- Scrolling and large collections: `components::scrollView`, `components::virtualList`, `components::virtualMasonry`
+- Custom pointer regions: `components::mouseArea`
+- Themed surfaces and text: `components::panel`, `components::card`, `components::text`
+- Desktop composition: `components::form`, `components::label`, `components::menuBar`; common composite controls accept root `position`, `margin`, `flexGrow/flexShrink`, `ignoreLayout`, and `zIndex`.
+
+Use `.logicalWindowSize(width, height)` on main or child window configuration for initial compose dimensions. `.windowSize(...)`, window position, and min/max constraints use native window units. Read actual layout size from `screen.width/height`.
+
+Dropdown retains its own open state unless `onOpenChange` is supplied. Use `defaultOpen` for an initial value, or `bindOpen` / `open + onOpenChange` for controlled state. Its popup takes no layout height; outside dismissal preserves valid focus transferred to an external input. Slider `range/step` uses business values and keeps both endpoints reachable, including a maximum outside the step grid.
+
+Use `components::theme::dark()` or `components::theme::light()` as the base token set. Pass the same tokens and transition through a page for consistent visuals and motion.
+
+## Input And Keyboard Navigation
+
+- Keyboard events use `eui::KeyEvent` with `key`, `action`, `modifiers`, and `scanCode`.
+- Text and IME input use `eui::TextInputEvent`; they are separate from key events.
+- Element-level `.onKeyEvent(...)` callbacks return `bool` to indicate whether the event was handled.
+- Clickable controls participate in Tab / Shift+Tab navigation; Enter / Space activates them. Disabled and hidden subtrees are skipped. Use `.accessibleName(...)` for icon-only buttons.
+- Modal dialogs and pickers constrain focus and restore it when closed. Custom overlays can use `.focusScope(open).onDismiss(...)`.
+- MenuBar supports cascading keyboard navigation without activating actions on focus movement. Selection-enabled DataTable uses Up/Down, Home/End, Space, and Enter; focus follows stable row keys and clears when the row leaves the built virtual window, while selection persists.
+- `ui.accessibilityTree()` exports control semantics and layout bounds. Native screen-reader bridges are not implemented.
+- Pointer events use `action`, `button`, `buttons`, and `modifiers`.
+- Pointer buttons are `Left`, `Middle`, `Right`, `X1`, and `X2`.
+- Standard interaction accepts only the left button by default. Enable other drag or press buttons explicitly with `.acceptedButtons(...)`.
+- Pointer capture belongs to the button that started the interaction. Do not emulate capture with global polling.
+- `.onGesture(...)` receives `eui::GestureEvent` Begin/Update/End/Cancel with incremental pan, scale, and rotation. SDL2 and Windows/Linux GLFW share raw multi-touch tracking; a second contact cancels single-pointer activation. Native touchpad availability depends on OS, driver, and compositor protocols; physical device validation remains required.
+
+Do not generate any of these removed APIs:
+
+- `KeyboardEvent`
+- `PointerEvent::down` or `PointerEvent::rightDown`
+- `pressedThisFrame`, `releasedThisFrame`, or other `*ThisFrame` pointer fields
+- compatibility aliases, callback adapters, native button polling, or dual input paths
+
+Current input reference: https://sudoevolve.github.io/EUI-NEO/docs/guides/events.md
+
+## Data Controls And File Dialogs
+
+- `dataTable(...).data(sharedRows, revision)` virtualizes fixed-height rows. Use `.filter(...)`, `.sort(column, descending)`, `.numericSort()`, and `.columnWidths(...)`; callbacks preserve the original source row index. Increment revision after in-place changes. Do not mutate shared data during composition.
+- Typed tables use `.data<T>(sharedRows, columns, revision)`. Increment revision when data, getters, or key rules change. Provide unique `.rowKey(...)` values for reordering or insertion/deletion; `.bindSelection(...)` defaults to single selection, and `.selectionMode(...)` can enable multiple selection.
+- `lineChart(...).data(sharedSamples, revision).range(min, max)` selects realtime mode. `.visibleRange(first, last)` sets a half-open sample interval. Peak-preserving downsampling limits output to about four points per plot unit; missing-data buckets break the line. Realtime mode omits per-point labels, tooltips, and animation.
+- `input(...).undoByteBudget(bytes)` bounds combined undo/redo accounting; the default is 8 MiB, with at most 128 snapshots per stack. Zero disables history.
+- `eui::platform::saveFileDialog(options)` and `selectDirectoryDialog(options)` distinguish Selected / Cancelled / Failed. `defaultFileName` applies to saving. Dialogs return paths; the caller writes files and handles write failures.
+
+## File Placement
+
+- Put short, single-page framework examples in `examples/<name>.cpp` only when contributing an API example to EUI-NEO itself.
+- Put real applications in `apps/<name>/app.cpp`.
+- Put distinct pages in `apps/<name>/pages/`, app-specific reusable UI in `apps/<name>/components/`, and local media in `apps/<name>/assets/`.
+- Keep `app.cpp` responsible for configuration, the persistent shell, navigation, global overlays, and page dispatch.
+- Keep dependency direction `app.cpp -> pages -> app components -> framework/shared context`; app components must not include page implementation headers.
+
+For generated user projects outside this repository, a normal `main.cpp` plus `CMakeLists.txt` is sufficient until the application needs multiple pages.
+
+## Backends And Build Options
+
+Default: GLFW + OpenGL.
+
+CMake cache options:
+
+- `EUI_WINDOW_BACKEND=glfw|sdl2`
+- `EUI_RENDER_BACKEND=opengl|vulkan|auto`
+- `EUI_BUILD_SHARED=ON|OFF`
+- `EUI_BUILD_APPS=ON|OFF` for core `examples/` and examples in enabled modules (`keyboard`, `serial_tool`, `dynamic_texture`, and optional plot demos)
+- Module examples belong in `modules/<module>/examples/`; FFmpeg lives in `modules/ffmpeg/` and requires `EUI_ENABLE_MODULES=ON` plus `EUI_BUILD_FFMPEG_VIDEO_EXAMPLE=ON` (default OFF, independent of `EUI_BUILD_APPS`).
+- Runtime packages read the CMake-generated `eui-runtime-apps.txt` manifest of enabled applications.
+- `EUI_BUILD_USER_APPS=ON|OFF` for repository `apps/`
+- `EUI_ENABLE_MODULES=ON|OFF`
+- `EUI_ENABLE_PLOT=ON|OFF` defaults to OFF. Enable it together with module discovery, link `eui::module_plot` explicitly and include `modules/plot/plot.h`; it is not part of the core target. Supports XY, heatmap, contour, vector, acquisition and 3D/volume views plus PNG/SVG/PDF export. OpenGL/Vulkan use GPU rasterization for 2D when supported; Vulkan 3D currently uses CPU rendering and upload. High-load benchmarks also default to OFF; opt in with `EUI_PLOT_BUILD_BENCHMARKS=ON`. See the module guide for setup and limits.
+- `EUI_ENABLE_TRAY=ON|OFF`
+
+Use a separate build directory for each backend combination. Vulkan requires a Vulkan SDK. SDL2 can use a system package or be fetched by CMake in auto/fetch dependency mode; strict bundled mode does not provide SDL2. Linux tray builds require GLib/GIO development files unless tray support is explicitly disabled.
+
+## Accuracy Rules For Code Generation
+
+- Treat public headers and current `main` examples as authoritative when prose and code disagree.
+- Prefer `#include "eui_neo.h"`; normal applications do not need to include `core/` headers.
+- Prefer `eui_neo_configure_app(target)`; do not manually add `core/app/glfw_app_main.cpp` or `core/app/sdl2_app_main.cpp`.
+- Never invent builder methods. Check the relevant header under `components/` or `core/dsl.h`.
+- Keep IDs stable across frames and namespace child IDs as `parent.part`.
+- Keep component state owned by the page/model; callbacks update that state.
+- Compose global dialogs, sidebars, toasts, pickers, and context menus after normal page content so they render above it.
+- Preserve retained-layer caching. Do not disable it as a workaround for rendering or resize bugs.
+- Avoid compatibility or glue layers for removed input APIs.
+- Verify the exact application target after changes, then run `git diff --check`.
+
+## Documentation
+
+### Getting Started
+
+- [Documentation index](https://sudoevolve.github.io/EUI-NEO/docs/README.md): public guides organized by topic; repository plans, reviews, and benchmark records live in `docs/internal/` and are excluded from the published site.
+- [Integration guide](https://sudoevolve.github.io/EUI-NEO/docs/guides/integration.md): SDK, `find_package`, FetchContent, and application entry-point boundaries.
+
+### Fundamentals
+
+- [DSL reference](https://sudoevolve.github.io/EUI-NEO/docs/guides/dsl.md): builders, primitives, layout, sizing, transitions, and loaders.
+- [Layout](https://sudoevolve.github.io/EUI-NEO/docs/guides/layout.md): row, column, stack, flow, sizing, and scrolling.
+- [State](https://sudoevolve.github.io/EUI-NEO/docs/guides/state.md): persistent state and signals.
+- [Events](https://sudoevolve.github.io/EUI-NEO/docs/guides/events.md): current keyboard, text, pointer, focus, and input dispatch.
+- [Animation](https://sudoevolve.github.io/EUI-NEO/docs/guides/animation.md): transitions, easing, and transforms.
+
+### Controls and Data
+
+- [Components](https://sudoevolve.github.io/EUI-NEO/docs/guides/components.md): component APIs and examples.
+- [Desktop UI](https://sudoevolve.github.io/EUI-NEO/docs/guides/desktop-ui.md): forms, dropdown popups, range sliders, typed tables, menus, and high-DPI windows.
+- [Keyboard and control semantics](https://sudoevolve.github.io/EUI-NEO/docs/guides/keyboard-accessibility.md): navigation, focus, overlays, and semantic snapshots.
+- [Markdown viewport](https://sudoevolve.github.io/EUI-NEO/docs/guides/markdown-viewport.md): visible-content construction and cache contracts.
+- [UI design skill](https://sudoevolve.github.io/EUI-NEO/docs/skills/eui-neo-ui-replicator/SKILL.md): detailed rules for generating or replicating polished EUI-NEO interfaces.
+
+### Media and Rendering
+
+- [Images](https://sudoevolve.github.io/EUI-NEO/docs/guides/images.md): local/remote images, SVG, GIF, and caching.
+- [Dynamic textures and image streams](https://sudoevolve.github.io/EUI-NEO/docs/guides/dynamic-textures.md): RGBA8/BGRA8, NV12, I420, P010 frame submission and OpenGL/Vulkan behavior.
+- [Audio](https://sudoevolve.github.io/EUI-NEO/docs/guides/audio.md): miniaudio-backed playback, `eui::audio::Player`, resource paths, errors, and music-synchronized animation.
+- [ShaderToy](https://sudoevolve.github.io/EUI-NEO/docs/guides/shadertoy.md): pass graphs and OpenGL/Vulkan shader contracts.
+
+### Services and Extensions
+
+- [Async](https://sudoevolve.github.io/EUI-NEO/docs/guides/async.md): asynchronous tasks and runtime result collection.
+- [Network](https://sudoevolve.github.io/EUI-NEO/docs/guides/network.md): asynchronous requests and caching.
+- [Platform capabilities](https://sudoevolve.github.io/EUI-NEO/docs/guides/platform.md): windows, dialogs, URLs, clipboard, and tray.
+- [Linux IME](https://sudoevolve.github.io/EUI-NEO/docs/platform/linux-ime-cursor.md): X11 positioning and troubleshooting.
+- [Modules](https://sudoevolve.github.io/EUI-NEO/docs/guides/modules.md): optional keyboard, serial, scientific plotting, and video examples, with module-local build rules.
+
+### Architecture and Maintenance
+
+- [Rendering architecture](https://sudoevolve.github.io/EUI-NEO/docs/architecture/rendering.md): renderer boundaries and backend flow.
+- [Retained layer cache](https://sudoevolve.github.io/EUI-NEO/docs/architecture/retained-layers.md): cache lifecycle, constraints, and backend behavior.
+- [Development and release guide](https://sudoevolve.github.io/EUI-NEO/docs/development/build-and-release.md): repository builds, tests, packaging, and maintenance.
+
+## Repository references
+
+- [Quick Start and project overview](https://github.com/sudoevolve/EUI-NEO/blob/main/README.md): canonical app and CMake setup.
+- [Chinese README](https://github.com/sudoevolve/EUI-NEO/blob/main/README.zh-CN.md): Chinese project overview and Quick Start.
+- [Runnable examples](https://github.com/sudoevolve/EUI-NEO/tree/main/examples): compact API demonstrations.
+- [Gallery application](https://github.com/sudoevolve/EUI-NEO/tree/main/apps/gallery): idiomatic multi-page composition and component usage.
+- [Module examples](https://github.com/sudoevolve/EUI-NEO/tree/main/modules): examples and tests beside their owning modules.

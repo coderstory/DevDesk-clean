@@ -1,26 +1,25 @@
 # AGENTS.md（DevDesk）
 
-DevDesk 开发主仓库的 AI agent 入口：先读这份，再按需进子文档。2026-10-29 结构调整：原外层工作区壳已删除，本仓库自含全部 AI 适配件；EUI-NEO 由同级目录改为仓内 submodule。
+DevDesk 开发主仓库的 AI agent 入口：先读这份，再按需进子文档。2026-10-29 结构调整：原外层工作区壳已删除，本仓库自含全部 AI 适配件；EUI-NEO 由同级目录改为仓内目录（need#561 起 vendor 化，随主仓提交）。
 
-## 一、仓库布局与 EUI-NEO submodule
+## 一、仓库布局与 EUI-NEO vendor 目录
 
-本仓库 = **DevDesk** 应用（C++20 / CMake）。`EUI-NEO/` 是 git submodule = **EUI-NEO** GUI 框架（C++17：DSL + Runtime + 渲染 + 窗口），URL 指向 coderstory fork。
+本仓库 = **DevDesk** 应用（C++20 / CMake）。`EUI-NEO/` 是**仓内 vendor 目录** = **EUI-NEO** GUI 框架（C++17：DSL + Runtime + 渲染 + 窗口）的源码副本，随 DevDesk 单仓提交（need#561，方式 A；不再有 gitlink/submodule）。
 
 - 依赖方向只有一个：**DevDesk → EUI-NEO**，反向不存在。
-- 接线方式：`add_subdirectory`，路径由 `EUI_NEO_DIR` 指定（默认即仓内 `EUI-NEO/`，脚本与 CMake 自动定位）。
-- EUI-NEO 用的是 **coderstory fork**（远多于上游的本地提交：原生标题栏主题联动、窗口材质贯通、`setScrollOffset`、嵌套弹层 z 序逃逸、dropdown `openUp` 等）。**直接用上游 `sudoevolve/EUI-NEO` 会编译失败**。
-- EUI-NEO 仓内 remote：子仓 `origin` = coderstory fork（唯一 remote，`.gitmodules` 所指；双机与 CI 的构建源）。上游 sudoevolve **只作参考、永不 push**（2026-09-28 决策）。
-- **跨仓耦合警告**：DevDesk 硬依赖 EUI-NEO 默认分支 HEAD、不锁版本。**先推 EUI-NEO → `fork`，再推 DevDesk → `origin`**；顺序反了 CI 会在 DevDesk 报一个指向错误文件的编译错误（真实发生过）。
-- **不锁版本**（2026-11-09 老板令）：gitlink 只是历史记录，取框架一律 `fork/main` 最新——CI 检出后强制 `git submodule update --remote -- EUI-NEO`（`.gitmodules` 已声明 `branch = main`），本地同步 `fetch` + `ff-only`；**不把「升 submodule 指针」当版本管理动作**。
-- EUI-NEO 遇到能力缺失，优先在 `EUI-NEO/` 里修（fork），不要在 DevDesk 自造 workaround。EUI-NEO 内有多个历史 feature/fix 分支，动之前先确认所在分支。
+- 接线方式：`add_subdirectory`，路径由 `EUI_NEO_DIR` 指定（默认即仓内 `EUI-NEO/`，脚本与 CMake 自动定位，路径固定）。
+- EUI-NEO 源码源自 **coderstory fork**（远多于上游的本地提交：原生标题栏主题联动、窗口材质贯通、`setScrollOffset`、嵌套弹层 z 序逃逸、dropdown `openUp` 等）。**不要换成上游 `sudoevolve/EUI-NEO` 源码，会编译失败**。
+- 上游 sudoevolve **只作参考、永不 push**（2026-09-28 决策）。
+- **上游更新 = 手工移植**：EUI-NEO 已 vendor 进本仓，框架升级需把 fork 变更手工 rebase 到 `EUI-NEO/` 并随 DevDesk 提交；不再有 `git submodule update --remote`、也不再要求「先推 fork 再推 DevDesk」的推送顺序。
+- EUI-NEO 遇到能力缺失，直接在 `EUI-NEO/` 里改（仓内 vendor，随 DevDesk 提交），不要在 DevDesk 自造 workaround。EUI-NEO 内有多个历史 feature/fix 分支可作参考，动之前先确认来源。
 
-## 二、双机同步协议（submodule 版）
+## 二、双机同步协议
 
 主开发在 Windows 机，本机（Mac）可能落后。开工前先同步：
 
 ```sh
-git fetch --all --prune && git pull --ff-only    # DevDesk ← origin/dev
-git submodule update --init --remote              # EUI-NEO ← fork/main 最新（--remote 必带：不锁 gitlink）
+git fetch --all --prune && git pull --ff-only    # DevDesk ← origin/dev（EUI-NEO 随主仓同批更新）
+git submodule update --init                       # 仅 third_party/{Corta,libvterm,libgit2} 三个 submodule
 ```
 
 用户口径：**以远端为准**；确要丢弃本地改动前，先把 `git diff` 备份成 patch 放到仓库外。同步就是同步，发现的问题只报告不动手。
@@ -51,7 +50,7 @@ macOS（arm64）+ Windows 11 **都必须是原生可用的一等公民**，不�
 
 > **一律 `bash scripts/build-test-run.sh`（仓库根）。禁止手敲 `cmake -B …` / `cmake --build …`（有门禁硬阻断）。**
 
-脚本封装了手敲必漏的约定：EUI-NEO submodule 自动定位、ccache 两个 launcher 参数、`OPENSSL_ROOT_DIR` 平台差异、发布形态守卫（Windows 单 exe/零外部 DLL）、模块隔离守卫、并行度封顶 `DEVDESK_JOBS=6`（need#324 老板令 2026-11-18 由 3 上调）。
+脚本封装了手敲必漏的约定：EUI-NEO vendor 目录自动定位、ccache 两个 launcher 参数、`OPENSSL_ROOT_DIR` 平台差异、发布形态守卫（Windows 单 exe/零外部 DLL）、模块隔离守卫、并行度封顶 `DEVDESK_JOBS=6`（need#324 老板令 2026-11-18 由 3 上调）。
 
 | 开关 | 作用 |
 |---|---|
@@ -90,7 +89,7 @@ main → module_*（Router 页面模块 + 独立子窗）
            ↓
        platform（http_client / http_server / credential_protection / json）
            ↓
-       EUI-NEO（submodule）
+       EUI-NEO（vendor 目录）
 ```
 
 - `module_*` 之间 ❌ 不可互相依赖
@@ -104,7 +103,7 @@ main → module_*（Router 页面模块 + 独立子窗）
 **仓库外归档，不要在仓库内重建**：
 - 原 `/Users/coderstory/dev/gui` 工作区壳的产物/归档（claude_proxy 安全审计、EUI-NEO PR 文案、splash 交付、zpatch 拷贝等）已于 2026-10-29 清理，备份在 `/Users/coderstory/dev/gui-archive-backup-20261029/`（目录 + 同名 .tar.gz）。
 
-**可写**：本仓库全部（含 submodule `EUI-NEO/`，其在 main 分支）。
+**可写**：本仓库全部（含 vendor 目录 `EUI-NEO/`，随主仓提交）。
 
 ## 八、协作方式
 

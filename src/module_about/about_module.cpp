@@ -159,8 +159,7 @@ std::string aboutBuildLine() {
 }
 
 std::string aboutEuiNeoLine() {
-    // 消费政策（ADR 0006）：不锁版本、每次用最新源码——只展示当前检出 rev，
-    // 无「最低依赖 rev」；版本匹配由 scripts/check-eui-neo-version.sh 把关。
+    // EUI-NEO 仓内 vendor 目录：只展示 rev（与 DevDesk 同一检出，不存在跨仓不匹配）。
     return std::string("rev ") + DEVDESK_EUI_NEO_REV;
 }
 

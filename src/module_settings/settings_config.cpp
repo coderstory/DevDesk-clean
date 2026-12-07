@@ -216,9 +216,7 @@ std::string aboutVersionLine() {
 }
 
 std::string aboutEuiNeoLine() {
-    // EUI-NEO 同级源码集成，rev 取 configure 期 git rev-parse。
-    // 消费政策（ADR 0006）：不锁版本、每次用最新源码——无「最低依赖 rev」；
-    // 版本匹配由 scripts/check-eui-neo-version.sh 内容级守卫把关。
+    // EUI-NEO 仓内 vendor 目录，rev 取 configure 期 git rev-parse（与 DevDesk 同一检出）。
     return std::string("EUI-NEO rev ") + DEVDESK_EUI_NEO_REV;
 }
 

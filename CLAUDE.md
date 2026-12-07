@@ -58,7 +58,7 @@ bash scripts/build-test-run.sh --dev          # 开发内循环：增量构建�
 bash scripts/build-test-run.sh                # 全量：N 个功能开发完毕后只跑一次
 ```
 
-**一体化脚本（推荐）**：`bash scripts/build-test-run.sh` —— 增量构建 + 测试 + 杀旧进程 + 启动 app，默认全增量。参数：`--clean` 全量重建、`--no-test` 跳过测试、`--no-run` 不启动、`--filter X` 只跑名字含 X 的用例。工具链 PATH 与 EUI-NEO 定位（`EUI_NEO_DIR` → 仓内 `./EUI-NEO` submodule，worktree 内同样可见）脚本内部处理；`build/` 未初始化时自动 configure——无需手敲 `-D`。
+**一体化脚本（推荐）**：`bash scripts/build-test-run.sh` —— 增量构建 + 测试 + 杀旧进程 + 启动 app，默认全增量。参数：`--clean` 全量重建、`--no-test` 跳过测试、`--no-run` 不启动、`--filter X` 只跑名字含 X 的用例。工具链 PATH 与 EUI-NEO 定位（`EUI_NEO_DIR` → 仓内 `./EUI-NEO` vendor 目录，worktree 内同样可见）脚本内部处理；`build/` 未初始化时自动 configure——无需手敲 `-D`。
 
 **模块隔离静态守卫**：`bash scripts/check-module-isolation.sh` —— 断言 `src/module_agent/` 零兄弟模块头 include、todo/markdown/claude 工具与模块注册文件不回依赖 `module_agent`、`module_settings/CMakeLists.txt` 非注释行不 link 兄弟模块库。退出码 `0` 通过 / `1` 违规（打印 `文件:行:命中行`）/ `2` 环境错（**不静默绿**）；`--root DIR` 反证用。`build-test-run.sh` 测试段后自动串跑（`--no-test` 也跑）。
 
@@ -68,7 +68,7 @@ bash scripts/build-test-run.sh                # 全量：N 个功能开发完毕
 **macOS 侧脚本（跨平台）**：`scripts/build-test-run.sh` / `ccache-env.sh` / `check-consistency.sh` 已支持 macOS/Linux（PATH 与 openssl 按 `DEVDESK_OS` 分支，Windows 行为不变）。`check-consistency.sh` 的 `screencapture` 需「屏幕录制」TCC（已授予），但 OpenGL 窗口可能抓旧帧；**agent 会话拿不到该 TCC 授权**（launchd 拉起）——出图用探针 `--screenshot`（见六阶段·阶段 4）。旧文档的 `./scripts/dev.sh` / `test.sh` / `screenshot.sh` / `reset-db.sh` **本仓库不存在**，别照抄。
 
 构建入口：`CMakeLists.txt` 顶层 → `src/main.cpp`。
-EUI-NEO 依赖：`EUI-NEO/`（**仓内 git submodule**，`.gitmodules` 指 coderstory fork + `branch = main`；`EUI_NEO_DIR` 默认仓内路径、`add_subdirectory` 集成，可覆盖）。消费政策（**ADR 0006**）：**不锁版本**——取框架一律 fork/main 最新（CI 检出后 `git submodule update --remote`，本地同步 fetch+ff；gitlink 只是历史记录），无最低 rev、configure 期零校验；版本匹配唯一权威判据 = `scripts/check-eui-neo-version.sh` 的**内容级 API 守卫**（全部消费编译单元 `-fsyntax-only`）。EUI-NEO 子仓 `origin` = coderstory fork（唯一 remote，`.gitmodules` 所指）；上游 sudoevolve **永不 push**。用了新 API 先推 fork、再推 DevDesk（不为此升 submodule 指针）。
+EUI-NEO 依赖：`EUI-NEO/`（**仓内 vendor 目录**，随 DevDesk 单仓提交，need#561；源码源自 coderstory fork；`EUI_NEO_DIR` 默认仓内路径、`add_subdirectory` 集成，可覆盖）。消费政策（**ADR 0006**）：源码已 vendor 固定，随主仓提交；无最低 rev、configure 期零校验（旧 `check-eui-neo-version.sh` 跨仓守卫已随 vendor 化退役）。上游 sudoevolve **永不 push**。框架升级 = 手工移植 fork 变更到 `EUI-NEO/` 并随 DevDesk 提交。
 
 ## 🏗️ 架构要点（4 层模块化）
 
@@ -98,11 +98,11 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 
 ## 🔧 EUI-NEO 上游贡献政策（重要）
 
-**遇到 EUI-NEO 的 ❌ 限制时**，优先考虑**直接修复 EUI-NEO 仓库**（`EUI-NEO/`，仓内 submodule）并提交 PR，而不是 DevDesk 内自造 workaround。
+**遇到 EUI-NEO 的 ❌ 限制时**，优先考虑**直接修复 EUI-NEO 源码**（`EUI-NEO/`，仓内 vendor 目录）并随 DevDesk 提交，而不是 DevDesk 内自造 workaround。
 
 ### 工作流
 
-遇到问题 → 判断是否通用（拖拽 / 文件拖入 / macOS 27 / 字体 / IME / DPI 等），通用 = 上游应修 → submodule 内写 patch、编译 DevDesk 验证 → 推 fork 或发起到上游 → 移除 hack，复用新能力。
+遇到问题 → 判断是否通用（拖拽 / 文件拖入 / macOS 27 / 字体 / IME / DPI 等），通用 = 上游应修 → `EUI-NEO/` 内写 patch、编译 DevDesk 验证 → 随 DevDesk 提交（通用变更可另行反哺上游）→ 移除 hack，复用新能力。
 
 - **适合修上游**：通用 UI 能力缺失（drop target / file drop / tree）、macOS 27+ 适配（Liquid Glass / Metal / OpenGL fallback）、跨平台一致性（IME / 字体 fallback / DPI）、API 设计改进、性能 / 编译时间 / 二进制大小。
 - **DevDesk 自己解决**：业务逻辑（Markdown 解析、Todo CRUD、Claude 切换）、应用级拖拽（卡片跨列是业务，EUI-NEO 给基础 onDrag 就够）、设计 token / 配色、第三方集成（SQLite / libcurl）。
@@ -143,7 +143,7 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 
 - **CI**：双平台（macOS xcode-27 / Windows windows-2025），`push dev` / `PR → dev·master` 触发，跑 `scripts/build-test-run.sh --release --no-run`
 - **已知欠账与架构债**：`docs/strategy/03-软件架构能力清单.md` §6；**近期交付**见 `git log`
-- **跨仓库耦合**：DevDesk 硬依赖 EUI-NEO 最新源码（不锁版本，ADR 0006）；新 API 先推 fork 再推 DevDesk；`scripts/check-eui-neo-version.sh` 守卫把关
+- **跨仓库耦合**：EUI-NEO 已 vendor 进仓（need#561），随 DevDesk 单仓提交；框架升级走手工移植，不再有双仓推送顺序
 
 ## 📦 安装程序（2026-09-28）
 
@@ -158,7 +158,7 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 | `docs/superpowers/specs/2026-09-20-devdesk-design.md` | **唯一权威 spec**，所有架构 / API / token 决策都在这 |
 | `docs/mockups/palette-comparison.html` | 配色对比 demo（历史存档，方案 B 已废弃）|
 | `docs/mockups/devdesk-prototype.html` | HTML 交互原型（待生成）|
-| `EUI-NEO/` | 上游 GUI 框架（**仓内 submodule**，`EUI_NEO_DIR` + `add_subdirectory` 集成）；消费政策见 ADR 0006 与「常用命令」段；submodule url = coderstory fork（CI 检出后 `--remote` 取 fork/main 最新，不锁 gitlink） |
+| `EUI-NEO/` | 上游 GUI 框架（**仓内 vendor 目录**，随 DevDesk 单仓提交，need#561；`EUI_NEO_DIR` + `add_subdirectory` 集成）；源码源自 coderstory fork，消费政策见 ADR 0006；升级=手工移植 |
 | `docs/superpowers/specs/2026-09-27-*.md` | 09-27 批次 specs：wave1-fix / god-class-refactor / shared-config-and-failover |
 | `docs/superpowers/specs/2026-09-28-*.md` | 09-28 批次 specs：installer-and-dmg / devdesk-probes / r8-assembly-layer / tin06-test-scaffold-migration / setscrolloffset-upstream-m6-refactor / md01-reload-block-mapping / macos-three-features / ui-modernization / profile-run |
 
@@ -229,7 +229,7 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 - **codegraph 索引排除产物**：`codegraph.json`（仓库根）`exclude` = `**/build/**`、`**/build-*/**`、`Testing/**`、`wt-*/**`（新增临时目录同步维护）。
 - **`DevDesk.exe` 会锁 build 目录**：链接报 `Permission denied` → `taskkill -F -IM DevDesk.exe` 解锁（**别杀 `claude.exe`**）。
 - **代理直测脚本**：`doc/scripts/proxy_smoke_test.py`（`proxy` / `upstream` / `all`；环境变量 `DEVDESK_PROXY` / `DEVDESK_MODEL` / `DEVDESK_TOKEN`）。
-- **EUI-NEO 版本匹配**：判据 = `bash scripts/check-eui-neo-version.sh --root . --eui-dir EUI-NEO` 绿（见「常用命令」段）。
+- **EUI-NEO**：仓内 vendor 目录，随 DevDesk 提交；无跨仓版本守卫（旧 `check-eui-neo-version.sh` 已退役）。
 - **已踩过的坑**：
   - **单位错配（系统性，两端口径不同）**：Windows：`windowSize` / `glfwCreateWindow` 是**客户区物理像素**，compose 侧按 `framebuffer/(dpiScale×uiScale)` 折算（本机 125%：任务栏吃掉客户区底部 52 物理 px，贴底 UI 不可见）；macOS：同组 API 单位是**点**，`windowScaleForPoint` **恒返 1.0**（Retina 2.0 是 contentScale，乘上去双倍放大），`screen.height` = 客户区点高（工作区 1470×833 点、标题栏 28 点 → 客户区 805 点）。最小窗必须经 `minWindowSizeForWorkArea` 做**同一条换算**再与工作区取 min（只做一步 = 把病换平台复制）。非客户区外框：macOS `{0,28}`、Windows `{14.4,37.6}@96dpi`（`window_layout_macos.cpp` / `_win.cpp`）。
   - **三套坐标系**：窗口坐标（`onContextMenu` 给的）/ 页面坐标（`app.page` 子树，原点 x = 侧边栏宽 **200/72**）/ 控件局部坐标，跨层必须换算（`Router::pageOriginX`）。

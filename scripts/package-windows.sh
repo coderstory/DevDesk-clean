@@ -4,7 +4,7 @@
 #
 # 环境变量：
 #   ISCC          ISCC.exe 路径（最高优先级；装上 Inno Setup 后一般不需要设）
-#   EUI_NEO_DIR   EUI-NEO 目录（默认取仓库根 ./EUI-NEO submodule，一般不需要设）
+#   EUI_NEO_DIR   EUI-NEO 目录（默认取仓库根 ./EUI-NEO vendor 目录，一般不需要设）
 #   DEVDESK_JOBS  并发编译单元数（默认 3）
 #   MPV_BIN       mpv.exe 源路径（默认 D:/software/mpv/mpv.exe；缺失即失败，不出包）
 #
@@ -76,7 +76,7 @@ fi
 # 并行度封顶：多 worktree 并发构建时避免互拖。
 export CMAKE_BUILD_PARALLEL_LEVEL="${DEVDESK_JOBS:-3}"
 
-# EUI-NEO 路径解析：仓内 submodule，位于仓库根 ./EUI-NEO。
+# EUI-NEO 路径解析：仓内 vendor 目录，位于仓库根 ./EUI-NEO（随 DevDesk 单仓提交）。
 # 优先级：EUI_NEO_DIR 环境变量 > 仓库根 ./EUI-NEO（git rev-parse --show-toplevel 拼接）。
 # 下面这整段与 build-test-run.sh 的同名解析重复：抽公共库时两处必须一起改，只改一边会让两条
 # 门禁/打包路径解析出不同的 EUI-NEO。
@@ -88,8 +88,8 @@ if [ -z "$EUI_DIR" ]; then
   fi
 fi
 if [ -z "$EUI_DIR" ]; then
-  echo "❌ 找不到 EUI-NEO（试过 \$EUI_NEO_DIR / 仓库根 ./EUI-NEO submodule）" >&2
-  echo "   submodule 未检出先跑：git submodule update --init EUI-NEO" >&2
+  echo "❌ 找不到 EUI-NEO（试过 \$EUI_NEO_DIR / 仓库根 ./EUI-NEO）" >&2
+  echo "   仓内 vendor 目录缺失——检查检出是否完整（EUI-NEO/ 随仓库提交）" >&2
   echo "   或 EUI_NEO_DIR=<EUI-NEO 路径> bash scripts/package-windows.sh 显式指定" >&2
   exit 1
 fi

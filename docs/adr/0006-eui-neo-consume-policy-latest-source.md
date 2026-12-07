@@ -43,3 +43,7 @@ DevDesk 消费 GUI 框架 EUI-NEO。历史上曾用 git rev 做版本对齐：�
 ## 2026-11-09 更新注记（用户拍板）
 
 **不锁 gitlink**：上条注记里「gitlink 记录推进基线，升 submodule 指针 = 消费新源码」作废。gitlink 只是历史记录，不作为取框架依据——`.gitmodules` 声明 `branch = main`，CI 检出后强制 `git submodule update --remote -- EUI-NEO` 取 fork/main 最新，本地同步 = 子仓 `fetch` + `ff-only` main；「升 submodule 指针」不再是版本管理动作。政策本体（不锁版本、每次最新；内容级守卫为唯一权威判据）不变。
+
+## 2026-12-07 更新注记（need#561，老板裁决 D4=方式 A）
+
+承载形态由「仓内 git submodule」改为**仓内 vendor 目录**（`EUI-NEO/` 作为普通目录随 DevDesk 单仓提交，`.gitmodules` 的 EUI-NEO 段与 gitlink 已删）。上文 2026-10-29 / 2026-11-09 两条注记里关于 submodule、gitlink、`git submodule update --remote`、双仓推送顺序的表述随之作废：`EUI-NEO/` 与主仓同属一个检出，「取框架」= 检出 DevDesk 当前提交；框架升级 = 手工移植 fork 变更到 `EUI-NEO/` 并随 DevDesk 提交。跨仓内容级守卫 `scripts/check-eui-neo-version.sh` 因不再存在两个独立检出而退役（其守护的「消费点编得过」由主仓自身构建直接覆盖）。政策本体与上游永不 push 的约定不变。

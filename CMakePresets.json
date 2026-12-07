@@ -4,7 +4,7 @@
     {
       "name": "worktree",
       "displayName": "worktree 首建（Ninja + Debug + 本机 EUI-NEO/OpenSSL/zlib）",
-      "description": "把 CLAUDE.md「常用命令」里手敲的那串配方固化成一条命令：cmake --preset worktree。EUI-NEO 是仓内 submodule，CMakeLists 默认即命中（EUI_NEO_DIR 无需再传，worktree 里也指向同一份 submodule）。ccache 由顶层 CMakeLists.txt 自动探测启用，本预设不传 launcher。仅适用本机（Windows 11 / MSYS2 MinGW64），macOS 平台请照 CLAUDE.md 的 macOS 命令走。",
+      "description": "把 CLAUDE.md「常用命令」里手敲的那串配方固化成一条命令：cmake --preset worktree。EUI-NEO 是仓内 vendor 目录，CMakeLists 默认即命中（EUI_NEO_DIR 无需再传，worktree 里也指向同一份源码）。ccache 由顶层 CMakeLists.txt 自动探测启用，本预设不传 launcher。仅适用本机（Windows 11 / MSYS2 MinGW64），macOS 平台请照 CLAUDE.md 的 macOS 命令走。",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {

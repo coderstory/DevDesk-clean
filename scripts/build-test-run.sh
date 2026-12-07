@@ -51,7 +51,6 @@
 #           （mcp_e2e_probe / word_wrap_poc_probe / ui_driver_usage_error，debt422），
 #           其余任何值一律全量；
 #           DEVDESK_BUILD_VERBOSE=1 → 构建输出实时流式（默认关，见下）；
-#           DEVDESK_EUI_API_CHECK=1 → 启用 EUI-NEO 版本前置校验（默认 0，见 0b 段）；
 #           ccache 配置已落 ccache.conf（无需环境变量），临时覆盖才 source scripts/ccache-env.sh
 # 默认：杀旧进程（释放 exe 锁）→ 增量构建 → 全量测试（挂则不启动）→ 启动 app
 # 平台：Windows（Git Bash/MSYS2）与 macOS / Linux 通用。平台差异只在这四处：PATH 前置、
@@ -79,7 +78,7 @@
 #     相同不代表内容相同、不同也不代表内容不同；只有字节比对能回答「装上去的是不是这次
 #     编出来的」。
 #
-# EUI-NEO 定位：仓内 submodule（仓库根 ./EUI-NEO，worktree 内同样可见），脚本按
+# EUI-NEO 定位：仓内 vendor 目录（仓库根 ./EUI-NEO，随 DevDesk 单仓提交），脚本按
 #   EUI_NEO_DIR 环境变量 > 仓库根 ./EUI-NEO
 # 自动定位 EUI-NEO 并传给 configure（-DEUI_NEO_DIR），无需手敲；
 # <构建目录> 未初始化（首次/换平台）时脚本自动 configure，无需 --clean。
@@ -347,7 +346,7 @@ fi
 
 echo "── 构建: $BUILD_TYPE → $BUILD_DIR/ ──"
 
-# 解析 EUI-NEO 路径（仓内 submodule，位于仓库根 ./EUI-NEO；worktree 内同样可见）
+# 解析 EUI-NEO 路径（仓内 vendor 目录，位于仓库根 ./EUI-NEO；随 DevDesk 单仓提交）
 # 优先级：EUI_NEO_DIR 环境变量 > 仓库根 ./EUI-NEO（git rev-parse --show-toplevel 拼接）
 EUI_DIR="${EUI_NEO_DIR:-}"
 if [ -z "$EUI_DIR" ]; then
@@ -357,33 +356,12 @@ if [ -z "$EUI_DIR" ]; then
   fi
 fi
 if [ -z "$EUI_DIR" ]; then
-  echo "❌ 找不到 EUI-NEO（试过 \$EUI_NEO_DIR / 仓库根 ./EUI-NEO submodule）" >&2
-  echo "   submodule 未检出先跑：git submodule update --init --remote EUI-NEO（取 fork/main 最新）" >&2
+  echo "❌ 找不到 EUI-NEO（试过 \$EUI_NEO_DIR / 仓库根 ./EUI-NEO）" >&2
+  echo "   仓内 vendor 目录缺失——检查检出是否完整（EUI-NEO/ 随仓库提交）" >&2
   echo "   或 EUI_NEO_DIR=<EUI-NEO 路径> bash scripts/build-test-run.sh 显式指定" >&2
   exit 1
 fi
 echo "── EUI-NEO: $EUI_DIR ──"
-
-# EUI-NEO 版本前置校验（必须在 configure / 构建之前）。
-# 为什么必须前置：DevDesk 与 EUI-NEO 是两个仓库（submodule 承载），CI 检出 submodule
-# 取框架、内容随检出时点。跨仓库版本不匹配会伪装成一个指向错误文件的编译错误（缺 API 报在
-# 用到它的那一行，那行代码本身没问题）—— 排查方向会被带偏一整轮。
-# 判据由 DevDesk 自身源码与 CMakeLists 自动推导（见 check-eui-neo-version.sh 文件头），不是
-# 手维护清单：新增一处 EUI-NEO 消费点、或 EUI-NEO 加一条 include 路径，本守卫都自动跟上。
-echo "── EUI-NEO 版本前置校验 ──"
-# 默认跳过：本守卫对 EUI-NEO 头做**几十个 TU 的编译探测**（-fsyntax-only，随 EUI-NEO
-# 消费点自动增长），本地 + CI 每次构建都要编这些翻译单元（Windows CI 上数分钟），日常
-# 构建不执行。需要时（消费了 EUI-NEO 新 API / 排查跨仓版本不匹配）设
-# DEVDESK_EUI_API_CHECK=1 启用。跳过必须出声（下方 ⏭ 行），不静默。
-if [ "${DEVDESK_EUI_API_CHECK:-0}" = "1" ]; then
-  if ! bash scripts/check-eui-neo-version.sh --root "$PWD" --eui-dir "$EUI_DIR"; then
-    echo "❌ EUI-NEO 版本前置校验失败（详见上方）" >&2
-    echo "   这是**框架版本**问题，不是 DevDesk 代码写错了；先同步 EUI-NEO，别改 DevDesk" >&2
-    exit 1
-  fi
-else
-  echo "⏭ EUI API 校验跳过（DEVDESK_EUI_API_CHECK=1 启用）"
-fi
 
 # 杀旧进程（必须在构建前：运行中的 exe 被 Windows 文件锁住，链接必失败）。
 # 按**可执行文件绝对路径**杀，**绝不按进程名杀** —— taskkill -F -IM <名字> / pkill -f
@@ -1287,7 +1265,7 @@ fi
 # 本段**故意放在所有真守卫之后**：代码真的有问题时先报代码问题，别让自检噪音盖住它。
 echo "── 守卫自检（验证上面各守卫自己没坏，非你的代码问题）──"
 SELF_TEST_FAIL=0
-# 自检计数随开关动态：链内 7 道 +（DEVDESK_EUI_API_CHECK=1 时）check-eui-neo-version
+# 自检计数：链内 6 道
 _GUARD_SELF_COUNT=6
 for _guard in check-module-isolation \
                check-no-secret-storage \
@@ -1300,16 +1278,6 @@ for _guard in check-module-isolation \
     SELF_TEST_FAIL=1
   fi
 done
-# check-eui-neo-version 的自检与其真守卫（0b 段）同门：默认跳过（几十个 TU 的编译探测
-# 太贵），DEVDESK_EUI_API_CHECK=1 时才自检它。
-if [ "${DEVDESK_EUI_API_CHECK:-0}" = "1" ]; then
-  # 链内 6 道 + check-eui-neo-version = 实际跑 7 道
-  _GUARD_SELF_COUNT=7
-  if ! bash scripts/check-eui-neo-version.sh --eui-dir "$EUI_DIR" --self-test; then
-    echo "❌ 守卫自检失败：scripts/check-eui-neo-version.sh --self-test —— 同样是守卫自己坏了" >&2
-    SELF_TEST_FAIL=1
-  fi
-fi
 if [ "$SELF_TEST_FAIL" -ne 0 ]; then
   echo "❌ 守卫自检未通过（见上方逐条；修完守卫本身再重跑门禁）" >&2
   exit 1
