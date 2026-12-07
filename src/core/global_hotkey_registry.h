@@ -46,15 +46,8 @@ enum GlobalHotKeyMod : uint32_t {
 
 // 当前平台修饰符词表顺序（组合串生成/解析共用）：
 //   0=primary(shortcut: Win Ctrl / mac Cmd) 1=Alt/Option 2=Shift 3=Super/Win
-inline const char* globalHotkeyModLabel(int index) {
-#if defined(__APPLE__)
-    static constexpr const char* kMac[] = {"Cmd", "Option", "Shift", "Control"};
-    return kMac[index];
-#else
-    static constexpr const char* kWin[] = {"Ctrl", "Alt", "Shift", "Win"};
-    return kWin[index];
-#endif
-}
+// 平台注入：实现按平台拆 *_macos / *_win / *_posix.cpp（接口隔离，头文件零平台宏）。
+const char* globalHotkeyModLabel(int index);
 
 inline const uint32_t kGlobalHotkeyModBits[] = {
     kGlobalHotKeyModControl, kGlobalHotKeyModAlt,
@@ -159,21 +152,8 @@ inline std::string globalHotkeyComboFromPartsText(uint32_t mods, int inputKey) {
 // KeyEvent → 组合串（当前平台词表；仅 isDown 取 1 拍语义——调用方已过滤）。
 // 修饰键位映射：shortcut()（Win Ctrl / mac Cmd）→ primary 位；alt/super 按
 // 平台词表归位（Win 的 Win 键 = super；mac 的 Cmd = primary、Control = super）。
-inline std::string globalHotkeyComboFromKeyEvent(const eui::KeyEvent& keyEvent) {
-    uint32_t mods = 0;
-#if defined(__APPLE__)
-    if (keyEvent.modifiers.super) mods |= kGlobalHotKeyModControl;   // Cmd
-    if (keyEvent.modifiers.alt) mods |= kGlobalHotKeyModAlt;         // Option
-    if (keyEvent.modifiers.shift) mods |= kGlobalHotKeyModShift;
-    if (keyEvent.modifiers.control) mods |= kGlobalHotKeyModSuper;   // Control
-#else
-    if (keyEvent.modifiers.shortcut()) mods |= kGlobalHotKeyModControl;  // Ctrl
-    if (keyEvent.modifiers.alt) mods |= kGlobalHotKeyModAlt;
-    if (keyEvent.modifiers.shift) mods |= kGlobalHotKeyModShift;
-    if (keyEvent.modifiers.super) mods |= kGlobalHotKeyModSuper;    // Win
-#endif
-    return globalHotkeyComboFromPartsText(mods, static_cast<int>(keyEvent.key));
-}
+// 平台注入：实现按平台拆 *_macos / *_win / *_posix.cpp。
+std::string globalHotkeyComboFromKeyEvent(const eui::KeyEvent& keyEvent);
 
 // 组合串 → (mods 位, InputKey)；解析失败 = std::nullopt。修饰符词表按当前
 // 平台识别（跨平台配置不互解析，roundtrip 只保证本平台闭环）。
@@ -201,18 +181,20 @@ inline std::optional<std::pair<uint32_t, int>> globalHotkeyParseCombo(
     return std::make_pair(mods, key);
 }
 
+// 平台保留键（禁绑系统独占键）：平台注入，实现按平台拆 *_macos / *_win /
+// *_posix.cpp。Win/Linux = F12（系统调试器保留）；mac = 无保留键（返回 false）。
+bool globalHotkeyPlatformReservesKey(int inputKey);
+
 // 禁绑规则（F12）：
 //   Win：F12 单独及含 F12 组合一律禁绑（系统调试器保留）；
 //   mac：无 F12 保留（F12 系统可用），但保留同判据避免双平台键盘肌肉岔开——
-//   实为 Win 平台独有，本函数按编译平台生效；
+//   实为 Win 平台独有，经 globalHotkeyPlatformReservesKey 平台注入生效；
 //   双平台：单修饰键（mods≠0 且 key 非法）与无修饰裸主键（mods==0）禁绑
 //   （会吞系统行为/正常输入；VS Code 同惯例）。
 inline bool globalHotkeyIsForbidden(uint32_t mods, int inputKey) {
-#if !defined(__APPLE__)
-    if (inputKey == static_cast<int>(eui::InputKey::F12)) {
+    if (globalHotkeyPlatformReservesKey(inputKey)) {
         return true;
     }
-#endif
     if (mods == 0) return true;                 // 无修饰裸主键
     if (globalHotkeyKeyName(inputKey).empty()) {
         return true;                            // 修饰键位拼接出不来合法主键

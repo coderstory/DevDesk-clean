@@ -35,6 +35,7 @@ if(WIN32)
         file_perms_win.cpp              # Windows 无需 POSIX 权限位（DPAPI 保护内容）
         platform_info_win.cpp
         theme_deepen_win.cpp            # need356：屏幕偏淡全局加深因子（posix 档恒 1.0）
+        global_hotkey_registry_win.cpp  # debt539：热键词表/shortcut 映射/F12 禁绑（行为不变）
     )
 elseif(APPLE)
     target_sources(devdesk_core PRIVATE
@@ -45,6 +46,7 @@ elseif(APPLE)
         file_perms_posix.cpp            # 与 Linux 同实现（chmod 0600），共用 _posix
         platform_info_posix.cpp
         theme_deepen_posix.cpp          # need356：mac 不加深（因子恒 1.0）
+        global_hotkey_registry_macos.cpp  # debt539：热键词表/shortcut 映射/F12 禁绑（行为不变）
     )
 else()
     target_sources(devdesk_core PRIVATE
@@ -55,6 +57,7 @@ else()
         file_perms_posix.cpp
         platform_info_posix.cpp
         theme_deepen_posix.cpp          # need356：不加深（因子恒 1.0）
+        global_hotkey_registry_posix.cpp  # debt539：热键词表/shortcut 映射/F12 禁绑（行为不变）
     )
 endif()
 
