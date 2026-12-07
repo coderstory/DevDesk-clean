@@ -100,3 +100,48 @@ REGISTER_TEST(notice_inbox_multi_source_and_read,
     DOCTEST_CHECK_EQ(box.items().size(), static_cast<size_t>(3));
     return true;
 })
+
+// 清空（need#553）：clearAll 后列表空、未读归零；被清掉的 dedupeKey 进屏蔽集，
+// 待办到期源下一轮全量重扫不得把条目原样推回（不记屏蔽 = 清掉 60s 内复活）。
+REGISTER_TEST(notice_inbox_clear_all_blocks_rescan,
+              "通知收件箱: clearAll 清空列表 + 未读归零 + 屏蔽集挡住下轮重扫回流", {
+    auto path = test_support::tempDbPath("devdesk_test_noticeinbox_", "clear");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    auto opened = core::Database::open(path);
+    DOCTEST_REQUIRE(opened.isOk());
+    DOCTEST_REQUIRE(opened.value().migrate().isOk());
+    auto& db = opened.value().db();
+    module::todo::TodoService todo(db);
+    NoticeInbox box;
+    NoticeInboxWatcher watcher(db, box);
+
+    auto col = todo.listColumns();
+    DOCTEST_REQUIRE(col.isOk());
+    module::todo::NewTaskAttributes attrs;
+    attrs.dueAt = 1000;
+    DOCTEST_REQUIRE(todo.createTask(col.value()[0].id, "到期任务", attrs).isOk());
+
+    watcher.tick(1400);
+    DOCTEST_REQUIRE_EQ(box.items().size(), static_cast<size_t>(1));
+    DOCTEST_CHECK_EQ(box.unreadCount(), 1);
+
+    // 清空：返回清掉条数，列表空、未读归零
+    DOCTEST_CHECK_EQ(box.clearAll(), 1);
+    DOCTEST_CHECK(box.items().empty());
+    DOCTEST_CHECK_EQ(box.unreadCount(), 0);
+
+    // 跨一轮扫描（已过 60s 节流）：同一条待办到期待办不回流（屏蔽集命中）
+    watcher.tick(2061);
+    DOCTEST_CHECK(box.items().empty());
+    DOCTEST_CHECK_EQ(box.unreadCount(), 0);
+
+    // 屏蔽集只挡被清掉的 key，不挡新条目：另一条新到期任务照常汇入
+    module::todo::NewTaskAttributes attrs2;
+    attrs2.dueAt = 3000;
+    DOCTEST_REQUIRE(todo.createTask(col.value()[0].id, "新到期", attrs2).isOk());
+    watcher.tick(3100);
+    DOCTEST_REQUIRE_EQ(box.items().size(), static_cast<size_t>(1));
+    DOCTEST_CHECK(box.items()[0].body.find("新到期") != std::string::npos);
+    return true;
+})

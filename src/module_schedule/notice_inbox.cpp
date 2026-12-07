@@ -8,6 +8,7 @@
 namespace module::schedule {
 
 bool NoticeInbox::push(NoticeItem item) {
+    if (dismissed_.count(item.dedupeKey) != 0) return false;
     for (const auto& n : items_) if (n.dedupeKey == item.dedupeKey) return false;
     items_.push_back(std::move(item));
     std::stable_sort(items_.begin(), items_.end(), [](const NoticeItem& a, const NoticeItem& b) {
@@ -38,7 +39,14 @@ int NoticeInbox::markAllRead() {
     return c;
 }
 
-void NoticeInbox::resetForTest() { items_.clear(); }
+int NoticeInbox::clearAll() {
+    const int c = static_cast<int>(items_.size());
+    for (auto& n : items_) dismissed_.insert(std::move(n.dedupeKey));
+    items_.clear();
+    return c;
+}
+
+void NoticeInbox::resetForTest() { items_.clear(); dismissed_.clear(); }
 NoticeInbox& appNoticeInbox() { static NoticeInbox instance; return instance; }
 
 NoticeInboxWatcher::NoticeInboxWatcher(core::data::SqliteDb& db, NoticeInbox& inbox)

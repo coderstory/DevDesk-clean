@@ -9,6 +9,7 @@
 #include "core/sqlite_db.h"
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,9 +34,13 @@ public:
     int unreadCount() const;
     bool markRead(const std::string& dedupeKey);
     int markAllRead();  // 返回本次转已读条数
+    // 清空列表；已清空的 dedupeKey 记入屏蔽集——待办到期源每轮全量重扫，
+    // 不记会让清掉的条目 60s 内原样回来
+    int clearAll();
     void resetForTest();
 private:
     std::vector<NoticeItem> items_;
+    std::set<std::string> dismissed_;
 };
 
 NoticeInbox& appNoticeInbox();  // 进程级单例；模块开关不清空

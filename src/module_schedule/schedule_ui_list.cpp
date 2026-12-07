@@ -679,6 +679,7 @@ void ScheduleListUi::drawNoticesDialog(eui::Ui& ui, const eui::Screen& screen,
     shell.title = "通知";
     shell.cancel = {"关闭", [this] { noticeOpen_ = false; }};
     if (unread > 0) shell.thirdAction = {"全部已读", [] { appNoticeInbox().markAllRead(); }};
+    if (!items.empty()) shell.confirm = {"清空", [] { appNoticeInbox().clearAll(); }};
     shell.onOpenChange = [this](bool v) { noticeOpen_ = v; };
     const eui::Color kNone{0.0f, 0.0f, 0.0f, 0.0f};
     ui_kit::drawDialogShell(ui, screen, shell, t, themeTokens,

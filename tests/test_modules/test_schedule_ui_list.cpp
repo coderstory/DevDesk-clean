@@ -944,3 +944,66 @@ REGISTER_TEST(schedule_list_system_row_has_no_enable_switch,
     DOCTEST_CHECK(frame.find("schedule.list.sys.0.lock") != nullptr);
     return true;
 })
+
+// need#553：通知中心弹窗底区「清空」——有通知才出现，点击后列表空、未读归零；
+// 无通知时无清空按钮（空列表无从清）。删掉 shell.confirm 接线后本用例必红。
+REGISTER_TEST(schedule_notices_dialog_clear_all,
+              "schedule 通知弹窗：有通知有「清空」按钮、点击后列表空未读归零；空列表无按钮", {
+    using namespace module::schedule;
+    auto& inbox = appNoticeInbox();
+    inbox.resetForTest();
+
+    auto opened = openMigrated("noticesclear");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+    listUi.reload(1760000000);
+
+    const eui::Screen screen = makeScreen();
+
+    // 空列表：无 confirm（清空）按钮
+    listUi.openNotices();
+    {
+        eui::Ui frame;
+        composeFrame(listUi, frame, screen, "notices_empty");
+        DOCTEST_CHECK(frame.find("schedule.notices.dialog.confirm.bg") == nullptr);
+    }
+
+    // 汇入两条未读通知 → confirm 出现且文案为「清空」
+    NoticeItem a;
+    a.sourceKey = "todo";
+    a.title = "待办已到期";
+    a.body = "「写周报」已到期";
+    a.dueAt = 1000;
+    a.dedupeKey = "todo:due:1:1000";
+    DOCTEST_CHECK(inbox.push(a));
+    NoticeItem b = a;
+    b.dedupeKey = "todo:due:2:1200";
+    b.dueAt = 1200;
+    DOCTEST_CHECK(inbox.push(b));
+    DOCTEST_CHECK_EQ(listUi.noticeUnreadCount(), 2);
+
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "notices_full");
+    const auto* confirm = frame.find("schedule.notices.dialog.confirm.bg");
+    DOCTEST_REQUIRE(confirm != nullptr);
+    const auto* confirmText = frame.find("schedule.notices.dialog.confirm.text.normal");
+    DOCTEST_REQUIRE(confirmText != nullptr);
+    DOCTEST_CHECK_EQ(confirmText->text, std::string("清空"));
+
+    // 点击清空：列表空、未读归零（收件箱是内存态，不落库）
+    DOCTEST_REQUIRE(confirm->onClick != nullptr);
+    confirm->onClick();
+    DOCTEST_CHECK(inbox.items().empty());
+    DOCTEST_CHECK_EQ(listUi.noticeUnreadCount(), 0);
+
+    // 下一帧：空态、无清空按钮
+    composeFrame(listUi, frame, screen, "notices_cleared");
+    DOCTEST_CHECK(frame.find("schedule.notices.dialog.confirm.bg") == nullptr);
+    DOCTEST_CHECK(frame.find("schedule.notices.empty") != nullptr);
+
+    inbox.resetForTest();
+    return true;
+})
