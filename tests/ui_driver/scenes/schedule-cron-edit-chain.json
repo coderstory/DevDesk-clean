@@ -42,7 +42,7 @@
     },
     {
       "type": "click",
-      "id": "app.schedule.edit.action.4.bg",
+      "id": "app.schedule.edit.action.3.bg",
       "_comment": "need528：动作切「闹钟」——仅提醒零渠道保存被红字拦，闹钟自带呈现面不要求渠道（cron 建存回显链不变）"
     },
     {
