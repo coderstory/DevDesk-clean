@@ -97,12 +97,16 @@ FTS5 全文搜索（中文可用）、目录树、标签、大纲面板；编辑
 <h2 align="center"><a name="快速开始"></a>🚀 快速开始</h2>
 
 > [!IMPORTANT]
-> DevDesk 的 GUI 框架 **EUI-NEO**（源码源自 **[coderstory/EUI-NEO](https://github.com/coderstory/EUI-NEO)** 修改版 fork，非上游）已作为**仓内 vendor 目录**（`EUI-NEO/`）随本仓库提交，无需额外拉取。**不要换成上游 `sudoevolve/EUI-NEO` 源码，会编译失败**（缺本项目依赖的 API）。
+> 本仓库 **零 git submodule**：第三方要么源码 vendor 进仓（`EUI-NEO/`、`third_party/Corta/`），
+> 要么以预编译静态档案入仓（`third_party/libvterm-bin/`）。`git clone` 即完整源码树，
+> **不需要** `git submodule update`。来源、重制命令与换版本后的回归清单见
+> [`third_party/README.md`](third_party/README.md)。
+>
+> GUI 框架 **EUI-NEO**（源码源自 **[coderstory/EUI-NEO](https://github.com/coderstory/EUI-NEO)** 修改版 fork，非上游）是仓内 vendor 目录，**不要换成上游 `sudoevolve/EUI-NEO` 源码，会编译失败**（缺本项目依赖的 API）。
 
 ```bash
 git clone https://github.com/coderstory/DevDesk.git
-# 已有仓库：git pull --ff-only（EUI-NEO 随主仓同批更新）
-# third_party/{Corta,libvterm} 两个 submodule 仍需：git submodule update --init
+# 已有仓库：git pull --ff-only（第三方随主仓同批更新）
 ```
 
 ### 装依赖

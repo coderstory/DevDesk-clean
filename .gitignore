@@ -113,6 +113,11 @@ UAT62-screenshots/
 !third_party/conpty/conpty.dll
 !third_party/conpty/OpenConsole.exe
 
+# libvterm 预编译静态档案（need#561 B9）：版本 pin 靠仓内二进制钉死，**刻意入 git**；
+# 来源/重制/校验见 third_party/README.md
+!third_party/libvterm-bin/lib/macos-arm64/libvterm.a
+!third_party/libvterm-bin/lib/windows-x64/libvterm.a
+
 # ── 大清扫 2026-11-19（老板令：未提交变更越积越多）─────────────
 # pool.db SQLite 共享内存件（池 MCP 打开期间的运行时产物，随 -wal/-journal 同族）
 docs/pool/pool.db-shm

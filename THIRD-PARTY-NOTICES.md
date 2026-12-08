@@ -22,9 +22,25 @@
   主程序，无独立文件分发）
 - 上游源码：<https://github.com/neovim/libvterm>（nvim 分支，锁 commit `934bc2f`；
   上游 leonerd v0.3.3 系）
-- 许可证：MIT
-- 引入方式：git submodule `third_party/libvterm` + 仓内 CMake 胶水
-  （根 `CMakeLists.txt`；submodule 零写入）
+- 许可证：MIT（原文 `third_party/libvterm-bin/LICENSE`）
+- 引入方式：预编译静态档案 `third_party/libvterm-bin/lib/{macos-arm64,windows-x64}/libvterm.a`
+  + 头文件 `third_party/libvterm-bin/include/`，根 `CMakeLists.txt` 以 IMPORTED STATIC
+  目标接入（need#561 B9 起 submodule 退役）。重制命令、sha256 与兼容性回归清单见
+  `third_party/README.md`
+
+## Corta（macOS 终端 VT 解析与 PTY 核心，源码 vendor）
+
+- 用途：终端模块 macOS 后端的 VT 解析 / 网格 / PTY 会话（SwiftPM 包 `CortaTerminal`，
+  经自建桥接包 `src/platform/terminal/swift-bridge` 编入主程序，无独立文件分发）
+- 上游源码：<https://github.com/noah-qin/Corta>（锁 commit `2d7d84c`，pin 见
+  `third_party/Corta/PIN`）
+- 许可证：Apache-2.0（原文 `third_party/Corta/LICENSE`）；品牌与图标条款见
+  `third_party/Corta/NOTICE`（Corta 名称 / pangolin 吉祥物 / AppIcon 不在授权范围，
+  本仓仅使用源码、不随包分发其品牌资产）
+- 入仓范围：`third_party/Corta/CortaTerminal/`（SwiftPM 包）+ LICENSE/NOTICE/LICENSES；
+  AppKit 壳、Xcode 工程、测试与 docs/website 不入仓
+- 引入方式：need#561 B9 起由 git submodule 改为源码 vendor 目录，SwiftPM path 依赖
+  路径不变；升级步骤与兼容性回归清单见 `third_party/README.md`
 
 ## ConPTY v2 redist（Windows 终端伪控制台宿主）
 

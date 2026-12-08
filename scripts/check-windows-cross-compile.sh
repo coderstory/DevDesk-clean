@@ -151,8 +151,8 @@ build_incs() {
                -I "${EUI_DIR}/3rd/glfw/include")
     fi
     [ -d "${ROOT}/3rd/cpp-httplib" ] && INCS+=(-I "${ROOT}/3rd/cpp-httplib")
-    # vendored libvterm（need:127 终端转译层依赖，仓内 submodule 随 checkout 在）
-    [ -d "${ROOT}/third_party/libvterm/include" ] && INCS+=(-I "${ROOT}/third_party/libvterm/include")
+    # libvterm 头（need#561 B9：submodule 退役，头随预编译档案入仓 libvterm-bin/include）
+    [ -d "${ROOT}/third_party/libvterm-bin/include" ] && INCS+=(-I "${ROOT}/third_party/libvterm-bin/include")
     # vendored mermaid 后端（need559）：其 imgui.h 是 md_mermaid_render.h 的注入面，
     # CMake 侧经 imgui_rich_md_mermaid PUBLIC include 传递到 DevDesk 目标——这里是
     # 同一路径的静态镜像；漏了它 src 侧 include 链上的 TU 全数编不过（bug590）

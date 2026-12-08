@@ -38,15 +38,12 @@ jobs:
     name: macOS · 构建 + 测试
     runs-on: xcode-27
     steps:
-      # EUI-NEO 已 vendor 进仓（need#561，随 checkout 直接检出）；其余第三方
-      # submodule（Corta / libvterm）仍需显式拉取（EUI-NEO 已 vendor；libgit2 已于 need#561 B3 移除）。
+      # 全部第三方已入仓（EUI-NEO vendor 目录；Corta vendor 源码；libvterm 预编译
+      # 静态档案；libgit2 已于 need#561 B3 移除）——need#561 B9 起本仓零 submodule，
+      # checkout 即完整源码树，无需任何 submodule 步骤。
       - uses: actions/checkout@v7
         with:
           path: DevDesk
-          submodules: false
-
-      - name: 检出第三方 submodule（Corta / libvterm）
-        run: git -C DevDesk submodule update --init -- third_party/Corta third_party/libvterm
 
       - name: 切到镜像上最新的 Xcode
         run: |
@@ -163,14 +160,10 @@ jobs:
     name: Windows · 构建 + 测试
     runs-on: windows-2025
     steps:
-      # 同 macOS job：EUI-NEO 已 vendor 进仓随 checkout 检出；其余第三方 submodule 显式拉取
+      # 同 macOS job：本仓零 submodule，checkout 即完整源码树
       - uses: actions/checkout@v7
         with:
           path: DevDesk
-          submodules: false
-
-      - name: 检出第三方 submodule（Corta / libvterm）
-        run: git -C DevDesk submodule update --init -- third_party/Corta third_party/libvterm
 
       - uses: msys2/setup-msys2@v2
         with:

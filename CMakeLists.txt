@@ -151,26 +151,32 @@ include(cmake/CompilerWarnings.cmake)
 
 # EUI-NEO 子目录：不带 DevDesk 的警告选项（曾因 -Werror 泄漏产生 517 个第三方假错）
 # ---- 终端 vterm 转译层（need:127 Phase 1，平台中立）----
-# vendored libvterm（third_party/libvterm submodule ← neovim/libvterm nvim 分支锁 commit，
-# 生成表随 fork 入库零 Perl）。仓内胶水、submodule 零写入（v1 P2-F 纪律）。
+# libvterm 静态档案（need#561 B9：submodule 退役，预编译产物入仓）。
+# 来源：neovim/libvterm nvim 分支 commit 934bc2f（MIT）。重制命令、产物 sha256 与
+# 换档后的回归清单见 third_party/README.md。
 # mac：只被 devdesk_tests 链接（转译层 doctest），不进 mac app 链接面（F-06）；
 # WIN32：由 devdesk_platform 链接（ConPTY 后端）。
 # 位置约束：须在 add_subdirectory(src/platform) 之前（其 WIN32 分支链接本目标），
 # 也须在 add_subdirectory(tests) 之前（devdesk_tests 链本目标跑转译层 doctest）。
-add_library(libvterm STATIC
-    third_party/libvterm/src/encoding.c
-    third_party/libvterm/src/keyboard.c
-    third_party/libvterm/src/mouse.c
-    third_party/libvterm/src/parser.c
-    third_party/libvterm/src/pen.c
-    third_party/libvterm/src/screen.c
-    third_party/libvterm/src/state.c
-    third_party/libvterm/src/unicode.c
-    third_party/libvterm/src/vterm.c
-)
-target_include_directories(libvterm PUBLIC ${CMAKE_SOURCE_DIR}/third_party/libvterm/include)
-# 诊断期 -g：libvterm 为 vendored C99 第三方，崩溃栈须能回溯源码行（稳定后可评估移除）
-target_compile_options(libvterm PRIVATE -g)
+set(LIBVTERM_BIN_DIR ${CMAKE_SOURCE_DIR}/third_party/libvterm-bin)
+# CMAKE_SYSTEM_PROCESSOR 的大小写随平台/生成器漂（MSYS2 下常见 AMD64，Linux 下 x86_64），
+# 归一后再比，避免换个生成器就落到 FATAL 分支
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _libvterm_arch)
+if(WIN32 AND _libvterm_arch MATCHES "^(x86_64|amd64)$")
+    set(LIBVTERM_ARCH_DIR windows-x64)
+elseif(APPLE AND _libvterm_arch MATCHES "^(arm64|aarch64)$")
+    set(LIBVTERM_ARCH_DIR macos-arm64)
+else()
+    # 没预编译档的平台宁可 configure 期红，也不静默退回源码构建（源码已不在仓内），
+    # 更不静默拿别的架构档案链上去（会在链接期以难懂的符号错误炸开）
+    message(FATAL_ERROR
+        "libvterm 预编译档案无此平台档：WIN32=${WIN32} APPLE=${APPLE} "
+        "PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}。需补 third_party/libvterm-bin/lib/ 下的新档。")
+endif()
+add_library(libvterm STATIC IMPORTED GLOBAL)
+set_target_properties(libvterm PROPERTIES
+    IMPORTED_LOCATION ${LIBVTERM_BIN_DIR}/lib/${LIBVTERM_ARCH_DIR}/libvterm.a
+    INTERFACE_INCLUDE_DIRECTORIES ${LIBVTERM_BIN_DIR}/include)
 
 # ---- vendored imgui_rich_md mermaid 后端（need559，池 doc 41 / 调研报告路线 A）----
 # third_party/imgui_rich_md_mermaid ← github pthom/imgui_rich_md tag v1.0.0（MIT）
@@ -322,7 +328,7 @@ endif()
 enable_testing()
 # ---- 终端桥接编排（macOS only；技术卡 §6，Phase 0 定稿 / Phase 1 接线）----
 # 审计回填：P1-E corta-exec 由桥接包 Package.swift 声明对上游 executable product 的
-# 依赖，随同一条 swift build 产出；P2-F COMMIT-STAMP 落本 build 目录，不污染 submodule。
+# 依赖，随同一条 swift build 产出；COMMIT-STAMP 落 build 目录，不污染 vendor 源。
 # Swift 后端封装成独立静态库：DevDesk 与 devdesk_tests（经 module_terminal 注册链）
 # 共链；库内含 SwiftPM 产物 .o 与运行时链接行。Phase 0 只接 Debug 档，release 档 Phase 2 回填。
 if(APPLE)
@@ -331,9 +337,14 @@ if(APPLE)
     set(CORTA_COMMIT_STAMP ${CMAKE_BINARY_DIR}/corta-commit.stamp)
     file(GLOB CORTA_BRIDGE_SOURCES ${CORTA_BRIDGE_PKG}/Sources/CortaBridge/*.swift)
 
+    # need#561 B9：third_party/Corta 由 submodule 改为仓内 vendor 目录，其内已无 .git，
+    # `git -C third_party/Corta rev-parse HEAD` 会解析到主仓 HEAD（错的 commit 号）。
+    # pin 由 vendor 目录自带 PIN 文件记录（重制/升级时同批更新）。
     add_custom_command(
         OUTPUT ${CORTA_COMMIT_STAMP}
-        COMMAND sh -c "git -C ${CMAKE_SOURCE_DIR}/third_party/Corta rev-parse HEAD > ${CORTA_COMMIT_STAMP}"
+        COMMAND ${CMAKE_COMMAND} -E copy
+                ${CMAKE_SOURCE_DIR}/third_party/Corta/PIN ${CORTA_COMMIT_STAMP}
+        DEPENDS ${CMAKE_SOURCE_DIR}/third_party/Corta/PIN
         VERBATIM)
 
     add_custom_command(
