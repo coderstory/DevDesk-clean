@@ -839,7 +839,7 @@ if [ "$RUN_TEST" = "1" ]; then
         && echo 0 >"$SHARD_DIR/s$i.rc" || echo $? >"$SHARD_DIR/s$i.rc" ) &
     done
     wait
-    T=0; P=0; F=0; K=0; SHARD_FAILS=""
+    T=0; P=0; F=0; K=0; SHARD_FAILS=""; _retry_seq=0
     for i in $(seq 0 $((SHARD_N - 1))); do
       rc=$(cat "$SHARD_DIR/s$i.rc" 2>/dev/null || echo 99)
       log="$SHARD_DIR/s$i.log"
@@ -849,9 +849,59 @@ if [ "$RUN_TEST" = "1" ]; then
       sk=$(grep -E "^Skipped:" "$log" 2>/dev/null | grep -oE "[0-9]+" | head -1) || true
       T=$((T + ${st:-0})); P=$((P + ${sp:-0})); F=$((F + ${sf:-0})); K=$((K + ${sk:-0}))
       if [ "$rc" -ne 0 ]; then
-        TEST_RC=1
-        shard_fail_lines=$(grep -E "\[FAIL\]" "$log" 2>/dev/null | head -20) || true
-        if [ -n "$shard_fail_lines" ]; then
+        # 失败用例单例重试网（need#561 B10）：负载敏感时序断言在共享 CI runner 上偶发
+        # （同一棵树本地连跑 N 次全绿、CI 单次红），逐例放宽/轮询化是打地鼠。这里对
+        # 本片报红的**每一条**用例单例重跑一次：绿 → 显式记 RETRY-PASS（首跑红事实不
+        # 隐藏），红 → 记 RETRY-FAIL 照常计红。只重试用例不重跑整片；退出码判定仍以
+        # 「重试后是否还有红」为准，崩溃型失败（无 [FAIL] 行）不进本网。
+        _shard_still_fail=""
+        _retried_total=0
+        _retried_pass=0
+        while IFS= read -r _fail_line; do
+          [ -n "$_fail_line" ] || continue
+          # 源行格式 "[FAIL] <用例名> [12ms]"
+          _case_name=$(printf '%s' "$_fail_line" | sed -E 's/^[[:space:]]*\[FAIL\][[:space:]]+//; s/[[:space:]]+\[[0-9]+ms\]$//')
+          [ -n "$_case_name" ] || continue
+          _retried_total=$((_retried_total + 1))
+          _retry_seq=$((_retry_seq + 1))
+          _retry_log="$SHARD_DIR/retry-$i-$_retry_seq.log"
+          _retry_rc=0
+          # 过滤词走位置参数（子串匹配描述/源码名）；用例名含 ASCII 逗号会被拆词，
+          # 故要求重跑日志恰为 Total: 1 才算单例结果可信。
+          "$TEST_BIN" "$_case_name" >"$_retry_log" 2>&1 || _retry_rc=$?
+          if [ "$_retry_rc" -eq 0 ] && \
+             grep -qE '^\[PASS\] ' "$_retry_log" && \
+             grep -qE '^Total:[[:space:]]+1$' "$_retry_log"; then
+            echo "RETRY-PASS（片 $i）：$_case_name —— 首跑红、单例重跑绿（负载敏感 flake，非静默：本条首跑红事实保留在上面）"
+            _retried_pass=$((_retried_pass + 1))
+            F=$((F - 1)); P=$((P + 1))
+          else
+            echo "RETRY-FAIL（片 $i）：$_case_name —— 单例重跑仍红（真失败；重跑退出码 $_retry_rc，日志 $_retry_log）"
+            _shard_still_fail+="$_fail_line"$'\n'
+          fi
+        done <<< "$(grep -E '^\[FAIL\] ' "$log" 2>/dev/null || true)"
+        # 只有「本片 Failed 数 == 实际重试数 == 全绿数」且「片日志无崩溃标记」才允许把该片
+        # 改判绿——防把「用例红 + 进程收尾崩溃/ASan 中止」这类复合失败靠重试洗白（崩溃
+        # 常与用例红同现，sf 只数 CHECK 失败，不看进程存活）。崩溃标记命中一律保持红。
+        _shard_crash_marker=""
+        if grep -qE "AddressSanitizer|LeakSanitizer|UndefinedBehaviorSanitizer|SUMMARY: .*Sanitizer|ABORTING|Segmentation fault|terminate called|runtime error:" "$log" 2>/dev/null; then
+          _shard_crash_marker="yes"
+        fi
+        if [ "$_retried_total" -gt 0 ] && \
+           [ "$_retried_pass" -eq "$_retried_total" ] && \
+           [ "$_retried_total" -eq "${sf:-0}" ] && \
+           [ -z "$_shard_crash_marker" ]; then
+          rc=0
+        elif [ -n "$_shard_crash_marker" ]; then
+          echo "⚠️ 片 $i 日志含崩溃标记，失败用例虽重试全绿仍按红判（防复合失败洗白）"
+        fi
+        if [ -n "$_shard_still_fail" ]; then
+          shard_fail_lines="$_shard_still_fail"
+        else
+          shard_fail_lines=$(grep -E "\[FAIL\]" "$log" 2>/dev/null | head -20) || true
+        fi
+        if [ "$rc" -ne 0 ] && [ -n "$shard_fail_lines" ]; then
+          TEST_RC=1
           while IFS= read -r line; do SHARD_FAILS+="片 $i：$line"$'\n'; done <<<"$shard_fail_lines"
           # 失败断言原文一并带回步输出（bug593）：CI 上分片 log 随 runner 消亡，不带回
           # 下一轮就得盲猜红因。doctest 细节 = "FAIL [file:line]" 块 + 后随 assert 行。
@@ -867,6 +917,7 @@ if [ "$RUN_TEST" = "1" ]; then
             SHARD_FAILS+="── 片 $i 异常/断言摘要（截前 40 行）："$'\n'"$shard_exc_detail"$'\n'
           fi
         else
+          TEST_RC=1
           SHARD_FAILS+="片 $i：退出码 $rc，无 [FAIL] 行（0 命中/崩溃/参数错；看 $log）"$'\n'
           # 崩溃形态回传 log 尾（bug593 第 4 轮实证：ASan 收尾段崩溃无 FAIL 行，
           # sanitizer 中止报告全在被丢弃的分片 log 里，CI 上该文件随 runner 消亡，

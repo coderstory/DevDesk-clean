@@ -1377,20 +1377,22 @@ REGISTER_TEST(agent_ui_run_button_opens_detail_dialog,
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.fact.trigger") != nullptr);
     DOCTEST_CHECK(ui2.find("agent.dialog.detail.nav") != nullptr);
 
-    // 有界轮询（10ms 步进 ≤5s）+ 每轮 recompose 跟进刷新（弹窗随刷新周期更新）
-    bool completed = false;
-    eui::Ui ui3;
-    for (int i = 0; i < 500; ++i) {
-        composeTo(ui3, mod, kScreen, "agent_ui_run_poll");
-        auto runs = store.listRuns(created.value(), 1);
-        if (runs.isOk() && !runs.value().empty() &&
-            runs.value().front().status == "completed") {
-            completed = true;
-            break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_REQUIRE_MESSAGE(completed, "run 线程 5s 内未落库 completed");
+    // 有界轮询（10ms 步进 ≤10s）：出口 = **UI 证据**（卡片状态列文案=成功 + 详情弹窗
+    // run 列表首行=成功），不是 DB 落库态。原实现轮询 store.listRuns 到 completed 就
+    // break，随后只 compose 一帧硬断言 UI——但 compose 帧是否重查数据取决于
+    // tasksDirty_/uiPolling_，DB 已 completed 与 latestRuns_ 缓存跟进之间没有同步保证
+    //（CI 负载下实测卡片仍显示「运行中」→ 假红，run 48016871722）。判据语义不减：
+    // 最终回复可见的前提不变，只是等 UI 自己收敛到「成功」为止。
+    bool uiShowsSuccess = pollUntil(10000, 10, [&] {
+        eui::Ui uiPoll;
+        composeTo(uiPoll, mod, kScreen, "agent_ui_run_poll");
+        const auto* st = uiPoll.find("agent.task." + tid + ".status");
+        if (st == nullptr || st->text.find("成功") == std::string::npos) return false;
+        const auto* r0 = uiPoll.find("agent.dialog.detail.runlist.0.status");
+        return r0 != nullptr && r0->text.find("成功") != std::string::npos;
+    });
+    DOCTEST_REQUIRE_MESSAGE(uiShowsSuccess,
+                            "10s 内 UI 未收敛到「成功」（卡片状态列 / 详情 run 行）");
 
     eui::Ui ui4;
     composeTo(ui4, mod, kScreen, "agent_ui_run4");

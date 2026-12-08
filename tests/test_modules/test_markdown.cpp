@@ -44,9 +44,12 @@ using module::markdown::kEditorInputId;
 #include <ui_kit/density.h>  // 页内边距/页头高平台密度档（Windows 紧凑）
 #include <eui/types.h>   // 合成指针事件（块点击的 press→release 直驱）
 
+#include <chrono>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <system_error>
+#include <thread>
 
 extern "C" ::core::Module* create_markdown_module();
 
@@ -2205,7 +2208,29 @@ REGISTER_TEST(md_module_note_filename_and_rename_md,
     DOCTEST_CHECK(fs::is_regular_file(env.dir / "周报改名.md"));
     DOCTEST_CHECK(!fs::exists(env.dir / "周报改名"));            // 不带 .md 的裸文件
     DOCTEST_CHECK(!fs::exists(env.dir / "工作" / "周报改名.md")); // 相对路径语义：移到根
-    DOCTEST_CHECK_EQ(treeRowIndex(ui, "周报改名.md", false) >= 0, true);  // 仍在树里
+    // 取数稳健性（need#561 B10）：树行来自 notes_ 缓存，rename 的同步 refreshList 与
+    // 后台巡检线程的 indexDirty 刷新可交错——磁盘/索引已一致、树却在下一帧才跟上。
+    // 原「点确认后单帧硬断言」在 CI/ASan 慢机假红（run 48016871722 macOS ASan 506ms）。
+    // 判据语义不减（改名后仍在树里），改为 poll-until-deadline 等树自收敛。
+    bool renamedRowInTree = false;
+    {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto treePage = 0;
+        while (!renamedRowInTree) {
+            if (treeRowIndex(ui, "周报改名.md", false) >= 0) {
+                renamedRowInTree = true;
+                break;
+            }
+            if (std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - t0)
+                    .count() >= 5000) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            frame(("md5poll" + std::to_string(treePage++)).c_str());
+        }
+    }
+    DOCTEST_CHECK_EQ(renamedRowInTree, true);  // 仍在树里
 
     // ③' 换成别的扩展名 + 写回子目录 → 按「追加不替换」规则：仍以 .md 结尾、仍在树里
     const int renamed = treeRowIndex(ui, "周报改名.md", false);

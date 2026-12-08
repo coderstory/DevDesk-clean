@@ -250,8 +250,14 @@ REGISTER_TEST(ui_kit_selection_unified_metrics,
 
 // 场景4（need501 §10 滑移）：切激活后立即 compose = 插值中间态（指示条仍在
 // 旧位附近、未瞬跳到新位），>kSlideSeconds 后落位到新位。事故：滑移退化成
-// 瞬跳（无中间帧）或中断跳变。墙钟口径：帧间隔 < 160ms 中间态断言才成立，
-// 进程内 compose 正常远小于该值，极端负载假红按 flake 复跑。
+// 瞬跳（无中间帧）或中断跳变。
+// 取数稳健性（need#561 B10）：原实现「帧间隔 < 160ms 中间态断言才成立」是固定
+// 时点采样——CI Release/ASan runner 上两次 compose 之间可被调度 >15ms，切激活帧
+// 的 elapsed 已越过插值窗口，中间态采样必然错过 → 假红（run 48016871722 双平台
+// 实证）。改为 poll-until-deadline 形状：先轮询「旧 tab 指示条已落 rest」作为
+// 采样前置，再切激活并**立即**取中间帧；若本次因慢机错过窗口，回到旧 tab 重新
+// 落位后重试，直到 deadline。判据语义不减（中间帧必须存在且靠近旧位、最终必须
+// 落位），只是把「一次机会」换成「有界重试」。
 REGISTER_TEST(ui_kit_wtab_slide_interpolation,
               "ui_kit wtab slide: mid-flight frame stays near old pos, settles after 160ms", {
     eui::Ui ui;
@@ -262,25 +268,69 @@ REGISTER_TEST(ui_kit_wtab_slide_interpolation,
         ui_kit::wtab(ui, "sl.1", "丙丁", !tab0Active, 80.0f, 0.0f, 80.0f, 36.0f, t);
         ui.end();
     };
-    frame(true);
-    DOCTEST_REQUIRE_FIND(i0, ui.find("sl.0.ind"));
-    // 组内首个激活：无动画初始位（rest），local x = restAbsX - 0
-    const float startX = i0->x;  // .position 相对 stack 的 local x（无窗口无 layout，frame 恒 0）
+    const auto deadline = [](std::chrono::steady_clock::time_point t0, int ms) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - t0)
+                   .count() >= ms;
+    };
 
-    // 切激活后立即 compose：elapsed ≪ kSlideSeconds → 指示条未到目标
-    frame(false);
-    DOCTEST_CHECK(ui.find("sl.0.ind") == nullptr);  // 失活即无指示条
-    DOCTEST_REQUIRE_FIND(i1, ui.find("sl.1.ind"));
-    // .x = .position 的 local x（相对所属 stack）；tab1 stack 原点 80 → 绝对 = .x + 80
-    const float midAbsX = i1->x + 80.0f;
-    DOCTEST_CHECK(midAbsX < startX + 20.0f);  // 仍在旧位附近（未瞬跳 80px）
+    // 切激活 → 立即取中间帧；命中「靠近旧位」即成立。错过窗口（慢机）则回旧 tab
+    // 重新落位后重试，deadline 5s（本地每次 <40ms，只对真回归慢下来）。
+    float startX = 0.0f;
+    float midAbsX = 0.0f;
+    bool midFlightSeen = false;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (!midFlightSeen && !deadline(t0, 5000)) {
+        // 前置：旧 tab 指示条须已落 rest（否者上次遗留的插值位会污染采样起点）。
+        // 轮询「连续两帧 x 相同」= 已稳定，最多 400ms。
+        float prevX = -1.0f;
+        bool settled = false;
+        const auto settleT0 = std::chrono::steady_clock::now();
+        while (!settled && !deadline(settleT0, 400)) {
+            frame(true);
+            DOCTEST_REQUIRE_FIND(i0, ui.find("sl.0.ind"));
+            if (prevX >= 0.0f && floatEq(i0->x, prevX)) {
+                settled = true;
+                startX = i0->x;
+            } else {
+                prevX = i0->x;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+        DOCTEST_REQUIRE_MESSAGE(settled, "旧 tab 指示条 400ms 内未落 rest");
 
-    // 落位帧：> kSlideSeconds(160ms) 后到达新 rest 位
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    frame(false);
-    DOCTEST_REQUIRE_FIND(i1s, ui.find("sl.1.ind"));
-    const float endAbsX = i1s->x + 80.0f;
-    DOCTEST_CHECK(endAbsX > startX + 60.0f);  // 目标 ≈ start + 80（tab 右移一位）
+        // 切激活后立即 compose：elapsed ≪ kSlideSeconds → 指示条未到目标
+        frame(false);
+        DOCTEST_CHECK(ui.find("sl.0.ind") == nullptr);  // 失活即无指示条
+        DOCTEST_REQUIRE_FIND(i1, ui.find("sl.1.ind"));
+        // .x = .position 的 local x（相对所属 stack）；tab1 stack 原点 80 → 绝对 = .x + 80
+        midAbsX = i1->x + 80.0f;
+        midFlightSeen = midAbsX < startX + 20.0f;  // 仍在旧位附近（未瞬跳 80px）
+        if (!midFlightSeen) {
+            // 本轮采样已落位/过冲 → 慢机错过窗口，回旧 tab 落位后重试
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    DOCTEST_REQUIRE_MESSAGE(midFlightSeen,
+                            "切激活后未采到中间帧（5s 内每次采样都已跳过旧位；"
+                            "startX=" + std::to_string(startX) +
+                                " midAbsX=" + std::to_string(midAbsX) + "）");
+
+    // 落位帧：> kSlideSeconds(160ms) 后到达新 rest 位（poll-until 代替固定 sleep，
+    // 判据仍是「最终落位到新位」，不靠「睡够 200ms」硬等式）
+    bool settledToNew = false;
+    const auto endT0 = std::chrono::steady_clock::now();
+    while (!settledToNew && !deadline(endT0, 2000)) {
+        frame(false);
+        const auto* i1s = ui.find("sl.1.ind");
+        DOCTEST_REQUIRE_FIND(i1sr, i1s);
+        if (i1sr->x + 80.0f > startX + 60.0f) {  // 目标 ≈ start + 80（tab 右移一位）
+            settledToNew = true;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+    DOCTEST_REQUIRE_MESSAGE(settledToNew, "指示条 2s 内未落位到新 tab");
     return true;
 })
 
