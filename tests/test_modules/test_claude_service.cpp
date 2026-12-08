@@ -1089,10 +1089,10 @@ REGISTER_TEST(claude_reverse_capture_on_switch,
 // 守卫键不写也不清：loopback BASE_URL 联动 token / 占位 PROXY_MANAGED / 值为空串，三形态。
 // 反重构：每形态同批那个 MY_EXTRA 不能省——它保证确实发生了一次写库；没有它整次 no-op，
 // 「没被覆盖」会白白通过（真正的回归会被它掩盖）。
-// 反重构：a/b 交替激活的两次 setActiveProfile 不能合并成一次——捕获对象是「切换前那个激活 profile」，
-// 只切一次的话被捕获的不是 a，下面全部断言指向错行、恒真通过。
+// 反重构：两次 setActiveProfile 不能合并成一次——捕获对象是「切换前那个激活 profile」，
+// 只切一次的话被捕获的不是 a、恒真通过（第二三形态故先切回 a 再切 b；首形态 a 本已激活）。
 REGISTER_TEST(claude_reverse_guard_keys_not_touched,
-              "claude_service: 反向同步② 守卫键不写也不清", {
+              "claude_service: 反向同步② 守卫键不写也不清（loopback 联动 token / 占位 / 空串三形态）", {
     using namespace module::claude;
     test_support::TestDb tdb(kDbPrefix, "revguard");
     test_support::TempDir d("revguard", kRevTempDirPrefix);
@@ -1109,14 +1109,37 @@ REGISTER_TEST(claude_reverse_guard_keys_not_touched,
                                "sk-b-key-0123456789abcdef", "");
     DOCTEST_REQUIRE(b.isOk());
 
-    // loopback BASE_URL + 非占位 token（本机 cc-switch 形态）
-    d.write(paths.settingsFile, R"({"env": {
-        "ANTHROPIC_BASE_URL": "http://127.0.0.1:15721",
-        "ANTHROPIC_AUTH_TOKEN": "local-cc-switch-token",
-        "MY_EXTRA": "extra-v1"
-    }})");
-    DOCTEST_REQUIRE(svc.setActiveProfile(b.value().id).isOk());
-    {
+    struct ShapeCase {
+        const char* tag;
+        const char* env;      // settings.json 的 env 对象内容（不含外层花括号）
+        bool preActivateA;    // 上一形态结束后激活在 b，需先切回 a 再来一次切换
+        const char* myExtra;  // 本形态新写入的 MY_EXTRA 值（证明确实写了一次库）
+    };
+    const ShapeCase shapes[] = {
+        {"loopback",
+         R"("ANTHROPIC_BASE_URL": "http://127.0.0.1:15721", )"
+         R"("ANTHROPIC_AUTH_TOKEN": "local-cc-switch-token", )"
+         R"("MY_EXTRA": "extra-v1")",
+         false, "extra-v1"},
+        {"placeholder",
+         R"("ANTHROPIC_BASE_URL": "https://old.example.com", )"
+         R"("ANTHROPIC_AUTH_TOKEN": "PROXY_MANAGED", )"
+         R"("MY_EXTRA": "extra-v2")",
+         true, "extra-v2"},
+        {"empty_token",
+         R"("ANTHROPIC_BASE_URL": "https://old.example.com", )"
+         R"("ANTHROPIC_AUTH_TOKEN": "", )"
+         R"("MY_EXTRA": "extra-v3")",
+         true, "extra-v3"},
+    };
+
+    for (const auto& s : shapes) {
+        d.write(paths.settingsFile,
+                std::string(R"({"env": {)") + s.env + "}}");
+        if (s.preActivateA) {
+            DOCTEST_REQUIRE(svc.setActiveProfile(a.value().id).isOk());
+        }
+        DOCTEST_REQUIRE(svc.setActiveProfile(b.value().id).isOk());
         auto g = svc.getProfile(a.value().id);
         DOCTEST_REQUIRE(g.isOk());
         DOCTEST_CHECK_EQ(g.value().baseUrl,
@@ -1127,53 +1150,8 @@ REGISTER_TEST(claude_reverse_guard_keys_not_touched,
                          std::string("sk-old-key-0123456789abcdef"));
         auto ee = parseExtraEnv(g.value().extraEnvJson);
         DOCTEST_REQUIRE(ee.isOk());
-        DOCTEST_CHECK_EQ(ee.value().at("MY_EXTRA"), std::string("extra-v1"));
+        DOCTEST_CHECK_EQ(ee.value().at("MY_EXTRA"), std::string(s.myExtra));
     }
-
-    // 占位 token PROXY_MANAGED
-    d.write(paths.settingsFile, R"({"env": {
-        "ANTHROPIC_BASE_URL": "https://old.example.com",
-        "ANTHROPIC_AUTH_TOKEN": "PROXY_MANAGED",
-        "MY_EXTRA": "extra-v2"
-    }})");
-    DOCTEST_REQUIRE(svc.setActiveProfile(a.value().id).isOk());
-    DOCTEST_REQUIRE(svc.setActiveProfile(b.value().id).isOk());
-    {
-        auto g = svc.getProfile(a.value().id);
-        DOCTEST_REQUIRE(g.isOk());
-        DOCTEST_CHECK_EQ(g.value().baseUrl,
-                         std::string("https://old.example.com"));
-        auto k = svc.loadApiKey(a.value().id);
-        DOCTEST_REQUIRE(k.isOk());
-        DOCTEST_CHECK_EQ(k.value(),
-                         std::string("sk-old-key-0123456789abcdef"));
-        auto ee = parseExtraEnv(g.value().extraEnvJson);
-        DOCTEST_REQUIRE(ee.isOk());
-        DOCTEST_CHECK_EQ(ee.value().at("MY_EXTRA"), std::string("extra-v2"));
-    }
-
-    // 键存在但值为空串：不拿空串覆盖，也不因空值清空
-    d.write(paths.settingsFile, R"({"env": {
-        "ANTHROPIC_BASE_URL": "https://old.example.com",
-        "ANTHROPIC_AUTH_TOKEN": "",
-        "MY_EXTRA": "extra-v3"
-    }})");
-    DOCTEST_REQUIRE(svc.setActiveProfile(a.value().id).isOk());
-    DOCTEST_REQUIRE(svc.setActiveProfile(b.value().id).isOk());
-    {
-        auto g = svc.getProfile(a.value().id);
-        DOCTEST_REQUIRE(g.isOk());
-        DOCTEST_CHECK_EQ(g.value().baseUrl,
-                         std::string("https://old.example.com"));
-        auto k = svc.loadApiKey(a.value().id);
-        DOCTEST_REQUIRE(k.isOk());
-        DOCTEST_CHECK_EQ(k.value(),
-                         std::string("sk-old-key-0123456789abcdef"));
-        auto ee = parseExtraEnv(g.value().extraEnvJson);
-        DOCTEST_REQUIRE(ee.isOk());
-        DOCTEST_CHECK_EQ(ee.value().at("MY_EXTRA"), std::string("extra-v3"));
-    }
-
     return true;
 })
 

@@ -38,6 +38,14 @@ bool contains(const std::string& haystack, const std::string& needle) {
     return haystack.find(needle) != std::string::npos;
 }
 
+// 源码契约：一源文件 × (必须含 / 必须不含) 两组字面量，表驱动。每个字面量仍是
+// 一条独立断言（循环内逐条判），运行时断言执行次数与拆例时逐条相等。
+struct SourceContract {
+    const char* file;
+    std::vector<const char*> mustHave;
+    std::vector<const char*> mustNotHave;
+};
+
 } // namespace
 
 REGISTER_TEST(splash_api_signature, "splash.h: API 签名保 drawSplashIfNeeded + setSplashDisabledForTests", {
@@ -51,60 +59,83 @@ REGISTER_TEST(splash_api_signature, "splash.h: API 签名保 drawSplashIfNeeded 
     return true;
 })
 
-REGISTER_TEST(splash_wechat_tokens, "splash.cpp: 底色 + 进度条 + 文字走 wechat 令牌（D-11 WeChat-minimal + H 批绿色印染）", {
-    // 防：splash 脱离 wechat 令牌、改回硬编码色字面量（W0.5 W-W1~W-W3 + #15-#17）。
-    // H 批（UAT2 2026-10-20）：底色 background → sidebarBg（用户"绿色印染"诉求）；
-    // 图标/进度条填充 primary → primaryPressed（#07C160 在微绿底 #E8F0EC 上仅 2.06:1，
-    // 纯白底上限 2.39:1，浅底方案到不了图形 AA 3:1；#059A4C 在该底上 3.16:1 ≥ 3:1）；
-    // 轨道保持 surface（白轨对微绿底 1.16:1 > 原灰底 1.07:1；borderDefault 仅 1.09:1 更弱）。
-    const std::string src = readSourceFile("src/ui_kit/splash.cpp");
-    DOCTEST_CHECK(!src.empty());
-    DOCTEST_CHECK(contains(src, "sidebarBg"));  // 全屏底色（H 批绿色印染）
-    DOCTEST_CHECK(contains(src, "primaryPressed"));   // 进度条填充 + logo 图标（AA 对比档）
-    DOCTEST_CHECK(contains(src, "textPrimary"));    // logo 文字
-    DOCTEST_CHECK(contains(src, "textSecondary"));   // 副标题文字
-    DOCTEST_CHECK(contains(src, "surface"));          // 进度条轨道
-    // 负向契约（H 批）：防回退到低对比组合——底色回 background 灰（用户诉求回退）、
-    // 图标/填充回 primary #07C160（微绿底上 2.06:1 破图形 AA）。匹配代码级调用形态，
-    // 不匹配注释里的令牌名叙述。
-    DOCTEST_CHECK(!contains(src, "color(wc.background)"));
-    DOCTEST_CHECK(!contains(src, "color(wc.primary)"));
-    return true;
-})
-
-REGISTER_TEST(splash_no_shadertoy_regression, "splash.cpp: 不回归极光波 shadertoy（§8 禁项 #4 + D-11 反转）", {
-    // 防：splash 重新引入 shadertoy / fragment shader / 极光波渐变（D-11 已反转去除）。
-    // 任意一条命中即说明极光波代码路径复活，splash 视觉与 WeChat-minimal 基调冲突。
-    // 注：用 "shadertoy("（带左括号）而非裸 "shadertoy"——后者会误命中本测试允许的
-    // 描述性注释（如"D-11 反转：去除极光波 shadertoy 渐变"）；代码级调用才该被拦。
-    const std::string src = readSourceFile("src/ui_kit/splash.cpp");
-    DOCTEST_CHECK(!src.empty());
-    DOCTEST_CHECK(!contains(src, "shadertoy("));        // EUI-NEO DSL 调用点
-    DOCTEST_CHECK(!contains(src, "ShaderToyGraph"));   // 图类型字段
-    DOCTEST_CHECK(!contains(src, "ShaderToyError"));   // 错误回调参数类型
-    DOCTEST_CHECK(!contains(src, "splash.frag"));      // shader 资产路径串
-    DOCTEST_CHECK(!contains(src, ".frag"));           // 任意 frag 资产引用
-    DOCTEST_CHECK(!contains(src, "onCompileError"));   // 编译错误回调
-    DOCTEST_CHECK(!contains(src, ".gradient("));       // 进度条改实色填充，禁渐变 API
-    return true;
-})
-
-REGISTER_TEST(splash_no_hardcoded_literals, "splash.cpp: 不含硬编码色字面量（W0.5 全量 6 处）", {
-    // 防：splash 重新引入 W0.5 清单里的 6 处字面量——
-    // 3 处白色（W-W1 logo 文字 / W-W2 副标题 / W-W3 进度条轨道）+
-    // 3 处非白（#15 深蓝兜底 / #16 渐变蓝端点 / #17 渐变绿端点）。
-    // 任意一条命中即说明清字面量工作被回滚。
-    const std::string src = readSourceFile("src/ui_kit/splash.cpp");
-    DOCTEST_CHECK(!src.empty());
-    // W-W1/W-W2/W-W3：白色花括号字面量（含 0.10 透明轨道变体）
-    DOCTEST_CHECK(!contains(src, "Color{1.0f, 1.0f, 1.0f"));
-    DOCTEST_CHECK(!contains(src, "Color{1.0f, 1.0f, 1.0f, 0.10f}"));
-    // #15：深蓝兜底底色（splash.cpp:82）
-    DOCTEST_CHECK(!contains(src, "Color{0.02f, 0.10f, 0.20f"));
-    // #16：渐变蓝端点（splash.cpp:159）
-    DOCTEST_CHECK(!contains(src, "Color{0.04f, 0.42f, 1.0f"));
-    // #17：渐变绿端点（splash.cpp:160）
-    DOCTEST_CHECK(!contains(src, "Color{0.13f, 0.69f, 0.44f"));
+REGISTER_TEST(splash_source_contracts,
+              "splash: 源码契约族——wechat 令牌 / 无 shadertoy 回归 / 无硬编码色字面量 / 淡入交叉淡化接线 / 墨染接线", {
+    // 每行防的事故见行内注释；整族共 27 条字面量判据（原 5 例逐条保留）。
+    const SourceContract contracts[] = {
+        // ① 底色 + 进度条 + 文字走 wechat 令牌（D-11 WeChat-minimal + H 批绿色印染）。
+        // H 批（UAT2）：底色 background → sidebarBg（用户「绿色印染」诉求）；图标/进度条
+        // 填充 primary → primaryPressed（#07C160 在微绿底 #E8F0EC 上仅 2.06:1，纯白底
+        // 上限 2.39:1，浅底到不了图形 AA 3:1；#059A4C 3.16:1 ≥ 3:1）；轨道保持 surface。
+        // 负向契约匹配代码级调用形态，不匹配注释里的令牌名叙述。
+        {"src/ui_kit/splash.cpp",
+         {"sidebarBg",          // 全屏底色（H 批绿色印染）
+          "primaryPressed",     // 进度条填充 + logo 图标（AA 对比档）
+          "textPrimary",        // logo 文字
+          "textSecondary",      // 副标题文字
+          "surface"},           // 进度条轨道
+         {"color(wc.background)",   // 防底色回 background 灰（用户诉求回退）
+          "color(wc.primary)"}},    // 防图标/填充回 primary #07C160（破图形 AA）
+        // ② 不回归极光波 shadertoy（§8 禁项 #4 + D-11 反转）。用 "shadertoy(" 带左括号
+        // 而非裸名——后者会误命中本测试允许的描述性注释；代码级调用才该被拦。
+        {"src/ui_kit/splash.cpp",
+         {},
+         {"shadertoy(",           // EUI-NEO DSL 调用点
+          "ShaderToyGraph",       // 图类型字段
+          "ShaderToyError",       // 错误回调参数类型
+          "splash.frag",          // shader 资产路径串
+          ".frag",                // 任意 frag 资产引用
+          "onCompileError",       // 编译错误回调
+          ".gradient("}},         // 进度条改实色填充，禁渐变 API
+        // ③ 不含硬编码色字面量（W0.5 全量 6 处）：3 处白（logo 文字/副标题/轨道，
+        // 含 0.10 透明轨道变体）+ 3 处非白（#15 深蓝兜底 / #16 渐变蓝端点 / #17 渐变绿端点）。
+        {"src/ui_kit/splash.cpp",
+         {},
+         {"Color{1.0f, 1.0f, 1.0f",             // W-W1/W-W2/W-W3
+          "Color{1.0f, 1.0f, 1.0f, 0.10f}",     // 透明轨道变体
+          "Color{0.02f, 0.10f, 0.20f",          // #15 深蓝兜底底色
+          "Color{0.04f, 0.42f, 1.0f",           // #16 渐变蓝端点
+          "Color{0.13f, 0.69f, 0.44f"}},        // #17 渐变绿端点
+        // ④ 淡入 + 交叉淡化接线（#196）：头文件暴露 splashCrossfadeActive /
+        // drawSplashOverlay 两件套，实现侧有淡入常量与盖顶元素命名域，compose 尾部
+        // 接 drawSplashOverlay 盖顶（交叉淡化期主界面照画、splash 递减叠顶）。
+        {"src/ui_kit/splash.h",
+         {"bool splashCrossfadeActive();",
+          "void drawSplashOverlay(eui::Ui& ui, const eui::Screen& screen);"},
+         {}},
+        {"src/ui_kit/splash.cpp",
+         {"kFadeInSec",          // 淡入补齐（0.2s smoothstep）
+          "splash.overlay",       // 盖顶阶段元素命名域
+          "requestUpdate"},       // 交叉淡化期每帧驱动重绘
+         {}},
+        {"src/app_sidebar.cpp",
+         {"ui_kit::drawSplashOverlay(ui, screen)"},   // compose 尾部盖顶
+         {}},
+        // ⑤ 墨染接线：防「曲线在但没接上」——inkProgress 真驱动半径/浓度，帧泵在途
+        // 挂载、收敛剪除，洗染色走 primaryPressed 令牌（有机晕染噪声卫星也在令牌体系内）。
+        {"src/ui_kit/splash.cpp",
+         {"kInkDurationSec",                   // 进度源：elapsed 归一化驱动
+          "inkFrontFraction(inkProgress)",      // 曲线经 splash.h 内联函数接线
+          "inkWashAlpha(inkProgress)",
+          "if (inkProgress < 1.0f)",            // 帧泵在途挂载 + 收敛剪除
+          "splash.ink.anim.driver",
+          ".onFrame(",
+          "splash.ink.ring.",                   // 墨染元素与洗染色令牌
+          "splash.ink.blob."},
+         {}},
+    };
+    for (const auto& c : contracts) {
+        const std::string src = readSourceFile(c.file);
+        DOCTEST_CHECK_MESSAGE(!src.empty(), std::string(c.file) + " 读取失败");
+        for (const char* needle : c.mustHave) {
+            DOCTEST_CHECK_MESSAGE(contains(src, needle),
+                                  std::string(c.file) + " 缺必需字面量: " + needle);
+        }
+        for (const char* needle : c.mustNotHave) {
+            DOCTEST_CHECK_MESSAGE(!contains(src, needle),
+                                  std::string(c.file) + " 含禁项字面量: " + needle);
+        }
+    }
     return true;
 })
 
@@ -135,45 +166,5 @@ REGISTER_TEST(splash_ink_curve, "splash.h: 墨染曲线（时长 1.2s / 半径 e
     DOCTEST_CHECK_EQ(ui_kit::inkWashAlpha(1.0f), 0.0f);
     DOCTEST_CHECK_EQ(ui_kit::inkWashAlpha(1.5f), 0.0f);
     DOCTEST_CHECK_EQ(ui_kit::inkWashAlpha(-1.0f), 1.0f);
-    return true;
-})
-
-// #196（2026-11-07）：淡入 + 交叉淡化契约——防「splash 淡出回退成黑屏硬切主界面」：
-// 头文件必须暴露 splashCrossfadeActive / drawSplashOverlay 两件套，实现侧必须有
-// 淡入常量与盖顶元素命名域，调用方 compose 尾部必须接 drawSplashOverlay 盖顶
-//（交叉淡化期主界面照画、splash 递减叠顶）。
-REGISTER_TEST(splash_crossfade_contract, "splash: 淡入+交叉淡化接线（API + 盖顶元素 + compose 接线）", {
-    const std::string h = readSourceFile("src/ui_kit/splash.h");
-    DOCTEST_CHECK(!h.empty());
-    DOCTEST_CHECK(contains(h, "bool splashCrossfadeActive();"));
-    DOCTEST_CHECK(contains(h, "void drawSplashOverlay(eui::Ui& ui, const eui::Screen& screen);"));
-    const std::string src = readSourceFile("src/ui_kit/splash.cpp");
-    DOCTEST_CHECK(!src.empty());
-    DOCTEST_CHECK(contains(src, "kFadeInSec"));       // 淡入补齐（0.2s smoothstep）
-    DOCTEST_CHECK(contains(src, "splash.overlay"));  // 盖顶阶段元素命名域
-    DOCTEST_CHECK(contains(src, "requestUpdate"));    // 交叉淡化期每帧驱动重绘
-    const std::string sidebar = readSourceFile("src/app_sidebar.cpp");
-    DOCTEST_CHECK(!sidebar.empty());
-    DOCTEST_CHECK(contains(sidebar, "ui_kit::drawSplashOverlay(ui, screen)"));  // compose 尾部盖顶
-    return true;
-})
-
-// 墨染接线源码断言：防「曲线在但没接上」——inkProgress 必须真的驱动半径/浓度，
-// 帧泵（md.tree.anim.driver 同款 onFrame 元素）必须在途挂载、收敛剪除，洗染色
-// 走 primaryPressed 令牌（有机晕染的噪声卫星也在令牌体系内，禁字面量）
-REGISTER_TEST(splash_ink_dynamic_wiring, "splash.cpp: 墨染接线（inkProgress 驱动 + onFrame 帧泵 + 终态收敛 + 令牌色）", {
-    const std::string src = readSourceFile("src/ui_kit/splash.cpp");
-    DOCTEST_CHECK(!src.empty());
-    // 进度源（等效 uniform）：elapsed 归一化驱动，曲线经 splash.h 内联函数接线
-    DOCTEST_CHECK(contains(src, "kInkDurationSec"));
-    DOCTEST_CHECK(contains(src, "inkFrontFraction(inkProgress)"));
-    DOCTEST_CHECK(contains(src, "inkWashAlpha(inkProgress)"));
-    // 帧泵在途挂载 + 收敛剪除（条件块包住整套墨染元素与泵）
-    DOCTEST_CHECK(contains(src, "if (inkProgress < 1.0f)"));
-    DOCTEST_CHECK(contains(src, "splash.ink.anim.driver"));
-    DOCTEST_CHECK(contains(src, ".onFrame("));
-    // 墨染元素与洗染色令牌（同 logo/进度条的 AA 对比档令牌）
-    DOCTEST_CHECK(contains(src, "splash.ink.ring."));
-    DOCTEST_CHECK(contains(src, "splash.ink.blob."));
     return true;
 })

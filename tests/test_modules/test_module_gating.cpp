@@ -337,103 +337,109 @@ REGISTER_TEST(gating_reconcile_no_write_amplification,
     return true;
 })
 
-REGISTER_TEST(gating_config_roundtrip, "gating: enabledModules 保存-加载往返", {
+// enabledModules 加载语义族：保存-加载往返 / 未知 ID 过滤+补齐 / 空数组 / 脏数据回退。
+// 用例壳相同（TestEnv + 临时配置路径 + load + 逐 ID 期望），差异只在 seed 内容与期望
+// 清单 → 表驱动。每行的期望判据逐条保留（行内断言数与合并前逐例相等）。
+REGISTER_TEST(gating_config_load_semantics,
+              "gating: enabledModules 加载族——往返 / 未知 ID 过滤+补齐 / 空数组 / 脏数据回退默认", {
     using namespace module::settings;
     // registerAppDb 不可省：SettingsStore 无参构造经 ::core::appDatabase() 取连接，
     // 未注册时 load() 直接失败，下面的断言会全部走回退分支而绿。
     test_support::TestEnv env(kCfgPrefix, "gating", /*registerAppDb=*/true);
-    (void)0;
-    const auto file = test_support::tempConfigFile(kCfgPrefix, "roundtrip");
-    SettingsConfig cfg;
-    cfg.enabledModules = {kModuleIdMarkdown, kModuleIdHome, kModuleIdSettings};
-    // 默认模块全关 → 按用户关闭契约记豁免（否则 load 自校验会补回，池 bug246/249）
-    cfg.userDisabledModules = {kModuleIdSchedule, kModuleIdTerminal,
-                               kModuleIdGit};
-    const SettingsStore store(::core::appDatabase());
-    DOCTEST_CHECK(store.save(cfg).isOk());
-    const SettingsConfig loaded = store.load();
-    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(3));
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdTodo));
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdClaudeProxy));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMarkdown));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdHome));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSettings));
-    std::error_code ec;
-    std::filesystem::remove(file, ec);
-    return true;
-})
 
-REGISTER_TEST(gating_config_unknown_ids_filtered, "gating: 未知模块 ID 忽略 + 恒启用补齐", {
-    using namespace module::settings;
-    test_support::TestEnv env(kCfgPrefix, "gating", /*registerAppDb=*/true);
-    (void)0;
-    const auto file = test_support::tempConfigFile(kCfgPrefix, "unknown");
-    // 手改 config 写入未知 ID + 漏掉恒启用项 + 重复项。
-    // 默认模块（schedule/terminal/git）缺席要显式记进豁免集，否则 load 的
-    // 内容自校验（池 bug246/249）会把它们补回来，下面的条数断言就测不到过滤本意了。
-    DOCTEST_REQUIRE(writeRawConfig(currentVersionSeed(
-        "\"enabledModules\": [\"home\", \"todo\", \"bogus\", \"todo\"], "
-        "\"userDisabledModules\": [\"schedule\", \"terminal\", "
-        "\"git\"]")));
-    const SettingsConfig loaded = SettingsStore(::core::appDatabase()).load();
-    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(3));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTodo));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdHome));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSettings));  // 补齐
-    DOCTEST_CHECK(!moduleEnabled(loaded, "bogus"));
-    std::error_code ec;
-    std::filesystem::remove(file, ec);
-    return true;
-})
+    // ① 保存-加载往返：默认模块全关需按用户关闭契约记豁免（否则 load 自校验会补回，
+    //    池 bug246/249）；3 项清单完整往返。
+    {
+        const auto file = test_support::tempConfigFile(kCfgPrefix, "roundtrip");
+        SettingsConfig cfg;
+        cfg.enabledModules = {kModuleIdMarkdown, kModuleIdHome,
+                              kModuleIdSettings};
+        cfg.userDisabledModules = {kModuleIdSchedule, kModuleIdTerminal,
+                                   kModuleIdGit};
+        const SettingsStore store(::core::appDatabase());
+        DOCTEST_CHECK(store.save(cfg).isOk());
+        const SettingsConfig loaded = store.load();
+        DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(3));
+        DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdTodo));
+        DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdClaudeProxy));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMarkdown));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdHome));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSettings));
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
 
-REGISTER_TEST(gating_config_empty_array, "gating: 空数组 = 四工具模块全关（home/settings 补齐）", {
-    using namespace module::settings;
-    test_support::TestEnv env(kCfgPrefix, "gating", /*registerAppDb=*/true);
-    (void)0;
-    const auto file = test_support::tempConfigFile(kCfgPrefix, "empty");
-    DOCTEST_REQUIRE(writeRawConfig(currentVersionSeed("\"enabledModules\": []")));
-    const SettingsConfig loaded = SettingsStore(::core::appDatabase()).load();
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdMarkdown));
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdTodo));
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdClaudeProxy));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdHome));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSettings));
-    std::error_code ec;
-    std::filesystem::remove(file, ec);
-    return true;
-})
+    // ②③ 手改配置族：seed 内容 → 逐 ID 期望。默认模块（schedule/terminal/git）
+    // 缺席要显式记进豁免集，否则 load 的内容自校验（池 bug246/249）会把它们补回来，
+    // 条数断言就测不到过滤本意。
+    struct SeedCase {
+        const char* tag;
+        std::string seedBody;
+        size_t sizeExpected;
+        std::vector<std::pair<const char*, bool>> expects;
+    };
+    const SeedCase seeds[] = {
+        // 未知 ID + 漏恒启用项 + 重复项 → 未知忽略、home/settings 补齐、去重
+        {"unknown",
+         currentVersionSeed("\"enabledModules\": [\"home\", \"todo\", \"bogus\", "
+                            "\"todo\"], \"userDisabledModules\": "
+                            "[\"schedule\", \"terminal\", \"git\"]"),
+         3,
+         {{kModuleIdTodo, true},
+          {kModuleIdHome, true},
+          {kModuleIdSettings, true},   // 补齐
+          {"bogus", false}}},
+        // 空数组 = 四工具模块全关（home/settings 补齐）
+        {"empty", currentVersionSeed("\"enabledModules\": []"), 0,
+         {{kModuleIdMarkdown, false},
+          {kModuleIdTodo, false},
+          {kModuleIdClaudeProxy, false},
+          {kModuleIdHome, true},
+          {kModuleIdSettings, true}}},
+        // 数组里的非字符串项被跳过，但数组本身有效 → 列表按字面生效（只含 todo）
+        {"corrupt_arr",
+         currentVersionSeed("\"enabledModules\": [\"todo\", 42, true]"), 0,
+         {{kModuleIdTodo, true}, {kModuleIdMarkdown, false}}},
+    };
+    for (const auto& sc : seeds) {
+        const auto file =
+            test_support::tempConfigFile(kCfgPrefix, sc.tag);
+        DOCTEST_REQUIRE(writeRawConfig(sc.seedBody));
+        const SettingsConfig loaded = SettingsStore(::core::appDatabase()).load();
+        if (sc.sizeExpected != 0) {
+            DOCTEST_CHECK_EQ(loaded.enabledModules.size(), sc.sizeExpected);
+        }
+        for (const auto& e : sc.expects) {
+            DOCTEST_CHECK_EQ(moduleEnabled(loaded, e.first), e.second);
+        }
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
 
-REGISTER_TEST(gating_config_corrupt_falls_back, "gating: 字段损坏回退默认全启用", {
-    using namespace module::settings;
-    test_support::TestEnv env(kCfgPrefix, "gating", /*registerAppDb=*/true);
-    (void)0;
-    const auto file = test_support::tempConfigFile(kCfgPrefix, "corrupt");
-    // 数组里的非字符串项被跳过，但数组本身有效 → 列表按字面生效（只含 todo）
-    DOCTEST_REQUIRE(writeRawConfig(currentVersionSeed(
-        "\"enabledModules\": [\"todo\", 42, true]")));
-    SettingsConfig loaded = SettingsStore(::core::appDatabase()).load();
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTodo));
-    DOCTEST_CHECK(!moduleEnabled(loaded, kModuleIdMarkdown));
-    // 整份内容非 JSON → 全默认（默认清单；agent 默认关）
-    // 走原始行通道而非 writeRawConfig：seedConfigJsonRows 要求顶层是对象，
-    // 遇到非对象返回 false，「值本身是坏的」这条负例过不去。
-    const std::string kEnabledModulesRow =
-        std::string(module::settings::SettingsStore::keyNamespace()) +
-        "enabledModules";
-    DOCTEST_REQUIRE(core::appconfig::eraseWithPrefixExcept(
-                        *::core::appDatabase(),
-                        module::settings::SettingsStore::keyNamespace(), {})
-                        .isOk());
-    DOCTEST_REQUIRE(test_support::writeRawConfigRow(
-        ::core::appDatabase(), kEnabledModulesRow.c_str(), "{not json at all"));
-    loaded = SettingsStore(::core::appDatabase()).load();
-    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(8));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMarkdown));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSchedule));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTerminal));
-    DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdGit));
-    std::error_code ec;
-    std::filesystem::remove(file, ec);
+    // ④ 整份内容非 JSON → 全默认（默认清单；agent 默认关）。走原始行通道而非
+    // writeRawConfig：seedConfigJsonRows 要求顶层是对象，遇到非对象返回 false，
+    // 「值本身是坏的」这条负例过不去。
+    {
+        const auto file = test_support::tempConfigFile(kCfgPrefix, "corrupt");
+        const std::string kEnabledModulesRow =
+            std::string(SettingsStore::keyNamespace()) + "enabledModules";
+        DOCTEST_REQUIRE(core::appconfig::eraseWithPrefixExcept(
+                            *::core::appDatabase(), SettingsStore::keyNamespace(),
+                            {})
+                            .isOk());
+        DOCTEST_REQUIRE(test_support::writeRawConfigRow(
+            ::core::appDatabase(), kEnabledModulesRow.c_str(),
+            "{not json at all"));
+        const SettingsConfig loaded =
+            SettingsStore(::core::appDatabase()).load();
+        DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(8));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMarkdown));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSchedule));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTerminal));
+        DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdGit));
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+    }
     return true;
 })
 
@@ -480,101 +486,71 @@ REGISTER_TEST(gating_registration_respects_config, "gating: 关闭模块不注�
 
 // Home 降级渲染
 
-REGISTER_TEST(gating_home_all_modules_off, "gating: Home 三模块全关 → 统计卡仍恒显示（need270）、快捷按钮隐退", {
-    ::core::Router router;
-    StubModule home(::core::PageId::Home, "home");
-    StubModule settings(::core::PageId::Settings, "settings");
-    router.registerModule(&home);
-    router.registerModule(&settings);
-    test_support::ScopedAppRouter scoped(&router);
+// Home 降级渲染族：模块注册集（全关 / 只开 markdown / 全开）→ compose Home → 逐元素
+// 在场/缺席期望。三例壳完全相同（StubModule + Router + create_home_module + compose），
+// 差异只有注册集与期望表 → 表驱动；每行期望逐条保留。
+REGISTER_TEST(gating_home_degradation,
+              "gating: Home 降级渲染族——三模块全关 / 只开 markdown / 全注册，统计卡恒显示 + 按钮按目标模块隐退", {
+    struct HomeCase {
+        const char* tag;
+        std::vector<::core::PageId> pages;
+        std::vector<const char*> present;
+        std::vector<const char*> absent;
+    };
+    const HomeCase cases[] = {
+        // 三模块全关：统计卡描述的是**事实**（库里有多少笔记/待办/API 调用），与模块
+        // 开关无关——全关也恒显示 5 张卡（need270）。快捷按钮是**动作入口**（目标模块
+        // 关了点了也执行不了），随注册态隐退。
+        {"home_gated_all_off",
+         {::core::PageId::Home, ::core::PageId::Settings},
+         {"home.stat.tokens", "home.stat.notes", "home.stat.todo",
+          "home.stat.overdue", "home.stat.api"},
+         {"home.api.chart",       // 图表卡已砍（C-2 need380 wave5-c）
+          "home.act.newnote", "home.act.newtodo", "home.act.claude",
+          "home.stats.alloff"}},  // 统计区不再是「所有工具模块已关闭」空态
+        // 只开 markdown（todo/claude 关闭）：统计卡恒显示，按钮按目标模块隐退
+        {"home_gated_md_only",
+         {::core::PageId::Home, ::core::PageId::Markdown,
+          ::core::PageId::Settings},
+         {"home.stat.notes", "home.stat.tokens", "home.stat.api",
+          "home.stat.todo", "home.stat.overdue", "home.act.newnote"},
+         {"home.act.claude", "home.act.newtodo", "home.stats.alloff"}},
+        // 全注册：与现状等价（5 卡 + 2 按钮，C-2 后）
+        {"home_gated_all_on",
+         {::core::PageId::Home, ::core::PageId::Markdown, ::core::PageId::Todo,
+          ::core::PageId::ClaudeProxy, ::core::PageId::Settings},
+         {"home.stat.tokens", "home.stat.notes", "home.stat.todo",
+          "home.stat.overdue", "home.stat.api", "home.act.newnote",
+          "home.act.newtodo"},
+         {"home.act.claude",    // C-2：「切换 Claude Profile」快捷按钮已砍——查有即红
+          "home.stats.alloff"}},
+    };
 
-    std::unique_ptr<::core::Module> mod(create_home_module());
     eui::Screen screen = test_support::screen1600();
-    eui::Ui ui;
-    ui.begin("home_gated_all_off");
-    mod->compose(ui, screen);
-    ui.end();
+    for (const auto& c : cases) {
+        std::vector<std::unique_ptr<StubModule>> stubs;
+        ::core::Router router;
+        for (::core::PageId page : c.pages) {
+            stubs.push_back(std::make_unique<StubModule>(
+                page, ::core::pageIdToString(page)));
+            router.registerModule(stubs.back().get());
+        }
+        test_support::ScopedAppRouter scoped(&router);
 
-    // need270：统计卡描述的是**事实**（库里有多少笔记/待办/API 调用），与模块
-    // 开关无关——模块全关也恒显示 5 张卡（数据为 0 时显示 0，不再整片消失）。
-    DOCTEST_CHECK(ui.find("home.stat.tokens") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.notes") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.todo") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.overdue") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.api") != nullptr);
-    // 图表卡已砍（C-2 need380 wave5-c：小时分布收敛到 Claude 页）——查有即红
-    DOCTEST_CHECK(ui.find("home.api.chart") == nullptr);
-    // 快捷按钮是**动作入口**：目标模块关了点了也执行不了，仍随注册态隐退
-    DOCTEST_CHECK(ui.find("home.act.newnote") == nullptr);
-    DOCTEST_CHECK(ui.find("home.act.newtodo") == nullptr);
-    DOCTEST_CHECK(ui.find("home.act.claude") == nullptr);
-    // 统计区不再是「所有工具模块已关闭」空态——卡片恒在场
-    DOCTEST_CHECK(ui.find("home.stats.alloff") == nullptr);
-    return true;
-})
-
-REGISTER_TEST(gating_home_partial_modules, "gating: Home 部分模块关闭 → 统计卡恒显示、按钮按目标模块隐退", {
-    // 只启用 markdown（todo/claude 关闭）
-    ::core::Router router;
-    StubModule home(::core::PageId::Home, "home");
-    StubModule markdown(::core::PageId::Markdown, "markdown");
-    StubModule settings(::core::PageId::Settings, "settings");
-    router.registerModule(&home);
-    router.registerModule(&markdown);
-    router.registerModule(&settings);
-    test_support::ScopedAppRouter scoped(&router);
-
-    std::unique_ptr<::core::Module> mod(create_home_module());
-    eui::Screen screen = test_support::screen1600();
-    eui::Ui ui;
-    ui.begin("home_gated_md_only");
-    mod->compose(ui, screen);
-    ui.end();
-
-    // need270：统计卡恒显示（不再按模块注册态过滤）——只开 markdown 时
-    // tokens/api/todo/overdue 四张卡照旧在场，数值来自库（0 就显示 0）。
-    DOCTEST_CHECK(ui.find("home.stat.notes") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.tokens") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.api") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.todo") != nullptr);
-    DOCTEST_CHECK(ui.find("home.stat.overdue") != nullptr);
-    // 快捷按钮仍按**目标模块**注册态隐退（动作入口，关了就点不动）
-    DOCTEST_CHECK(ui.find("home.act.newnote") != nullptr);
-    DOCTEST_CHECK(ui.find("home.act.claude") == nullptr);
-    DOCTEST_CHECK(ui.find("home.act.newtodo") == nullptr);
-    DOCTEST_CHECK(ui.find("home.stats.alloff") == nullptr);
-    return true;
-})
-
-REGISTER_TEST(gating_home_all_on_unchanged, "gating: 全注册时 Home 与现状等价（5 卡 + 2 按钮，C-2 后）", {
-    ::core::Router router;
-    StubModule home(::core::PageId::Home, "home");
-    StubModule markdown(::core::PageId::Markdown, "markdown");
-    StubModule todo(::core::PageId::Todo, "todo");
-    StubModule claude(::core::PageId::ClaudeProxy, "claude");
-    StubModule settings(::core::PageId::Settings, "settings");
-    router.registerModule(&home);
-    router.registerModule(&markdown);
-    router.registerModule(&todo);
-    router.registerModule(&claude);
-    router.registerModule(&settings);
-    test_support::ScopedAppRouter scoped(&router);
-
-    std::unique_ptr<::core::Module> mod(create_home_module());
-    eui::Screen screen = test_support::screen1600();
-    eui::Ui ui;
-    ui.begin("home_gated_all_on");
-    mod->compose(ui, screen);
-    ui.end();
-
-    for (const char* id : {"home.stat.tokens", "home.stat.notes", "home.stat.todo",
-                           "home.stat.overdue", "home.stat.api",
-                           "home.act.newnote", "home.act.newtodo"}) {
-        DOCTEST_CHECK(ui.find(id) != nullptr);
+        std::unique_ptr<::core::Module> mod(create_home_module());
+        eui::Ui ui;
+        ui.begin(c.tag);
+        mod->compose(ui, screen);
+        ui.end();
+        for (const char* id : c.present) {
+            DOCTEST_CHECK_MESSAGE(ui.find(id) != nullptr,
+                                  std::string(c.tag) + " 缺 " + id);
+        }
+        for (const char* id : c.absent) {
+            DOCTEST_CHECK_MESSAGE(ui.find(id) == nullptr,
+                                  std::string(c.tag) + " 多出 " + id);
+        }
     }
-    // C-2（need380 wave5-c）：「切换 Claude Profile」快捷按钮已砍——查有即红
-    DOCTEST_CHECK(ui.find("home.act.claude") == nullptr);
-    DOCTEST_CHECK(ui.find("home.stats.alloff") == nullptr);
     return true;
 })
 

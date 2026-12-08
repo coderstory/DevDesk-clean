@@ -788,129 +788,98 @@ REGISTER_TEST(event_trigger_routing_fires_matching_event_task_only,
     return true;
 })
 
-// 任务级冷却默认 300s：窗口内第二次事件被**丢弃**（不排队不延后——eventQueueSize 归
-// 零、无第二行 run）；窗口过后再触发
-REGISTER_TEST(event_trigger_cooldown_default_300s_drops_within_window,
-              "event_trigger: 冷却默认 300s——窗口内事件丢弃不排队，窗口过后再派发", {
-    test_support::TestDb tdb("agentsched", "evtcd");
-    module::agent::AgentStore store(tdb.handle());
-    MockLlm llm; llm.script = { endTurnResp(), endTurnResp() };
-    module::agent::AgentLoop loop(llm, core::ToolRegistry::instance(), store);
-    int64_t nowSec = 100000;
-    module::agent::Scheduler sched(store, loop, [&nowSec] { return nowSec; });
-    auto taskId = store.createTask("冷却", "g", "event", "default", 5, false,
-                                    R"({"events":["todo.created"]})");
-    DOCTEST_REQUIRE(taskId.isOk());
-    // 第一次事件 → 派发（冷却起点 = nowSec）
-    sched.onEvent("todo.created");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    for (int i = 0; i < 500; ++i) {
-        auto runs = store.listRuns(taskId.value(), 10);
-        if (runs.isOk() && runs.value().size() == 1 &&
-            runs.value()[0].status != "running") break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_REQUIRE_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
-    // 窗口内（+100s < 300s）：第二次事件被丢弃——不排队（队列已清）、不产生第二行
-    nowSec += 100;
-    sched.onEvent("todo.created");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    DOCTEST_CHECK_EQ(sched.eventQueueSize(), 0u);             // 丢弃不是延后
-    for (int i = 0; i < 50; ++i) {                            // 有界观察窗（500ms）
-        DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    // 窗口边界过后（+300s 相对冷却起点已过）：再触发第二跑
-    nowSec += 200;                                           // 累计 +300s
-    sched.onEvent("todo.created");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    for (int i = 0; i < 500; ++i) {
-        auto runs = store.listRuns(taskId.value(), 10);
-        if (runs.isOk() && runs.value().size() == 2 &&
-            runs.value()[0].status != "running" &&
-            runs.value()[1].status != "running") break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    auto runs = store.listRuns(taskId.value(), 10);
-    DOCTEST_REQUIRE(runs.isOk());
-    DOCTEST_REQUIRE_EQ(runs.value().size(), 2u);
-    DOCTEST_CHECK_EQ(runs.value()[0].status, std::string("completed"));
-    DOCTEST_CHECK_EQ(runs.value()[1].status, std::string("completed"));
-    sched.stopAll();
-    return true;
-})
+// 事件触发冷却族（默认 300s 丢弃 / cooldown_sec 覆盖 / 冷却键=任务×事件）：事件派发
+// 到出跑的观察窗壳相同，差异 = trigger_config 与各时点的期望 run 数 → 表驱动。
+// 每个时点断言逐条保留（含「窗口内不是延后，eventQueueSize 归零」「同任务第二事件
+// 不受事件一冷却压制」两条反重构钉）。
+REGISTER_TEST(event_trigger_cooldown_semantics,
+              "event_trigger: 冷却语义族——默认 300s 窗口内丢弃不排队 / cooldown_sec=60 覆盖 / 冷却键=任务×事件", {
+    struct Case {
+        const char* tag;
+        const char* triggerConfig;
+        const char* firstEvent;
+        const char* secondEvent;   // nullptr = 无第二事件（键粒度独有形态）
+        int64_t secondOffsetSec;
+        bool expectSecondRunBlocked;   // 窗口内第二事件被丢弃
+        const char* thirdEvent;        // nullptr = 无窗口过后第三事件
+        int64_t thirdOffsetSec;
+    };
+    const Case cases[] = {
+        // 默认 300s：+100s 第二次事件丢弃（不排队）；累计 +300s 再触发第二跑
+        {"evtcd", R"({"events":["todo.created"]})", "todo.created",
+         "todo.created", 100, true, "todo.created", 300},
+        // cooldown_sec=60 覆盖：+100s 第二次事件照常派发
+        {"evtcdovr", R"({"events":["md.saved"],"cooldown_sec":60})", "md.saved",
+         "md.saved", 100, false, nullptr, 0},
+        // 冷却键=任务×事件：同任务第二事件在默认 300s 窗口内仍派发；键退化为
+        // taskId 单键时此用例必红（第二跑永不出现）
+        {"evtcdkey", R"({"events":["ev.a","ev.b"]})", "ev.a", "ev.b", 100,
+         false, nullptr, 0},
+    };
 
-// cooldown_sec 覆盖默认：60s 冷却下 +100s 的第二次事件照常派发
-REGISTER_TEST(event_trigger_cooldown_override_by_config,
-              "event_trigger: cooldown_sec=60 覆盖默认——+100s 的第二次事件再派发", {
-    test_support::TestDb tdb("agentsched", "evtcdovr");
-    module::agent::AgentStore store(tdb.handle());
-    MockLlm llm; llm.script = { endTurnResp(), endTurnResp() };
-    module::agent::AgentLoop loop(llm, core::ToolRegistry::instance(), store);
-    int64_t nowSec = 200000;
-    module::agent::Scheduler sched(store, loop, [&nowSec] { return nowSec; });
-    auto taskId = store.createTask("短冷却", "g", "event", "default", 5, false,
-                                    R"({"events":["md.saved"],"cooldown_sec":60})");
-    DOCTEST_REQUIRE(taskId.isOk());
-    sched.onEvent("md.saved");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    for (int i = 0; i < 500; ++i) {
-        auto runs = store.listRuns(taskId.value(), 10);
-        if (runs.isOk() && runs.value().size() == 1 &&
-            runs.value()[0].status != "running") break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_REQUIRE_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
-    nowSec += 100;                                           // > 60s 冷却窗口
-    sched.onEvent("md.saved");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    for (int i = 0; i < 500; ++i) {
-        auto runs = store.listRuns(taskId.value(), 10);
-        if (runs.isOk() && runs.value().size() == 2 &&
-            runs.value()[1].status != "running") break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 2u);
-    sched.stopAll();
-    return true;
-})
+    for (const auto& c : cases) {
+        test_support::TestDb tdb("agentsched", c.tag);
+        module::agent::AgentStore store(tdb.handle());
+        MockLlm llm; llm.script = { endTurnResp(), endTurnResp() };
+        module::agent::AgentLoop loop(llm, core::ToolRegistry::instance(), store);
+        int64_t nowSec = 100000;
+        module::agent::Scheduler sched(store, loop, [&nowSec] { return nowSec; });
+        auto taskId = store.createTask("冷却", "g", "event", "default", 5, false,
+                                       c.triggerConfig);
+        DOCTEST_REQUIRE(taskId.isOk());
 
-// 冷却键粒度 = 任务×事件组合（R-5）：同任务订阅两个事件时，事件一触发后、默认 300s
-// 窗口内事件二**仍可派发**。键若退化为 taskId 单键，事件一会压制同任务的事件二——此
-// 用例必红（第二跑永不出现）；修法是键含事件名，逐组合计时
-REGISTER_TEST(event_trigger_cooldown_key_is_task_x_event,
-              "event_trigger: 冷却键=任务×事件——同任务第二事件在默认 300s 窗口内仍派发", {
-    test_support::TestDb tdb("agentsched", "evtcdkey");
-    module::agent::AgentStore store(tdb.handle());
-    MockLlm llm; llm.script = { endTurnResp(), endTurnResp() };
-    module::agent::AgentLoop loop(llm, core::ToolRegistry::instance(), store);
-    int64_t nowSec = 300000;
-    module::agent::Scheduler sched(store, loop, [&nowSec] { return nowSec; });
-    auto taskId = store.createTask("双事件", "g", "event", "default", 5, false,
-                                    R"({"events":["ev.a","ev.b"]})");
-    DOCTEST_REQUIRE(taskId.isOk());
-    // 事件一 → 派发（(task, ev.a) 冷却起点 = nowSec）
-    sched.onEvent("ev.a");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    for (int i = 0; i < 500; ++i) {
-        auto runs = store.listRuns(taskId.value(), 10);
-        if (runs.isOk() && runs.value().size() == 1 &&
-            runs.value()[0].status != "running") break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // 第一次事件 → 派发（冷却起点 = nowSec），有界等待首跑完成
+        sched.onEvent(c.firstEvent);
+        DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
+        for (int i = 0; i < 500; ++i) {
+            auto runs = store.listRuns(taskId.value(), 10);
+            if (runs.isOk() && runs.value().size() == 1 &&
+                runs.value()[0].status != "running") break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        DOCTEST_REQUIRE_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
+
+        // 第二事件：窗口内被丢弃时钉「丢弃不是延后」（队列归零 + 持续 500ms 无第二行）
+        nowSec += c.secondOffsetSec;
+        sched.onEvent(c.secondEvent);
+        DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
+        if (c.expectSecondRunBlocked) {
+            DOCTEST_CHECK_EQ(sched.eventQueueSize(), 0u);
+            for (int i = 0; i < 50; ++i) {   // 有界观察窗（500ms）
+                DOCTEST_CHECK_EQ(
+                    store.listRuns(taskId.value(), 10).value().size(), 1u);
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        } else {
+            for (int i = 0; i < 500; ++i) {
+                auto runs = store.listRuns(taskId.value(), 10);
+                if (runs.isOk() && runs.value().size() == 2 &&
+                    runs.value()[1].status != "running") break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 2u);
+        }
+
+        // 窗口过后第三次事件（仅默认 300s 形态）：两跑都 completed
+        if (c.thirdEvent != nullptr) {
+            nowSec = 100000 + c.thirdOffsetSec;
+            sched.onEvent(c.thirdEvent);
+            DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
+            for (int i = 0; i < 500; ++i) {
+                auto runs = store.listRuns(taskId.value(), 10);
+                if (runs.isOk() && runs.value().size() == 2 &&
+                    runs.value()[0].status != "running" &&
+                    runs.value()[1].status != "running") break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            auto runs = store.listRuns(taskId.value(), 10);
+            DOCTEST_REQUIRE(runs.isOk());
+            DOCTEST_REQUIRE_EQ(runs.value().size(), 2u);
+            DOCTEST_CHECK_EQ(runs.value()[0].status, std::string("completed"));
+            DOCTEST_CHECK_EQ(runs.value()[1].status, std::string("completed"));
+        }
+        sched.stopAll();
     }
-    DOCTEST_REQUIRE_EQ(store.listRuns(taskId.value(), 10).value().size(), 1u);
-    // +100s（仍在 300s 默认窗口内）事件二到达：不同事件名 → 不受事件一冷却压制
-    nowSec += 100;
-    sched.onEvent("ev.b");
-    DOCTEST_REQUIRE(sched.drainEventQueue().isOk());
-    for (int i = 0; i < 500; ++i) {
-        auto runs = store.listRuns(taskId.value(), 10);
-        if (runs.isOk() && runs.value().size() == 2 &&
-            runs.value()[1].status != "running") break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    DOCTEST_CHECK_EQ(store.listRuns(taskId.value(), 10).value().size(), 2u);
-    sched.stopAll();
     return true;
 })
 

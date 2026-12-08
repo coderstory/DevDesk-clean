@@ -3979,78 +3979,99 @@ REGISTER_TEST(settings_card_registry_order,
     return true;
 })
 
-// 「开机自启动」行（UAT6）：编辑器字号卡内第二段。直绘卡片（github_sync_card
-// 测试同款）：注入 SettingsCardsIn 真值 + 假 applyAutostartEnabled 记录回调、点
-// track 断言接线——不经模块，不触真注册表（headless 干净）。
-// 防的事故：开关尺寸漂移（44×24 是 §4.4 钉值）、行底挤出卡外（零滚动批在收紧
-// 卡高，下边距 ≥16 是卡内边距契约）、不支持平台漏判（POSIX 行不建）。
-REGISTER_TEST(settings_editor_card_autostart_row,
-              "settings: 编辑器字号卡「开机自启动」行——渲染几何（44×24/右贴 28/三档行底留边）+ 回调接线 + 不支持平台整行不建", {
+// 「开机自启动」行（UAT6，行 1）与「防止系统休眠」行（need575 行 5）同属通用卡右锚
+// 开关行模板：三档几何复算 + 行底留边 + 回调接线 + cfg 驱动 checked → 表驱动（行位 /
+// 文案 / 回写槽不同）。防的事故：①行底挤出卡外、破下边距 ≥16 卡内边距契约（零滚动
+// 批在收紧卡高）；②开关几何漂移（44×24 是 §4.4 钉值 / 右贴 28）；③回调接线断链
+//（拨了没生效）；④checked 态不吃 cfg（显示与持久化漂移）；⑤不支持平台漏判（POSIX
+// 行不建）。
+REGISTER_TEST(settings_editor_card_toggle_rows,
+              "settings: 通用卡开关行（开机自启动行 1 / 防止系统休眠行 5）——三档行底留边 + 44×24/右贴 28 几何 + 回调接线 + cfg 驱动 checked + 不支持平台整行不建", {
     namespace ms = module::settings;
 
-    // 三档复算：行几何随 roundFs 派生，行底永远在卡高内且下边距 ≥16
-    //（85% = 156-139=17 / 100% = 184-162=22 / 130% = 239-211=28）
-    for (const float scale : {0.85f, 1.0f, 1.3f}) {
-        FontScaleGuard g{scale};
-        ms::SettingsConfig cfg;
-        std::string draft;
-        std::vector<std::string> tail;
-        ms::SettingsCardsIn in{cfg, draft, tail};
-        in.autostartSupported = true;
-        in.autostartRegistered = false;
-        int toggles = 0;
-        bool lastToggle = false;
-        ms::SettingsCardActions a;
-        a.applyAutostartEnabled = [&](bool v) { ++toggles; lastToggle = v; };
+    struct RowCase {
+        const char* uiPrefix;
+        const char* trackId;
+        const char* labelId;
+        const char* descId;
+        const char* label;
+        const char* desc;
+        float rowOffset;   // 相对行 1 的行距倍数（行 5 = 4 个行距）
+        std::function<void(bool)> ms::SettingsCardActions::*slot;
+    };
+    const RowCase rows[] = {
+        {"autorow", "settings.card.editor.autostart.sw.track",
+         "settings.card.editor.autostart.label",
+         "settings.card.editor.autostart.desc",
+         "开机自启动", "开机后自动运行并最小化到托盘", 0.0f,
+         &ms::SettingsCardActions::applyAutostartEnabled},
+        {"sleeprow", "settings.card.editor.sleep.sw.track",
+         "settings.card.editor.sleep.label",
+         "settings.card.editor.sleep.desc",
+         "防止系统休眠", "阻止系统自动休眠（仅 Windows 生效）", 4.0f,
+         &ms::SettingsCardActions::applyPreventSleepEnabled},
+    };
 
-        const float w = 416.0f;  // 半宽列宽（1000 窗折叠侧栏档 colW）
-        const float h = ms::roundFs(ms::kEditorFontCardHeight);
-        eui::Ui ui;
-        ui.begin(scale < 0.9f   ? "autorow85"
-                 : scale > 1.2f ? "autorow130"
-                                : "autorow100");
-        ms::CardDrawArgs args{ui, "settings.card.editor", w, h,
-                              ::core::theme::current(), 0.0f, 1000.0f, in, a};
-        ms::drawEditorFontCard(args);
-        ui.end();
-        ui.layout(w, h);   // frame 断言必须真 layout
+    for (const auto& row : rows) {
+        // 三档复算：行 y 随 roundFs 派生（85% / 100% / 130%），行底永远在卡高内且
+        // 下边距 ≥16（各档余量由下方 rowY+rowH ≤ h−16 逐档钉）
+        for (const float scale : {0.85f, 1.0f, 1.3f}) {
+            FontScaleGuard g{scale};
+            ms::SettingsConfig cfg;
+            std::string draft;
+            std::vector<std::string> tail;
+            ms::SettingsCardsIn in{cfg, draft, tail};
+            in.autostartSupported = true;
+            int toggles = 0;
+            bool lastToggle = false;
+            ms::SettingsCardActions a;
+            a.*row.slot = [&](bool v) { ++toggles; lastToggle = v; };
 
-        const auto* track =
-            ui.find("settings.card.editor.autostart.sw.track");
-        DOCTEST_REQUIRE(track != nullptr);
-        DOCTEST_CHECK_EQ(track->frame.width, ms::kAutostartSwitchW);   // 44
-        DOCTEST_CHECK_EQ(track->frame.height, ms::kAutostartSwitchH);  // 24
-        // 右贴卡内边距 28（模块插拔卡/同步卡同款右锚）
-        DOCTEST_CHECK(std::fabs(track->frame.x -
-                                (w - 28.0f - ms::kAutostartSwitchW)) < 0.5f);
-        // 行 y 单一来源复算：151 批后自启动 = 通用卡行 1（内容起始 68 锚），
-        // 行盒 roundFs(30) 内垂直居中
-        const float rowY = ms::editorFontRowY();
-        const float rowH = ms::autostartRowHeight();
-        DOCTEST_CHECK(std::fabs(track->frame.y -
-                               (rowY + (rowH - ms::kAutostartSwitchH) * 0.5f)) <
-                     0.5f);
-        // 行底不出卡 + 下边距 ≥16（卡内边距契约，零滚动批收紧卡高的护栏）
-        DOCTEST_CHECK(rowY + rowH <= h - 16.0f + 0.5f);
+            const float w = 416.0f;  // 半宽列宽（1000 窗折叠侧栏档 colW）
+            const float h = ms::roundFs(ms::kEditorFontCardHeight);
+            eui::Ui ui;
+            ui.begin(std::string(row.uiPrefix) +
+                     (scale < 0.9f ? "85" : scale > 1.2f ? "130" : "100"));
+            ms::CardDrawArgs args{ui, "settings.card.editor", w, h,
+                                  ::core::theme::current(), 0.0f, 1000.0f, in, a};
+            ms::drawEditorFontCard(args);
+            ui.end();
+            ui.layout(w, h);   // frame 断言必须真 layout
 
-        if (scale == 1.0f) {
-            // 文案：标签 + 说明一行
-            const auto* label =
-                ui.find("settings.card.editor.autostart.label");
-            DOCTEST_REQUIRE(label != nullptr);
-            DOCTEST_CHECK_EQ(label->text, std::string("开机自启动"));
-            DOCTEST_REQUIRE_FIND(desc, ui.find("settings.card.editor.autostart.desc"));
-            DOCTEST_CHECK_EQ(desc->text,
-                             std::string("开机后自动运行并最小化到托盘"));
-            // 回调接线：点 track = 拨到对面态（wswitch 命中元素 .track）
-            DOCTEST_REQUIRE(track->onClick != nullptr);
-            track->onClick();   // 初始 off → on
-            DOCTEST_CHECK_EQ(toggles, 1);
-            DOCTEST_CHECK(lastToggle);
+            const auto* track = ui.find(row.trackId);
+            DOCTEST_REQUIRE(track != nullptr);
+            DOCTEST_CHECK_EQ(track->frame.width, ms::kAutostartSwitchW);   // 44
+            DOCTEST_CHECK_EQ(track->frame.height, ms::kAutostartSwitchH);  // 24
+            // 右贴卡内边距 28（模块插拔卡/同步卡同款右锚）
+            DOCTEST_CHECK(std::fabs(track->frame.x -
+                                    (w - 28.0f - ms::kAutostartSwitchW)) < 0.5f);
+            // 行 y 单一来源复算：68 锚起，行盒 roundFs(30) 内垂直居中
+            const float rowY = ms::editorFontRowY() +
+                               row.rowOffset *
+                                   (ms::autostartRowHeight() + ms::roundFs(6.0f));
+            const float rowH = ms::autostartRowHeight();
+            DOCTEST_CHECK(std::fabs(track->frame.y -
+                                   (rowY + (rowH - ms::kAutostartSwitchH) * 0.5f)) <
+                          0.5f);
+            // 行底不出卡 + 下边距 ≥16（卡内边距契约——预算红线的直接护栏）
+            DOCTEST_CHECK(rowY + rowH <= h - 16.0f + 0.5f);
+
+            if (scale == 1.0f) {
+                // 文案：标签 + 说明一行（平台边界写在说明里，mac 同款显示 no-op）
+                DOCTEST_REQUIRE_FIND(label, ui.find(row.labelId));
+                DOCTEST_CHECK_EQ(label->text, std::string(row.label));
+                DOCTEST_REQUIRE_FIND(desc, ui.find(row.descId));
+                DOCTEST_CHECK_EQ(desc->text, std::string(row.desc));
+                // 回调接线：点 track = 拨到对面态（wswitch 命中元素 .track）
+                DOCTEST_REQUIRE(track->onClick != nullptr);
+                track->onClick();   // 初始 off → on
+                DOCTEST_CHECK_EQ(toggles, 1);
+                DOCTEST_CHECK(lastToggle);
+            }
         }
     }
 
-    // 不支持平台（POSIX 兜底）：整行不建，字号段照常（卡高不变、阴影留白）
+    // 不支持平台（POSIX 兜底）：开机自启动整行不建，字号段照常（卡高不变、阴影留白）
     {
         ms::SettingsConfig cfg;
         std::string draft;
@@ -4072,78 +4093,8 @@ REGISTER_TEST(settings_editor_card_autostart_row,
         DOCTEST_CHECK(ui.find("settings.card.editor.fluid.sw") !=
                       nullptr);  // 动态背景行不受影响（152 迁入本卡，POSIX 行 1 位）
     }
-    ::core::theme::setDark();
-    return true;
-})
 
-// 「防止系统休眠」行（need575 落行 4，need578 滑杆行插入后顺移行 5）：通用卡
-// 防休眠开关行——直绘卡片（上行 autostart 同款夹具）。防的事故：①行底挤出卡外/
-// 破下边距 ≥16 契约；②开关几何漂移（44×24/右贴 28 钉值）；
-//③回调接线断链（拨了没生效）；④checked 态不吃 cfg（显示与持久化漂移）。
-REGISTER_TEST(settings_editor_card_prevent_sleep_row,
-              "settings: 通用卡「防止系统休眠」行 5——三档行底留边 + 44×24/右贴 28 几何 + 回调接线 + cfg 驱动 checked", {
-    namespace ms = module::settings;
-
-    // 三档复算：行 5 y = 行 1(68) 起五行 + 四行距（roundFs 派生），行底永远
-    // 在卡高内且下边距 ≥16（各档余量由下方「rowY+rowH ≤ h−16」断言逐档钉，
-    // 卡高与行盒同随 roundFs 缩放——need578 浓度滑杆行插入后本行顺移行 5）
-    for (const float scale : {0.85f, 1.0f, 1.3f}) {
-        FontScaleGuard g{scale};
-        ms::SettingsConfig cfg;
-        std::string draft;
-        std::vector<std::string> tail;
-        ms::SettingsCardsIn in{cfg, draft, tail};
-        in.autostartSupported = true;
-        int toggles = 0;
-        bool lastToggle = false;
-        ms::SettingsCardActions a;
-        a.applyPreventSleepEnabled = [&](bool v) { ++toggles; lastToggle = v; };
-
-        const float w = 416.0f;  // 半宽列宽（1000 窗折叠侧栏档 colW）
-        const float h = ms::roundFs(ms::kEditorFontCardHeight);
-        eui::Ui ui;
-        ui.begin(scale < 0.9f   ? "sleeprow85"
-                 : scale > 1.2f ? "sleeprow130"
-                                : "sleeprow100");
-        ms::CardDrawArgs args{ui, "settings.card.editor", w, h,
-                              ::core::theme::current(), 0.0f, 1000.0f, in, a};
-        ms::drawEditorFontCard(args);
-        ui.end();
-        ui.layout(w, h);   // frame 断言必须真 layout
-
-        DOCTEST_REQUIRE_FIND(track, ui.find("settings.card.editor.sleep.sw.track"));
-        DOCTEST_CHECK_EQ(track->frame.width, ms::kAutostartSwitchW);   // 44
-        DOCTEST_CHECK_EQ(track->frame.height, ms::kAutostartSwitchH);  // 24
-        // 右贴卡内边距 28（行 1-3 同款右锚）
-        DOCTEST_CHECK(std::fabs(track->frame.x -
-                                (w - 28.0f - ms::kAutostartSwitchW)) < 0.5f);
-        // 行 5 y 单一来源复算：68 锚起五行四距（need578 浓度滑杆行插为行 3，
-        // 防休眠行自行 4 顺移）
-        const float rowY = ms::editorFontRowY() +
-                           4.0f * (ms::autostartRowHeight() + ms::roundFs(6.0f));
-        const float rowH = ms::autostartRowHeight();
-        DOCTEST_CHECK(std::fabs(track->frame.y -
-                               (rowY + (rowH - ms::kAutostartSwitchH) * 0.5f)) <
-                     0.5f);
-        // 行底不出卡 + 下边距 ≥16（卡内边距契约——预算红线的直接护栏）
-        DOCTEST_CHECK(rowY + rowH <= h - 16.0f + 0.5f);
-
-        if (scale == 1.0f) {
-            // 文案：标签 + 说明（平台边界在说明里，mac 同款显示 no-op）
-            DOCTEST_REQUIRE_FIND(label, ui.find("settings.card.editor.sleep.label"));
-            DOCTEST_CHECK_EQ(label->text, std::string("防止系统休眠"));
-            DOCTEST_REQUIRE_FIND(desc, ui.find("settings.card.editor.sleep.desc"));
-            DOCTEST_CHECK_EQ(desc->text,
-                             std::string("阻止系统自动休眠（仅 Windows 生效）"));
-            // 回调接线：点 track = 拨到对面态（wswitch 命中元素 .track）
-            DOCTEST_REQUIRE(track->onClick != nullptr);
-            track->onClick();   // 初始 off → on
-            DOCTEST_CHECK_EQ(toggles, 1);
-            DOCTEST_CHECK(lastToggle);
-        }
-    }
-
-    // cfg 驱动 checked：cfg 开 → 首次点击回调送 false（关方向）
+    // cfg 驱动 checked（防休眠行）：cfg 开 → 首次点击回调送 false（关方向）
     {
         ms::SettingsConfig cfg;
         cfg.preventSleepEnabled = true;

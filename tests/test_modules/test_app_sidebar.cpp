@@ -709,135 +709,131 @@ REGISTER_TEST(sidebar_compose_writes_page_origin,
     return true;
 })
 
-// compose 每帧遍历 router->modules()，注册表变化在下一次 compose 立即反映。
-// 三步都要钉：反注册后当帧条目消失、再注册后条目回来、其余条目 y 不被挤压错位
-// （条目 y 由 compose 循环变量决定，天然重排；置顶的 Home 条目尤其不许动）。
-REGISTER_TEST(sidebar_live_toggle_reflects_registration,
-              "sidebar: 注册/反注册后 compose 当帧反映（活门控）", {
+// 侧栏注册表响应族：①注册/反注册后 compose 当帧反映（活门控）；②乱序注册仍按表序
+// 排位（Wallpaper y=88 / Home 0 / Markdown 44）。两例共用同一 sidebar compose 壳
+//（RecordingModule + 真 Router + ScopedAppRouter）→ 合并到一例，逐步骤判据保留。
+// 反重构：②的乱序形态不能省——①的注册序恰好等于表序，若 registerModule 退回 push_back
+// 追加语义，①测不出（唯一区别在②）。
+REGISTER_TEST(sidebar_registration_order_family,
+              "sidebar: 注册表响应族——反注册当帧消失/再注册回位 + 乱序注册仍表序（Wallpaper 回末位）", {
     app::setCustomTitlebarMode(false);
     app::setSidebarCollapsed(false);
-    RecordingModule home(::core::PageId::Home, "首页");
-    RecordingModule md(::core::PageId::Markdown, "笔记");
-    RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
-    ::core::Router router;
-    router.registerModule(&home);
-    router.registerModule(&md);
-    router.registerModule(&wallpaper);
-    test_support::ScopedAppRouter scoped(&router);
-
     eui::Screen screen = test_support::screen1600();
 
-    // 基础 id（"app.sidebar.item." + pageIdToString(page)）自身不构成元素，
-    // 直接 find 必为空；元素本体是 .hit/.icon/.label 三个。
-    // 注册态：Wallpaper 排在 Home/Markdown 之后，y = 116 + 2×(40+4)
+    // ① 活门控：home/md/wallpaper 按表序注册 → 反注册 → 再注册，每步当帧生效
     {
-        eui::Ui ui;
-        ui.begin("live_toggle_on");
-        app::compose(ui, screen);
-        ui.end();
-        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
-        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
-        DOCTEST_REQUIRE_FIND(wallpaperLabel, ui.find("app.sidebar.item.Wallpaper.label"));
-        DOCTEST_CHECK(wallpaperLabel->text == "壁纸");
+        RecordingModule home(::core::PageId::Home, "首页");
+        RecordingModule md(::core::PageId::Markdown, "笔记");
+        RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
+        ::core::Router router;
+        router.registerModule(&home);
+        router.registerModule(&md);
+        router.registerModule(&wallpaper);
+        test_support::ScopedAppRouter scoped(&router);
+
+        // 基础 id（"app.sidebar.item." + pageIdToString(page)）自身不构成元素，
+        // 直接 find 必为空；元素本体是 .hit/.icon/.label 三个。
+        // 注册态：Wallpaper 排在 Home/Markdown 之后，y = 116 + 2×(40+4)
+        {
+            eui::Ui ui;
+            ui.begin("live_toggle_on");
+            app::compose(ui, screen);
+            ui.end();
+            DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
+            DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
+            DOCTEST_REQUIRE_FIND(wallpaperLabel, ui.find("app.sidebar.item.Wallpaper.label"));
+            DOCTEST_CHECK(wallpaperLabel->text == "壁纸");
+        }
+
+        // 反注册 → 三件套全部消失，其余条目 y 原样
+        router.unregisterModule(&wallpaper);
+        {
+            eui::Ui ui;
+            ui.begin("live_toggle_off");
+            app::compose(ui, screen);
+            ui.end();
+            DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.hit") == nullptr);
+            DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.icon") == nullptr);
+            DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.label") == nullptr);
+            const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
+            const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
+            DOCTEST_REQUIRE(homeHit != nullptr);
+            DOCTEST_REQUIRE(mdHit != nullptr);
+            DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
+            DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
+        }
+
+        // 再注册 → 条目回来，y 仍是 88（表序把它排在末位）
+        router.registerModule(&wallpaper);
+        {
+            eui::Ui ui;
+            ui.begin("live_toggle_re_on");
+            app::compose(ui, screen);
+            ui.end();
+            DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
+            DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));
+            const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
+            const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
+            DOCTEST_REQUIRE(homeHit != nullptr);
+            DOCTEST_REQUIRE(mdHit != nullptr);
+            DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
+            DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
+        }
     }
 
-    // 反注册 → 三件套全部消失，其余条目 y 原样
-    router.unregisterModule(&wallpaper);
+    // ② 表序 vs 注册序：Wallpaper 先注册也不许停在第 1 位（push_back 追加语义会红）
     {
-        eui::Ui ui;
-        ui.begin("live_toggle_off");
-        app::compose(ui, screen);
-        ui.end();
-        DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.hit") == nullptr);
-        DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.icon") == nullptr);
-        DOCTEST_CHECK(ui.find("app.sidebar.item.Wallpaper.label") == nullptr);
-        const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
-        const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
-        DOCTEST_REQUIRE(homeHit != nullptr);
-        DOCTEST_REQUIRE(mdHit != nullptr);
-        DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
-        DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
+        RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
+        RecordingModule home(::core::PageId::Home, "首页");
+        RecordingModule md(::core::PageId::Markdown, "笔记");
+        ::core::Router router;
+        test_support::ScopedAppRouter scoped(&router);
+
+        // 只注册 Wallpaper → 它是唯一条目，画布 y=0（侧栏 116）
+        router.registerModule(&wallpaper);
+        {
+            eui::Ui ui;
+            ui.begin("re_register_wallpaper_only");
+            app::compose(ui, screen);
+            ui.end();
+            DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
+            DOCTEST_CHECK(floatEq(wallpaperHit->y, 0.0f));
+        }
+
+        // 再注册 Home、Markdown → 插到 Wallpaper 前面，Wallpaper 挤到 y=88
+        router.registerModule(&home);
+        router.registerModule(&md);
+        {
+            eui::Ui ui;
+            ui.begin("re_register_after_backfill");
+            app::compose(ui, screen);
+            ui.end();
+            const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
+            const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
+            const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
+            DOCTEST_REQUIRE(homeHit != nullptr);
+            DOCTEST_REQUIRE(mdHit != nullptr);
+            DOCTEST_REQUIRE(wallpaperHit != nullptr);
+            DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
+            DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
+            DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));
+        }
+
+        // unregister → 再 register：y 仍 88（表序位由 pageId 决定，不受反复开关影响）
+        router.unregisterModule(&wallpaper);
+        router.registerModule(&wallpaper);
+        {
+            eui::Ui ui;
+            ui.begin("re_register_off_on");
+            app::compose(ui, screen);
+            ui.end();
+            DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
+            DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));
+            DOCTEST_REQUIRE_FIND(homeHit, ui.find("app.sidebar.item.Home.hit"));
+            DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
+        }
     }
 
-    // 再注册 → 条目回来，y 仍是 212（表序把它排在末位）
-    router.registerModule(&wallpaper);
-    {
-        eui::Ui ui;
-        ui.begin("live_toggle_re_on");
-        app::compose(ui, screen);
-        ui.end();
-        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
-        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
-        const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
-        const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
-        DOCTEST_REQUIRE(homeHit != nullptr);
-        DOCTEST_REQUIRE(mdHit != nullptr);
-        DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
-        DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
-    }
-    app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
-    return true;
-})
-
-// registerModule 按表序插入，compose 遍历序即表序，与注册调用的先后无关。
-// 本用例故意乱序注册把「表序」与「注册序」分开：若 registerModule 退回 push_back
-// 追加语义，Wallpaper（最先注册）会恒停在第 1 位（y=124），下面第 2 步立刻红。
-// 上一个用例注册序恰好等于表序，两序无差，测不出这个区别。
-REGISTER_TEST(sidebar_re_register_lands_table_order,
-              "sidebar: Wallpaper 先注册、Home/Markdown 后注册 → compose 序仍表序（Wallpaper y=212 回末位）", {
-    app::setCustomTitlebarMode(false);
-    app::setSidebarCollapsed(false);
-    RecordingModule wallpaper(::core::PageId::Wallpaper, "壁纸");
-    RecordingModule home(::core::PageId::Home, "首页");
-    RecordingModule md(::core::PageId::Markdown, "笔记");
-    ::core::Router router;
-    test_support::ScopedAppRouter scoped(&router);
-
-    eui::Screen screen = test_support::screen1600();
-
-    // 只注册 Wallpaper → 它是唯一条目，画布 y=0（侧栏 116）
-    router.registerModule(&wallpaper);
-    {
-        eui::Ui ui;
-        ui.begin("re_register_wallpaper_only");
-        app::compose(ui, screen);
-        ui.end();
-        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
-        DOCTEST_CHECK(floatEq(wallpaperHit->y, 0.0f));
-    }
-
-    // 再注册 Home、Markdown → 它们插到 Wallpaper 前面，Wallpaper 挤到画布 y=88（侧栏 204）
-    router.registerModule(&home);
-    router.registerModule(&md);
-    {
-        eui::Ui ui;
-        ui.begin("re_register_after_backfill");
-        app::compose(ui, screen);
-        ui.end();
-        const auto* homeHit = ui.find("app.sidebar.item.Home.hit");
-        const auto* mdHit = ui.find("app.sidebar.item.Markdown.hit");
-        const auto* wallpaperHit = ui.find("app.sidebar.item.Wallpaper.hit");
-        DOCTEST_REQUIRE(homeHit != nullptr);
-        DOCTEST_REQUIRE(mdHit != nullptr);
-        DOCTEST_REQUIRE(wallpaperHit != nullptr);
-        DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
-        DOCTEST_CHECK(floatEq(mdHit->y, 44.0f));
-        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));
-    }
-
-    // unregister → 再 register：画布 y 仍 88（表序位由 pageId 决定，不受反复开关影响）
-    router.unregisterModule(&wallpaper);
-    router.registerModule(&wallpaper);
-    {
-        eui::Ui ui;
-        ui.begin("re_register_off_on");
-        app::compose(ui, screen);
-        ui.end();
-        DOCTEST_REQUIRE_FIND(wallpaperHit, ui.find("app.sidebar.item.Wallpaper.hit"));
-        DOCTEST_CHECK(floatEq(wallpaperHit->y, 88.0f));  // 画布坐标 2×44（侧栏 116+88=204）
-        DOCTEST_REQUIRE_FIND(homeHit, ui.find("app.sidebar.item.Home.hit"));
-        DOCTEST_CHECK(floatEq(homeHit->y, 0.0f));
-    }
     app::setSidebarCollapsed(false);  // 还原，不污染后续用例
     app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
     return true;
