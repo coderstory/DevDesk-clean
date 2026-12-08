@@ -91,82 +91,43 @@ REGISTER_TEST(uiDriverSchemaDefaults, "uidrv/schema: 缺省值（settings 省略
     return true;
 })
 
-REGISTER_TEST(uiDriverSchemaMissingVersion, "uidrv/schema: 缺 version 拒绝", {
-    std::string err;
-    DOCTEST_CHECK_FALSE(parseOk(R"({"steps":[{"type":"wait","ms":100}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("version") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(uiDriverSchemaWrongVersion, "uidrv/schema: version=2 拒绝", {
-    std::string err;
-    DOCTEST_CHECK_FALSE(
-        parseOk(R"({"version":2,"steps":[{"type":"wait","ms":100}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("仅支持 1") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(uiDriverSchemaUnknownTopKey, "uidrv/schema: 未知顶层键给相近候选", {
-    std::string err;
-    DOCTEST_CHECK_FALSE(
-        parseOk(R"({"version":1,"step":[1],"steps":[{"type":"wait","ms":50}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("step") != std::string::npos);
-    DOCTEST_CHECK(err.find("steps") != std::string::npos);  // 相近候选
-    return true;
-})
-
-REGISTER_TEST(uiDriverSchemaUnknownStepType, "uidrv/schema: 未知步骤 type 给相近候选", {
-    std::string err;
-    DOCTEST_CHECK_FALSE(
-        parseOk(R"({"version":1,"steps":[{"type":"clicks","id":"a"}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("clicks") != std::string::npos);
-    DOCTEST_CHECK(err.find("click") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(uiDriverSchemaZeroStepsRejected, "uidrv/schema: 0 步防假绿拒绝", {
-    std::string err;
-    DOCTEST_CHECK_FALSE(parseOk(R"({"version":1,"steps":[]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("场景无步骤") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(uiDriverSchemaFieldTypeErrors, "uidrv/schema: 字段类型错 / 缺字段 / 互斥", {
-    std::string err;
-    // type 字段类型错
-    DOCTEST_CHECK_FALSE(
-        parseOk(R"({"version":1,"steps":[{"type":3}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("type") != std::string::npos);
-    // click 缺 id 与 point
-    DOCTEST_CHECK_FALSE(
-        parseOk(R"({"version":1,"steps":[{"type":"click"}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("id") != std::string::npos);
-    // click id 与 point 互斥
-    DOCTEST_CHECK_FALSE(parseOk(
-        R"({"version":1,"steps":[{"type":"click","id":"a","point":[1,2]}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("互斥") != std::string::npos);
-    // point 非二元数组
-    DOCTEST_CHECK_FALSE(parseOk(
-        R"({"version":1,"steps":[{"type":"click","point":[1]}]})", nullptr, &err));
-    // assert.check 未知值
-    DOCTEST_CHECK_FALSE(parseOk(
-        R"({"version":1,"steps":[{"type":"assert","check":"size"}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("exists") != std::string::npos);
-    // key 键名查表 miss 给相近候选（Ente → Enter 前缀）
-    DOCTEST_CHECK_FALSE(parseOk(
-        R"({"version":1,"steps":[{"type":"key","name":"Ente"}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("Enter") != std::string::npos);
-    // wait until 与 ms 都缺
-    DOCTEST_CHECK_FALSE(
-        parseOk(R"({"version":1,"steps":[{"type":"wait"}]})", nullptr, &err));
-    return true;
-})
-
-REGISTER_TEST(uiDriverSchemaStepKeyWhitelist, "uidrv/schema: 步骤字段白名单（click 不收 text）", {
-    std::string err;
-    DOCTEST_CHECK_FALSE(parseOk(
-        R"({"version":1,"steps":[{"type":"click","id":"a","text":"b"}]})", nullptr, &err));
-    DOCTEST_CHECK(err.find("text") != std::string::npos);
+// 解析拒绝矩阵：每条 = 一段非法场景 JSON + 期望错误文案须含的子串（空 = 不查文案）。
+// 原 missing/wrong version、未知顶层键/步骤 type、0 步、字段类型错/缺字段/互斥、
+// 白名单 7 条同形用例合并；每行判据原样保留。
+REGISTER_TEST(uiDriverSchemaRejectMatrix,
+              "uidrv/schema: 非法场景拒绝矩阵（版本/键/类型/互斥/白名单/空步骤）", {
+    struct Row {
+        const char* json;
+        const char* mustContain1;
+        const char* mustContain2;
+    };
+    const Row rows[] = {
+        {R"({"steps":[{"type":"wait","ms":100}]})", "version", nullptr},
+        {R"({"version":2,"steps":[{"type":"wait","ms":100}]})", "仅支持 1", nullptr},
+        {R"({"version":1,"step":[1],"steps":[{"type":"wait","ms":50}]})", "step", "steps"},
+        {R"({"version":1,"steps":[{"type":"clicks","id":"a"}]})", "clicks", "click"},
+        {R"({"version":1,"steps":[]})", "场景无步骤", nullptr},
+        {R"({"version":1,"steps":[{"type":3}]})", "type", nullptr},
+        {R"({"version":1,"steps":[{"type":"click"}]})", "id", nullptr},
+        {R"({"version":1,"steps":[{"type":"click","id":"a","point":[1,2]}]})", "互斥", nullptr},
+        {R"({"version":1,"steps":[{"type":"click","point":[1]}]})", nullptr, nullptr},
+        {R"({"version":1,"steps":[{"type":"assert","check":"size"}]})", "exists", nullptr},
+        {R"({"version":1,"steps":[{"type":"key","name":"Ente"}]})", "Enter", nullptr},
+        {R"({"version":1,"steps":[{"type":"wait"}]})", nullptr, nullptr},
+        {R"({"version":1,"steps":[{"type":"click","id":"a","text":"b"}]})", "text", nullptr},
+    };
+    for (const Row& row : rows) {
+        std::string err;
+        DOCTEST_REQUIRE(!parseOk(row.json, nullptr, &err));
+        if (row.mustContain1) {
+            DOCTEST_CHECK_MESSAGE(err.find(row.mustContain1) != std::string::npos,
+                                  row.json);
+        }
+        if (row.mustContain2) {
+            DOCTEST_CHECK_MESSAGE(err.find(row.mustContain2) != std::string::npos,
+                                  row.json);
+        }
+    }
     return true;
 })
 

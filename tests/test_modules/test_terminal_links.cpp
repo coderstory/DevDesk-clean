@@ -1,30 +1,41 @@
 // M2 Task 7：终端行内链接识别（URL / 绝对路径）纯逻辑单测。
 // 钉死：截止/剥尾规则、路径前缀与排除项、CJK 列口径、多链接升序不重叠、linkAtColumn 边界。
 #include "doctest.h"
+
 #include "module_terminal/terminal_links.h"
 
 using terminal::findLinks;
 using terminal::LinkKind;
 using terminal::LinkSpan;
 
-REGISTER_TEST(terminalLinksUrlTrailingPunct,
-              "terminal links: URL 遇空白截止，尾部逗号/句点连续剥除", {
-    const auto links = findLinks("see https://a.b/c?d=1, then.");
-    DOCTEST_REQUIRE(links.size() == 1);
-    DOCTEST_CHECK(links[0].kind == LinkKind::Url);
-    DOCTEST_CHECK_EQ(links[0].target, std::string("https://a.b/c?d=1"));
-    DOCTEST_CHECK_EQ(links[0].colBegin, 4);
-    DOCTEST_CHECK_EQ(links[0].colEnd, 21);
-    return true;
-})
-
-REGISTER_TEST(terminalLinksUrlQuoted,
-              "terminal links: 引号包裹的 URL 不含引号（引号为截止符非尾部标点）", {
-    const auto links = findLinks("\"https://x.y/z\"");
-    DOCTEST_REQUIRE(links.size() == 1);
-    DOCTEST_CHECK_EQ(links[0].target, std::string("https://x.y/z"));
-    DOCTEST_CHECK_EQ(links[0].colBegin, 1);
-    DOCTEST_CHECK_EQ(links[0].colEnd, 14);
+// 单链接识别表驱动（原 URL 尾部标点剥除/引号包裹/CJK 相邻、路径括号/~ 前缀/盘符 6 条
+// 同形用例合并；每行 = 输入 → 期望 kind/target/[列区间]，判据原样保留）。
+REGISTER_TEST(terminalLinksSingleSpanTable,
+              "terminal links: 单链接识别表驱动（URL 标点/引号/CJK，路径括号/~ 前缀/盘符）", {
+    struct Row {
+        const char* input;
+        LinkKind kind;
+        const char* target;
+        int colBegin;   // <0 表示不断言
+        int colEnd;     // <0 表示不断言
+    };
+    const Row rows[] = {
+        {"see https://a.b/c?d=1, then.", LinkKind::Url, "https://a.b/c?d=1", 4, 21},
+        {"\"https://x.y/z\"", LinkKind::Url, "https://x.y/z", 1, 14},
+        {"错误见 https://a.b/c。", LinkKind::Url, "https://a.b/c", 7, 20},  // 3 CJK×2 + 空格 = 7
+        {"(/usr/local/bin/x)", LinkKind::Path, "/usr/local/bin/x", 1, 17},
+        {"~/.zshrc", LinkKind::Path, "~/.zshrc", 0, 8},
+        {"C:\\Users\\a b", LinkKind::Path, "C:\\Users\\a", 0, 10},
+        {"C:/Users/a", LinkKind::Path, "C:/Users/a", -1, 10},
+    };
+    for (const Row& row : rows) {
+        const auto links = findLinks(row.input);
+        DOCTEST_REQUIRE(links.size() == 1);
+        DOCTEST_CHECK(links[0].kind == row.kind);
+        DOCTEST_CHECK_EQ(links[0].target, std::string(row.target));
+        if (row.colBegin >= 0) DOCTEST_CHECK_EQ(links[0].colBegin, row.colBegin);
+        if (row.colEnd >= 0) DOCTEST_CHECK_EQ(links[0].colEnd, row.colEnd);
+    }
     return true;
 })
 
@@ -41,57 +52,6 @@ REGISTER_TEST(terminalLinksUrlSchemeCase,
     const auto urlOnly = findLinks("https://a.b/c");
     DOCTEST_REQUIRE(urlOnly.size() == 1);
     DOCTEST_CHECK(urlOnly[0].kind == LinkKind::Url);
-    return true;
-})
-
-REGISTER_TEST(terminalLinksPathParen,
-              "terminal links: 括号包裹的绝对路径去掉右括号", {
-    const auto links = findLinks("(/usr/local/bin/x)");
-    DOCTEST_REQUIRE(links.size() == 1);
-    DOCTEST_CHECK(links[0].kind == LinkKind::Path);
-    DOCTEST_CHECK_EQ(links[0].target, std::string("/usr/local/bin/x"));
-    DOCTEST_CHECK_EQ(links[0].colBegin, 1);
-    DOCTEST_CHECK_EQ(links[0].colEnd, 17);
-    return true;
-})
-
-REGISTER_TEST(terminalLinksHomePath,
-              "terminal links: ~/ 开头识别为路径", {
-    const auto links = findLinks("~/.zshrc");
-    DOCTEST_REQUIRE(links.size() == 1);
-    DOCTEST_CHECK(links[0].kind == LinkKind::Path);
-    DOCTEST_CHECK_EQ(links[0].target, std::string("~/.zshrc"));
-    DOCTEST_CHECK_EQ(links[0].colBegin, 0);
-    DOCTEST_CHECK_EQ(links[0].colEnd, 8);
-    return true;
-})
-
-REGISTER_TEST(terminalLinksWindowsDrive,
-              "terminal links: 盘符 X:\\ / X:/ 识别，遇空格截止", {
-    const auto backslash = findLinks("C:\\Users\\a b");
-    DOCTEST_REQUIRE(backslash.size() == 1);
-    DOCTEST_CHECK(backslash[0].kind == LinkKind::Path);
-    DOCTEST_CHECK_EQ(backslash[0].target, std::string("C:\\Users\\a"));
-    DOCTEST_CHECK_EQ(backslash[0].colBegin, 0);
-    DOCTEST_CHECK_EQ(backslash[0].colEnd, 10);
-
-    const auto slash = findLinks("C:/Users/a");
-    DOCTEST_REQUIRE(slash.size() == 1);
-    DOCTEST_CHECK(slash[0].kind == LinkKind::Path);
-    DOCTEST_CHECK_EQ(slash[0].target, std::string("C:/Users/a"));
-    DOCTEST_CHECK_EQ(slash[0].colEnd, 10);
-    return true;
-})
-
-REGISTER_TEST(terminalLinksCjkAdjacent,
-              "terminal links: 中文句号剥除且列偏移按 CJK 2 列/字", {
-    const auto links = findLinks("错误见 https://a.b/c。");
-    DOCTEST_REQUIRE(links.size() == 1);
-    DOCTEST_CHECK(links[0].kind == LinkKind::Url);
-    DOCTEST_CHECK_EQ(links[0].target, std::string("https://a.b/c"));
-    // 3 个 CJK ×2 列 + 1 空格 = 7
-    DOCTEST_CHECK_EQ(links[0].colBegin, 7);
-    DOCTEST_CHECK_EQ(links[0].colEnd, 20);
     return true;
 })
 

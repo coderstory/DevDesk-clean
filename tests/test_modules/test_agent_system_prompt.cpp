@@ -68,38 +68,35 @@ private:
 
 // ====== readGitBranch 三态用例 ======
 
-REGISTER_TEST(readGitBranch_normal_仓库, "system_prompt: readGitBranch 正常仓库返回分支名", {
-    GitFixture fx("normal");
-    fx.writeNormalHead("main");
-    DOCTEST_CHECK_EQ(module::agent::readGitBranch(fx.pathStr()),
-                     std::string("main"));
-    return true;
-})
-
-REGISTER_TEST(readGitBranch_worktree, "system_prompt: readGitBranch worktree 跟进 gitdir 取分支名", {
-    GitFixture fx("wt");
-    // worktree 的 .git 文件指向主仓库的真实 git 目录（不在 worktree 自身体系内）
-    // 绝对路径 —— 真实场景下 gitdir 在母仓库的 .git 里，与 worktree 目录树独立
-    std::string gitDir = (fx.dir / "main-repo-dotgit" / "worktrees" / "wt").string();
-    fx.writeWorktreeHead("feature/test", gitDir);
-    DOCTEST_CHECK_EQ(module::agent::readGitBranch(fx.pathStr()),
-                     std::string("feature/test"));
-    return true;
-})
-
-REGISTER_TEST(readGitBranch_非git目录, "system_prompt: readGitBranch 无 .git 返回空串", {
-    GitFixture fx("nogit");
-    // 不创建 .git
-    DOCTEST_CHECK_EQ(module::agent::readGitBranch(fx.pathStr()),
-                     std::string(""));
-    return true;
-})
-
-REGISTER_TEST(readGitBranch_空目录, "system_prompt: readGitBranch 空目录返回空串", {
-    GitFixture fx("empty");
-    // 空目录 — 无 .git
-    DOCTEST_CHECK_EQ(module::agent::readGitBranch(fx.pathStr()),
-                     std::string(""));
+// readGitBranch 三态（原 normal/worktree/无 .git/空目录 4 条用例合并为表驱动）。
+// 防事故：HEAD 格式变化误判、worktree 的 .git 文件未跟进 gitdir、无 .git 时崩溃/返回垃圾。
+REGISTER_TEST(readGitBranch_table,
+              "system_prompt: readGitBranch 三态表驱动（普通/worktree/无 .git/空目录）", {
+    enum Kind { Normal, Worktree, NoGit };
+    struct Row {
+        const char* tag;
+        Kind kind;
+        const char* branch;   // 空串 = 期望返回空
+    };
+    const Row rows[] = {
+        {"normal", Normal, "main"},
+        {"wt", Worktree, "feature/test"},
+        {"nogit", NoGit, ""},
+        {"emptydir", NoGit, ""},
+    };
+    for (const Row& row : rows) {
+        GitFixture fx(row.tag);
+        if (row.kind == Normal) {
+            fx.writeNormalHead(row.branch);
+        } else if (row.kind == Worktree) {
+            // worktree 的 .git 文件指向主仓库真实 git 目录（绝对路径，与 worktree 树独立）
+            const std::string gitDir =
+                (fx.dir / "main-repo-dotgit" / "worktrees" / "wt").string();
+            fx.writeWorktreeHead(row.branch, gitDir);
+        }
+        DOCTEST_CHECK_EQ(module::agent::readGitBranch(fx.pathStr()),
+                         std::string(row.branch));
+    }
     return true;
 })
 

@@ -5,6 +5,8 @@
 // REGISTER_TEST 描述串必须含 ASCII "wallpaper"（--filter 只认 ASCII）。
 #include "doctest.h"
 
+#include <cstdio>
+
 #include "module_wallpaper/core/importer.h"
 #include "module_wallpaper/core/presentation.h"
 
@@ -59,75 +61,47 @@ REGISTER_TEST(wallpaper_importer_signature_distinguishes_name_and_size,
 
 // ── 去重判定矩阵 ──
 
-REGISTER_TEST(wallpaper_importer_decide_import,
-              "wallpaper importer: 无冲突候选判 Import", {
-    wp::importer::CandidateFacts facts;
-    facts.signatureOk = true;
-    facts.hasVideoTrack = true;
-    DOCTEST_CHECK(wp::importer::decide(facts) ==
-                  wp::importer::CandidateVerdict::Import);
-    return true;
-})
-
-REGISTER_TEST(wallpaper_importer_decide_existing_wins_first,
-              "wallpaper importer: 目标已存在最优先——签名没算出/墓碑命中也报 SkipExisting", {
-    // 顺序即语义：exists-check 必须在签名之前——存在就跳过，连 stat 都省一次；
-    // 且目标==来源时绝不写 .tmp。
-    wp::importer::CandidateFacts facts;
-    facts.targetExists = true;
-    facts.signatureOk = false;
-    facts.inTombstone = true;
-    DOCTEST_CHECK(wp::importer::decide(facts) ==
-                  wp::importer::CandidateVerdict::SkipExisting);
-    return true;
-})
-
-REGISTER_TEST(wallpaper_importer_decide_stat_failure,
-              "wallpaper importer: 大小取不到判 FailStat（绝不静默放行）", {
-    wp::importer::CandidateFacts facts;
-    facts.targetExists = false;
-    facts.signatureOk = false;
-    DOCTEST_CHECK(wp::importer::decide(facts) ==
-                  wp::importer::CandidateVerdict::FailStat);
-    return true;
-})
-
-REGISTER_TEST(wallpaper_importer_decide_tombstone_before_probe,
-              "wallpaper importer: 墓碑命中先于视频轨探针——命中即可跳过、省一次探测", {
-    // 平台层在墓碑命中时不再探视频轨（hasVideoTrack 留 false），
-    // 判定必须仍然落在 SkipTombstone 而不是 RejectNoVideoTrack。
-    wp::importer::CandidateFacts facts;
-    facts.signatureOk = true;
-    facts.inTombstone = true;
-    facts.hasVideoTrack = false;
-    DOCTEST_CHECK(wp::importer::decide(facts) ==
-                  wp::importer::CandidateVerdict::SkipTombstone);
-    return true;
-})
-
-REGISTER_TEST(wallpaper_importer_decide_no_video_track,
-              "wallpaper importer: 探针判定无视频轨判 RejectNoVideoTrack", {
-    wp::importer::CandidateFacts facts;
-    facts.signatureOk = true;
-    facts.hasVideoTrack = false;
-    DOCTEST_CHECK(wp::importer::decide(facts) ==
-                  wp::importer::CandidateVerdict::RejectNoVideoTrack);
+// 去重判定矩阵（原 import/existing先行/stat失败/墓碑先于探针/无视频轨/同名不同源 6 条
+// 同形用例合并；每行 = CandidateFacts 各标志 + 期望裁决，判据原样保留）。
+REGISTER_TEST(wallpaper_importer_decide_matrix,
+              "wallpaper importer: decide 判定矩阵（导入/已存在/stat失败/墓碑/无轨道/内容同名字异）", {
+    using wp::importer::CandidateFacts;
+    using wp::importer::CandidateVerdict;
+    struct Row {
+        bool targetExists;
+        bool signatureOk;
+        bool inTombstone;
+        bool hasVideoTrack;
+        CandidateVerdict want;
+    };
+    const Row rows[] = {
+        // 无冲突候选 → Import
+        {false, true, false, true, CandidateVerdict::Import},
+        // 目标已存在最优先——签名没算出/墓碑命中也报 SkipExisting（连 stat 都省）
+        {true, false, true, false, CandidateVerdict::SkipExisting},
+        // 大小取不到 → FailStat（绝不静默放行）
+        {false, false, false, false, CandidateVerdict::FailStat},
+        // 墓碑命中先于视频轨探针（平台层不再探视频轨，hasVideoTrack 留 false）
+        {false, true, true, false, CandidateVerdict::SkipTombstone},
+        // 探针判定无视频轨
+        {false, true, false, false, CandidateVerdict::RejectNoVideoTrack},
+        // dup-of-a.mp4：名字不同 → 签名不同 → 仍 Import（名字+大小判据既定取舍）
+        {false, true, false, true, CandidateVerdict::Import},
+    };
+    for (const Row& row : rows) {
+        CandidateFacts facts;
+        facts.targetExists = row.targetExists;
+        facts.signatureOk = row.signatureOk;
+        facts.inTombstone = row.inTombstone;
+        facts.hasVideoTrack = row.hasVideoTrack;
+        DOCTEST_CHECK(wp::importer::decide(facts) == row.want);
+    }
     return true;
 })
 
 // ── 身份判据的既定取舍（用户决策，钉住防止将来无意识改回去）──
 // 内容相同但文件名不同的文件（dup-of-a.mp4）不再去重——识别「同一个素材」
 // 靠文件名+大小，不做整文件内容哈希（视频几十上百 MB，导入不该整读一遍）。
-
-REGISTER_TEST(wallpaper_importer_same_content_other_name_is_import,
-              "wallpaper importer: 内容相同但名字不同 → 仍判 Import（名字+大小判据的既定取舍）", {
-    wp::importer::CandidateFacts facts;
-    facts.signatureOk = true;  // dup-of-a.mp4：名字不同 → 签名不同
-    facts.hasVideoTrack = true;
-    DOCTEST_CHECK(wp::importer::decide(facts) ==
-                  wp::importer::CandidateVerdict::Import);
-    return true;
-})
 
 // ── 报告计数：每个判定落到各自分项，不串味 ──
 // 分项合并会让「到底被哪一道吃掉的」无法定位（用户问「为什么没导进来」时答不出）。

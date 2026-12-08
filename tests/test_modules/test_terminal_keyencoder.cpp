@@ -15,103 +15,47 @@ eui::KeyModifiers mods(bool ctrl = false, bool alt = false, bool shift = false,
 }
 }
 
-REGISTER_TEST(keyencoderBasicKeys,
-              "terminal keyencoder: Enter/Backspace/Escape/Tab 基础键", {
-    std::string out;
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Enter, mods(), out));
-    DOCTEST_CHECK(out == "\r");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Backspace, mods(), out));
-    DOCTEST_CHECK(out == "\x7f");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Escape, mods(), out));
-    DOCTEST_CHECK(out == "\x1b");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Tab, mods(), out));
-    DOCTEST_CHECK(out == "\t");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Tab, mods(false, false, true), out));
-    DOCTEST_CHECK(out == "\x1b[Z");
-    return true;
-})
-
-REGISTER_TEST(keyencoderArrows,
-              "terminal keyencoder: 方向键裸键与 CSI 1;m 修饰变体", {
-    std::string out;
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Up, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[A");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Down, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[B");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Right, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[C");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Left, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[D");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Up, mods(true, false, false), out));
-    DOCTEST_CHECK(out == "\x1b[1;5A");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Left, mods(false, false, true), out));
-    DOCTEST_CHECK(out == "\x1b[1;2D");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Right, mods(true, true, false), out));
-    DOCTEST_CHECK(out == "\x1b[1;7C");
-    return true;
-})
-
-REGISTER_TEST(keyencoderTildeKeys,
-              "terminal keyencoder: Home/End/PgUp/PgDn/Delete tilde 形", {
-    std::string out;
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Home, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[H");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::End, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[F");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::PageUp, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[5~");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::PageDown, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[6~");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Delete, mods(true), out));
-    DOCTEST_CHECK(out == "\x1b[3;5~");
-    return true;
-})
-
-REGISTER_TEST(keyencoderFunctionKeys,
-              "terminal keyencoder: F1-F4 SS3 与 F5-F12 tilde", {
-    std::string out;
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F1, mods(), out));
-    DOCTEST_CHECK(out == "\x1bOP");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F4, mods(), out));
-    DOCTEST_CHECK(out == "\x1bOS");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F5, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[15~");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F12, mods(), out));
-    DOCTEST_CHECK(out == "\x1b[24~");
-    return true;
-})
-
-REGISTER_TEST(keyencoderControlCombos,
-              "terminal keyencoder: Ctrl 组合 → C0", {
-    std::string out;
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::C, mods(true), out));
-    DOCTEST_CHECK(out == "\x03");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::D, mods(true), out));
-    DOCTEST_CHECK(out == "\x04");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::L, mods(true), out));
-    DOCTEST_CHECK(out == "\x0c");
-    out.clear();
-    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::LeftBracket, mods(true), out));
-    DOCTEST_CHECK(out == "\x1b");
+// 基础/方向/编辑/F/Ctrl 键的表驱动（原 5 条同形用例合并；每行的「键+修饰 → 期望字节」
+// 判据原样保留）。纯函数零 IO。
+REGISTER_TEST(keyencoderTable,
+              "terminal keyencoder: 基础键/方向键/编辑键/F 键/Ctrl 组合的表驱动", {
+    struct Row {
+        eui::InputKey key;
+        eui::KeyModifiers mods;
+        const char* expect;
+    };
+    const Row rows[] = {
+        {eui::InputKey::Enter, mods(), "\r"},
+        {eui::InputKey::Backspace, mods(), "\x7f"},
+        {eui::InputKey::Escape, mods(), "\x1b"},
+        {eui::InputKey::Tab, mods(), "\t"},
+        {eui::InputKey::Tab, mods(false, false, true), "\x1b[Z"},
+        {eui::InputKey::Up, mods(), "\x1b[A"},
+        {eui::InputKey::Down, mods(), "\x1b[B"},
+        {eui::InputKey::Right, mods(), "\x1b[C"},
+        {eui::InputKey::Left, mods(), "\x1b[D"},
+        {eui::InputKey::Up, mods(true, false, false), "\x1b[1;5A"},
+        {eui::InputKey::Left, mods(false, false, true), "\x1b[1;2D"},
+        {eui::InputKey::Right, mods(true, true, false), "\x1b[1;7C"},
+        {eui::InputKey::Home, mods(), "\x1b[H"},
+        {eui::InputKey::End, mods(), "\x1b[F"},
+        {eui::InputKey::PageUp, mods(), "\x1b[5~"},
+        {eui::InputKey::PageDown, mods(), "\x1b[6~"},
+        {eui::InputKey::Delete, mods(true), "\x1b[3;5~"},
+        {eui::InputKey::F1, mods(), "\x1bOP"},
+        {eui::InputKey::F4, mods(), "\x1bOS"},
+        {eui::InputKey::F5, mods(), "\x1b[15~"},
+        {eui::InputKey::F12, mods(), "\x1b[24~"},
+        {eui::InputKey::C, mods(true), "\x03"},
+        {eui::InputKey::D, mods(true), "\x04"},
+        {eui::InputKey::L, mods(true), "\x0c"},
+        {eui::InputKey::LeftBracket, mods(true), "\x1b"},
+    };
+    for (const Row& row : rows) {
+        std::string out;
+        DOCTEST_CHECK(terminal::encodeKey(row.key, row.mods, out));
+        DOCTEST_CHECK_EQ(out, std::string(row.expect));
+    }
     return true;
 })
 

@@ -30,21 +30,43 @@ REGISTER_TEST(mcp_html_headings_h1_to_h6,
     return true;
 })
 
-REGISTER_TEST(mcp_html_paragraph_div_br_hr,
-              "mcp html: p/div 分段、br 换行、hr 分隔线(防结构拍平)", {
-    const std::string out =
-        htmlToMarkdown("<p>one</p><div>two</div><p>a<br>b</p><hr>");
-    DOCTEST_CHECK_EQ(out, std::string("one\n\ntwo\n\na\nb\n\n---"));
-    return true;
-})
-
-REGISTER_TEST(mcp_html_lists_nested_indent_and_ol_numbering,
-              "mcp html: 嵌套列表 4 空格缩进、ol 序号(防嵌套层级与序号丢失)", {
-    const std::string out = htmlToMarkdown(
-        "<ul><li>a<ul><li>a1</li><li>a2</li></ul></li><li>b</li></ul>"
-        "<ol><li>x</li><li>y</li></ol>");
-    DOCTEST_CHECK_EQ(out,
-                     std::string("- a\n    - a1\n    - a2\n- b\n\n1. x\n2. y"));
+// 结构转换的「输入 HTML → 精确 Markdown」各型（原 p/div/br/hr、嵌套列表、pre/code、
+// strong/em、pipe 表、实体、空白折叠 7 条同形用例合并为表驱动；每行判据均为整体相等，
+// 各行注释保留其防的事故）。新增结构只要加一行。
+REGISTER_TEST(mcp_html_structure_table,
+              "mcp html: 结构转换精确输出表驱动（分段/列表/pre/强调/表格/实体/空白）", {
+    struct Row {
+        const char* html;
+        std::string want;
+    };
+    const Row rows[] = {
+        // p/div 分段、br 换行、hr 分隔线(防结构拍平)
+        {"<p>one</p><div>two</div><p>a<br>b</p><hr>",
+         "one\n\ntwo\n\na\nb\n\n---"},
+        // 嵌套列表 4 空格缩进、ol 序号(防嵌套层级与序号丢失)
+        {"<ul><li>a<ul><li>a1</li><li>a2</li></ul></li><li>b</li></ul>"
+         "<ol><li>x</li><li>y</li></ol>",
+         "- a\n    - a1\n    - a2\n- b\n\n1. x\n2. y"},
+        // pre 围栏且内部空白原文保留、code 行内反引号(防代码排版丢失)
+        {"<pre>def f():\n    return 1\n</pre><p>use <code>f()</code> now</p>",
+         "```\ndef f():\n    return 1\n```\n\nuse `f()` now"},
+        // strong/b → **、em/i → *
+        {"<p>a <strong>big</strong> and <em>it</em> <b>b</b> <i>i</i></p>",
+         "a **big** and *it* **b** *i*"},
+        // 基础 pipe 表、首行表头、单元格 | 转义(防表格结构与内容串列)
+        {"<table><tr><th>h1</th><th>h|2</th></tr><tr><td>a</td><td>c</td></tr>"
+         "<tr><td>x</td></tr></table>",
+         "| h1 | h\\|2 |\n| --- | --- |\n| a | c |\n| x |  |"},
+        // 命名与数字(十/十六进制)实体解码(防实体原样漏给模型)
+        {"<p>&amp;&lt;&gt;&quot;&#39;&#x27;&#65;&nbsp;end</p>",
+         std::string("&<>\"''A\xC2\xA0") + "end"},
+        // 连续空白折叠、空行最多一保留、行尾空白去除(防排版噪声)
+        {"<p>A  \n\t B</p>\n\n\n<p>C</p><p>trailing  </p>",
+         "A B\n\nC\n\ntrailing"},
+    };
+    for (const Row& row : rows) {
+        DOCTEST_CHECK_EQ(htmlToMarkdown(row.html), row.want);
+    }
     return true;
 })
 
@@ -57,15 +79,6 @@ REGISTER_TEST(mcp_html_blockquote_nested_prefix,
     return true;
 })
 
-REGISTER_TEST(mcp_html_pre_fence_and_inline_code,
-              "mcp html: pre 围栏且内部空白原文保留、code 行内反引号(防代码排版丢失)", {
-    const std::string out = htmlToMarkdown(
-        "<pre>def f():\n    return 1\n</pre><p>use <code>f()</code> now</p>");
-    DOCTEST_CHECK_EQ(out,
-                     std::string("```\ndef f():\n    return 1\n```\n\nuse `f()` now"));
-    return true;
-})
-
 REGISTER_TEST(mcp_html_link_and_image,
               "mcp html: a→[text](href)、img→![alt](src)、实体在属性中解码、相对地址保留", {
     const std::string out = htmlToMarkdown(
@@ -73,33 +86,6 @@ REGISTER_TEST(mcp_html_link_and_image,
         "<img src=\"/i.png\" alt=\"pic\"><p>t</p>");
     DOCTEST_CHECK(out.find("[link](https://e.test/x?a=1&b=2)") != std::string::npos);
     DOCTEST_CHECK(out.find("![pic](/i.png)") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(mcp_html_strong_em_markers,
-              "mcp html: strong/b → **、em/i → *", {
-    const std::string out = htmlToMarkdown(
-        "<p>a <strong>big</strong> and <em>it</em> <b>b</b> <i>i</i></p>");
-    DOCTEST_CHECK_EQ(out, std::string("a **big** and *it* **b** *i*"));
-    return true;
-})
-
-REGISTER_TEST(mcp_html_table_header_separator_pipe_escape,
-              "mcp html: 基础 pipe 表、首行表头、单元格 | 转义(防表格结构与内容串列)", {
-    const std::string out = htmlToMarkdown(
-        "<table><tr><th>h1</th><th>h|2</th></tr><tr><td>a</td><td>c</td></tr>"
-        "<tr><td>x</td></tr></table>");
-    DOCTEST_CHECK_EQ(out, std::string("| h1 | h\\|2 |\n| --- | --- |\n"
-                                     "| a | c |\n| x |  |"));
-    return true;
-})
-
-REGISTER_TEST(mcp_html_entities_named_and_numeric,
-              "mcp html: 命名与数字(十/十六进制)实体解码(防实体原样漏给模型)", {
-    const std::string out = htmlToMarkdown(
-        "<p>&amp;&lt;&gt;&quot;&#39;&#x27;&#65;&nbsp;end</p>");
-    DOCTEST_CHECK_EQ(out,
-                  std::string("&<>\"''A\xC2\xA0") + "end");  // 十六进制转义后接字母须断开字面量
     return true;
 })
 
@@ -141,14 +127,6 @@ REGISTER_TEST(mcp_html_unclosed_tags_never_throw,
     DOCTEST_CHECK_EQ(htmlToMarkdown("</div>"), std::string(""));
     DOCTEST_CHECK(htmlToMarkdown("<div><span>z</span>").find("z") != std::string::npos);
     DOCTEST_CHECK_EQ(htmlToMarkdown("<"), std::string("<"));  // 裸 '<' 按文本
-    return true;
-})
-
-REGISTER_TEST(mcp_html_whitespace_collapsed_and_blank_line_folded,
-              "mcp html: 连续空白折叠、空行最多一保留、行尾空白去除(防排版噪声)", {
-    const std::string out = htmlToMarkdown(
-        "<p>A  \n\t B</p>\n\n\n<p>C</p><p>trailing  </p>");
-    DOCTEST_CHECK_EQ(out, std::string("A B\n\nC\n\ntrailing"));
     return true;
 })
 
