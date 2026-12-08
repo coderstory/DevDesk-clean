@@ -387,24 +387,57 @@ REGISTER_TEST(scheduleEditCronEmptyExprRejected, "schedule 编辑弹窗：cron �
     return true;
 });
 
-// 防：run_task 动作静默落库空 key——运行时 action_runner extract("key") 拿到空串
-// 只能静默失败；保存侧必须拦（R3 A2 的反例面）。
-REGISTER_TEST(scheduleEditRunTaskEmptyKeyRejected, "schedule 编辑弹窗：run_task 空 key 拒绝保存", {
+// 防：run_task（静默执行）下线后存量规则被静默改写——旧规则回填 actionKind 原值保留、
+// 保存必须红字要求重选（不得落库成别的动作）；另钉动作下拉不含「静默执行」页签。
+REGISTER_TEST(scheduleEditRunTaskRetiredRequiresReselect,
+            "schedule 编辑弹窗：run_task 已下线，存量规则编辑要求重选动作", {
     EditFormState f = makeDailyForm();
     f.actionKind = "run_task";
-    f.actionJson = "{}";
-    const auto empty = module::schedule::ui::validateAndParse(f);
-    DOCTEST_CHECK(empty.isFail());
-    DOCTEST_CHECK_FALSE(empty.errorMessage().empty());  // 弹窗内嵌红字文案
-    // 带注册 key → 合法，且落库键名为 "key"（与 action_runner 消费侧对齐）
     f.actionJson = R"({"key":"md.cleanup"})";
-    const auto ok = module::schedule::ui::validateAndParse(f);
-    DOCTEST_REQUIRE(ok.isOk());
+    const auto rejected = module::schedule::ui::validateAndParse(f);
+    DOCTEST_CHECK(rejected.isFail());
+    DOCTEST_CHECK_FALSE(rejected.errorMessage().empty());
+    // 存量规则回填：formFromRecord 原样保留 run_task（不静默改写成别的动作）
     const int64_t now = localUnix(2026, 10, 27, 8, 0);
-    const auto rec = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    auto rec = module::schedule::ui::buildRuleRecord(makeDailyForm(), makeCtx(now));
     DOCTEST_REQUIRE(rec.isOk());
-    DOCTEST_CHECK(rec.value().actionJson.find("\"key\"") != std::string::npos);
-    DOCTEST_CHECK(rec.value().actionJson.find("md.cleanup") != std::string::npos);
+    module::schedule::RuleRecord legacy = rec.value();
+    legacy.name = "存量静默执行";
+    legacy.actionKind = "run_task";
+    legacy.actionJson = R"({"key":"md.cleanup"})";
+    const auto back = module::schedule::ui::formFromRecord(legacy);
+    DOCTEST_REQUIRE(back.isOk());
+    DOCTEST_CHECK(back.value().actionKind == "run_task");
+    DOCTEST_CHECK(back.value().actionJson.find("md.cleanup") != std::string::npos);
+    // 重选为已下线之外的合法动作后即可保存
+    f.actionKind = "alarm";
+    f.actionJson = "{}";
+    const auto ok = module::schedule::ui::validateAndParse(f);
+    DOCTEST_CHECK(ok.isOk());
+    return true;
+});
+
+// 防：动作下拉复活「静默执行」页签——run_task 无生产注册源，选它保存必然失败。
+REGISTER_TEST(scheduleEditActionTabsExcludeRunTask, "schedule 编辑弹窗：动作下拉不含「静默执行」", {
+    const auto& t = core::theme::current();
+    eui::Ui ui;
+    ui.begin("schedule_edit_action_tabs");
+    module::schedule::ui::EditDialogState st;
+    st.open = true;
+    st.form.kind = core::schedule::RuleKind::Once;
+    st.form.onceAtLocal = "2026-12-01 09:00";
+    module::schedule::ui::EditDialogHost host;
+    const eui::Screen screen{1280.0f, 800.0f};
+    module::schedule::ui::drawEditDialog(ui, screen, t, st, host,
+                                         makeCtx(localUnix(2026, 10, 27, 8, 0)));
+    // 四个动作页签均在位，且任一页签文案都不含「静默执行」
+    for (int i = 0; i < 4; ++i) {
+        const auto* tab = ui.find("schedule.edit.action." + std::to_string(i) + ".text.normal");
+        DOCTEST_REQUIRE(tab != nullptr);
+        DOCTEST_CHECK(tab->text.find("静默执行") == std::string::npos);
+    }
+    DOCTEST_CHECK(ui.find("schedule.edit.action.4") == nullptr);  // 第五个页签已删
+    ui.end();
     return true;
 });
 

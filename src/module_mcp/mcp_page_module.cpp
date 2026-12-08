@@ -183,9 +183,9 @@ constexpr float kChipW = 40.0f;          // 标签 chip 宽（§4.3）
 constexpr float kChipH = 18.0f;
 
 // 工具卡图标：按名字族派发 FA7 Free-Solid 码点（待办=list-check / 笔记=file-lines /
-// 记忆=brain / 抓取=globe / 服务信息=server / 其余=cube）；匹配顺序=表序
+// 抓取=globe / 服务信息=server / 其余=cube）；匹配顺序=表序
 //（need394 设计 §4.1，同码点跨页统一：todo.* 智能体面 todo_tools 同族图标 /
-// md.* 文件树 md_module_tree / memory 记忆行 mcp_page_module:659）。
+// md.* 文件树 md_module_tree）。
 // 码点均在 EUI-NEO 内置 FA7 整字体覆盖内。
 unsigned int toolIconGlyph(const std::string& name) {
     if (app::agent_section::isAgentTaskTool(name)) {
@@ -196,9 +196,6 @@ unsigned int toolIconGlyph(const std::string& name) {
     }
     if (name.find("md_") != std::string::npos) {
         return 0xF15C;  // fa-file-lines
-    }
-    if (name.find("memory") != std::string::npos) {
-        return 0xF5DC;  // fa-brain
     }
     if (name.find("fetch") != std::string::npos ||
         name.find("web") != std::string::npos) {
@@ -598,8 +595,8 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 ui_kit::EmptyStateOptions emptyOpts;
                                 emptyOpts.message = "暂无已注册的 MCP 工具";
                                 emptyOpts.guide =
-                                    "工具由各模块在启动时注册；启用「记忆」等模块后，"
-                                    "对应工具会自动出现在这里。";
+                                    "工具由各模块在启动时自动注册；想看到更多工具，"
+                                    "可在「设置」里打开对应模块。";
                                 emptyOpts.icon = 0xF1B2;  // fa-cube
                                 ui_kit::emptyState(listUi, "mcp.empty", emptyOpts,
                                                    0.0f, 0.0f, listW,

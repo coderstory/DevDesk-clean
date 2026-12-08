@@ -104,7 +104,7 @@ core::Result<core::schedule::RuleSpec> failValidation(const std::string& msg) {
     return core::Result<core::schedule::RuleSpec>::fail(core::ErrorCode::ValidationError, msg);
 }
 
-// action_json 安全取字符串字段（run_task key / remind_open deeplink 的回填真源）；
+// action_json 安全取字符串字段（remind_open deeplink / remind 标题正文的回填真源）；
 // 缺失/非对象/非串 → 空串，不抛。
 std::string actionJsonField(const std::string& json, const char* key) {
     const auto parsed = platform::json::parse(json);
@@ -248,16 +248,13 @@ core::Result<core::schedule::RuleSpec> validateAndParse(const EditFormState& f) 
         }
     }
     if (f.actionKind != "remind" && f.actionKind != "remind_open" &&
-        f.actionKind != "run_task" && f.actionKind != "webhook_only" &&
-        f.actionKind != "alarm") {
-        return failValidation("未知动作类型: " + f.actionKind);
-    }
-    if (f.actionKind == "run_task") {
-        // 键名唯一真源 = action_runner parseActionText 的 "key"（禁别名）；
-        // 下拉禁自由输入，空 key 不许落库（触发即 NotFound 白跑一次）
-        if (actionJsonField(f.actionJson, "key").empty()) {
-            return failValidation("静默执行动作必须选择一个已注册任务");
+        f.actionKind != "webhook_only" && f.actionKind != "alarm") {
+        // run_task（静默执行）已下线：v1 无生产任务注册源，选它保存必然失败。
+        // 存量规则回填后 actionKind 原值不动，保存时要求重选，禁静默改写成别的动作。
+        if (f.actionKind == "run_task") {
+            return failValidation("「静默执行」动作已下线，请重新选择动作后保存");
         }
+        return failValidation("未知动作类型: " + f.actionKind);
     }
     if (f.missedPolicy != "once" && f.missedPolicy != "skip" && f.missedPolicy != "all") {
         return failValidation("未知错过策略: " + f.missedPolicy);
@@ -907,14 +904,16 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                 append("deeplink", deeplink);
                 st.form.actionJson = json + "}";
             };
-            const struct { const char* key; const char* label; } kActions[5] = {
+            // 「静默执行」（run_task）已下线：v1 无生产任务注册源，选中即保存失败。
+            // 存量 run_task 规则回填后四个页签全不选中（= 回到待选态），预览区红字
+            // 提示重选，保存被拦——不静默改写动作。
+            const struct { const char* key; const char* label; } kActions[4] = {
                 {"remind", "仅提醒"}, {"remind_open", "提醒并打开"},
-                {"run_task", "静默执行"}, {"webhook_only", "仅投递"},
-                {"alarm", "闹钟"},
+                {"webhook_only", "仅投递"}, {"alarm", "闹钟"},
             };
-            for (int i = 0; i < 5; ++i) {
+            for (int i = 0; i < 4; ++i) {
                 drawKindTab(ui, "schedule.edit.action." + std::to_string(i),
-                            x0 + static_cast<float>(i) * (innerW / 5.0f), fy + 20.0f, innerW / 5.0f, 30.0f,
+                            x0 + static_cast<float>(i) * (innerW / 4.0f), fy + 20.0f, innerW / 4.0f, 30.0f,
                             kActions[i].label, st.form.actionKind == kActions[i].key, t,
                             [&st, k = std::string(kActions[i].key)] {
                                 st.form.actionKind = k;
@@ -923,8 +922,7 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
             fy += 56.0f;
 
             // 动作载荷动态区（§4.3）：remind/remind_open = 标题 + 正文；remind_open 另有 deeplink 输入 +
-            // 常用页面点选（页面标识[:参数]，点选即整串填入）；run_task = 注册表
-            // key 点选，写 {"key":...}（禁自由输入，从控件层消灭键名错写）。
+            // 常用页面点选（页面标识[:参数]，点选即整串填入）。
             if (st.form.actionKind == "remind_open") {
                 drawLabel(ui, "schedule.edit.action.deeplink.label", x0, fy,
                           "打开页面（页面标识[:参数]）", t);
@@ -976,33 +974,6 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                         setActionField("body", v);
                     })
                     .build();
-                fy += 72.0f;
-            } else if (st.form.actionKind == "run_task") {
-                drawLabel(ui, "schedule.edit.action.task.label", x0, fy, "已注册任务", t);
-                if (host.taskKeys.empty()) {
-                    ui.text("schedule.edit.action.task.empty")
-                        .position(x0, fy + 20.0f)
-                        .size(innerW, 16.0f)
-                        .text("暂无已注册任务（保存将被拦截）")
-                        .fontSize(t.sizes.fontSizeSmall - 1.0f)
-                        .color(t.colors.textTertiary)
-                        .build();
-                } else {
-                    float tx = x0;
-                    for (size_t i = 0; i < host.taskKeys.size(); ++i) {
-                        const auto& k = host.taskKeys[i];
-                        const bool on =
-                            actionJsonField(st.form.actionJson, "key") == k;
-                        drawChannelChip(ui,
-                                        "schedule.edit.action.task." + std::to_string(i),
-                                        tx, fy + 20.0f, 140.0f, 30.0f, k, on, t,
-                                        [&st, k] {
-                                            st.form.actionJson =
-                                                "{\"key\":\"" + escapeJsonString(k) + "\"}";
-                                        });
-                        tx += 148.0f;
-                    }
-                }
                 fy += 72.0f;
             } else if (st.form.actionKind == "alarm") {
                 drawLabel(ui, "schedule.edit.action.alarm.body.label", x0, fy,
