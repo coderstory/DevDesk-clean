@@ -1,96 +1,5 @@
 #include "core/window/window_backend.h"
 
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-
-#include "core/input/input_state.h"
-
-#ifndef SDL_MAIN_HANDLED
-#define SDL_MAIN_HANDLED
-#endif
-#include <SDL.h>
-
-namespace core::window {
-
-namespace {
-
-constexpr double kPointerOutsideWindow = -1000000.0;
-
-core::PointerButtons sdlPointerButtons(Uint32 state) {
-    core::PointerButtons buttons;
-    buttons.set(core::PointerButton::Left, (state & SDL_BUTTON_LMASK) != 0);
-    buttons.set(core::PointerButton::Middle, (state & SDL_BUTTON_MMASK) != 0);
-    buttons.set(core::PointerButton::Right, (state & SDL_BUTTON_RMASK) != 0);
-    buttons.set(core::PointerButton::X1, (state & SDL_BUTTON_X1MASK) != 0);
-    buttons.set(core::PointerButton::X2, (state & SDL_BUTTON_X2MASK) != 0);
-    return buttons;
-}
-
-core::KeyModifiers sdlModifiers(SDL_Keymod state) {
-    core::KeyModifiers modifiers;
-    modifiers.control = (state & KMOD_CTRL) != 0;
-    modifiers.shift = (state & KMOD_SHIFT) != 0;
-    modifiers.alt = (state & KMOD_ALT) != 0;
-    modifiers.super = (state & KMOD_GUI) != 0;
-    modifiers.capsLock = (state & KMOD_CAPS) != 0;
-    modifiers.numLock = (state & KMOD_NUM) != 0;
-    return modifiers;
-}
-
-bool refreshFocusedPointer(Handle window) {
-    if (SDL_GetMouseFocus() != static_cast<SDL_Window*>(window)) {
-        return false;
-    }
-    int x = 0;
-    int y = 0;
-    const Uint32 buttons = SDL_GetMouseState(&x, &y);
-    core::queuePointerMotion(window,
-                             static_cast<double>(x),
-                             static_cast<double>(y),
-                             sdlPointerButtons(buttons),
-                             sdlModifiers(SDL_GetModState()));
-    return true;
-}
-
-void getSdlCursorPosition(Handle window, double& x, double& y) {
-    if (window == nullptr) {
-        x = kPointerOutsideWindow;
-        y = kPointerOutsideWindow;
-        return;
-    }
-
-    if (core::detail::queuedPointerPosition(window, x, y)) {
-        return;
-    }
-    refreshFocusedPointer(window);
-    if (core::detail::queuedPointerPosition(window, x, y)) {
-        return;
-    }
-
-    x = kPointerOutsideWindow;
-    y = kPointerOutsideWindow;
-}
-
-} // namespace
-
-void installInputCallbacks(Handle) {
-    SDL_StartTextInput();
-}
-
-void uninstallInputCallbacks(Handle) {}
-
-void pollTouchInput(Handle, float) {}
-void resetTouchInput(Handle) {}
-
-bool queryImeComposition(Handle, std::string&, bool&) { return false; }
-
-void getCursorPosition(Handle window, double& x, double& y) {
-    getSdlCursorPosition(window, x, y);
-}
-
-} // namespace core::window
-
-#else
-
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -120,8 +29,7 @@ namespace core::window {
 
 namespace {
 
-// bug351：非有限/空句柄归一用的「窗口外」哨兵（与 SDL 分支 kPointerOutsideWindow
-// 同值同义）。
+// bug351：非有限/空句柄归一用的「窗口外」哨兵。
 constexpr double kPointerOutsideWindow = -1000000.0;
 
 #if defined(_WIN32)
@@ -433,4 +341,3 @@ bool queryImeComposition(Handle window, std::string& text, bool& composing) {
 
 } // namespace core::window
 
-#endif

@@ -198,13 +198,8 @@ bool loadShaderToySource(const std::string& path, std::string& source, ShaderToy
 bool resolveShaderToySource(const ShaderToyPass& pass,
                             std::string& source,
                             ShaderToyError& error);
-/** @brief 将用户 fragment 源码规范化为框架支持的 Shadertoy 入口。 */
-std::string normalizeShaderToySource(const std::string& source);
 /** @brief 为 fragment 源码补齐 OpenGL 所需的入口与 uniform 声明。 */
 std::string wrapShaderToyOpenGL(const std::string& source,
-                                const std::vector<ShaderToyUniform>& uniforms = {});
-/** @brief 为 fragment 源码补齐 Vulkan 所需的入口与 uniform 布局。 */
-std::string wrapShaderToyVulkan(const std::string& source,
                                 const std::vector<ShaderToyUniform>& uniforms = {});
 /** @brief 识别不能被自定义 uniform 覆盖的内置名称。 */
 bool isShaderToyReservedUniform(const std::string& name);
