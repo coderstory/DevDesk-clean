@@ -6,14 +6,10 @@
 #include <cmath>
 #include <glad/glad.h>
 
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-#include <SDL.h>
-#else
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
 #endif
 #include <GLFW/glfw3.h>
-#endif
 
 namespace core::render::opengl {
 
@@ -24,15 +20,6 @@ bool& gladLoaded() {
     return loaded;
 }
 
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-bool loadOpenGLFunctions() {
-    if (gladLoaded()) {
-        return true;
-    }
-    gladLoaded() = gladLoadGLLoader(reinterpret_cast<GLADloadproc>(SDL_GL_GetProcAddress)) != 0;
-    return gladLoaded();
-}
-#else
 bool loadOpenGLFunctions() {
     if (gladLoaded()) {
         return true;
@@ -40,7 +27,6 @@ bool loadOpenGLFunctions() {
     gladLoaded() = gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) != 0;
     return gladLoaded();
 }
-#endif
 
 bool platformRequiresConservativeBackbufferSync() {
 #if defined(__linux__) || defined(_WIN32)
@@ -69,12 +55,6 @@ OpenGLRenderBackend::~OpenGLRenderBackend() {
     releaseTextResources();
     releaseShaderToys();
     releaseImageResources();
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-    if (context_ != nullptr) {
-        SDL_GL_DeleteContext(context_);
-        context_ = nullptr;
-    }
-#endif
     initialized_ = false;
 }
 
@@ -83,29 +63,11 @@ bool OpenGLRenderBackend::initialize() {
         return false;
     }
 
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-    if (shareContext_ != nullptr) {
-        shareContext_->makeCurrent();
-    }
-    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, shareContext_ != nullptr ? 1 : 0);
-    context_ = SDL_GL_CreateContext(static_cast<SDL_Window*>(window_));
-    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0);
-    if (context_ == nullptr) {
-        return false;
-    }
-    makeCurrent();
-    SDL_GL_SetSwapInterval(0);
-#else
     context_ = window_;
     makeCurrent();
     glfwSwapInterval(0);
-#endif
 
     if (!loadOpenGLFunctions()) {
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-        SDL_GL_DeleteContext(context_);
-        context_ = nullptr;
-#endif
         return false;
     }
 
@@ -236,13 +198,7 @@ void OpenGLRenderBackend::makeCurrent() {
     if (window_ == nullptr) {
         return;
     }
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-    if (context_ != nullptr) {
-        SDL_GL_MakeCurrent(static_cast<SDL_Window*>(window_), context_);
-    }
-#else
     glfwMakeContextCurrent(static_cast<GLFWwindow*>(window_));
-#endif
     flushRoundedRectBatch();
     resetStateCache();
     collectGpuImages(false);
@@ -262,11 +218,7 @@ void OpenGLRenderBackend::present() {
         return;
     }
     flushRoundedRectBatch();
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-    SDL_GL_SwapWindow(static_cast<SDL_Window*>(window_));
-#else
     glfwSwapBuffers(static_cast<GLFWwindow*>(window_));
-#endif
     core::render::RenderFrameStats& stats = core::render::currentRenderFrameStats();
     ++stats.backendPresents;
     stats.backendPresentPixels += static_cast<std::uint64_t>(std::max(0, framebufferWidth_)) *
@@ -446,15 +398,8 @@ bool OpenGLRenderBackend::outputUsesTransparentFramebuffer() {
         outputTransparentState_ = 0;
         return false;
     }
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-    // SDL2 无逐像素透明帧缓冲（SDL_WINDOW_TRANSPARENT 属 SDL3），
-    // 后端永远走 straight blit（窗口层已把 windowEffect 降级为 None）。
-    (void)window_;
-    outputTransparentState_ = 0;
-#else
     outputTransparentState_ =
         glfwGetWindowAttrib(static_cast<GLFWwindow*>(window_), GLFW_TRANSPARENT_FRAMEBUFFER) == GLFW_TRUE ? 1 : 0;
-#endif
     return outputTransparentState_ != 0;
 }
 
