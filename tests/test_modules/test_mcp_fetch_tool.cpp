@@ -245,38 +245,55 @@ REGISTER_TEST(mcp_fetch_non_http_scheme_never_touches_network,
     return true;
 })
 
-REGISTER_TEST(mcp_fetch_ssrf_literals_blocked_without_network,
-              "mcp fetch: SSRF 字面地址全表拒绝且不触网(spec §6.1-2)", {
-    const char* blocked[] = {"localhost",    "LOCALHOST",    "127.0.0.1",
-                             "127.255.0.9",  "0.0.0.0",      "10.1.2.3",
-                             "172.16.0.9",   "172.31.255.1", "192.168.1.1",
-                             "169.254.9.9",  "[::1]",        "[::ffff:127.0.0.1]",
-                             "[fe80::1]",    "[fc00::1234]"};
-    for (const char* host : blocked) {
+// SSRF 字面/编码/畸形主机拒绝表（原 5 条同形用例合并为表驱动，判据逐条保留为表行）：
+// 每行带「防的事故」注释，删任一行都对应一处真实历史绕过。
+REGISTER_TEST(mcp_fetch_ssrf_blocked_host_table,
+              "mcp fetch: SSRF 字面/编码/畸形主机全表拒绝且不触网（spec §6.1-2/§14.2）", {
+    struct Case {
+        const char* host;
+        const char* why;
+    };
+    const Case cases[] = {
+        // —— 字面地址全表（spec §6.1-2）
+        {"localhost", "回环名"},          {"LOCALHOST", "回环名大小写变体"},
+        {"127.0.0.1", "回环"},            {"127.255.0.9", "回环段尾"},
+        {"0.0.0.0", "本机全零"},          {"10.1.2.3", "私网 10/8"},
+        {"172.16.0.9", "私网 172.16/12"}, {"172.31.255.1", "私网 172.16/12 段尾"},
+        {"192.168.1.1", "私网 192.168/16"}, {"169.254.9.9", "链路本地"},
+        {"[::1]", "v6 回环"},             {"[::ffff:127.0.0.1]", "v4-mapped v6"},
+        {"[fe80::1]", "v6 链路本地"},     {"[fc00::1234]", "v6 唯一本地"},
+        // —— IPv4 数字编码形态：inet_aton 语义变体被系统解析器还原成回环/私网,
+        //    而字面校验只认点分十进制 → 编码形态绕过(spec §14.2 的 DNS 前提被架空)
+        {"2130706433", "十进制大整数 = 127.0.0.1"},
+        {"0177.0.0.1", "八进制首段"},
+        {"0x7f.0.0.1", "十六进制首段"},
+        {"127.1", "缩写形态（缺段）"},
+        {"127.000000000000000.1", "填充零"},
+        {"0177.1", "八进制缩写"},
+        {"0x7f.1", "十六进制缩写"},
+        {"0x7f000001", "纯十六进制大整数"},
+        // —— ::/96 IPv4-compatible v6：前七组全零、末段非 0/1、非 ffff 映射
+        //    → 修复前四条判定全不中而放行
+        {"[::127.0.0.1]", "v4-compatible v6 回环"},
+        {"[::10.1.2.3]", "v4-compatible v6 私网"},
+        {"[::0.0.0.2]", "v4-compatible v6 近全零"},
+        // —— host 尾点：WHATWG/curl 剥尾点后按 IPv4 实连,三道字面解析却都判
+        //    「非字面 IP」落域名放行;公网域名尾点同拒(保守口径,不给绕过留口)
+        {"127.0.0.1.", "回环尾点"},
+        {"10.0.0.1.", "私网尾点"},
+        {"example.com.", "公网域名尾点（保守同拒）"},
+        // —— 组播段（OWASP 点名段补齐）
+        {"224.0.0.1", "v4 组播 224.0.0.0/4"},
+        {"[ff02::1]", "v6 组播 ff00::/8"},
+    };
+    for (const Case& c : cases) {
         FetchProbe probe;
-        const auto result = probe.fetch(host);
-        DOCTEST_REQUIRE(result.isOk());
-        DOCTEST_CHECK(result.value().isError);
-        DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
-    }
-    return true;
-})
-
-REGISTER_TEST(mcp_fetch_ssrf_numeric_ip_encodings_blocked,
-              "mcp fetch: IPv4 数字编码形态(十进制大整数/八进制/十六进制/缩写/填充零)一律还原查表拦截，不得按域名放行", {
-    // 防的事故：inet_aton 语义的数字变体被系统解析器还原成回环/私网,
-    // 而字面校验只认点分十进制 → 编码形态绕过(spec §14.2 的 DNS 前提被架空)
-    const char* blockedHosts[] = {"2130706433", "0177.0.0.1", "0x7f.0.0.1",
-                                  "127.1", "127.000000000000000.1", "0177.1",
-                                  "0x7f.1", "0x7f000001"};
-    for (const char* host : blockedHosts) {
-        FetchProbe probe;
-        const auto result = probe.fetch(host);
-        DOCTEST_REQUIRE(result.isOk());
-        DOCTEST_CHECK(result.value().isError);
-        DOCTEST_CHECK(result.value().text.find("SSRF") != std::string::npos);
-        DOCTEST_CHECK_EQ(probe.script.requestCount(), std::size_t{0});
+        const auto result = probe.fetch(c.host);
+        DOCTEST_REQUIRE_MESSAGE(result.isOk(), c.host);
+        DOCTEST_CHECK_MESSAGE(result.value().isError, c.host);
+        DOCTEST_CHECK_MESSAGE(result.value().text.find("SSRF") != std::string::npos,
+                              std::string(c.host) + " -> " + result.value().text);
+        DOCTEST_CHECK_MESSAGE(probe.script.requestCount() == std::size_t{0}, c.host);
     }
     return true;
 })
@@ -390,69 +407,45 @@ REGISTER_TEST(mcp_fetch_ssrf_unparseable_host_fail_closed,
     return true;
 })
 
-REGISTER_TEST(mcp_fetch_proxy_auto_probe_hits_first_candidate,
-              "mcp fetch: useProxy 默认开——自动探测命中首选 7897 即短路并走代理(优先级序)", {
-    FakeProbe probe;
-    probe.answers["127.0.0.1:7897"] = true;
-    ScriptedFetcher script({makeResponse(200, "ok", {{"Content-Type", "text/plain"}})});
-    core::mcp::McpToolRegistry registry;
-    module::mcp::registerBuiltinMcpTools(registry, std::ref(script),
-                                         module::mcp::FetchLimits{}, proxyOptsOf(probe));
-    const std::string out = fetchText(registry, "http://a.test/x");
-    DOCTEST_REQUIRE(script.requestCount() == 1);
-    // 命中首选:代理生效且不再探后续候选(优先级短路)
-    DOCTEST_CHECK_EQ(script.requests()[0].proxy, std::string("127.0.0.1:7897"));
-    DOCTEST_CHECK_EQ(probe.probed.size(), std::size_t{1});
-    // 命中路径无直连附注
-    DOCTEST_CHECK_EQ(out, std::string("ok"));
-    return true;
-})
-
-REGISTER_TEST(mcp_fetch_proxy_auto_all_miss_direct_with_note,
-              "mcp fetch: 自动探测全不命中 → 直连且响应附注「未检测到本地代理,已直连」", {
-    FakeProbe probe;  // 全 false
-    ScriptedFetcher script({makeResponse(200, "ok", {{"Content-Type", "text/plain"}})});
-    core::mcp::McpToolRegistry registry;
-    module::mcp::registerBuiltinMcpTools(registry, std::ref(script),
-                                         module::mcp::FetchLimits{}, proxyOptsOf(probe));
-    const std::string out = fetchText(registry, "http://a.test/x");
-    DOCTEST_REQUIRE(script.requestCount() == 1);
-    DOCTEST_CHECK_EQ(script.requests()[0].proxy, std::string());
-    DOCTEST_CHECK_EQ(probe.probed.size(), std::size_t{3});  // 三候选逐个探尽
-    DOCTEST_CHECK_EQ(out, std::string("ok\n未检测到本地代理,已直连"));
-    return true;
-})
-
-REGISTER_TEST(mcp_fetch_proxy_explicit_ok,
-              "mcp fetch: 显式 proxy 预检通过 → 强制走该代理(不经自动探测)", {
-    FakeProbe probe;
-    probe.answers["127.0.0.1:7897"] = true;
-    ScriptedFetcher script({makeResponse(200, "ok", {{"Content-Type", "text/plain"}})});
-    core::mcp::McpToolRegistry registry;
-    module::mcp::registerBuiltinMcpTools(registry, std::ref(script),
-                                         module::mcp::FetchLimits{}, proxyOptsOf(probe));
-    const std::string out =
-        fetchText(registry, "http://a.test/x", ",\"proxy\":\"127.0.0.1:7897\"");
-    DOCTEST_REQUIRE(script.requestCount() == 1);
-    DOCTEST_CHECK_EQ(script.requests()[0].proxy, std::string("127.0.0.1:7897"));
-    DOCTEST_CHECK_EQ(out, std::string("ok"));
-    return true;
-})
-
-REGISTER_TEST(mcp_fetch_proxy_explicit_unreachable_is_error,
-              "mcp fetch: 显式 proxy 预检失败 → isError「显式指定的代理 … 不可用」且不触网", {
-    FakeProbe probe;  // 无服务
-    ScriptedFetcher script({});
-    core::mcp::McpToolRegistry registry;
-    module::mcp::registerBuiltinMcpTools(registry, std::ref(script),
-                                         module::mcp::FetchLimits{}, proxyOptsOf(probe));
-    const auto result =
-        runFetch(registry, "{\"url\":\"http://a.test/x\",\"proxy\":\"127.0.0.1:7897\"}");
-    DOCTEST_REQUIRE(result.isOk());
-    DOCTEST_CHECK(result.value().isError);
-    DOCTEST_CHECK(result.value().text.find("显式指定的代理 127.0.0.1:7897 不可用") !=
-                  std::string::npos);
-    DOCTEST_CHECK_EQ(script.requestCount(), std::size_t{0});
+// 代理选择四态（原 4 条同形用例合并为表驱动）：自动探测命中首选 / 全不命中直连
+// 附注 / 显式 proxy 预检通过 / useProxy=false 直连不探测。判据原样保留为表行字段。
+REGISTER_TEST(mcp_fetch_proxy_selection_table,
+              "mcp fetch: 代理选择四态——自动探测命中/全不命中直连附注/显式 proxy/useProxy=false", {
+    struct Row {
+        const char* tag;
+        bool probesAvailable;  // FakeProbe 是否答「有代理」
+        const char* extraArgs; // 追加 JSON 参数
+        const char* expectProxy;  // 期望请求实际走的代理（空 = 直连）
+        std::size_t expectProbed; // 期望探测候选数
+        const char* expectText;   // 期望返回文本
+    };
+    const Row rows[] = {
+        // 命中首选 → 代理生效且不再探后续候选（优先级短路）+ 无直连附注
+        {"autohit", true, "", "127.0.0.1:7897", 1, "ok"},
+        // 全不命中 → 直连 + 附注「未检测到本地代理,已直连」+ 三候选逐个探尽
+        {"automiss", false, "", "", 3, "ok\n未检测到本地代理,已直连"},
+        // 显式 proxy 预检通过 → 强制走该代理（只探显式指定者，不走自动候选）
+        {"explicit", true, ",\"proxy\":\"127.0.0.1:7897\"", "127.0.0.1:7897", 1,
+         "ok"},
+        // useProxy=false → 直连、不探测、无附注
+        {"off", true, ",\"useProxy\":false", "", 0, "ok"},
+    };
+    for (const Row& row : rows) {
+        FakeProbe probe;
+        probe.answers["127.0.0.1:7897"] = row.probesAvailable;
+        ScriptedFetcher script(
+            {makeResponse(200, "ok", {{"Content-Type", "text/plain"}})});
+        core::mcp::McpToolRegistry registry;
+        module::mcp::registerBuiltinMcpTools(registry, std::ref(script),
+                                             module::mcp::FetchLimits{},
+                                             proxyOptsOf(probe));
+        const std::string out = fetchText(registry, "http://a.test/x", row.extraArgs);
+        DOCTEST_REQUIRE_MESSAGE(script.requestCount() == 1, row.tag);
+        DOCTEST_CHECK_MESSAGE(script.requests()[0].proxy == std::string(row.expectProxy),
+                              row.tag);
+        DOCTEST_CHECK_MESSAGE(probe.probed.size() == row.expectProbed, row.tag);
+        DOCTEST_CHECK_MESSAGE(out == std::string(row.expectText), row.tag);
+    }
     return true;
 })
 

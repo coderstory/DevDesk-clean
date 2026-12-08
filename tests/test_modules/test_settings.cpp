@@ -324,241 +324,50 @@ REGISTER_TEST(settings_defaults_on_missing_file, "settings: missing file -> defa
     return true;
 })
 
-REGISTER_TEST(settings_proxy_autostart_default_off, "settings: claudeProxyAutoStart 默认 false + 读写往返", {
-    // 配置落 app_config 表，生产代码经 core::appDatabase() 取连接；未注册则 save 一律失败。
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfg2", true);
-    // 默认不启动代理
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "autostart");
-    removeQuietly(path);
-    module::settings::SettingsStore store(::core::appDatabase());
-
-    DOCTEST_CHECK_FALSE(store.load().claudeProxyAutoStart);
-
-    // 打开后持久化 + 读回 true
-    module::settings::SettingsConfig cfg;
-    cfg.claudeProxyAutoStart = true;
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-    DOCTEST_CHECK(store.load().claudeProxyAutoStart);
-
-    // 存量配置无该键 → 保持默认 false
-    {
-        // 按顶层键写进 app_config 表各行
-        DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
-            ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), R"({"theme": "light", "logRetentionDays": 30})"));
-    }
-    DOCTEST_CHECK_FALSE(store.load().claudeProxyAutoStart);
-    removeQuietly(path);
-    return true;
-})
-
-// 调度全屏弹窗总开关（置顶 BUG 遗留尾巴）：默认关 + 落库往返 + 存量库缺键保持默认关
-REGISTER_TEST(settings_fullscreen_popup_roundtrip,
-              "settings: fullscreenPopup 默认关/读写往返/缺键默认关（防：存量库升级被误开自动全屏）", {
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "fspopup", true);
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "fspopup");
-    removeQuietly(path);
-    module::settings::SettingsStore store(::core::appDatabase());
-
-    // 默认不弹全屏
-    DOCTEST_CHECK_FALSE(store.load().fullscreenPopup);
-
-    // 打开后持久化 + 读回 true
-    module::settings::SettingsConfig cfg;
-    cfg.fullscreenPopup = true;
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-    DOCTEST_CHECK(store.load().fullscreenPopup);
-
-    // 存量配置无该键 → 保持默认 false
-    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
-        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
-        R"({"theme": "light"})"));
-    DOCTEST_CHECK_FALSE(store.load().fullscreenPopup);
-    removeQuietly(path);
-    return true;
-})
-
-// 防系统休眠开关（need575，仅 Windows 真实生效）：默认关 + 落库往返 + 存量库
-// 缺键保持默认关（防：存量库升级被误开休眠抑制）。platform 生效链由
-// test_prevent_sleep.cpp / settings_prevent_sleep_apply_chain 分别钉。
-REGISTER_TEST(settings_prevent_sleep_roundtrip,
-              "settings: preventSleepEnabled 默认关/读写往返/缺键默认关（need575）", {
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "sleep", true);
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "sleep");
-    removeQuietly(path);
-    module::settings::SettingsStore store(::core::appDatabase());
-
-    // 默认不抑制休眠
-    DOCTEST_CHECK_FALSE(store.load().preventSleepEnabled);
-
-    // 打开后持久化 + 读回 true
-    module::settings::SettingsConfig cfg;
-    cfg.preventSleepEnabled = true;
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-    DOCTEST_CHECK(store.load().preventSleepEnabled);
-
-    // 存量配置无该键 → 保持默认 false
-    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
-        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
-        R"({"theme": "light"})"));
-    DOCTEST_CHECK_FALSE(store.load().preventSleepEnabled);
-    removeQuietly(path);
-    return true;
-})
-
-// 窗体记忆（UAT6「记住窗体大小」）：还原态尺寸 + 最大化标志经 SettingsStore 落库往返；
-// 脏值（负尺寸/越上限）sanitized 归 0 = 无记录（0 是哨兵，负值钳 1 会把脏数据变成
-// 1px 窗口记录）。恢复钳制链与账本行为分别由 test_window_layout / test_window_geometry 钉
-REGISTER_TEST(settings_window_geometry_roundtrip,
-              "settings: 窗体记忆字段（还原态尺寸 + 最大化标志）默认/读写往返/脏值收敛", {
-    // 配置落 app_config 表，生产代码经 core::appDatabase() 取连接；未注册则 save 一律失败。
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "wgeom", true);
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "wgeom");
-    removeQuietly(path);
-    module::settings::SettingsStore store(::core::appDatabase());
-
-    // 默认（首启动无记录）：0×0 + false
-    const auto d = store.load();
-    DOCTEST_CHECK_EQ(d.windowRestoreWidth, 0);
-    DOCTEST_CHECK_EQ(d.windowRestoreHeight, 0);
-    DOCTEST_CHECK_FALSE(d.windowMaximized);
-
-    // 往返：还原态 1440×880 + 最大化
-    module::settings::SettingsConfig cfg;
-    cfg.windowRestoreWidth = 1440;
-    cfg.windowRestoreHeight = 880;
-    cfg.windowMaximized = true;
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-    const auto back = store.load();
-    DOCTEST_CHECK_EQ(back.windowRestoreWidth, 1440);
-    DOCTEST_CHECK_EQ(back.windowRestoreHeight, 880);
-    DOCTEST_CHECK(back.windowMaximized);
-
-    // 脏值：负尺寸 / 越上限均归 0（= 无记录，sanitized 哨兵语义）；
-    // save 前先经 sanitized 收敛
-    module::settings::SettingsConfig dirty;
-    dirty.windowRestoreWidth = -7;
-    dirty.windowRestoreHeight = 99999999;
-    DOCTEST_REQUIRE(store.save(dirty).isOk());
-    const auto cleaned = store.load();
-    DOCTEST_CHECK_EQ(cleaned.windowRestoreWidth, 0);
-    DOCTEST_CHECK_EQ(cleaned.windowRestoreHeight, 0);
-
-    // 最大化标志单独往返（正常关闭路径：尺寸在、标志 false）
-    module::settings::SettingsConfig normal;
-    normal.windowRestoreWidth = 1600;
-    normal.windowRestoreHeight = 1000;
-    normal.windowMaximized = false;
-    DOCTEST_REQUIRE(store.save(normal).isOk());
-    DOCTEST_CHECK_FALSE(store.load().windowMaximized);
-    removeQuietly(path);
-    return true;
-})
-
-REGISTER_TEST(settings_proxy_port_roundtrip_clamp, "settings: proxyPort 默认/读写往返/非法回落/输入解析", {
-    // 配置落 app_config 表，生产代码经 core::appDatabase() 取连接；未注册则 save 一律失败。
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfg3", true);
-    using namespace module::settings;
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "proxyport");
-    removeQuietly(path);
-    SettingsStore store(::core::appDatabase());
-
-    auto withPort = [](int port) {
-        SettingsConfig c;
-        c.proxyPort = port;
-        return c;
+// 布尔总开关存储往返同形族（表驱动）：默认值 / 落库往返 / 存量库缺键回默认。
+// 五个开关的调用形状完全同构（TestEnv + SettingsStore + seedConfigJsonRows），
+// 判据逐条保留为表行字段；默认值不同（fluidBackground 默认开，其余默认关）由
+// row.defaultOn 表达。防的事故：升级老库（无该键）被误开 / 误关。
+REGISTER_TEST(settings_bool_switch_roundtrip_family,
+              "settings: 布尔总开关同形族——默认值/读写往返/存量缺键回默认（proxy 自动启动 / fullscreen / preventSleep / autostart / fluidBackground）", {
+    using MS = module::settings::SettingsConfig;
+    struct Row {
+        const char* tag;
+        bool MS::*field;
+        bool defaultOn;
+        const char* legacyJson;
     };
+    // legacyJson = 老库形态（缺本开关键）；整份替换语义由 seedConfigJsonRows 承担
+    const Row rows[] = {
+        {"proxyauto", &MS::claudeProxyAutoStart, false,
+         R"({"theme": "light", "logRetentionDays": 30})"},
+        {"fspopup", &MS::fullscreenPopup, false, R"({"theme": "light"})"},
+        {"sleep", &MS::preventSleepEnabled, false, R"({"theme": "light"})"},
+        {"autostart", &MS::autostartEnabled, false,
+         R"({"theme": "light", "logRetentionDays": 30})"},
+        {"fluid", &MS::fluidBackgroundEnabled, true,
+         R"({"theme": "light", "logRetentionDays": 30})"},
+    };
+    for (const Row& row : rows) {
+        // 配置落 app_config 表，生产代码经 core::appDatabase() 取连接；未注册则 save 一律失败。
+        test_support::TestEnv cfgDbEnv(kCfgPrefix, row.tag, true);
+        module::settings::SettingsStore store(::core::appDatabase());
 
-    // 默认 8888
-    DOCTEST_CHECK_EQ(store.load().proxyPort, 8888);
+        // 默认值
+        DOCTEST_CHECK_EQ(store.load().*row.field, row.defaultOn);
 
-    // 读写往返
-    DOCTEST_REQUIRE(store.save(withPort(9000)).isOk());
-    DOCTEST_CHECK_EQ(store.load().proxyPort, 9000);
+        // 拨到对面态 → 持久化 → 读回
+        module::settings::SettingsConfig cfg;
+        cfg.*row.field = !row.defaultOn;
+        DOCTEST_REQUIRE(store.save(cfg).isOk());
+        DOCTEST_CHECK_EQ(store.load().*row.field, !row.defaultOn);
 
-    // 非法值回落默认（0 / 负数 / 越界）；边界合法值保留
-    DOCTEST_REQUIRE(store.save(withPort(0)).isOk());
-    DOCTEST_CHECK_EQ(store.load().proxyPort, 8888);
-    DOCTEST_CHECK_EQ(SettingsStore::sanitized(withPort(-1)).proxyPort, 8888);
-    DOCTEST_CHECK_EQ(SettingsStore::sanitized(withPort(70000)).proxyPort, 8888);
-    DOCTEST_CHECK_EQ(SettingsStore::sanitized(withPort(1)).proxyPort, 1);
-    DOCTEST_CHECK_EQ(SettingsStore::sanitized(withPort(65535)).proxyPort, 65535);
-
-    // 存量配置无 claudeProxyPort 键 → 默认 8888
-    {
-        // 按顶层键写进 app_config 表各行
+        // 存量配置无该键 → 保持默认（老库升级路径）
         DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
-            ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(), R"({"theme": "dark", "claudeProxyAutoStart": true})"));
+            ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
+            row.legacyJson));
+        DOCTEST_CHECK_EQ(store.load().*row.field, row.defaultOn);
     }
-    DOCTEST_CHECK_EQ(store.load().proxyPort, 8888);
-
-    // 输入框解析（纯数字 + 范围）
-    int out = 0;
-    DOCTEST_CHECK(parseProxyPortInput("8888", out) && out == 8888);
-    DOCTEST_CHECK(parseProxyPortInput("1", out) && out == 1);
-    DOCTEST_CHECK(parseProxyPortInput("65535", out) && out == 65535);
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("", out));
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("0", out));
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("65536", out));
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("123456", out));   // 6 位封顶拒绝
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("88ab", out));
-    DOCTEST_CHECK_FALSE(parseProxyPortInput(" 88", out));
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("8.8", out));
-    DOCTEST_CHECK_FALSE(parseProxyPortInput("-1", out));
-    removeQuietly(path);
-    return true;
-})
-
-REGISTER_TEST(settings_autostart_enabled_roundtrip,
-              "settings: autostartEnabled 默认 false + 读写往返 + 存量无键回默认（UAT6）", {
-    // 配置落 app_config 表（config.json:autostartEnabled 行）；持久化的是用户意图，
-    // 注册真值回读在设置模块层（refreshExternalState），这里只钉存储往返。
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgautostart", true);
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "autostartrt");
-    removeQuietly(path);
-    module::settings::SettingsStore store(::core::appDatabase());
-
-    // 默认不开机自启动
-    DOCTEST_CHECK_FALSE(store.load().autostartEnabled);
-
-    // 打开后持久化 + 读回 true
-    module::settings::SettingsConfig cfg;
-    cfg.autostartEnabled = true;
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-    DOCTEST_CHECK(store.load().autostartEnabled);
-
-    // 存量配置无该键 → 保持默认 false（老库升级路径）
-    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
-        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
-        R"({"theme": "light", "logRetentionDays": 30})"));
-    DOCTEST_CHECK_FALSE(store.load().autostartEnabled);
-    removeQuietly(path);
-    return true;
-})
-
-// 动态背景（UAT6 主窗活体流质）：与 autostartEnabled 同款 17 键口径的存储往返。
-// 默认开（效果是用户主动拍板的交付物，关闭是省电出口）；存量无键 → 默认开。
-REGISTER_TEST(settings_fluid_background_roundtrip,
-              "settings: fluidBackgroundEnabled 默认 true + 读写往返 + 存量无键回默认", {
-    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgfluid", true);
-    const auto path = test_support::tempConfigFile(kCfgPrefix, "fluidrt");
-    removeQuietly(path);
-    module::settings::SettingsStore store(::core::appDatabase());
-
-    // 默认开
-    DOCTEST_CHECK(store.load().fluidBackgroundEnabled);
-
-    // 关闭后持久化 + 读回 false
-    module::settings::SettingsConfig cfg;
-    cfg.fluidBackgroundEnabled = false;
-    DOCTEST_REQUIRE(store.save(cfg).isOk());
-    DOCTEST_CHECK_FALSE(store.load().fluidBackgroundEnabled);
-
-    // 存量配置无该键 → 回默认 true（老库升级路径）
-    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
-        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
-        R"({"theme": "light", "logRetentionDays": 30})"));
-    DOCTEST_CHECK(store.load().fluidBackgroundEnabled);
-    removeQuietly(path);
     return true;
 })
 

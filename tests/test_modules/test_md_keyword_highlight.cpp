@@ -273,84 +273,66 @@ REGISTER_TEST(md_keyword_color_table,
     return true;
 })
 
-REGISTER_TEST(md_keyword_js_basic,
-              "md_keyword: JS 关键字/字符串/行注释/反引号串跨行", {
-    const std::string code = "let x = \"hi\"; // c\n`tmpl\n` + 42;";
-    const auto h = lex(code, "js");
-    DOCTEST_CHECK(h.supported);
-    DOCTEST_CHECK(exactRun(h, 0, 3, kKw));                       // let
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("\"hi\""))->color, kStr));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("// c"))->color, kCmt));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("tmpl"))->color, kStr));  // 反引号串跨行
-    DOCTEST_CHECK(exactRun(h, code.find("42"), code.find("42") + 2, kNum));
-    DOCTEST_CHECK(structInvariants(code, h));
-    return true;
-})
-
-REGISTER_TEST(md_keyword_json_basic,
-              "md_keyword: JSON 字面量/字符串/数字（无注释语言）", {
-    const std::string code = "{\"k\": true, \"n\": null, \"ok\": false, \"v\": 3.14}";
-    const auto h = lex(code, "json");
-    DOCTEST_CHECK(h.supported);
-    DOCTEST_CHECK(exactRun(h, code.find("true"), code.find("true") + 4, kKw));
-    DOCTEST_CHECK(exactRun(h, code.find("null"), code.find("null") + 4, kKw));
-    DOCTEST_CHECK(exactRun(h, code.find("false"), code.find("false") + 5, kKw));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("\"k\""))->color, kStr));
-    DOCTEST_CHECK(exactRun(h, code.find("3.14"), code.find("3.14") + 4, kNum));
-    DOCTEST_CHECK(structInvariants(code, h));
-    return true;
-})
-
-REGISTER_TEST(md_keyword_java_basic,
-              "md_keyword: Java 关键字/字符串/块注释", {
-    const std::string code = "public class A { /* c */ int x = 1; }";
-    const auto h = lex(code, "java");
-    DOCTEST_CHECK(h.supported);
-    DOCTEST_CHECK(exactRun(h, 0, 6, kKw));  // public
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("class"))->color, kKw));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("/* c */"))->color, kCmt));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("int"))->color, kKw));
-    DOCTEST_CHECK(exactRun(h, code.find("1;"), code.find("1;") + 1, kNum));
-    DOCTEST_CHECK(structInvariants(code, h));
-    return true;
-})
-
-REGISTER_TEST(md_keyword_go_backtick,
-              "md_keyword: Go 关键字/反引号原始串跨行", {
-    const std::string code = "func main() {\n s := `raw\nstr` }";
-    const auto h = lex(code, "go");
-    DOCTEST_CHECK(h.supported);
-    DOCTEST_CHECK(exactRun(h, 0, 4, kKw));   // func
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("raw"))->color, kStr));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("str"))->color, kStr));
-    DOCTEST_CHECK(structInvariants(code, h));
-    return true;
-})
-
-REGISTER_TEST(md_keyword_rust_basic,
-              "md_keyword: Rust 关键字/字符串/行注释/块注释", {
-    const std::string code = "let n = 42; // num\n/* block */ fn";
-    const auto h = lex(code, "rust");
-    DOCTEST_CHECK(h.supported);
-    DOCTEST_CHECK(exactRun(h, 0, 3, kKw));   // let
-    DOCTEST_CHECK(exactRun(h, code.find("42"), code.find("42") + 2, kNum));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("num"))->color, kCmt));   // 行注释
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("block"))->color, kCmt)); // 块注释
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("fn"))->color, kKw));     // 块注释后 fn
-    DOCTEST_CHECK(structInvariants(code, h));
-    return true;
-})
-
-REGISTER_TEST(md_keyword_shell_hash,
-              "md_keyword: Shell 关键字/# 注释/字符串", {
-    const std::string code = "if true; then\n echo \"x\" # c\nfi";
-    const auto h = lex(code, "bash");
-    DOCTEST_CHECK(h.supported);
-    DOCTEST_CHECK(exactRun(h, 0, 2, kKw));   // if
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("then"))->color, kKw));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("\"x\""))->color, kStr));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("# c"))->color, kCmt));
-    DOCTEST_CHECK(colorEq(runAt(h, code.find("fi"))->color, kKw));
-    DOCTEST_CHECK(structInvariants(code, h));
+// 各语言基础着色（原 js/json/java/go/rust/shell 6 条同形用例合并为表驱动；
+// 每行判据原样保留：token 的期望着色类别 + 精确区间覆盖类）。新增语言只要加一行。
+REGISTER_TEST(md_keyword_lang_basics_table,
+              "md_keyword: 各语言基础着色（JS/JSON/Java/Go/Rust/Shell）——关键字/字符串/注释/数字", {
+    enum Kind {
+        KwExact,   // token 自身恰为一个关键字 run
+        Str,       // token 起点落在字符串 run 内
+        Cmt,       // 注释
+        NumExact,  // token 自身恰为数字 run
+    };
+    struct Exp {
+        const char* token;
+        Kind kind;
+    };
+    struct Row {
+        const char* lang;
+        const char* code;
+        std::vector<Exp> exps;
+    };
+    const Row rows[] = {
+        {"js", "let x = \"hi\"; // c\n`tmpl\n` + 42;",
+         {{"let", KwExact}, {"\"hi\"", Str}, {"// c", Cmt},
+          {"tmpl", Str},   // 反引号串跨行
+          {"42", NumExact}}},
+        {"json", "{\"k\": true, \"n\": null, \"ok\": false, \"v\": 3.14}",
+         {{"true", KwExact}, {"null", KwExact}, {"false", KwExact},
+          {"\"k\"", Str}, {"3.14", NumExact}}},
+        {"java", "public class A { /* c */ int x = 1; }",
+         {{"public", KwExact}, {"class", KwExact}, {"/* c */", Cmt},
+          {"int", KwExact}, {"1", NumExact}}},
+        {"go", "func main() {\n s := `raw\nstr` }",
+         {{"func", KwExact}, {"raw", Str}, {"str", Str}}},
+        {"rust", "let n = 42; // num\n/* block */ fn",
+         {{"let", KwExact}, {"42", NumExact}, {"num", Cmt}, {"block", Cmt},
+          {"fn", KwExact}}},   // 块注释之后的 fn
+        {"bash", "if true; then\n echo \"x\" # c\nfi",
+         {{"if", KwExact}, {"then", KwExact}, {"\"x\"", Str}, {"# c", Cmt},
+          {"fi", KwExact}}},
+    };
+    for (const Row& row : rows) {
+        const std::string code = row.code;
+        const auto h = lex(code, row.lang);
+        DOCTEST_CHECK_MESSAGE(h.supported, row.lang);
+        for (const Exp& e : row.exps) {
+            const size_t at = code.find(e.token);
+            DOCTEST_REQUIRE_MESSAGE(at != std::string::npos, e.token);
+            if (e.kind == KwExact) {
+                DOCTEST_CHECK_MESSAGE(
+                    exactRun(h, at, at + std::string(e.token).size(), kKw), e.token);
+            } else if (e.kind == NumExact) {
+                DOCTEST_CHECK_MESSAGE(
+                    exactRun(h, at, at + std::string(e.token).size(), kNum), e.token);
+            } else {
+                const eui::TextRun* r = runAt(h, at);
+                DOCTEST_REQUIRE_MESSAGE(r != nullptr, e.token);
+                DOCTEST_CHECK_MESSAGE(
+                    colorEq(r->color, e.kind == Str ? kStr : kCmt), e.token);
+            }
+        }
+        DOCTEST_CHECK_MESSAGE(structInvariants(code, h), row.lang);
+    }
     return true;
 })

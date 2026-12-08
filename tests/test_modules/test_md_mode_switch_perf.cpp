@@ -71,145 +71,84 @@ double rebuildTextInstances(const eui::Ui& ui, size_t* count, size_t* glyphBytes
 
 } // namespace
 
-// 真正的探针实现（小文档档）
-REGISTER_TEST(md_mode_switch_perf_probe_small,
-              "markdown_module: 模式切换冻结量化·小文档（池369探针）", {
-    std::string text;
-    for (int s = 0; s < 4; ++s) {
-        text += "# 节" + std::to_string(s) + "\n";
-        for (int l = 0; l < 12; ++l) {
-            text += "内容行 " + std::to_string(s) + "-" +
-                    std::to_string(l) + " 一二三四五六七八九十\n";
-        }
-        text += "\n";
-    }
-    test_support::MdHeadlessEnv env("devdesk_md_ui_", "modesw_s", "ui_test.db");
-    DOCTEST_REQUIRE(env.db != nullptr);
-    DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "note.md", text));
-
-    auto mod = test_support::startModule(create_markdown_module);
-    eui::Screen screen = test_support::screen1600();
-    eui::Ui ui;
-    auto frame = [&](const char* tag) -> double {
-        const auto t0 = std::chrono::steady_clock::now();
-        test_support::composePage(mod, ui, screen, "msw");
-        const double composeMs = msSince(t0);
-        std::fprintf(stderr,
-                     "[modesw][small] %-10s compose+layout=%.1fms texts=%zu\n",
-                     tag, composeMs, countTextElements(ui));
-        return composeMs;
+// 真探针实现：小/大两档文档同构，参数化为一例（原 small/large 两例合并；
+// 每档输出前缀沿用 [modesw][small] / [modesw][large]，波末人工读数口径不变）。
+REGISTER_TEST(md_mode_switch_perf_probe,
+              "markdown_module: 模式切换冻结量化·小/大文档两档（池369探针）", {
+    struct Tier {
+        const char* tag;      // 输出前缀，波末读数按此过滤
+        const char* dbTag;
+        int sections;         // 4 → 小文档；150 → ~1800 行/~60KB 大文档
     };
-    const auto pressNext = [&]() -> bool {
-        const core::KeyEvent p =
-            test_support::pressShortcut(core::InputKey::P, /*shift=*/true);
-        const bool ok = mod->onKeyEvent(p);
-        if (!ok) {
-            std::fprintf(stderr, "[modesw][small] pressNext: onKeyEvent 未消费\n");
+    const Tier tiers[] = {{"small", "modesw_s", 4}, {"large", "modesw_l", 150}};
+    for (const Tier& tier : tiers) {
+        std::string text;
+        for (int s = 0; s < tier.sections; ++s) {
+            text += "# 节" + std::to_string(s) + "\n";
+            for (int l = 0; l < 12; ++l) {
+                text += "内容行 " + std::to_string(s) + "-" +
+                        std::to_string(l) + " 一二三四五六七八九十\n";
+            }
+            text += "\n";
         }
-        return ok;
-    };
+        test_support::MdHeadlessEnv env("devdesk_md_ui_", tier.dbTag, "ui_test.db");
+        DOCTEST_REQUIRE(env.db != nullptr);
+        DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "note.md", text));
 
-    frame("open");
-    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
-    DOCTEST_REQUIRE(fileRow->onClick != nullptr);
-    fileRow->onClick();
-    frame("edit");   // 打开笔记：编辑态
-    frame("settle");
+        auto mod = test_support::startModule(create_markdown_module);
+        eui::Screen screen = test_support::screen1600();
+        eui::Ui ui;
+        auto frame = [&](const char* tag) -> double {
+            const auto t0 = std::chrono::steady_clock::now();
+            test_support::composePage(mod, ui, screen, "msw");
+            const double composeMs = msSince(t0);
+            std::fprintf(stderr,
+                         "[modesw][%s] %-10s compose+layout=%.1fms texts=%zu\n",
+                         tier.tag, tag, composeMs, countTextElements(ui));
+            return composeMs;
+        };
+        const auto pressNext = [&]() -> bool {
+            const core::KeyEvent p =
+                test_support::pressShortcut(core::InputKey::P, /*shift=*/true);
+            const bool ok = mod->onKeyEvent(p);
+            if (!ok) {
+                std::fprintf(stderr, "[modesw][%s] pressNext: onKeyEvent 未消费\n",
+                             tier.tag);
+            }
+            return ok;
+        };
 
-    const char* names[] = {"live", "split", "preview", "edit"};
-    for (int cycle = 0; cycle < 2; ++cycle) {
-        for (int i = 0; i < 4; ++i) {
-            pressNext();
-            frame(cycle == 0 ? names[i] : names[i]);
-            frame("settle");
-            frame("settle");
-        }
-    }
-
-    // render 侧重建账：各模式当帧元素树 → TextPrimitive 全新建+prepare
-    for (int i = 0; i < 4; ++i) {
-        pressNext();   // 回到起点后再依次进各模式
-        frame(names[i]);
-        size_t count = 0, bytes = 0;
-        const double rebuildMs = rebuildTextInstances(ui, &count, &bytes);
-        std::fprintf(stderr,
-                     "[modesw][small] %-10s render-rebuild: %zu texts, %zu "
-                     "bytes, %.1fms\n",
-                     names[i], count, bytes, rebuildMs);
+        frame("open");
+        DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
+        DOCTEST_REQUIRE(fileRow->onClick != nullptr);
+        fileRow->onClick();
+        frame("edit");   // 打开笔记：编辑态
         frame("settle");
-    }
 
-    mod->onStop();
-    return true;
-})
-
-// 大文档档（同构，规模放大：~1800 行 / ~60KB 文本）
-REGISTER_TEST(md_mode_switch_perf_probe_large,
-              "markdown_module: 模式切换冻结量化·大文档（池369探针）", {
-    std::string text;
-    for (int s = 0; s < 150; ++s) {
-        text += "# 节" + std::to_string(s) + "\n";
-        for (int l = 0; l < 12; ++l) {
-            text += "内容行 " + std::to_string(s) + "-" +
-                    std::to_string(l) + " 一二三四五六七八九十\n";
+        const char* names[] = {"live", "split", "preview", "edit"};
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            for (int i = 0; i < 4; ++i) {
+                pressNext();
+                frame(names[i]);
+                frame("settle");
+                frame("settle");
+            }
         }
-        text += "\n";
-    }
-    test_support::MdHeadlessEnv env("devdesk_md_ui_", "modesw_l", "ui_test.db");
-    DOCTEST_REQUIRE(env.db != nullptr);
-    DOCTEST_REQUIRE(test_support::writeTextFile(env.dir / "note.md", text));
 
-    auto mod = test_support::startModule(create_markdown_module);
-    eui::Screen screen = test_support::screen1600();
-    eui::Ui ui;
-    auto frame = [&](const char* tag) -> double {
-        const auto t0 = std::chrono::steady_clock::now();
-        test_support::composePage(mod, ui, screen, "mswl");
-        const double composeMs = msSince(t0);
-        std::fprintf(stderr,
-                     "[modesw][large] %-10s compose+layout=%.1fms texts=%zu\n",
-                     tag, composeMs, countTextElements(ui));
-        return composeMs;
-    };
-    const auto pressNext = [&]() -> bool {
-        const core::KeyEvent p =
-            test_support::pressShortcut(core::InputKey::P, /*shift=*/true);
-        const bool ok = mod->onKeyEvent(p);
-        if (!ok) {
-            std::fprintf(stderr, "[modesw][large] pressNext: onKeyEvent 未消费\n");
-        }
-        return ok;
-    };
-
-    frame("open");
-    DOCTEST_REQUIRE_FIND(fileRow, ui.find("md.tree.node.1.row"));
-    DOCTEST_REQUIRE(fileRow->onClick != nullptr);
-    fileRow->onClick();
-    frame("edit");
-    frame("settle");
-
-    const char* names[] = {"live", "split", "preview", "edit"};
-    for (int cycle = 0; cycle < 2; ++cycle) {
+        // render 侧重建账：各模式当帧元素树 → TextPrimitive 全新建+prepare
         for (int i = 0; i < 4; ++i) {
-            pressNext();
+            pressNext();   // 回到起点后再依次进各模式
             frame(names[i]);
-            frame("settle");
+            size_t count = 0, bytes = 0;
+            const double rebuildMs = rebuildTextInstances(ui, &count, &bytes);
+            std::fprintf(stderr,
+                         "[modesw][%s] %-10s render-rebuild: %zu texts, %zu "
+                         "bytes, %.1fms\n",
+                         tier.tag, names[i], count, bytes, rebuildMs);
             frame("settle");
         }
-    }
 
-    for (int i = 0; i < 4; ++i) {
-        pressNext();
-        frame(names[i]);
-        size_t count = 0, bytes = 0;
-        const double rebuildMs = rebuildTextInstances(ui, &count, &bytes);
-        std::fprintf(stderr,
-                     "[modesw][large] %-10s render-rebuild: %zu texts, %zu "
-                     "bytes, %.1fms\n",
-                     names[i], count, bytes, rebuildMs);
-        frame("settle");
+        mod->onStop();
     }
-
-    mod->onStop();
     return true;
 })

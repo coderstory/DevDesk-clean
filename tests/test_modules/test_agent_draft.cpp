@@ -223,42 +223,49 @@ REGISTER_TEST(draft_once_past_time_asks,
     return true;
 })
 
-REGISTER_TEST(draft_once_bad_format_asks,
-              "草稿: once 的 onceLocal 格式非法 → 降级 manual + 追问时间", {
-    for (const char* bad : {"明天八点", "2099-13-04 08:30", "2099-02-30 08:30",
-                            "2099-03-04 8:30"}) {
+// 非法触发参数 → 降级 manual 的同形族（原 once 格式非法 / cron 段数或字段越界
+// 两条用例合并为表驱动）：统一判据 = triggerFilled=false + triggerType 降 manual
+// + 必带追问；schedule 行额外要求 triggerConfig 清空 + warnings 含 cron。
+REGISTER_TEST(draft_bad_trigger_params_downgrade_table,
+              "草稿: once 格式非法 / cron 非法 → 降级 manual + 追问（表驱动）", {
+    enum Mode { OnceLocal, Cron };
+    struct Row {
+        Mode mode;
+        const char* bad;   // 需要注入的非法值
+        const char* goal;
+        bool expectCronWarning;  // schedule 行须同时带 cron warning 与空 triggerConfig
+    };
+    const Row rows[] = {
+        {OnceLocal, "明天八点", "到点提醒我。", false},
+        {OnceLocal, "2099-13-04 08:30", "到点提醒我。", false},   // 月越界
+        {OnceLocal, "2099-02-30 08:30", "到点提醒我。", false},   // 日越界
+        {OnceLocal, "2099-03-04 8:30", "到点提醒我。", false},    // 非零填充
+        {Cron, "0 8 * *", "每天八点查热榜。", true},             // 段数错
+        {Cron, "99 8 * * *", "每天八点查热榜。", true},          // 字段越界
+        {Cron, "0 25 * * *", "每天八点查热榜。", true},          // 字段越界
+        {Cron, "0 8 * * abc", "每天八点查热榜。", true},         // 非数字字段
+    };
+    for (const Row& row : rows) {
+        const bool once = row.mode == OnceLocal;
         const std::string json =
-            std::string(R"({"goal":"到点提醒我。","contextNote":"","triggerType":)"
-                        R"("once","cron":"","onceLocal":")") +
-            bad +
+            std::string(R"({"goal":")") + row.goal +
+            R"(","contextNote":"","triggerType":")" +
+            (once ? "once" : "schedule") + R"(","cron":")" +
+            (once ? std::string() : std::string(row.bad)) + R"(","onceLocal":")" +
+            (once ? std::string(row.bad) : std::string()) +
             R"(","maxIterations":10,"allowDestructive":false,"needsUserInput":[]})";
         auto r = parseTaskDraft(json, {});
-        DOCTEST_REQUIRE(r.isOk());
-        DOCTEST_CHECK(!r.value().triggerFilled);
-        DOCTEST_CHECK_EQ(r.value().draft.triggerType, std::string("manual"));
-        DOCTEST_CHECK(hasNeedContaining(r.value(), "时间"));
-    }
-    return true;
-})
-
-// ---- schedule / triggerType / event 的降级 ----
-
-REGISTER_TEST(draft_bad_cron_downgrades,
-              "草稿: cron 段数错或字段越界 → 降级 manual + warnings", {
-    for (const char* bad : {"0 8 * *", "99 8 * * *", "0 25 * * *", "0 8 * * abc"}) {
-        const std::string json =
-            std::string(R"({"goal":"每天八点查热榜。","contextNote":"","triggerType":)"
-                        R"("schedule","cron":")") +
-            bad +
-            R"(","onceLocal":"","maxIterations":10,"allowDestructive":false,)"
-            R"("needsUserInput":[]})";
-        auto r = parseTaskDraft(json, {});
-        DOCTEST_REQUIRE(r.isOk());
-        DOCTEST_CHECK(!r.value().triggerFilled);
-        DOCTEST_CHECK_EQ(r.value().draft.triggerType, std::string("manual"));
-        DOCTEST_CHECK(r.value().draft.triggerConfig.empty());
-        DOCTEST_CHECK(hasWarningContaining(r.value(), "cron"));
-        DOCTEST_CHECK(hasNeedContaining(r.value(), "cron"));
+        DOCTEST_REQUIRE_MESSAGE(r.isOk(), row.bad);
+        DOCTEST_CHECK_MESSAGE(!r.value().triggerFilled, row.bad);
+        DOCTEST_CHECK_MESSAGE(r.value().draft.triggerType == std::string("manual"),
+                              row.bad);
+        if (row.expectCronWarning) {
+            DOCTEST_CHECK_MESSAGE(r.value().draft.triggerConfig.empty(), row.bad);
+            DOCTEST_CHECK_MESSAGE(hasWarningContaining(r.value(), "cron"), row.bad);
+            DOCTEST_CHECK_MESSAGE(hasNeedContaining(r.value(), "cron"), row.bad);
+        } else {
+            DOCTEST_CHECK_MESSAGE(hasNeedContaining(r.value(), "时间"), row.bad);
+        }
     }
     return true;
 })

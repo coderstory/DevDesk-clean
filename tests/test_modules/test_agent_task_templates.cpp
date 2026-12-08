@@ -141,68 +141,41 @@ REGISTER_TEST(agent_task_tpl_table_shape,
     return true;
 })
 
-// 模板一：日报草稿——每天 18:00 定时，git.log 汇总 + fs.write 落笔记目录
-REGISTER_TEST(agent_task_tpl_daily_report,
-              "出厂模板·日报草稿：cron 钉 0 18 * * * 且合法；工具引用全在注册清单", {
+// 模板 1~3 字段与工具引用（原 3 条同形用例合并为表驱动）：名称/cron 钉值/触发型/
+// 提示词非空/引用工具全在注册清单——每行判据原样保留。
+REGISTER_TEST(agent_task_tpl_basic_table,
+              "出厂模板 1~3：名称与 cron 钉值合法；工具引用全在注册清单", {
     AgentToolRegistration tools;
-    const auto& tpl = module::agent::kTaskTemplates[0];
-    DOCTEST_CHECK_EQ(tpl.name, std::string("日报草稿"));
-    DOCTEST_CHECK_MESSAGE(tpl.goal != nullptr && tpl.goal[0] != '\0',
-                          "提示词为空");
-    DOCTEST_CHECK_EQ(tpl.triggerType, std::string("schedule"));
-    DOCTEST_CHECK_EQ(tpl.cron, std::string("0 18 * * *"));
-    DOCTEST_CHECK(module::agent::parseCron(tpl.cron).isOk());
-
-    const auto refs = toolRefsIn(tpl.goal);
-    DOCTEST_CHECK_MESSAGE(!refs.empty(), "提示词未引用任何工具");
+    struct Row {
+        int index;
+        const char* name;
+        const char* cron;
+    };
+    const Row rows[] = {
+        // 模板一：日报草稿——每天 18:00，git.log 汇总 + fs.write 落笔记目录
+        {0, "日报草稿", "0 18 * * *"},
+        // 模板二：测试环境巡检——每天 9:00，bash.run curl 探测 + 异常 app.notify
+        {1, "测试环境巡检", "0 9 * * *"},
+        // 模板三：Profile 可用性巡检——每天 9:00，claude.test_connection 逐档检测
+        {2, "Profile 可用性巡检", "0 9 * * *"},
+    };
     const auto registered = registeredToolNames();
-    for (const auto& r : refs) {
-        DOCTEST_CHECK_MESSAGE(registered.count(r) > 0,
-                              "提示词引用了未注册工具: " + r);
-    }
-    return true;
-})
+    for (const Row& row : rows) {
+        const auto& tpl = module::agent::kTaskTemplates[row.index];
+        DOCTEST_CHECK_MESSAGE(tpl.name == std::string(row.name), row.name);
+        DOCTEST_CHECK_MESSAGE(tpl.goal != nullptr && tpl.goal[0] != '\0',
+                              std::string(row.name) + " 提示词为空");
+        DOCTEST_CHECK_MESSAGE(tpl.triggerType == std::string("schedule"), row.name);
+        DOCTEST_CHECK_MESSAGE(tpl.cron == std::string(row.cron), row.name);
+        DOCTEST_CHECK_MESSAGE(module::agent::parseCron(tpl.cron).isOk(), row.name);
 
-// 模板二：测试环境巡检——每天 9:00 定时，bash.run curl 探测 + 异常 app.notify 置顶提醒
-REGISTER_TEST(agent_task_tpl_env_inspect,
-              "出厂模板·测试环境巡检：cron 钉 0 9 * * * 且合法；工具引用全在注册清单", {
-    AgentToolRegistration tools;
-    const auto& tpl = module::agent::kTaskTemplates[1];
-    DOCTEST_CHECK_EQ(tpl.name, std::string("测试环境巡检"));
-    DOCTEST_CHECK_MESSAGE(tpl.goal != nullptr && tpl.goal[0] != '\0',
-                          "提示词为空");
-    DOCTEST_CHECK_EQ(tpl.triggerType, std::string("schedule"));
-    DOCTEST_CHECK_EQ(tpl.cron, std::string("0 9 * * *"));
-    DOCTEST_CHECK(module::agent::parseCron(tpl.cron).isOk());
-
-    const auto refs = toolRefsIn(tpl.goal);
-    DOCTEST_CHECK_MESSAGE(!refs.empty(), "提示词未引用任何工具");
-    const auto registered = registeredToolNames();
-    for (const auto& r : refs) {
-        DOCTEST_CHECK_MESSAGE(registered.count(r) > 0,
-                              "提示词引用了未注册工具: " + r);
-    }
-    return true;
-})
-
-// 模板三：Profile 可用性巡检——每天 9:00 定时，claude.test_connection 逐档检测
-REGISTER_TEST(agent_task_tpl_profile_inspect,
-              "出厂模板·Profile 可用性巡检：cron 钉 0 9 * * * 且合法；工具引用全在注册清单", {
-    AgentToolRegistration tools;
-    const auto& tpl = module::agent::kTaskTemplates[2];
-    DOCTEST_CHECK_EQ(tpl.name, std::string("Profile 可用性巡检"));
-    DOCTEST_CHECK_MESSAGE(tpl.goal != nullptr && tpl.goal[0] != '\0',
-                          "提示词为空");
-    DOCTEST_CHECK_EQ(tpl.triggerType, std::string("schedule"));
-    DOCTEST_CHECK_EQ(tpl.cron, std::string("0 9 * * *"));
-    DOCTEST_CHECK(module::agent::parseCron(tpl.cron).isOk());
-
-    const auto refs = toolRefsIn(tpl.goal);
-    DOCTEST_CHECK_MESSAGE(!refs.empty(), "提示词未引用任何工具");
-    const auto registered = registeredToolNames();
-    for (const auto& r : refs) {
-        DOCTEST_CHECK_MESSAGE(registered.count(r) > 0,
-                              "提示词引用了未注册工具: " + r);
+        const auto refs = toolRefsIn(tpl.goal);
+        DOCTEST_CHECK_MESSAGE(!refs.empty(),
+                              std::string(row.name) + " 提示词未引用任何工具");
+        for (const auto& r : refs) {
+            DOCTEST_CHECK_MESSAGE(registered.count(r) > 0,
+                                  std::string(row.name) + " 引用了未注册工具: " + r);
+        }
     }
     return true;
 })
