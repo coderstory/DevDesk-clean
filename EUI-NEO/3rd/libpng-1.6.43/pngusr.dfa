@@ -12,3 +12,17 @@
 # @# define PNG_USER_HEIGHT_MAX 65535
 # @# define PNG_USER_CHUNK_CACHE_MAX 256
 # @# define PNG_USER_CHUNK_MALLOC_MAX 640000
+
+# need#561 B8-B：裁剪零引用的 ancillary chunk（整仓 grep 零调用，screenshot/wallpaper
+# 探针只用简化 API）。保留 tRNS/bKGD/gAMA/cHRM/sRGB/sBIT/pHYs/PLTE 与 iCCP 以外的
+# 主链（简化读写 API 的 requires 集）。
+chunk tEXt off
+chunk zTXt off
+chunk iTXt off
+chunk tIME off
+chunk hIST off
+chunk sPLT off
+chunk pCAL off
+chunk sCAL off
+chunk oFFs off
+chunk eXIf off

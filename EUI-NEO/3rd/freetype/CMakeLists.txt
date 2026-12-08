@@ -388,13 +388,8 @@ set(BASE_SRCS
   src/base/ftbitmap.c
   src/base/ftinit.c
   src/base/ftmm.c
-  src/bdf/bdf.c
   src/cff/cff.c
-  src/cid/type1cid.c
   src/gzip/ftgzip.c
-  src/lzw/ftlzw.c
-  src/pcf/pcf.c
-  src/pfr/pfr.c
   src/psaux/psaux.c
   src/pshinter/pshinter.c
   src/psnames/psnames.c
@@ -404,9 +399,7 @@ set(BASE_SRCS
   src/smooth/smooth.c
   src/svg/svg.c
   src/truetype/truetype.c
-  src/type1/type1.c
   src/type42/type42.c
-  src/winfonts/winfnt.c
 )
 
 if (WIN32)
