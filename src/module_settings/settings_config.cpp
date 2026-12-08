@@ -545,7 +545,7 @@ core::Result<std::optional<platform::json::JsonValue>> readJsonRow(
     return core::Result<std::optional<platform::json::JsonValue>>::ok(v.value());
 }
 
-// 类型不符 = 不动目标（沿用默认），与原 `if (isX()) assign` 语义一致。
+// 类型不符 = 不动目标（沿用默认值）。
 core::Result<bool> readBool(const std::vector<core::appconfig::Entry>& rows,
                             const char* topKey, bool& out) {
     auto v = readJsonRow(rows, topKey);

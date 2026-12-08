@@ -189,8 +189,8 @@ struct CardDrawArgs {
     // 说明文案可容 2 行、模块网格降 2 列（review 260 P2-2 / P3-2）
     bool narrow = false;
 
-    // 卡片绘制函数共用的 7 个入参视图。12 张卡开头都是逐字相同的 7 行解包；
-    // 用结构化绑定 `auto [ui, id, w, h, t, in, a] = args.ctx();` 换掉。
+    // 卡片绘制函数共用的 7 个入参视图：结构化绑定
+    // `auto [ui, id, w, h, t, in, a] = args.ctx();` 替代手写解包。
     struct Ctx {
         eui::Ui& ui;
         const std::string& id;
@@ -203,9 +203,8 @@ struct CardDrawArgs {
     Ctx ctx() const { return {ui, id, w, h, t, in, a}; }
 };
 
-// 设置卡统一底（白卡 + Sm 阴影 + 1px 描边）：13 张卡此前逐字重复同一段 lossless
-// 链；阴影参数与 ui_kit::cardFrame 的 panelShadow 不同（这里 3/1/0.04/0.02），
-// 合并会改视觉，故只收敛副本、不换实现。
+// 设置卡统一底（白卡 + Sm 阴影 + 1px 描边）：阴影参数与 ui_kit::cardFrame 的
+// panelShadow 不同（这里 3/1/0.04/0.02），合并会改视觉，故不换实现。
 void drawCardBg(eui::Ui& ui, const std::string& id, float w, float h,
                 const core::theme::Tokens& t,
                 const components::theme::ThemeColorTokens& compTheme);

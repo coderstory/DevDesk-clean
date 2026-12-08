@@ -1,6 +1,5 @@
-// markdown 视图状态的 app_config 表存取（接口见 md_view_state.h）。
-// 整份状态存为 app_config 一行（键 markdown_view_state），原 JSON 文件已退役、不迁移；
-// 单写者（markdown 模块页）且整存整取，故不按顶层键拆行。
+// markdown 视图状态存取（接口见 md_view_state.h）：整份状态存 ui_view_state 表
+// 「markdown」一行；单写者（markdown 模块页）且整存整取，故不按顶层键拆行。
 #include "module_markdown/md_view_state.h"
 
 #include <utility>
