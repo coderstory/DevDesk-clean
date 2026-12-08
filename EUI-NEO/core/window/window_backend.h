@@ -15,10 +15,6 @@ Handle createWindow(const WindowCreateRequest& request);
 void destroyWindow(Handle window);
 /** @brief 查询后端对应的原生互操作句柄，不转移其所有权。 */
 NativeWindowInfo nativeWindowInfo(Handle window);
-#if defined(EUI_WINDOW_BACKEND_SDL2)
-/** @brief 查询 SDL2 Linux X11 窗口的 Xft.dpi / 96 缩放；非 X11 后端返回 0。 */
-float x11ContentScale(Handle window);
-#endif
 
 /** @brief 查询当前图形上下文的缓存身份。 */
 ContextKey currentContextKey();

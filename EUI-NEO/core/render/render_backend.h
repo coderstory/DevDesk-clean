@@ -353,7 +353,6 @@ protected:
 
 std::unique_ptr<RenderBackend> createRenderBackend(core::window::Handle window, RenderBackend* shareBackend = nullptr, bool transparent = false);
 core::window::RenderApi windowRenderApi();
-void initializeRenderBackendLoader();
 
 RenderBackend*& activeRenderBackendSlot();
 RenderBackend* activeRenderBackend();

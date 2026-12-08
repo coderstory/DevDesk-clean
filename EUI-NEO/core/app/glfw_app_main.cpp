@@ -710,7 +710,6 @@ GLFWwindow* findModalChildWindow(app::DslWindowManager<ManagedWindow>& windows) 
 
 int eui_app_run() {
     core::platform::repairCurrentWorkingDirectory();
-    core::render::initializeRenderBackendLoader();
     // 必须在 glfwInit() 之前：glfwInit() 内部会跑一次 NSApp 启动循环，
     // 启动期的「Finder 双击打开」事件在那里就可能到达，晚装会丢事件。
     core::platform::installOpenFileHandler();

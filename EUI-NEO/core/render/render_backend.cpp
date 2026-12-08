@@ -44,8 +44,6 @@ const RenderFrameStats& lastRenderFrameStats() {
     return lastRenderFrameStatsSlot();
 }
 
-void initializeRenderBackendLoader() {}
-
 core::window::RenderApi windowRenderApi() {
     return core::window::RenderApi::OpenGL;
 }
