@@ -67,28 +67,17 @@
  #define GLFW_NSGL_LIBRARY_CONTEXT_STATE
 #endif
 
-#if defined(_GLFW_WAYLAND)
- #include "wl_platform.h"
- #define GLFW_EXPOSE_NATIVE_WAYLAND
-#else
- #define GLFW_WAYLAND_WINDOW_STATE
- #define GLFW_WAYLAND_MONITOR_STATE
- #define GLFW_WAYLAND_CURSOR_STATE
- #define GLFW_WAYLAND_LIBRARY_WINDOW_STATE
-#endif
+#define GLFW_WAYLAND_WINDOW_STATE
+#define GLFW_WAYLAND_MONITOR_STATE
+#define GLFW_WAYLAND_CURSOR_STATE
+#define GLFW_WAYLAND_LIBRARY_WINDOW_STATE
 
-#if defined(_GLFW_X11)
- #include "x11_platform.h"
- #define GLFW_EXPOSE_NATIVE_X11
- #define GLFW_EXPOSE_NATIVE_GLX
-#else
- #define GLFW_X11_WINDOW_STATE
- #define GLFW_X11_MONITOR_STATE
- #define GLFW_X11_CURSOR_STATE
- #define GLFW_X11_LIBRARY_WINDOW_STATE
- #define GLFW_GLX_CONTEXT_STATE
- #define GLFW_GLX_LIBRARY_CONTEXT_STATE
-#endif
+#define GLFW_X11_WINDOW_STATE
+#define GLFW_X11_MONITOR_STATE
+#define GLFW_X11_CURSOR_STATE
+#define GLFW_X11_LIBRARY_WINDOW_STATE
+#define GLFW_GLX_CONTEXT_STATE
+#define GLFW_GLX_LIBRARY_CONTEXT_STATE
 
 #include "null_joystick.h"
 
@@ -106,16 +95,8 @@
  #define GLFW_COCOA_LIBRARY_JOYSTICK_STATE
 #endif
 
-#if (defined(_GLFW_X11) || defined(_GLFW_WAYLAND)) && defined(__linux__)
- #define GLFW_BUILD_LINUX_JOYSTICK
-#endif
-
-#if defined(GLFW_BUILD_LINUX_JOYSTICK)
- #include "linux_joystick.h"
-#else
- #define GLFW_LINUX_JOYSTICK_STATE
- #define GLFW_LINUX_LIBRARY_JOYSTICK_STATE
-#endif
+#define GLFW_LINUX_JOYSTICK_STATE
+#define GLFW_LINUX_LIBRARY_JOYSTICK_STATE
 
 #define GLFW_PLATFORM_WINDOW_STATE \
         GLFW_WIN32_WINDOW_STATE \
@@ -206,7 +187,4 @@
  #define GLFW_BUILD_POSIX_MODULE
 #endif
 
-#if defined(_GLFW_WAYLAND) || defined(_GLFW_X11)
- #define GLFW_BUILD_POSIX_POLL
-#endif
 

@@ -43,69 +43,6 @@ if (GLFW_BUILD_WIN32)
                                 wgl_context.c)
 endif()
 
-if (GLFW_BUILD_X11)
-    target_compile_definitions(glfw PRIVATE _GLFW_X11)
-    target_sources(glfw PRIVATE x11_platform.h xkb_unicode.h x11_init.c
-                                x11_monitor.c x11_window.c xkb_unicode.c
-                                glx_context.c)
-endif()
-
-if (GLFW_BUILD_WAYLAND)
-    target_compile_definitions(glfw PRIVATE _GLFW_WAYLAND)
-    target_sources(glfw PRIVATE wl_platform.h xkb_unicode.h wl_init.c
-                                wl_monitor.c wl_window.c xkb_unicode.c)
-endif()
-
-if (GLFW_BUILD_X11 OR GLFW_BUILD_WAYLAND)
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_sources(glfw PRIVATE linux_joystick.h linux_joystick.c)
-    endif()
-    target_sources(glfw PRIVATE posix_poll.h posix_poll.c)
-endif()
-
-if (GLFW_BUILD_WAYLAND)
-    include(CheckIncludeFiles)
-    include(CheckFunctionExists)
-    check_function_exists(memfd_create HAVE_MEMFD_CREATE)
-    if (HAVE_MEMFD_CREATE)
-        target_compile_definitions(glfw PRIVATE HAVE_MEMFD_CREATE)
-    endif()
-
-    find_program(WAYLAND_SCANNER_EXECUTABLE NAMES wayland-scanner)
-    if (NOT WAYLAND_SCANNER_EXECUTABLE)
-        message(FATAL_ERROR "Failed to find wayland-scanner")
-    endif()
-
-    macro(generate_wayland_protocol protocol_file)
-        set(protocol_path "${GLFW_SOURCE_DIR}/deps/wayland/${protocol_file}")
-
-        string(REGEX REPLACE "\\.xml$" "-client-protocol.h" header_file ${protocol_file})
-        string(REGEX REPLACE "\\.xml$" "-client-protocol-code.h" code_file ${protocol_file})
-
-        add_custom_command(OUTPUT ${header_file}
-            COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" client-header "${protocol_path}" ${header_file}
-            DEPENDS "${protocol_path}"
-            VERBATIM)
-
-        add_custom_command(OUTPUT ${code_file}
-            COMMAND "${WAYLAND_SCANNER_EXECUTABLE}" private-code "${protocol_path}" ${code_file}
-            DEPENDS "${protocol_path}"
-            VERBATIM)
-
-        target_sources(glfw PRIVATE ${header_file} ${code_file})
-    endmacro()
-
-    generate_wayland_protocol("wayland.xml")
-    generate_wayland_protocol("viewporter.xml")
-    generate_wayland_protocol("xdg-shell.xml")
-    generate_wayland_protocol("idle-inhibit-unstable-v1.xml")
-    generate_wayland_protocol("pointer-constraints-unstable-v1.xml")
-    generate_wayland_protocol("relative-pointer-unstable-v1.xml")
-    generate_wayland_protocol("fractional-scale-v1.xml")
-    generate_wayland_protocol("xdg-activation-v1.xml")
-    generate_wayland_protocol("xdg-decoration-unstable-v1.xml")
-endif()
-
 if (WIN32 AND GLFW_BUILD_SHARED_LIBRARY)
     configure_file(glfw.rc.in glfw.rc @ONLY)
     target_sources(glfw PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/glfw.rc")
@@ -155,67 +92,6 @@ if (GLFW_BUILD_COCOA)
 
     set(glfw_PKG_DEPS "")
     set(glfw_PKG_LIBS "-framework Cocoa -framework IOKit -framework CoreFoundation")
-endif()
-
-if (GLFW_BUILD_WAYLAND)
-    include(FindPkgConfig)
-
-    pkg_check_modules(Wayland REQUIRED
-        wayland-client>=0.2.7
-        wayland-cursor>=0.2.7
-        wayland-egl>=0.2.7
-        xkbcommon>=0.5.0)
-
-    target_include_directories(glfw PRIVATE ${Wayland_INCLUDE_DIRS})
-
-    if (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        find_package(EpollShim)
-        if (EPOLLSHIM_FOUND)
-            target_include_directories(glfw PRIVATE ${EPOLLSHIM_INCLUDE_DIRS})
-            target_link_libraries(glfw PRIVATE ${EPOLLSHIM_LIBRARIES})
-        endif()
-    endif()
-endif()
-
-if (GLFW_BUILD_X11)
-    find_package(X11 REQUIRED)
-    target_include_directories(glfw PRIVATE "${X11_X11_INCLUDE_PATH}")
-
-    # Check for XRandR (modern resolution switching and gamma control)
-    if (NOT X11_Xrandr_INCLUDE_PATH)
-        message(FATAL_ERROR "RandR headers not found; install libxrandr development package")
-    endif()
-    target_include_directories(glfw PRIVATE "${X11_Xrandr_INCLUDE_PATH}")
-
-    # Check for Xinerama (legacy multi-monitor support)
-    if (NOT X11_Xinerama_INCLUDE_PATH)
-        message(FATAL_ERROR "Xinerama headers not found; install libxinerama development package")
-    endif()
-    target_include_directories(glfw PRIVATE "${X11_Xinerama_INCLUDE_PATH}")
-
-    # Check for Xkb (X keyboard extension)
-    if (NOT X11_Xkb_INCLUDE_PATH)
-        message(FATAL_ERROR "XKB headers not found; install X11 development package")
-    endif()
-    target_include_directories(glfw PRIVATE "${X11_Xkb_INCLUDE_PATH}")
-
-    # Check for Xcursor (cursor creation from RGBA images)
-    if (NOT X11_Xcursor_INCLUDE_PATH)
-        message(FATAL_ERROR "Xcursor headers not found; install libxcursor development package")
-    endif()
-    target_include_directories(glfw PRIVATE "${X11_Xcursor_INCLUDE_PATH}")
-
-    # Check for XInput (modern HID input)
-    if (NOT X11_Xi_INCLUDE_PATH)
-        message(FATAL_ERROR "XInput headers not found; install libxi development package")
-    endif()
-    target_include_directories(glfw PRIVATE "${X11_Xi_INCLUDE_PATH}")
-
-    # Check for X Shape (custom window input shape)
-    if (NOT X11_Xshape_INCLUDE_PATH)
-        message(FATAL_ERROR "X Shape headers not found; install libxext development package")
-    endif()
-    target_include_directories(glfw PRIVATE "${X11_Xshape_INCLUDE_PATH}")
 endif()
 
 if (UNIX AND NOT APPLE)
@@ -366,7 +242,3 @@ if (GLFW_INSTALL)
             LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 endif()
 
-
-if (GLFW_BUILD_X11)
-    target_compile_definitions(glfw PUBLIC EUI_GLFW_X11_IME_POSITION=1)
-endif()
