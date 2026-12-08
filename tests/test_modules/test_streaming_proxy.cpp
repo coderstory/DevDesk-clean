@@ -377,6 +377,27 @@ ClientStreamResult clientPostStream(httplib::Client& cli,
     return out;
 }
 
+// 代理端到端骨架：随机端口监听 + 路由挂上游 base + profile provider 回吐测试
+// Profile。start() 失败由调用方 REQUIRE（断言不能进构造函数）。析构兜底 stop()，
+// 早退路径也保证监听 socket 已关；router 声明在 proxy 之后，先析构。
+struct ProxyHarness {
+    platform::http::Server proxy;
+    module::claude::ProxyRouter router;
+
+    ProxyHarness(module::claude::ClaudeService& svc,
+                 const std::string& upstreamBase)
+        : proxy("127.0.0.1", 0), router(svc, proxy) {
+        router.setProfileProvider([upstreamBase]() {
+            return core::Result<Profile>::ok(makeProfile(upstreamBase));
+        });
+        router.registerRoutes();
+    }
+    ~ProxyHarness() { proxy.stop(); }
+    bool start() { return proxy.start(); }
+    void stop() { proxy.stop(); }
+    int port() const { return proxy.actualPort(); }
+};
+
 } // namespace
 
 REGISTER_TEST(streaming_wants_stream_detection,
@@ -679,16 +700,10 @@ REGISTER_TEST(streaming_proxy_end_to_end_sse,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(15, 0);
 
     auto res = clientPostStream(cli, "/v1/messages",
@@ -702,7 +717,7 @@ REGISTER_TEST(streaming_proxy_end_to_end_sse,
     DOCTEST_CHECK(sseOrderOk(res.body, 4));
     DOCTEST_CHECK_EQ(upstream.lastApiKey(), std::string("sk-ant-test-key"));
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })
@@ -718,16 +733,10 @@ REGISTER_TEST(streaming_proxy_forwards_error_status,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(10, 0);
 
     auto res = clientPostStream(cli, "/v1/messages", R"({"stream":true})", false);
@@ -736,7 +745,7 @@ REGISTER_TEST(streaming_proxy_forwards_error_status,
     DOCTEST_CHECK_EQ(res.status, 401);
     DOCTEST_CHECK(res.body.find("upstream error") != std::string::npos);
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })
@@ -756,16 +765,10 @@ REGISTER_TEST(streaming_proxy_client_disconnect_cancels_upstream,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(15, 0);
 
     auto res = clientPostStream(cli, "/v1/messages", R"({"stream":true})",
@@ -779,7 +782,7 @@ REGISTER_TEST(streaming_proxy_client_disconnect_cancels_upstream,
     DOCTEST_CHECK(stopped);
     DOCTEST_CHECK(upstream.emitted() < many.size());
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })
@@ -807,16 +810,10 @@ REGISTER_TEST(streaming_proxy_idle_watchdog_cuts_stalled_upstream,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(10, 0);
 
     const auto t0 = steady_clock::now();
@@ -838,7 +835,7 @@ REGISTER_TEST(streaming_proxy_idle_watchdog_cuts_stalled_upstream,
     // CI 慢化 3× 仍在界内；看门狗没触发则要等满 stallMs 自然收尾，必越界红。
     DOCTEST_CHECK(elapsed < stallMs);
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })
@@ -860,16 +857,10 @@ REGISTER_TEST(streaming_proxy_idle_watchdog_spares_slow_stream,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(15, 0);
 
     auto res = clientPostStream(cli, "/v1/messages", R"({"stream":true})",
@@ -881,7 +872,7 @@ REGISTER_TEST(streaming_proxy_idle_watchdog_spares_slow_stream,
     DOCTEST_CHECK(res.body.find("upstream_stream_error") == std::string::npos);
     DOCTEST_CHECK(sseOrderOk(res.body, 12));
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })
@@ -895,16 +886,10 @@ REGISTER_TEST(streaming_proxy_buffered_path_unaffected,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(10, 0);
 
     auto res = cli.Get("/v1/models");
@@ -919,7 +904,7 @@ REGISTER_TEST(streaming_proxy_buffered_path_unaffected,
     DOCTEST_CHECK_FALSE(module::claude::ProxyRouter::shouldUseStreaming(
         "/v1/models", R"({"stream":true})"));
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })
@@ -1094,16 +1079,10 @@ REGISTER_TEST(streaming_stats_end_to_end,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(15, 0);
     auto res = clientPostStream(cli, "/v1/messages",
                                 R"({"model":"claude-sonnet-4-5","stream":true})",
@@ -1121,7 +1100,7 @@ REGISTER_TEST(streaming_stats_end_to_end,
         DOCTEST_CHECK_EQ(s.activeStreams, 0);
     }
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     core::proxy_stats::resetForTest();
     return true;
@@ -1231,17 +1210,11 @@ REGISTER_TEST(streaming_proxy_stop_unblocks_inflight_stream,
 
     StreamEnv env;
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
     std::atomic<bool> gotFirstChunk{false};
-    const int proxyPort = proxy.actualPort();
+    const int proxyPort = h.port();
     std::thread client([proxyPort, &gotFirstChunk] {
         httplib::Client cli("127.0.0.1", proxyPort);
         cli.set_read_timeout(30, 0);
@@ -1263,7 +1236,7 @@ REGISTER_TEST(streaming_proxy_stop_unblocks_inflight_stream,
 
     const auto t0 = steady_clock::now();
     env.svc().cancelActiveStreams();
-    proxy.stop();
+    h.stop();
     const auto stopMs = duration_cast<milliseconds>(
         steady_clock::now() - t0).count();
     DOCTEST_CHECK(stopMs < 2000);
@@ -1634,16 +1607,10 @@ REGISTER_TEST(proxy_writes_call_log_usage_for_streaming_path,
 
     MigratedStreamEnv env("streaming");
 
-    platform::http::Server proxy("127.0.0.1", 0);
-    module::claude::ProxyRouter router(env.svc(), proxy);
-    const std::string upstreamBase = upstream.baseUrl();
-    router.setProfileProvider([upstreamBase]() {
-        return core::Result<Profile>::ok(makeProfile(upstreamBase));
-    });
-    router.registerRoutes();
-    DOCTEST_REQUIRE(proxy.start());
+    ProxyHarness h(env.svc(), upstream.baseUrl());
+    DOCTEST_REQUIRE(h.start());
 
-    httplib::Client cli("127.0.0.1", proxy.actualPort());
+    httplib::Client cli("127.0.0.1", h.port());
     cli.set_read_timeout(15, 0);
     auto res = clientPostStream(cli, "/v1/messages",
                                 R"({"model":"claude-sonnet-4-5","stream":true})",
@@ -1672,7 +1639,7 @@ REGISTER_TEST(proxy_writes_call_log_usage_for_streaming_path,
     // 首页图表纵轴读的就是这一列：必须 > 0，否则有数据也不画图
     DOCTEST_CHECK(outTokens > 0);
 
-    proxy.stop();
+    h.stop();
     upstream.stop();
     return true;
 })

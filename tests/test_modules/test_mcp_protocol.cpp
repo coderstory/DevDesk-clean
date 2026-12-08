@@ -253,93 +253,61 @@ REGISTER_TEST(mcp_protocol_initialize_notification_no_session,
     return true;
 })
 
-REGISTER_TEST(mcp_protocol_session_unknown_404_and_missing_session_400,
-              "mcp protocol: 未知 session 404；缺 session 头 400（收口批）；已知 session 放行", {
-    Fixture fixture;
-    std::string newId;
+// 防：会话门禁三处口径漂移——未知 session 未先于 JSON 解析判 404、缺 session 头的
+// 非 initialize 请求被放行（会话记账被绕过）、任何非 initialize 方法误产出新 session
+// id。三族同一个调用形状（handlePost + session 头 + 期望 status），合成一张矩阵：
+// 每行各起独立 Fixture（会话数断言才可确定），sessionMode 0=无头 / 1=伪造 / 2=真会话。
+REGISTER_TEST(mcp_protocol_session_gate_matrix,
+              "mcp protocol: session 门禁矩阵（未知 404 / 缺头 400 / initialize 豁免且唯一建会话）", {
+    struct Case {
+        const char* desc;
+        int sessionMode;           // 0 无头, 1 伪造, 2 先开真会话
+        const char* body;
+        int expectStatus;
+        bool expectBodyEmpty;
+        bool expectNotificationOnly;
+        bool expectNewSession;      // true = 本行应产出新 session（仅 initialize）
+    };
+    const char* kPing = R"({"jsonrpc":"2.0","id":1,"method":"ping"})";
+    const char* kNote = R"({"jsonrpc":"2.0","method":"notifications/initialized"})";
+    const char* kInit = R"({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}})";
+    const Case cases[] = {
+        // 未知 session 先于任何 JSON 解析判掉（body 故意用合法 ping）
+        {"unknown-session-404", 1, kPing, 404, true, false, false},
+        // 不带 session 的非 initialize：400（收口批，原「无状态放行」口径废止）
+        {"missing-session-ping-400", 0, kPing, 400, true, false, false},
+        // 通知同样须带会话：门禁不因无 id 放行
+        {"missing-session-notification-400", 0, kNote, 400, true, false, false},
+        // initialize 豁免：无头照常协商并建会话（唯一产出新 id 的方法）
+        {"initialize-exempt-creates-session", 0, kInit, 200, false, false, true},
+        // 已知 session 的非 initialize：200、不另产新 id、会话保持
+        {"known-session-ping-200", 2, kPing, 200, false, false, false},
+    };
+    for (const auto& c : cases) {
+        Fixture fixture;
+        std::string newId = "stale";
+        std::string header;
+        if (c.sessionMode == 1) header = "no-such-session";
+        if (c.sessionMode == 2) {
+            header = fixture.openSession();
+            DOCTEST_REQUIRE(!header.empty());
+        }
+        auto outcome = fixture.protocol.handlePost(c.body, header, "", newId);
 
-    // 未知 session 先于任何 JSON 解析判掉（body 故意用合法 ping）
-    auto unknown = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"ping"})", "no-such-session", "",
-        newId);
-    DOCTEST_CHECK_EQ(unknown.status, 404);
-    DOCTEST_CHECK_EQ(unknown.body, std::string());
-    DOCTEST_CHECK_FALSE(unknown.notificationOnly);
-    DOCTEST_CHECK_EQ(newId, std::string());
-
-    // 不带 session 的非 initialize：400（收口批,原「无状态放行」口径废止）
-    auto anonymous = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":2,"method":"ping"})", "", "", newId);
-    DOCTEST_CHECK_EQ(anonymous.status, 400);
-    DOCTEST_CHECK_EQ(anonymous.body, std::string());
-    DOCTEST_CHECK_EQ(newId, std::string());
-
-    // 已知 session 放行
-    const std::string session = fixture.openSession();
-    DOCTEST_REQUIRE(!session.empty());
-    auto known = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":3,"method":"ping"})", session, "", newId);
-    DOCTEST_CHECK_EQ(known.status, 200);
-    DOCTEST_CHECK_EQ(newId, std::string());
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_missing_session_400,
-              "mcp protocol: 无 Mcp-Session-Id 的非 initialize 请求 → 400 空 body（通知同）；initialize 豁免", {
-    // 收口批(spec SHOULD + 官方 SDK 400 "Missing session ID")：发了会话的服务,
-    // 不带会话头的非 initialize 请求一律 400,防会话记账被绕过。
-    Fixture fixture;
-    std::string newId = "stale";
-    auto ping = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"ping"})", "", "", newId);
-    DOCTEST_CHECK_EQ(ping.status, 400);
-    DOCTEST_CHECK_EQ(ping.body, std::string());
-    DOCTEST_CHECK_FALSE(ping.notificationOnly);
-    DOCTEST_CHECK_EQ(newId, std::string());
-
-    // 通知（无 id）同样须带会话：门禁不因无 id 放行
-    auto note = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","method":"notifications/initialized"})", "", "",
-        newId);
-    DOCTEST_CHECK_EQ(note.status, 400);
-    DOCTEST_CHECK_EQ(fixture.sessions.size(), std::size_t{0});
-
-    // initialize 豁免：无头照常协商并建会话
-    auto init = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}})", "",
-        "", newId);
-    DOCTEST_CHECK_EQ(init.status, 200);
-    DOCTEST_CHECK_FALSE(newId.empty());
-    DOCTEST_CHECK(fixture.sessions.has(newId));
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_new_session_only_on_initialize,
-              "mcp protocol: 只有 initialize 成功才产出新 session id（其它方法保持空）", {
-    Fixture fixture;
-    std::string newId;
-    // 缺会话头的 ping 在会话门禁 400（收口批）,同样不产出新会话
-    auto anonymous = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"ping"})", "", "", newId);
-    DOCTEST_CHECK_EQ(anonymous.status, 400);
-    DOCTEST_CHECK_EQ(newId, std::string());
-    DOCTEST_CHECK_EQ(fixture.sessions.size(), std::size_t{0});
-
-    auto init = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":2,"method":"initialize","params":{}})", "",
-        "", newId);
-    DOCTEST_CHECK_EQ(init.status, 200);
-    DOCTEST_CHECK_FALSE(newId.empty());
-    DOCTEST_CHECK(fixture.sessions.has(newId));
-
-    // 带会话的非 initialize：200 且不另产新 session id（out 是草稿槽,入口即清,
-    // 用独立 scratch 接,别吃掉待查的 newId）
-    std::string scratch = "scratch";
-    auto ping = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":3,"method":"ping"})", newId, "", scratch);
-    DOCTEST_CHECK_EQ(ping.status, 200);
-    DOCTEST_CHECK_EQ(scratch, std::string());
-    DOCTEST_CHECK(fixture.sessions.has(newId));
+        DOCTEST_CHECK_MESSAGE(outcome.status == c.expectStatus, c.desc);
+        DOCTEST_CHECK_EQ(outcome.notificationOnly, c.expectNotificationOnly);
+        if (c.expectBodyEmpty) DOCTEST_CHECK_EQ(outcome.body, std::string());
+        if (c.expectNewSession) {
+            DOCTEST_CHECK_FALSE(newId.empty());
+            DOCTEST_CHECK(fixture.sessions.has(newId));
+            DOCTEST_CHECK_EQ(fixture.sessions.size(), std::size_t{1});
+        } else {
+            // out 是草稿槽,入口即清——失败行与已知会话行都不许回填
+            DOCTEST_CHECK_EQ(newId, std::string());
+            DOCTEST_CHECK_EQ(fixture.sessions.size(),
+                             static_cast<std::size_t>(c.sessionMode == 2 ? 1 : 0));
+        }
+    }
     return true;
 })
 
@@ -399,187 +367,175 @@ REGISTER_TEST(mcp_protocol_notifications_are_202,
     return true;
 })
 
-REGISTER_TEST(mcp_protocol_batch_array_rejected,
-              "mcp protocol: JSON 数组（批处理）→ 400 -32600 且 id 为 null", {
-    Fixture fixture;
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"([{"jsonrpc":"2.0","id":1,"method":"ping"}])", "", "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 400);
-    DOCTEST_CHECK_FALSE(outcome.notificationOnly);
-    DOCTEST_CHECK_EQ(errorCodeOf(outcome.body), std::int64_t{-32600});
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    DOCTEST_CHECK(root.asObject().get("id").isNull());
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_invalid_json_32700,
-              "mcp protocol: 非法 JSON → 400 -32700 且 id 为 null", {
-    Fixture fixture;
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost("{not json", "", "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 400);
-    DOCTEST_CHECK_EQ(errorCodeOf(outcome.body), std::int64_t{-32700});
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    DOCTEST_CHECK(root.asObject().get("id").isNull());
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_invalid_request_32600,
-              "mcp protocol: 合法 JSON 但非 JSON-RPC 请求（无 method/响应对象/非对象）→ 400 -32600", {
-    Fixture fixture;
-    std::string newId;
-    const char* bodies[] = {
-        R"({"jsonrpc":"2.0","id":1})",                    // 无 method
-        R"({"jsonrpc":"2.0","id":1,"result":{}})",        // 带 id 的响应对象
-        R"("just a string")",                             // 非对象
-        R"({"jsonrpc":"2.0","id":1,"method":42})",        // method 非字符串
+// 防：请求层解析/校验三档拒绝口径漂移——批处理数组（-32600）、非法 JSON（-32700）、
+// 合法 JSON 但非 JSON-RPC 请求（-32600）。三类同一调用形状（无会话 handlePost →
+// 400 空 body + error.code + id=null），合成一张拒绝矩阵；每行注明错因。
+REGISTER_TEST(mcp_protocol_parse_rejection_matrix,
+              "mcp protocol: 请求解析拒绝矩阵（批处理/非法 JSON/非请求对象 → 400 + 错误码 + id null）", {
+    struct Case {
+        const char* desc;
+        const char* body;
+        std::int64_t code;
     };
-    for (const char* body : bodies) {
-        auto outcome = fixture.protocol.handlePost(body, "", "", newId);
-        DOCTEST_CHECK_EQ(outcome.status, 400);
-        DOCTEST_CHECK_EQ(errorCodeOf(outcome.body), std::int64_t{-32600});
+    const Case cases[] = {
+        {"batch-array", R"([{"jsonrpc":"2.0","id":1,"method":"ping"}])", -32600},
+        {"invalid-json", "{not json", -32700},
+        {"no-method", R"({"jsonrpc":"2.0","id":1})", -32600},
+        {"response-object", R"({"jsonrpc":"2.0","id":1,"result":{}})", -32600},
+        {"non-object", R"("just a string")", -32600},
+        {"method-not-string", R"({"jsonrpc":"2.0","id":1,"method":42})", -32600},
+    };
+    for (const auto& c : cases) {
+        Fixture fixture;
+        std::string newId;
+        auto outcome = fixture.protocol.handlePost(c.body, "", "", newId);
+        DOCTEST_CHECK_MESSAGE(outcome.status == 400, c.desc);
+        DOCTEST_CHECK_MESSAGE(!outcome.notificationOnly, c.desc);
+        DOCTEST_CHECK_MESSAGE(errorCodeOf(outcome.body) == c.code, c.desc);
         const auto root = parseBody(outcome.body);
-        DOCTEST_REQUIRE(root.isObject());
-        DOCTEST_CHECK(root.asObject().get("id").isNull());
+        DOCTEST_CHECK_MESSAGE(root.isObject(), c.desc);
+        DOCTEST_CHECK_MESSAGE(root.asObject().get("id").isNull(), c.desc);
     }
     return true;
 })
 
-REGISTER_TEST(mcp_protocol_unknown_method_32601_id_echo,
-              "mcp protocol: 未知方法 → 200 -32601，数字 id 原样回显", {
-    Fixture fixture;
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":7,"method":"tools/unknown"})", fixture.openSession(), "",
-        newId);
-    DOCTEST_CHECK_EQ(outcome.status, 200);
-    DOCTEST_CHECK_EQ(errorCodeOf(outcome.body), std::int64_t{-32601});
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto id = root.asObject().get("id");
-    DOCTEST_REQUIRE(id.isNumber());
-    DOCTEST_CHECK_EQ(id.asInt(), std::int64_t{7});
+// 防：请求/响应回显两档——未知方法须 200 -32601 且数字 id 原样带回；ping 须
+// result 为空对象且字符串 id 原样带回。形状同为「带合法会话 handlePost → 200 →
+// 校验 id 回显 + 结果体」，仅期望结果体不同。
+REGISTER_TEST(mcp_protocol_response_echo_matrix,
+              "mcp protocol: 响应回显矩阵（未知方法 32601 + id / ping 空 result + id）", {
+    struct Case {
+        const char* desc;
+        const char* body;
+        bool expectError;     // true = 断言 error -32601；false = 断言空 result
+        bool idIsString;
+        const char* idString;
+        std::int64_t idNumber;
+    };
+    const Case cases[] = {
+        {"unknown-method-32601", R"({"jsonrpc":"2.0","id":7,"method":"tools/unknown"})",
+         true, false, "", 7},
+        {"ping-empty-result", R"({"jsonrpc":"2.0","id":"ping-1","method":"ping"})", false,
+         true, "ping-1", 0},
+    };
+    for (const auto& c : cases) {
+        Fixture fixture;
+        std::string newId;
+        auto outcome = fixture.protocol.handlePost(c.body, fixture.openSession(), "", newId);
+        DOCTEST_REQUIRE_MESSAGE(outcome.status == 200, c.desc);
+        const auto root = parseBody(outcome.body);
+        DOCTEST_REQUIRE_MESSAGE(root.isObject(), c.desc);
+        const auto id = root.asObject().get("id");
+        if (c.idIsString) {
+            DOCTEST_CHECK_MESSAGE(id.isString(), c.desc);
+            DOCTEST_CHECK_MESSAGE(id.asString() == c.idString, c.desc);
+        } else {
+            DOCTEST_CHECK_MESSAGE(id.isNumber(), c.desc);
+            DOCTEST_CHECK_MESSAGE(id.asInt() == c.idNumber, c.desc);
+        }
+        if (c.expectError) {
+            DOCTEST_CHECK_MESSAGE(errorCodeOf(outcome.body) == std::int64_t{-32601}, c.desc);
+        } else {
+            const auto result = root.asObject().get("result");
+            DOCTEST_REQUIRE_MESSAGE(result.isObject(), c.desc);
+            DOCTEST_CHECK_MESSAGE(result.asObject().keys().empty(), c.desc);
+        }
+    }
     return true;
 })
 
-REGISTER_TEST(mcp_protocol_ping_result_empty_object,
-              "mcp protocol: ping → result 为空对象，字符串 id 原样回显", {
-    Fixture fixture;
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":"ping-1","method":"ping"})", fixture.openSession(), "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 200);
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto result = root.asObject().get("result");
-    DOCTEST_REQUIRE(result.isObject());
-    DOCTEST_CHECK(result.asObject().keys().empty());
-    DOCTEST_CHECK_EQ(strField(root.asObject(), "id"), std::string("ping-1"));
-    return true;
-})
+// 防：tools/list 四个通道口径漂移——排序（name 字典序 + inputSchema 透传）、
+// 单个坏 schema 只跳过自己不拖垮整表、空注册表返回空数组、特殊字符转义后回读一致。
+// 四分支同一调用形状（注册若干工具 → tools/list → 校验 tools 数组），当前分支判定。
+REGISTER_TEST(mcp_protocol_tools_list_matrix,
+              "mcp protocol: tools/list 矩阵（排序/坏 schema 跳过/空表/转义回读）", {
+    enum class Kind { Sorted, SkipInvalid, Empty, Escape };
+    struct Case {
+        const char* desc;
+        Kind kind;
+    };
+    const Case cases[] = {
+        {"sorted", Kind::Sorted},
+        {"skip-invalid-schema", Kind::SkipInvalid},
+        {"empty-registry", Kind::Empty},
+        {"escape-roundtrip", Kind::Escape},
+    };
+    for (const auto& c : cases) {
+        Fixture fixture;
+        switch (c.kind) {
+        case Kind::Sorted: {
+            auto zeta = std::make_shared<StubTool>("zeta_tool", "z");
+            auto alpha = std::make_shared<StubTool>("alpha_tool", "a");
+            auto mid = std::make_shared<StubTool>("mid_tool", "m");
+            zeta->setSchema(R"({"type":"object","properties":{"x":{"type":"string"}}})");
+            DOCTEST_REQUIRE(fixture.tools.registerTool(zeta).isOk());
+            DOCTEST_REQUIRE(fixture.tools.registerTool(alpha).isOk());
+            DOCTEST_REQUIRE(fixture.tools.registerTool(mid).isOk());
+            break;
+        }
+        case Kind::SkipInvalid: {
+            auto good = std::make_shared<StubTool>("good_tool", "ok");
+            auto badJson = std::make_shared<StubTool>("bad_json_tool", "x");
+            badJson->setSchema("not-json");
+            auto badArray = std::make_shared<StubTool>("bad_array_tool", "x");
+            badArray->setSchema("[]");
+            DOCTEST_REQUIRE(fixture.tools.registerTool(good).isOk());
+            DOCTEST_REQUIRE(fixture.tools.registerTool(badJson).isOk());
+            DOCTEST_REQUIRE(fixture.tools.registerTool(badArray).isOk());
+            break;
+        }
+        case Kind::Empty:
+            break;
+        case Kind::Escape: {
+            auto tool = std::make_shared<StubTool>("escape_tool", "x");
+            tool->setDescription("他说\"hi\"\\路径\n第二行\t制表");
+            DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
+            break;
+        }
+        }
 
-REGISTER_TEST(mcp_protocol_tools_list_sorted,
-              "mcp protocol: tools/list 按 name 字典序返回 name/description/inputSchema", {
-    Fixture fixture;
-    auto zeta = std::make_shared<StubTool>("zeta_tool", "z");
-    auto alpha = std::make_shared<StubTool>("alpha_tool", "a");
-    auto mid = std::make_shared<StubTool>("mid_tool", "m");
-    zeta->setSchema(R"({"type":"object","properties":{"x":{"type":"string"}}})");
-    DOCTEST_REQUIRE(fixture.tools.registerTool(zeta).isOk());
-    DOCTEST_REQUIRE(fixture.tools.registerTool(alpha).isOk());
-    DOCTEST_REQUIRE(fixture.tools.registerTool(mid).isOk());
+        std::string newId;
+        auto outcome = fixture.protocol.handlePost(
+            R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})", fixture.openSession(),
+            "", newId);
+        DOCTEST_CHECK_MESSAGE(outcome.status == 200, c.desc);
+        const auto root = parseBody(outcome.body);
+        DOCTEST_REQUIRE_MESSAGE(root.isObject(), c.desc);
+        const auto result = root.asObject().get("result");
+        DOCTEST_REQUIRE_MESSAGE(result.isObject(), c.desc);
+        const auto tools = result.asObject().get("tools");
+        DOCTEST_REQUIRE_MESSAGE(tools.isArray(), c.desc);
 
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})", fixture.openSession(), "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 200);
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto result = root.asObject().get("result");
-    DOCTEST_REQUIRE(result.isObject());
-    const auto tools = result.asObject().get("tools");
-    DOCTEST_REQUIRE(tools.isArray());
-    DOCTEST_REQUIRE_EQ(tools.size(), 3);
-    DOCTEST_CHECK_EQ(strField(tools[0].asObject(), "name"),
-                     std::string("alpha_tool"));
-    DOCTEST_CHECK_EQ(strField(tools[1].asObject(), "name"),
-                     std::string("mid_tool"));
-    DOCTEST_CHECK_EQ(strField(tools[2].asObject(), "name"),
-                     std::string("zeta_tool"));
-    const auto schema = tools[2].asObject().get("inputSchema");
-    DOCTEST_REQUIRE(schema.isObject());
-    DOCTEST_CHECK_EQ(strField(schema.asObject(), "type"), std::string("object"));
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_tools_list_skips_invalid_schema,
-              "mcp protocol: 单个工具 schema 非法只跳过它，其余照常返回（防单坏拖垮整表）", {
-    Fixture fixture;
-    auto good = std::make_shared<StubTool>("good_tool", "ok");
-    auto badJson = std::make_shared<StubTool>("bad_json_tool", "x");
-    badJson->setSchema("not-json");
-    auto badArray = std::make_shared<StubTool>("bad_array_tool", "x");
-    badArray->setSchema("[]");
-    DOCTEST_REQUIRE(fixture.tools.registerTool(good).isOk());
-    DOCTEST_REQUIRE(fixture.tools.registerTool(badJson).isOk());
-    DOCTEST_REQUIRE(fixture.tools.registerTool(badArray).isOk());
-
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})", fixture.openSession(), "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 200);
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto result = root.asObject().get("result");
-    DOCTEST_REQUIRE(result.isObject());
-    const auto tools = result.asObject().get("tools");
-    DOCTEST_REQUIRE(tools.isArray());
-    DOCTEST_REQUIRE_EQ(tools.size(), 1);
-    DOCTEST_CHECK_EQ(strField(tools[0].asObject(), "name"),
-                     std::string("good_tool"));
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_tools_list_empty,
-              "mcp protocol: 空注册表 tools/list 返回空数组", {
-    Fixture fixture;
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})", fixture.openSession(), "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 200);
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto result = root.asObject().get("result");
-    DOCTEST_REQUIRE(result.isObject());
-    const auto tools = result.asObject().get("tools");
-    DOCTEST_REQUIRE(tools.isArray());
-    DOCTEST_CHECK_EQ(tools.size(), 0);
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_tools_list_escapes_strings,
-              "mcp protocol: 工具 name/description 含引号/反斜杠/换行仍产出合法 JSON 且回读一致", {
-    Fixture fixture;
-    auto tool = std::make_shared<StubTool>("escape_tool", "x");
-    const std::string description = "他说\"hi\"\\路径\n第二行\t制表";
-    tool->setDescription(description);
-    DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
-
-    std::string newId;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":1,"method":"tools/list"})", fixture.openSession(), "", newId);
-    DOCTEST_CHECK_EQ(outcome.status, 200);
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto result = root.asObject().get("result");
-    DOCTEST_REQUIRE(result.isObject());
-    const auto tools = result.asObject().get("tools");
-    DOCTEST_REQUIRE(tools.isArray());
-    DOCTEST_REQUIRE_EQ(tools.size(), 1);
-    DOCTEST_CHECK_EQ(strField(tools[0].asObject(), "description"), description);
+        switch (c.kind) {
+        case Kind::Sorted:
+            DOCTEST_REQUIRE_EQ(tools.size(), 3);
+            DOCTEST_CHECK_EQ(strField(tools[0].asObject(), "name"),
+                             std::string("alpha_tool"));
+            DOCTEST_CHECK_EQ(strField(tools[1].asObject(), "name"),
+                             std::string("mid_tool"));
+            DOCTEST_CHECK_EQ(strField(tools[2].asObject(), "name"),
+                             std::string("zeta_tool"));
+            {
+                const auto schema = tools[2].asObject().get("inputSchema");
+                DOCTEST_REQUIRE(schema.isObject());
+                DOCTEST_CHECK_EQ(strField(schema.asObject(), "type"), std::string("object"));
+            }
+            break;
+        case Kind::SkipInvalid:
+            DOCTEST_REQUIRE_EQ(tools.size(), 1);
+            DOCTEST_CHECK_EQ(strField(tools[0].asObject(), "name"),
+                             std::string("good_tool"));
+            break;
+        case Kind::Empty:
+            DOCTEST_CHECK_EQ(tools.size(), 0);
+            break;
+        case Kind::Escape:
+            DOCTEST_REQUIRE_EQ(tools.size(), 1);
+            DOCTEST_CHECK_EQ(strField(tools[0].asObject(), "description"),
+                             std::string("他说\"hi\"\\路径\n第二行\t制表"));
+            break;
+        }
+    }
     return true;
 })
 
@@ -940,62 +896,65 @@ REGISTER_TEST(mcp_protocol_delete_session_semantics,
     return true;
 })
 
-REGISTER_TEST(mcp_protocol_destructive_gate_blocks_by_default,
-              "mcp protocol: 破坏性工具默认拒——isError=true、工具零执行、文案含未授权", {
-    Fixture fixture;
-    auto tool = std::make_shared<StubTool>("danger_tool", "should-not-run", false, true);
-    DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
-    const std::string sid = fixture.openSession();
-    std::string ignored;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"danger_tool","arguments":{}}})",
-        sid, "", ignored);
-    DOCTEST_REQUIRE_EQ(outcome.status, 200);
-    const auto root = parseBody(outcome.body);
-    DOCTEST_REQUIRE(root.isObject());
-    const auto result = root.asObject().get("result");
-    DOCTEST_REQUIRE(result.isObject());
-    DOCTEST_CHECK_TRUE(boolField(result.asObject(), "isError"));
-    const auto content = result.asObject().get("content");
-    DOCTEST_REQUIRE(content.isArray());
-    DOCTEST_REQUIRE_EQ(content.size(), 1);
-    const auto first = content[0];  // JsonValue 只有 operator[]，无 asArray/at
-    DOCTEST_REQUIRE(first.isObject());
-    DOCTEST_CHECK(strField(first.asObject(), "text").find("未授权") != std::string::npos);
-    DOCTEST_CHECK_EQ(tool->calls, 0);
-    return true;
-})
+// 防：破坏性工具页头总开关三态口径漂移——默认关（isError=true、工具零执行、文案
+// 含未授权）、显式打开（正常执行）、开关关但工具只读（不受影响）。三行同一调用
+// 形状（注册工具 → 开会话 → tools/call → 断言 calls/isError/正文），仅开关与
+// 工具破坏性属性不同。
+REGISTER_TEST(mcp_protocol_destructive_gate_matrix,
+              "mcp protocol: 破坏性门禁矩阵（默认拒 / 开关开后放行 / 只读不受影响）", {
+    struct Case {
+        const char* desc;
+        bool destructive;      // 工具标记为破坏性
+        bool allowDestructive; // 显式打开页头开关
+        int expectCalls;
+        bool expectIsError;
+        const char* expectBodyFragment;  // 空 = 不断言正文；"!isError" = 断言无 isError
+    };
+    const Case cases[] = {
+        {"destructive-denied-by-default", true, false, 0, true, "未授权"},
+        {"destructive-allowed-when-enabled", true, true, 1, false, "ran"},
+        {"readonly-unaffected-with-gate-off", false, false, 1, false, "!isError"},
+    };
+    for (const auto& c : cases) {
+        Fixture fixture;
+        auto tool = std::make_shared<StubTool>(c.destructive ? "danger_tool" : "safe_tool",
+                                               "ran", false, c.destructive);
+        DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
+        if (c.allowDestructive) fixture.protocol.setAllowDestructive(true);
+        const std::string sid = fixture.openSession();
+        std::string ignored;
+        auto outcome = fixture.protocol.handlePost(
+            std::string(R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":")") +
+                (c.destructive ? "danger_tool" : "safe_tool") + R"(","arguments":{}}})",
+            sid, "", ignored);
+        DOCTEST_REQUIRE_MESSAGE(outcome.status == 200, c.desc);
+        DOCTEST_CHECK_MESSAGE(tool->calls == c.expectCalls, c.desc);
 
-REGISTER_TEST(mcp_protocol_destructive_gate_allows_when_enabled,
-              "mcp protocol: 开关打开后破坏性工具正常执行", {
-    Fixture fixture;
-    auto tool = std::make_shared<StubTool>("danger_tool", "ran", false, true);
-    DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
-    fixture.protocol.setAllowDestructive(true);
-    const std::string sid = fixture.openSession();
-    std::string ignored;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"danger_tool","arguments":{}}})",
-        sid, "", ignored);
-    DOCTEST_REQUIRE_EQ(outcome.status, 200);
-    DOCTEST_CHECK_EQ(tool->calls, 1);
-    DOCTEST_CHECK(outcome.body.find("ran") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_readonly_tool_unaffected_by_gate,
-              "mcp protocol: 只读工具在开关关闭时照常执行", {
-    Fixture fixture;
-    auto tool = std::make_shared<StubTool>("safe_tool", "ok");
-    DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
-    const std::string sid = fixture.openSession();
-    std::string ignored;
-    auto outcome = fixture.protocol.handlePost(
-        R"({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"safe_tool","arguments":{}}})",
-        sid, "", ignored);
-    DOCTEST_REQUIRE_EQ(outcome.status, 200);
-    DOCTEST_CHECK_EQ(tool->calls, 1);
-    DOCTEST_CHECK(outcome.body.find("isError") == std::string::npos);
+        if (std::string(c.expectBodyFragment) == "!isError") {
+            DOCTEST_CHECK_MESSAGE(outcome.body.find("isError") == std::string::npos, c.desc);
+            continue;
+        }
+        const auto root = parseBody(outcome.body);
+        DOCTEST_REQUIRE_MESSAGE(root.isObject(), c.desc);
+        const auto result = root.asObject().get("result");
+        DOCTEST_REQUIRE_MESSAGE(result.isObject(), c.desc);
+        DOCTEST_CHECK_MESSAGE(boolField(result.asObject(), "isError") == c.expectIsError,
+                              c.desc);
+        if (c.expectIsError) {
+            const auto content = result.asObject().get("content");
+            DOCTEST_REQUIRE_MESSAGE(content.isArray(), c.desc);
+            DOCTEST_REQUIRE_EQ(content.size(), 1);
+            const auto first = content[0];  // JsonValue 只有 operator[]，无 asArray/at
+            DOCTEST_REQUIRE_MESSAGE(first.isObject(), c.desc);
+            DOCTEST_CHECK_MESSAGE(
+                strField(first.asObject(), "text").find(c.expectBodyFragment) !=
+                    std::string::npos,
+                c.desc);
+        } else {
+            DOCTEST_CHECK_MESSAGE(outcome.body.find(c.expectBodyFragment) != std::string::npos,
+                                  c.desc);
+        }
+    }
     return true;
 })
 

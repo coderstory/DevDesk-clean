@@ -192,101 +192,91 @@ std::string slurpLog(const std::filesystem::path& path) {
 
 } // namespace
 
-// 防：到期不触发 / 触发后不推进 next_fire_at / last_eval_at 不落库——
-// 三者任一失效都会造成提醒整条链路静默失效或重复触发。
-REGISTER_TEST(schedule_engine_fires_at_due_time,
-              "调度引擎: next_fire_at 到期触发一次, 触发后重算下次并推进 last_eval_at", {
-    auto db = openMigrated("due");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
+// 防：到期边界的两个方向都写错——到期不触发 / 提前触发（判定写成 <= 把
+// next_fire_at 缓存当当前时刻）/ 触发后不推进 next_fire_at / last_eval_at 不落库。
+// 同一剧本（interval 60，tick(10) 冷启动后推进到边界前后），逐行断言。
+REGISTER_TEST(schedule_engine_due_boundary_matrix,
+              "调度引擎: 到期边界矩阵（到点触发一次并推进 / 未到点不触发）", {
+    struct Case {
+        const char* tag;
+        int64_t evalAt;      // 冷启动后的判定 tick
+        int64_t expectRuns;
+        int64_t expectNextFire;  // 0 = 不断言
+        int64_t expectLastEval;  // 0 = 不断言
+    };
+    const Case cases[] = {
+        {"due", 60, 1, 120, 60},
+        {"notdue", 59, 0, 0, 0},
+    };
+    for (const auto& c : cases) {
+        auto db = openMigrated(c.tag);
+        module::schedule::ScheduleStore store(db.db());
+        TestChannels channels(store, "fake_remind");
+        module::schedule::ScheduleEngine engine(db.db(), channels.registry);
 
-    auto rule = store.createRule(
-        makeIntervalRule(60, 0, "remind", "once", {channels.channelRowId})).value();
-    engine.tick(10);   // 冷启动: 算 next = 60
-    engine.tick(60);   // 到期
-    DOCTEST_CHECK(countRuns(db.db()) == 1);
-    DOCTEST_CHECK(countRuns(db.db(), "success") == 1);
-    DOCTEST_CHECK(nextFireOf(db.db(), rule.id) == 120);
-    DOCTEST_CHECK(queryOptInt(db.db(), "SELECT last_eval_at AS v FROM schedule_rule WHERE id = " +
-                                   std::to_string(rule.id)).value().value_or(-1) == 60);
+        auto rule = store.createRule(
+            makeIntervalRule(60, 0, "remind", "once", {channels.channelRowId})).value();
+        engine.tick(10);   // 冷启动: 算 next = 60
+        engine.tick(c.evalAt);
+        DOCTEST_CHECK_EQ(countRuns(db.db()), c.expectRuns);
+        if (c.expectRuns) DOCTEST_CHECK_EQ(countRuns(db.db(), "success"), c.expectRuns);
+        if (c.expectNextFire) DOCTEST_CHECK_EQ(nextFireOf(db.db(), rule.id), c.expectNextFire);
+        if (c.expectLastEval) {
+            DOCTEST_CHECK_EQ(queryOptInt(db.db(),
+                                         "SELECT last_eval_at AS v FROM schedule_rule WHERE id = " +
+                                             std::to_string(rule.id))
+                                 .value().value_or(-1),
+                             c.expectLastEval);
+        }
+    }
     return true;
 })
 
-// 防：提前触发——到期判定写成 <= 而非 == 后 next_fire_at 缓存被误当成当前时刻。
-REGISTER_TEST(schedule_engine_not_fire_before_due,
-              "调度引擎: 未到 next_fire_at 不触发", {
-    auto db = openMigrated("notdue");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
+// 防：missed 三策略各写错一个分支——skip 漏写 missed 记录（历史缺口让用户
+// 无从得知错过几次）、once 多补或漏「原定时刻」标注、all 少补（补跑上限误写成
+// 窗口合并）。三角色共用同一停机剧本（tick 50 冷启动、tick 400 跨 100/200/300
+// 三个到期点），逐行钉回各自处置。
+REGISTER_TEST(schedule_engine_missed_policy_matrix,
+              "调度引擎: missed_policy skip/once/all 停机跨 3 到期点的处置矩阵", {
+    struct Case {
+        const char* tag;
+        const char* policy;
+        int64_t total;    // schedule_run 总行数
+        int64_t missed;   // 其中 missed 行
+        int64_t success;  // 其中 success 行
+        int64_t calls;    // 渠道投递次数
+        int64_t nextFire; // 推进后的 next_fire_at（0 = 不断言）
+        bool catchupOfFirst;  // once: 唯一一行 planned_at=100 且摘要含「补跑」
+    };
+    const Case cases[] = {
+        {"skip", "skip", 3, 3, 0, 0, 500, false},
+        {"once", "once", 1, 0, 0, 1, 0, true},
+        {"all", "all", 3, 0, 3, 3, 0, false},
+    };
+    for (const auto& c : cases) {
+        auto db = openMigrated(c.tag);
+        module::schedule::ScheduleStore store(db.db());
+        TestChannels channels(store, "fake_remind");
+        module::schedule::ScheduleEngine engine(db.db(), channels.registry);
 
-    (void)store.createRule(
-        makeIntervalRule(60, 0, "remind", "once", {channels.channelRowId})).value();
-    engine.tick(10);
-    engine.tick(59);
-    DOCTEST_CHECK(countRuns(db.db()) == 0);
-    return true;
-})
-
-// 防：停机跨越到期点后 skip 策略漏写 missed 记录——运行历史缺口让用户无从
-// 得知「错过了几次」。
-REGISTER_TEST(schedule_engine_missed_skip_writes_missed_rows,
-              "调度引擎: missed_policy=skip 停机跨 3 个到期点, 写 3 条 missed 不执行动作", {
-    auto db = openMigrated("skip");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
-
-    auto rule = store.createRule(
-        makeIntervalRule(100, 0, "remind", "skip", {channels.channelRowId})).value();
-    engine.tick(50);    // 冷启动: last_eval=50, next=100
-    engine.tick(400);   // 错过 100/200/300
-    DOCTEST_CHECK(countRuns(db.db()) == 3);
-    DOCTEST_CHECK(countRuns(db.db(), "missed") == 3);
-    DOCTEST_CHECK(channels.fake->calls == 0);  // skip 不执行动作
-    DOCTEST_CHECK(nextFireOf(db.db(), rule.id) == 500);
-    return true;
-})
-
-// 防：once 策略多补（把每个错过点都补一遍）或漏掉「原定时刻」标注——
-// 用户收到补跑提醒却不知道是补哪次的。
-REGISTER_TEST(schedule_engine_missed_once_single_catchup,
-              "调度引擎: missed_policy=once 只补最早一个错过点, 摘要标注原定时刻", {
-    auto db = openMigrated("once");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
-
-    (void)store.createRule(
-        makeIntervalRule(100, 0, "remind", "once", {channels.channelRowId})).value();
-    engine.tick(50);
-    engine.tick(400);   // 错过 100/200/300 → 只补 100
-    DOCTEST_CHECK(countRuns(db.db()) == 1);
-    auto rows = db.db().prepare("SELECT planned_at, result_summary FROM schedule_run")
-                    .value().fetchAll().value();
-    DOCTEST_REQUIRE(!rows.empty());
-    DOCTEST_CHECK(rows[0].getInt64("planned_at").valueOr(-1) == 100);
-    DOCTEST_CHECK(rows[0].getString("result_summary").valueOr("").find("补跑") != std::string::npos);
-    DOCTEST_CHECK(channels.fake->calls == 1);
-    return true;
-})
-
-// 防：all 策略少补——补跑上限误写成窗口合并导致停机长时动作缺失。
-REGISTER_TEST(schedule_engine_missed_all_fires_each,
-              "调度引擎: missed_policy=all 停机跨 3 个到期点补 3 次", {
-    auto db = openMigrated("all");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
-
-    (void)store.createRule(
-        makeIntervalRule(100, 0, "remind", "all", {channels.channelRowId})).value();
-    engine.tick(50);
-    engine.tick(400);
-    DOCTEST_CHECK(countRuns(db.db()) == 3);
-    DOCTEST_CHECK(countRuns(db.db(), "success") == 3);
-    DOCTEST_CHECK(channels.fake->calls == 3);
+        auto rule = store.createRule(
+            makeIntervalRule(100, 0, "remind", c.policy, {channels.channelRowId})).value();
+        engine.tick(50);    // 冷启动: last_eval=50, next=100
+        engine.tick(400);   // 错过 100/200/300
+        DOCTEST_CHECK_EQ(countRuns(db.db()), c.total);
+        DOCTEST_CHECK_EQ(countRuns(db.db(), "missed"), c.missed);
+        DOCTEST_CHECK_EQ(channels.fake->calls, c.calls);
+        if (c.success) DOCTEST_CHECK_EQ(countRuns(db.db(), "success"), c.success);
+        if (c.nextFire) DOCTEST_CHECK_EQ(nextFireOf(db.db(), rule.id), c.nextFire);
+        if (c.catchupOfFirst) {
+            auto rows = db.db().prepare("SELECT planned_at, result_summary FROM schedule_run")
+                            .value().fetchAll().value();
+            DOCTEST_REQUIRE(!rows.empty());
+            DOCTEST_CHECK(rows[0].getInt64("planned_at").valueOr(-1) == 100);
+            DOCTEST_CHECK(rows[0].getString("result_summary").valueOr("").find("补跑") !=
+                          std::string::npos);
+        }
+    }
     return true;
 })
 
@@ -622,34 +612,71 @@ REGISTER_TEST(schedule_action_remind_without_channels_fails,
 
 // 防：永久失败被当可重试反复轰炸, 渠道不停用——93000 类错误按 §4.9 应立即
 // 停用渠道不重试。
-REGISTER_TEST(schedule_delivery_permanent_failure_disables_channel,
-              "投递编排: 永久失败不重试并停用渠道", {
-    auto db = openMigrated("perm");
-    module::schedule::ScheduleStore store(db.db());
+// 防：Receipt 分类两侧口径漂移——93000 类永久失败必须只投一次即停用渠道（不得进
+// 重试阶梯）；missing_secret 是配置问题、不算永久失败（只落 dropped、不停用、不重试，
+// 后续触发仍能投递）。两档同一剧本（建规则 → tick 到触发 → 断言 calls 不涨 + 投递行
+// dropped + 渠道 enabled 态），仅 receipt、规则数与渠道终态不同。
+REGISTER_TEST(schedule_delivery_receipt_class_matrix,
+              "投递编排: Receipt 分类矩阵（永久失败停用渠道 / missing_secret 不停用）", {
+    enum class Kind { Permanent, MissingSecret };
+    struct Case {
+        const char* tag;
+        Kind kind;
+        const char* receipt;
+        int64_t expectEnabled;   // 终态渠道 enabled
+        bool secondRule;         // 额外一条 500s 的一次性规则证明渠道仍可用
+    };
+    const Case cases[] = {
+        {"perm", Kind::Permanent, "permanent:errcode_93000", 0, false},
+        {"missingsecret", Kind::MissingSecret, "missing_secret", 1, true},
+    };
+    for (const auto& c : cases) {
+        auto db = openMigrated(c.tag);
+        module::schedule::ScheduleStore store(db.db());
 
-    // 真实注册表键 = kind 字符串（S5 对齐点）：TestChannels 建 kind="fake_remind"
-    // 配置行并注册同 id 假渠道，规则 channel_ids 用配置行 id 经引擎桥接命中。
-    // 注（need527）：本条曾用 kind="wecom"，但 wecom 现已按行物化（每行自带
-    // config/secret，不走注册表单例），用 wecom 会绕过 FakeChannel。本用例测的
-    // 是 Receipt 分类与停用语义，与具体 kind 无关 → 改用中性 kind。
-    TestChannels channels(store, "fake_remind");
-    channels.fake->script = {makeReceipt("permanent:errcode_93000")};
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
+        // 真实注册表键 = kind 字符串（S5 对齐点）：TestChannels 建 kind="fake_remind"
+        // 配置行并注册同 id 假渠道，规则 channel_ids 用配置行 id 经引擎桥接命中。
+        // 注（need527）：曾用 kind="wecom"，但 wecom 现已按行物化（每行自带
+        // config/secret，不走注册表单例），用 wecom 会绕过 FakeChannel。本用例测的
+        // 是 Receipt 分类与停用语义，与具体 kind 无关 → 改用中性 kind。
+        TestChannels channels(store, "fake_remind");
+        channels.fake->script = {makeReceipt(c.receipt)};
+        module::schedule::ScheduleEngine engine(db.db(), channels.registry);
 
-    (void)store.createRule(
-        makeIntervalRule(100, 0, "remind", "once", {channels.channelRowId})).value();
-    engine.tick(50);
-    engine.tick(100);
-    DOCTEST_CHECK(channels.fake->calls == 1);
-    engine.tick(100 + 300);
-    DOCTEST_CHECK(channels.fake->calls == 1);  // 不重试
-    auto dRows = db.db().prepare(
-                             "SELECT status FROM schedule_delivery").value().fetchAll().value();
-    DOCTEST_REQUIRE(!dRows.empty());
-    DOCTEST_CHECK(dRows[0].getString("status").valueOr("") == "dropped");
-    // 渠道配置行已停用（§4.9 93000 类：不重试、enabled=0）
-    auto enabled = queryOptInt(db.db(), "SELECT enabled AS v FROM schedule_channel");
-    DOCTEST_CHECK(enabled.value().value_or(1) == 0);
+        DOCTEST_CHECK(module::schedule::classifyReceipt(makeReceipt(c.receipt)) ==
+                      (c.kind == Kind::Permanent ? module::schedule::ReceiptClass::kPermanent
+                                                 : module::schedule::ReceiptClass::kConfigMissing));
+
+        if (c.secondRule) {
+            // 两条一次性规则：规则 1 触发后归档，保证 +30s/+300s 重试阶梯窗口内无新
+            // 触发，「calls 不变」才能单独归因于不重试；规则 2 证明渠道未被误停用。
+            (void)store.createRule(makeOnceRule(100, "once", {channels.channelRowId})).value();
+            (void)store.createRule(makeOnceRule(500, "once", {channels.channelRowId})).value();
+        } else {
+            (void)store.createRule(
+                makeIntervalRule(100, 0, "remind", "once", {channels.channelRowId})).value();
+        }
+        engine.tick(50);
+        engine.tick(100);                     // 首次投递
+        DOCTEST_CHECK_EQ(channels.fake->calls, 1);
+        if (c.secondRule) {
+            engine.tick(130);   // 重试阶梯 +30s: 若误入重试队列, 此刻会重试
+            DOCTEST_CHECK_EQ(channels.fake->calls, 1);
+        }
+        engine.tick(400);                     // 阶梯 +300s 终点 / 区间下一到期点
+        DOCTEST_CHECK_EQ(channels.fake->calls, 1);   // 不重试
+        auto dRows = db.db().prepare("SELECT status FROM schedule_delivery")
+                         .value().fetchAll().value();
+        DOCTEST_REQUIRE(!dRows.empty());
+        DOCTEST_CHECK_EQ(dRows[0].getString("status").valueOr(""), std::string("dropped"));
+        DOCTEST_CHECK_EQ(queryOptInt(db.db(), "SELECT enabled AS v FROM schedule_channel")
+                             .value().value_or(-1),
+                         c.expectEnabled);
+        if (c.secondRule) {
+            engine.tick(500);   // 渠道未被误停用: 规则 2 触发仍正常尝试投递
+            DOCTEST_CHECK_EQ(channels.fake->calls, 2);
+        }
+    }
     return true;
 })
 
@@ -720,89 +747,64 @@ REGISTER_TEST(schedule_engine_global_bucket_spares_internal_tasks,
     return true;
 })
 
-// 防：禁用规则不推进 last_eval_at——禁用 N 天再启用，once 策略补发陈旧动作
-// （审计 P1-1：停用口径须与暂停一致，解除后从 now 干净续跑）。
-REGISTER_TEST(schedule_engine_disabled_once_no_stale_catchup,
-              "调度引擎: 禁用期间 last_eval_at 逐 tick 推进, 重启用不补发陈旧 once 动作", {
-    auto db = openMigrated("disabledonce");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
+// 防：禁用期各策略口径不一致——once 补发陈旧动作（P1-1：停用须与暂停一致）、
+// all 把禁用期间到期点当停机错过补跑（重启用瞬间 100 连发）、skip 逐点写 missed
+// （历史被刷满）。三行共同判据：禁用期间 last_eval_at 逐 tick 推进、重启用当 tick
+// 零执行；all 额外验证 next_fire 已在禁用期重算、之后按新时刻正常触发一次。
+REGISTER_TEST(schedule_engine_disabled_policy_matrix,
+              "调度引擎: 禁用跨到期点再启用, once/all/skip 均不补发且 last_eval 跟到禁用末刻", {
+    struct Case {
+        const char* tag;
+        bool onceRule;        // true = once 规则；false = 100s interval
+        const char* policy;
+        int64_t disableEnd;   // 禁用期最后一个 tick
+        int64_t expectLastEval;
+        int64_t refireAt;     // 0 = 不再触发；否则此 tick 应正常触发一次
+    };
+    const Case cases[] = {
+        {"disabledonce", true, "once", 5000, 5000, 0},
+        {"disabledall", false, "all", 10000, 10000, 10100},
+        {"disabledskip", false, "skip", 5000, 5000, 0},
+    };
+    for (const auto& c : cases) {
+        auto db = openMigrated(c.tag);
+        module::schedule::ScheduleStore store(db.db());
+        TestChannels channels(store, "fake_remind");
+        module::schedule::ScheduleEngine engine(db.db(), channels.registry);
 
-    auto rule = store.createRule(
-        makeOnceRule(100, "once", {channels.channelRowId})).value();
-    engine.tick(50);   // 冷启动: last_eval=50, next=100
-    // 启停翻转与 UI setRuleEnabled 同口径：getRule 新读当前行再翻 enabled，
-    // 不用陈旧快照整行回写。
-    auto disabled = store.getRule(rule.id).value();
-    disabled.enabled = false;
-    DOCTEST_REQUIRE(store.updateRule(disabled).isOk());
-    engine.tick(60);
-    engine.tick(5000);   // 禁用跨越触发点（模拟 N 天）
-    DOCTEST_CHECK(queryOptInt(db.db(), "SELECT last_eval_at AS v FROM schedule_rule WHERE id = " +
-                                    std::to_string(rule.id)).value().value_or(-1) == 5000);
-    auto reenabled = store.getRule(rule.id).value();
-    reenabled.enabled = true;
-    DOCTEST_REQUIRE(store.updateRule(reenabled).isOk());
-    engine.tick(5001);
-    DOCTEST_CHECK(countRuns(db.db()) == 0);
-    DOCTEST_CHECK(channels.fake->calls == 0);
-    return true;
-})
+        auto rule = store.createRule(
+                           c.onceRule ? makeOnceRule(100, c.policy, {channels.channelRowId})
+                                      : makeIntervalRule(100, 0, "remind", c.policy,
+                                                         {channels.channelRowId}))
+                       .value();
+        engine.tick(50);   // 冷启动: last_eval=50, next=100
+        // 启停翻转与 UI setRuleEnabled 同口径：getRule 新读当前行再翻 enabled，
+        // 不用陈旧快照整行回写。
+        auto disabled = store.getRule(rule.id).value();
+        disabled.enabled = false;
+        DOCTEST_REQUIRE(store.updateRule(disabled).isOk());
+        engine.tick(60);
+        engine.tick(c.disableEnd);
+        DOCTEST_CHECK_EQ(queryOptInt(db.db(),
+                                     "SELECT last_eval_at AS v FROM schedule_rule WHERE id = " +
+                                         std::to_string(rule.id))
+                             .value().value_or(-1),
+                         c.expectLastEval);
 
-// 防：all 策略把禁用期间的到期点当成停机错过补跑——重启用瞬间最多 100 连发。
-REGISTER_TEST(schedule_engine_disabled_all_clean_resume,
-              "调度引擎: 禁用 N 秒再启用, all 策略不补发禁用期间到期点, 从 now 干净续跑", {
-    auto db = openMigrated("disabledall");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
+        auto reenabled = store.getRule(rule.id).value();
+        reenabled.enabled = true;
+        DOCTEST_REQUIRE(store.updateRule(reenabled).isOk());
+        engine.tick(c.disableEnd + 1);
+        DOCTEST_CHECK_EQ(countRuns(db.db()), 0);
+        DOCTEST_CHECK_EQ(countRuns(db.db(), "missed"), 0);
+        DOCTEST_CHECK_EQ(channels.fake->calls, 0);
 
-    auto rule = store.createRule(
-        makeIntervalRule(100, 0, "remind", "all", {channels.channelRowId})).value();
-    engine.tick(50);   // 冷启动: last_eval=50, next=100
-    auto disabled = store.getRule(rule.id).value();
-    disabled.enabled = false;
-    DOCTEST_REQUIRE(store.updateRule(disabled).isOk());
-    engine.tick(60);
-    engine.tick(10000);   // 禁用期间错过约 95 个到期点
-    DOCTEST_CHECK(queryOptInt(db.db(), "SELECT last_eval_at AS v FROM schedule_rule WHERE id = " +
-                                    std::to_string(rule.id)).value().value_or(-1) == 10000);
-    auto reenabled = store.getRule(rule.id).value();
-    reenabled.enabled = true;
-    DOCTEST_REQUIRE(store.updateRule(reenabled).isOk());
-    engine.tick(10001);
-    DOCTEST_CHECK(countRuns(db.db()) == 0);
-    DOCTEST_CHECK(countRuns(db.db(), "missed") == 0);
-    DOCTEST_CHECK(channels.fake->calls == 0);
-    engine.tick(10100);   // 禁用期间重算的 next_fire_at 正常触发一次
-    DOCTEST_CHECK(countRuns(db.db(), "success") == 1);
-    DOCTEST_CHECK(channels.fake->calls == 1);
-    return true;
-})
-
-// 防：skip 策略把禁用期间逐点写 missed——重启用后历史被 100 条 missed 行刷满。
-REGISTER_TEST(schedule_engine_disabled_skip_no_missed_spam,
-              "调度引擎: 禁用跨越多个到期点再启用, skip 策略不写 missed 记录", {
-    auto db = openMigrated("disabledskip");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
-
-    (void)store.createRule(
-        makeIntervalRule(100, 0, "remind", "skip", {channels.channelRowId})).value();
-    engine.tick(50);
-    auto disabled = store.listRules().value().front();
-    disabled.enabled = false;
-    DOCTEST_REQUIRE(store.updateRule(disabled).isOk());
-    engine.tick(60);
-    engine.tick(5000);
-    auto reenabled = store.getRule(disabled.id).value();
-    reenabled.enabled = true;
-    DOCTEST_REQUIRE(store.updateRule(reenabled).isOk());
-    engine.tick(5001);
-    DOCTEST_CHECK(countRuns(db.db()) == 0);
-    DOCTEST_CHECK(channels.fake->calls == 0);
+        if (c.refireAt) {   // 禁用期间重算的 next_fire_at 到点正常触发一次
+            engine.tick(c.refireAt);
+            DOCTEST_CHECK_EQ(countRuns(db.db(), "success"), 1);
+            DOCTEST_CHECK_EQ(channels.fake->calls, 1);
+        }
+    }
     return true;
 })
 
@@ -848,43 +850,6 @@ REGISTER_TEST(schedule_engine_drain_rechecks_disabled_rule,
 // 防：missing_secret（app_secrets 未配 key，配置问题）被判永久失败——未配 key 的
 // 渠道第一次投递即被停用（§4.9 只允许 93000 类停用；wecom.h 状态表定义
 // missing_secret 为配置问题）。
-REGISTER_TEST(schedule_delivery_missing_secret_no_disable,
-              "投递编排: missing_secret 只落 dropped, 不停用渠道不重试, 后续触发仍投递", {
-    auto db = openMigrated("missingsecret");
-    module::schedule::ScheduleStore store(db.db());
-    TestChannels channels(store, "fake_remind");
-    channels.fake->script = {makeReceipt("missing_secret")};
-    module::schedule::ScheduleEngine engine(db.db(), channels.registry);
-
-    DOCTEST_CHECK(module::schedule::classifyReceipt(makeReceipt("missing_secret")) !=
-                  module::schedule::ReceiptClass::kPermanent);
-    DOCTEST_CHECK(module::schedule::classifyReceipt(makeReceipt("permanent:errcode_93000")) ==
-                  module::schedule::ReceiptClass::kPermanent);
-
-    // 两条一次性规则：规则 1 触发后归档，保证 +30s/+300s 重试阶梯窗口内无新触发，
-    // 「calls 不变」才能单独归因于不重试；规则 2 证明渠道未被误停用、仍可投递。
-    (void)store.createRule(
-        makeOnceRule(100, "once", {channels.channelRowId})).value();
-    (void)store.createRule(
-        makeOnceRule(500, "once", {channels.channelRowId})).value();
-    engine.tick(50);
-    engine.tick(100);   // 第 1 次投递: missing_secret
-    DOCTEST_CHECK(channels.fake->calls == 1);
-    engine.tick(130);   // 重试阶梯 +30s: 若误入重试队列, 此刻会重试
-    DOCTEST_CHECK(channels.fake->calls == 1);   // 不重试
-    engine.tick(400);   // 阶梯 +300s 终点: 仍不重试
-    DOCTEST_CHECK(channels.fake->calls == 1);
-    auto dRows = db.db().prepare(
-                           "SELECT status FROM schedule_delivery").value().fetchAll().value();
-    DOCTEST_REQUIRE(!dRows.empty());
-    DOCTEST_CHECK(dRows[0].getString("status").valueOr("") == "dropped");
-    DOCTEST_CHECK(queryOptInt(db.db(), "SELECT enabled AS v FROM schedule_channel").value()
-                  .value_or(0) == 1);   // 渠道保持启用
-    engine.tick(500);   // 渠道未被误停用: 规则 2 触发仍正常尝试投递
-    DOCTEST_CHECK(channels.fake->calls == 2);
-    return true;
-})
-
 // 防：活跃规则每 tick 整行 updateRule 写放大——updated_at 每秒被刷（审计 P2-8）。
 // 非触发 tick 零落库：last_eval_at 停在上一个边界（旧实现逐 tick 刷到 99）；
 // 任何落库都会同时写 last_eval_at 与 updated_at，故 last_eval_at 不变 = 无写。

@@ -722,43 +722,38 @@ REGISTER_TEST(todo_ui_newtask_dialog_plan_a,
 
 // computeAppendPosition
 
-REGISTER_TEST(todo_ui_append_position,
-              "todo_ui: computeAppendPosition 空列/已有列/空洞", {
+// 落库插入位的两个纯函数同吃「任务向量 + 目标列 + 行号」形状：append 取列尾
+// （max position + 1，按真实 position 非 rank，空洞不压缩），insert 按行号取被插卡
+// 的 position，越界/行==卡数时退化为 append。一条用例锁住两者的边界互补关系。
+REGISTER_TEST(todo_ui_insert_append_position,
+              "todo_ui: computeAppendPosition/computeInsertPosition 列尾与按行插入", {
     using module::todo::ui::computeAppendPosition;
-    std::vector<module::todo::Task> tasks;
-    // 空列 → 0
-    DOCTEST_CHECK_EQ(computeAppendPosition(tasks, 10), 0);
-    tasks.push_back(makeTask(1, 10, 0));
-    tasks.push_back(makeTask(2, 10, 2));   // position 带空洞（moveTask 留洞形态）
-    tasks.push_back(makeTask(3, 20, 7));   // 另一列，不应干扰
-    // 已有列 → max + 1（按真实 position，非 rank）
-    DOCTEST_CHECK_EQ(computeAppendPosition(tasks, 10), 3);
-    DOCTEST_CHECK_EQ(computeAppendPosition(tasks, 20), 8);
-    return true;
-})
-
-// computeInsertPosition 拖拽按行插入（rowIndex 越界 = 追加）
-REGISTER_TEST(todo_ui_insert_position,
-              "todo_ui: computeInsertPosition 行插入/越界追加", {
     using module::todo::ui::computeInsertPosition;
-    using module::todo::ui::computeAppendPosition;
     std::vector<module::todo::Task> tasks;
+    // 空列 → 0（两个函数同口径）
+    DOCTEST_CHECK_EQ(computeAppendPosition(tasks, 10), 0);
+    DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 10, 0), 0);
+
     tasks.push_back(makeTask(1, 10, 0));
     tasks.push_back(makeTask(2, 10, 2));   // 空洞：position 1 不存在
     tasks.push_back(makeTask(3, 10, 5));
     tasks.push_back(makeTask(4, 20, 9));   // 另一列，不应干扰
+
+    // 列尾 = max position + 1（真实 position，非卡数）
+    DOCTEST_CHECK_EQ(computeAppendPosition(tasks, 10), 6);
+    DOCTEST_CHECK_EQ(computeAppendPosition(tasks, 20), 10);
+    DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 30, 0), 0);   // 空列
+
     // 行 0 = 插到首任务前（用其真实 position，即使有空洞）
     DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 10, 0), 0);
     // 行 1 = 插到第 2 张卡（id=2, position=2）之前
     DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 10, 1), 2);
     // 行 2 = 插到第 3 张卡（id=3, position=5）之前
     DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 10, 2), 5);
-    // 行 == 列卡数 或越界 → 追加（同 computeAppendPosition）
+    // 行 == 列卡数 或越界 → 追加（与 computeAppendPosition 同值）
     DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 10, 3),
                      computeAppendPosition(tasks, 10));
     DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 10, 9), 6);
-    // 空列 → 0
-    DOCTEST_CHECK_EQ(computeInsertPosition(tasks, 30, 0), 0);
     return true;
 })
 

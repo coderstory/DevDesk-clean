@@ -282,245 +282,180 @@ REGISTER_TEST(wallpaper_delete_queued_close_rejects_late_window_created,
     return true;
 });
 
-// 池 ≥2：先切到下一项、再移废纸篓；成功写墓碑 + 重扫。
-REGISTER_TEST(wallpaper_delete_service_switches_then_trashes,
-              "wallpaper delete: 池≥2 先切走再移废纸篓（成功）", {
-    test_support::TempDir dir("wallpaper_delete_two");
-    const fs::path root = dir.path / "videos";
-    fs::create_directories(root);
-    const std::string a = (root / "a.mp4").make_preferred().string();
-    const std::string b = (root / "b.mp4").make_preferred().string();
-    writeFile(a, 128);
-    writeFile(b, 256);
+// 成功删除两档：池≥2 先切到下一项再移废纸篓（成功后仍可播）；池==1 删除前进空态
+// （停播 + NoPlayableVideos，不残留单条清单）。同一调用形状（准备目录 → 真删 mover
+// → delete → 等重扫稳定态），仅池大小与收尾断言不同。
+REGISTER_TEST(wallpaper_delete_success_matrix,
+              "wallpaper delete: 成功矩阵（池≥2 先切后删 / 池==1 先进空态）", {
+    struct Case {
+        const char* desc;
+        int poolSize;
+        const char* tag;
+    };
+    const Case cases[] = {
+        {"pool2-switch-then-trash", 2, "wallpaper_delete_two"},
+        {"pool1-enter-empty", 1, "wallpaper_delete_one"},
+    };
+    for (const auto& c : cases) {
+        test_support::TempDir dir(c.tag);
+        const fs::path root = dir.path / "videos";
+        fs::create_directories(root);
+        const std::string a = (root / "a.mp4").make_preferred().string();
+        const std::string b = (root / "b.mp4").make_preferred().string();
+        writeFile(a, 128);
+        if (c.poolSize == 2) writeFile(b, 256);
 
-    auto player = std::make_unique<wp::NullPlayerBackend>();
-    wp::NullPlayerBackend* playerRaw = player.get();
+        auto player = std::make_unique<wp::NullPlayerBackend>();
+        wp::NullPlayerBackend* playerRaw = player.get();
 
-    // 扫描器：a 永远可枚举（删除由假 mover 模拟，目录里文件不真删——重扫仍见两项，
-    // 便于断言「切走的是 a」。真实计数刷新归 F-05 真机）。
-    wp::WallpaperService service;
-    service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
-    // 真探测（见下方单文件场景说明）：成功路径重扫时不能把已删项捞回。
-    service.setVideoScannerForTest([a, b](const std::string&) {
-        wp::VideoScanResult result;
-        result.status = wp::LibraryScanStatus::Ok;
-        if (fs::exists(a)) result.files.push_back(a);
-        if (fs::exists(b)) result.files.push_back(b);
-        return result;
-    });
-    service.setImageScannerForTest([](const std::string&, int) {
-        return wp::ImageScanResult{};
-    });
-    service.setPlayerForTest(std::move(player));
+        wp::WallpaperService service;
+        service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
+        // 真探测：成功路径会重扫，恒返回固定集合会把已删项永远捞回来（poolCount 卡住，
+        // 稳定态永不达成 → 用例超时红）；真删 + 真探测才与生产同构。
+        service.setVideoScannerForTest([a, b, &c](const std::string&) {
+            wp::VideoScanResult result;
+            result.status = wp::LibraryScanStatus::Ok;
+            if (fs::exists(a)) result.files.push_back(a);
+            if (c.poolSize == 2 && fs::exists(b)) result.files.push_back(b);
+            return result;
+        });
+        service.setImageScannerForTest([](const std::string&, int) {
+            return wp::ImageScanResult{};
+        });
+        service.setPlayerForTest(std::move(player));
+        // 假 mover 必须真把文件删掉（真实废纸篓语义 = 源路径消失），否则重扫捞回。
+        std::atomic<int> trashCalls{0};
+        std::string trashedPath;
+        service.setTrashMoverForTest([&](const std::string& path) {
+            ++trashCalls;
+            trashedPath = path;
+            std::error_code ignored;
+            fs::remove(path, ignored);
+            return trash::TrashOutcome{};
+        });
 
-    std::atomic<int> trashCalls{0};
-    std::string trashedPath;
-    // 真删源文件：成功路径会重扫，不删的话被删项会被重新扫回池（池计数/构成失真）。
-    service.setTrashMoverForTest([&](const std::string& path) {
-        ++trashCalls;
-        trashedPath = path;
-        std::error_code ignored;
-        fs::remove(path, ignored);
-        return trash::TrashOutcome{};
-    });
+        service.start();
+        std::string error;
+        DOCTEST_REQUIRE_MESSAGE(service.selectFolder(root.string(), &error),
+                                "selectFolder 失败: " + error);
+        wp::WallpaperSnapshot snapshot = waitForPlaying(service);
+        DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+        DOCTEST_CHECK_EQ(snapshot.poolCount, c.poolSize);
+        DOCTEST_CHECK_EQ(snapshot.currentItemFileName, std::string("a.mp4"));
 
-    service.start();
-    std::string error;
-    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(root.string(), &error),
-                            "selectFolder 失败: " + error);
-    wp::WallpaperSnapshot snapshot = waitForPlaying(service);
-    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
-    DOCTEST_CHECK_EQ(snapshot.poolCount, 2);
-    DOCTEST_CHECK_EQ(snapshot.currentItemFileName, std::string("a.mp4"));
+        playerRaw->clearCalls();
+        const auto outcome = service.deleteCurrentItem();
+        DOCTEST_CHECK_MESSAGE(outcome == wp::WallpaperService::DeleteCurrentOutcome::Deleted,
+                              c.desc);
+        DOCTEST_CHECK_EQ(trashCalls.load(), 1);
+        DOCTEST_CHECK_EQ(fs::path(trashedPath).filename().string(), std::string("a.mp4"));
 
-    playerRaw->clearCalls();
-    const auto outcome = service.deleteCurrentItem();
-    DOCTEST_CHECK(outcome == wp::WallpaperService::DeleteCurrentOutcome::Deleted);
-    // 先切走：播放器装了 b
-    DOCTEST_CHECK_EQ(fs::path(lastLoadedPath(*playerRaw)).filename().string(),
-                     std::string("b.mp4"));
-    // 再移废纸篓：mover 收到的是原当前项路径
-    DOCTEST_CHECK_EQ(trashCalls.load(), 1);
-    DOCTEST_CHECK_EQ(fs::path(trashedPath).filename().string(), std::string("a.mp4"));
-    // 成功后仍可播（池未空）。等稳定态：成功路径会异步重扫，固定快照会撞扫描中。
-    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
-        return !s.scanning && s.availability == wp::Availability::Playing;
-    });
-    DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
-    DOCTEST_CHECK_EQ(snapshot.poolCount, 1);  // a 已真删 → 只剩 b
-    service.stop();
-    return true;
-});
-
-// 池 ==1：删除前先进空态（停播 + NoPlayableVideos），不残留单条清单。
-REGISTER_TEST(wallpaper_delete_service_single_item_enters_empty,
-              "wallpaper delete: 池==1 删除前先进空态", {
-    test_support::TempDir dir("wallpaper_delete_one");
-    const fs::path root = dir.path / "videos";
-    fs::create_directories(root);
-    const std::string a = (root / "only.mp4").make_preferred().string();
-    writeFile(a, 64);
-
-    auto player = std::make_unique<wp::NullPlayerBackend>();
-    wp::NullPlayerBackend* playerRaw = player.get();
-
-    wp::WallpaperService service;
-    service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
-    // 假扫描器必须反映真实目录：成功路径会重扫，恒返回 {a} 会把已删项永远捞回来
-    //（poolCount 卡在 1，稳定态永不达成 → 用例超时红）。真删 + 真探测才与生产同构。
-    service.setVideoScannerForTest([a](const std::string&) {
-        wp::VideoScanResult result;
-        result.status = wp::LibraryScanStatus::Ok;
-        if (fs::exists(a)) result.files = {a};
-        return result;
-    });
-    service.setImageScannerForTest([](const std::string&, int) {
-        return wp::ImageScanResult{};
-    });
-    service.setPlayerForTest(std::move(player));
-    // 假 mover 必须**真把文件删掉**：成功路径会 requestScanLocked() 重扫，若源文件
-    // 还在（TempDir 里 only.mp4 未删），重扫会把它重新扫进池 → poolCount 回到 1，
-    // 断言就随扫描时序抖动（macOS 侥幸绿 / Windows 红，CI 44860597358 实证）。
-    // 真实废纸篓语义 = 源路径消失，故这里等价模拟。
-    service.setTrashMoverForTest([a](const std::string&) {
-        std::error_code ignored;
-        fs::remove(a, ignored);
-        return trash::TrashOutcome{};
-    });
-
-    service.start();
-    std::string error;
-    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(root.string(), &error),
-                            "selectFolder 失败: " + error);
-    wp::WallpaperSnapshot snapshot = waitForPlaying(service);
-    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
-    DOCTEST_CHECK_EQ(snapshot.poolCount, 1);
-
-    playerRaw->clearCalls();
-    const auto outcome = service.deleteCurrentItem();
-    DOCTEST_CHECK(outcome == wp::WallpaperService::DeleteCurrentOutcome::Deleted);
-    // 成功路径会异步重扫（F-05 计数同步）→ 等稳定态再断言，不用固定时点快照
-    //（CI 44860597358：固定快照在 Windows 上撞到重扫中途，macOS 恰好没撞上）。
-    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
-        return !s.scanning && s.availability == wp::Availability::NoPlayableVideos &&
-               s.poolCount == 0;
-    });
-    DOCTEST_CHECK(snapshot.availability == wp::Availability::NoPlayableVideos);
-    DOCTEST_CHECK_EQ(snapshot.poolCount, 0);
-    // 停播已发出
-    bool stopped = false;
-    for (const auto& call : playerRaw->calls()) {
-        if (call.op == "stop") stopped = true;
+        if (c.poolSize == 2) {
+            // 先切走：播放器装了 b（未来项），成功后仍可播
+            DOCTEST_CHECK_EQ(fs::path(lastLoadedPath(*playerRaw)).filename().string(),
+                             std::string("b.mp4"));
+            snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+                return !s.scanning && s.availability == wp::Availability::Playing;
+            });
+            DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
+            DOCTEST_CHECK_EQ(snapshot.poolCount, 1);   // a 已真删 → 只剩 b
+        } else {
+            // 进空态：停播已发出
+            snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+                return !s.scanning &&
+                       s.availability == wp::Availability::NoPlayableVideos &&
+                       s.poolCount == 0;
+            });
+            DOCTEST_CHECK(snapshot.availability == wp::Availability::NoPlayableVideos);
+            DOCTEST_CHECK_EQ(snapshot.poolCount, 0);
+            bool stopped = false;
+            for (const auto& call : playerRaw->calls()) {
+                if (call.op == "stop") stopped = true;
+            }
+            DOCTEST_CHECK(stopped);
+        }
+        service.stop();
     }
-    DOCTEST_CHECK(stopped);
-    service.stop();
     return true;
 });
+// 池==1 时 P2 已停播并藏宿主，回滚必须把宿主重新 show 出来——否则状态卡写「正在
+// 播放」而桌面一片空。两档同一调用形状（准备目录 → 注入失败 mover → delete →
+// 断言回滚态），仅池大小与断言面不同。
+REGISTER_TEST(wallpaper_delete_failure_rollback_matrix,
+              "wallpaper delete: 删除失败回滚矩阵（池 2 不切下一个 / 池 1 重显宿主）", {
+    struct Case {
+        const char* desc;
+        int poolSize;                    // 1 或 2
+        trash::TrashFailure failure;
+        wp::WallpaperService::DeleteCurrentOutcome expected;
+    };
+    const Case cases[] = {
+        {"pool2-busy-no-switch", 2, trash::TrashFailure::Busy,
+         wp::WallpaperService::DeleteCurrentOutcome::Busy},
+        {"pool1-denied-reshow-host", 1, trash::TrashFailure::PermissionDenied,
+         wp::WallpaperService::DeleteCurrentOutcome::PermissionDenied},
+    };
+    for (const auto& c : cases) {
+        test_support::TempDir dir("wallpaper_delete_fail");
+        const fs::path root = dir.path / "videos";
+        fs::create_directories(root);
+        const std::string a = (root / "a.mp4").make_preferred().string();
+        const std::string b = (root / "b.mp4").make_preferred().string();
+        writeFile(a, 128);
+        if (c.poolSize == 2) writeFile(b, 256);
 
-// 池==1 且移废纸篓失败（F-04 的极端面）：P2 已停播并藏宿主，回滚必须把**宿主重新
-// show** 出来——否则状态卡写「正在播放」而桌面一片空（用户可见的假回滚）。
-// 注入假宿主后断言 show 被调用过一次以上。
-REGISTER_TEST(wallpaper_delete_single_item_failure_reshows_host,
-              "wallpaper delete: 池==1 删除失败回滚要把宿主重新显出来", {
-    test_support::TempDir dir("wallpaper_delete_one_fail");
-    const fs::path root = dir.path / "videos";
-    fs::create_directories(root);
-    const std::string a = (root / "only.mp4").make_preferred().string();
-    writeFile(a, 64);
+        auto player = std::make_unique<wp::NullPlayerBackend>();
+        wp::NullPlayerBackend* playerRaw = player.get();
+        auto host = std::make_unique<RecordingHost>();
+        RecordingHost* hostRaw = host.get();
 
-    auto player = std::make_unique<wp::NullPlayerBackend>();
-    auto host = std::make_unique<RecordingHost>();
-    RecordingHost* hostRaw = host.get();
+        wp::WallpaperService service;
+        service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
+        // 真探测：成功/失败路径都会重扫，扫描器必须反映真实目录，否则已删项被捞回。
+        service.setVideoScannerForTest([a, b, &c](const std::string&) {
+            wp::VideoScanResult result;
+            result.status = wp::LibraryScanStatus::Ok;
+            if (fs::exists(a)) result.files.push_back(a);
+            if (c.poolSize == 2 && fs::exists(b)) result.files.push_back(b);
+            return result;
+        });
+        service.setImageScannerForTest([](const std::string&, int) {
+            return wp::ImageScanResult{};
+        });
+        service.setPlayerForTest(std::move(player));
+        service.setHostForTest(std::move(host));
+        const trash::TrashFailure failure = c.failure;
+        service.setTrashMoverForTest([failure](const std::string&) {
+            return trash::TrashOutcome{failure};
+        });
 
-    wp::WallpaperService service;
-    service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
-    // 假扫描器必须反映真实目录：成功路径会重扫，恒返回 {a} 会把已删项永远捞回来
-    //（poolCount 卡在 1，稳定态永不达成 → 用例超时红）。真删 + 真探测才与生产同构。
-    service.setVideoScannerForTest([a](const std::string&) {
-        wp::VideoScanResult result;
-        result.status = wp::LibraryScanStatus::Ok;
-        if (fs::exists(a)) result.files = {a};
-        return result;
-    });
-    service.setImageScannerForTest([](const std::string&, int) {
-        return wp::ImageScanResult{};
-    });
-    service.setPlayerForTest(std::move(player));
-    service.setHostForTest(std::move(host));
-    service.setTrashMoverForTest([](const std::string&) {
-        return trash::TrashOutcome{trash::TrashFailure::PermissionDenied};
-    });
+        service.start();
+        std::string error;
+        DOCTEST_REQUIRE_MESSAGE(service.selectFolder(root.string(), &error),
+                                "selectFolder 失败: " + error);
+        wp::WallpaperSnapshot snapshot = waitForPlaying(service);
+        DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+        DOCTEST_CHECK_EQ(snapshot.poolCount, c.poolSize);
+        DOCTEST_CHECK_EQ(snapshot.currentItemFileName, std::string("a.mp4"));
 
-    service.start();
-    std::string error;
-    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(root.string(), &error),
-                            "selectFolder 失败: " + error);
-    DOCTEST_REQUIRE(waitForPlaying(service).availability == wp::Availability::Playing);
-
-    const auto outcome = service.deleteCurrentItem();
-    DOCTEST_CHECK(outcome == wp::WallpaperService::DeleteCurrentOutcome::PermissionDenied);
-    // 回滚后仍在播、池仍有 1 项
-    const wp::WallpaperSnapshot snapshot = service.snapshot();
-    DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
-    DOCTEST_CHECK_EQ(snapshot.poolCount, 1);
-    // 决定性断言：hide 之后必须再有 show，否则桌面空着而状态卡说在播
-    DOCTEST_CHECK(hostRaw->hideCount() >= 1);
-    DOCTEST_CHECK(hostRaw->showCount() >= 1);
-    service.stop();
-    return true;
-});
-
-// 失败回滚（F-04）：不切下一个——播放器重新装回原项、池读数不变。
-REGISTER_TEST(wallpaper_delete_service_failure_rolls_back,
-              "wallpaper delete: 移废纸篓失败回滚原项且不切下一个", {    test_support::TempDir dir("wallpaper_delete_fail");
-    const fs::path root = dir.path / "videos";
-    fs::create_directories(root);
-    const std::string a = (root / "a.mp4").make_preferred().string();
-    const std::string b = (root / "b.mp4").make_preferred().string();
-    writeFile(a, 128);
-    writeFile(b, 256);
-
-    auto player = std::make_unique<wp::NullPlayerBackend>();
-    wp::NullPlayerBackend* playerRaw = player.get();
-
-    wp::WallpaperService service;
-    service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
-    // 真探测（见下方单文件场景说明）：成功路径重扫时不能把已删项捞回。
-    service.setVideoScannerForTest([a, b](const std::string&) {
-        wp::VideoScanResult result;
-        result.status = wp::LibraryScanStatus::Ok;
-        if (fs::exists(a)) result.files.push_back(a);
-        if (fs::exists(b)) result.files.push_back(b);
-        return result;
-    });
-    service.setImageScannerForTest([](const std::string&, int) {
-        return wp::ImageScanResult{};
-    });
-    service.setPlayerForTest(std::move(player));
-    service.setTrashMoverForTest([](const std::string&) {
-        return trash::TrashOutcome{trash::TrashFailure::Busy};
-    });
-
-    service.start();
-    std::string error;
-    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(root.string(), &error),
-                            "selectFolder 失败: " + error);
-    wp::WallpaperSnapshot snapshot = waitForPlaying(service);
-    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
-    DOCTEST_CHECK_EQ(snapshot.currentItemFileName, std::string("a.mp4"));
-
-    playerRaw->clearCalls();
-    const auto outcome = service.deleteCurrentItem();
-    DOCTEST_CHECK(outcome == wp::WallpaperService::DeleteCurrentOutcome::Busy);
-    // 回滚：最后装载的仍是 a（不是 b）
-    DOCTEST_CHECK_EQ(fs::path(lastLoadedPath(*playerRaw)).filename().string(),
-                     std::string("a.mp4"));
-    // 池未变、仍在播
-    snapshot = service.snapshot();
-    DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
-    DOCTEST_CHECK_EQ(snapshot.poolCount, 2);
-    DOCTEST_CHECK_EQ(snapshot.currentItemFileName, std::string("a.mp4"));
-    service.stop();
+        playerRaw->clearCalls();
+        const auto outcome = service.deleteCurrentItem();
+        DOCTEST_CHECK_MESSAGE(outcome == c.expected, c.desc);
+        if (c.poolSize == 2) {
+            // 不切下一个：最后装载的仍是 a
+            DOCTEST_CHECK_EQ(fs::path(lastLoadedPath(*playerRaw)).filename().string(),
+                             std::string("a.mp4"));
+        } else {
+            // 决定性断言：hide 之后必须再有 show，否则桌面空着而状态卡说在播
+            DOCTEST_CHECK(hostRaw->hideCount() >= 1);
+            DOCTEST_CHECK(hostRaw->showCount() >= 1);
+        }
+        snapshot = service.snapshot();
+        DOCTEST_CHECK(snapshot.availability == wp::Availability::Playing);
+        DOCTEST_CHECK_EQ(snapshot.poolCount, c.poolSize);
+        DOCTEST_CHECK_EQ(snapshot.currentItemFileName, std::string("a.mp4"));
+        service.stop();
+    }
     return true;
 });
 
@@ -660,58 +595,62 @@ REGISTER_TEST(wallpaper_delete_service_request_posts_result,
     return true;
 });
 
-// P0（bug358）：服务已停后晚到的删除确认（托盘退出 → 确认弹窗迟来）不得造删除线程，
-// 析构里 stop() 也不得留下 joinable thread 触发 std::terminate。
-REGISTER_TEST(wallpaper_delete_request_after_stop_does_not_crash,
-              "wallpaper delete: stop 后 requestDeleteCurrent 安全 no-op、析构不崩溃", {
-    test_support::TempDir dir("wallpaper_delete_after_stop");
-    const fs::path root = dir.path / "videos";
-    fs::create_directories(root);
-    const std::string a = (root / "only.mp4").make_preferred().string();
-    writeFile(a, 32);
+// P0（bug358）：删除请求的前置门——服务已停后晚到的确认（托盘退出 → 确认弹窗迟来）
+// 与未 start 直接请求，两者都不得造删除线程（旧实现留下已结束但 joinable 的对象，
+// 析构 stop() 时 std::terminate）；也不该碰 mover / 结果出口。
+REGISTER_TEST(wallpaper_delete_request_gate_matrix,
+              "wallpaper delete: stop 后 / 未 start 的 requestDeleteCurrent 均不建线程、零副作用", {
+    struct Case {
+        const char* desc;
+        bool startFirst;   // true = start()+stop() 后请求；false = 从未 start
+        bool withMediaDir; // 已停分支带真实媒体目录与扫描器（接近停机现场）
+    };
+    const Case cases[] = {
+        {"after-stop", true, true},
+        {"before-start", false, false},
+    };
+    for (const auto& c : cases) {
+        test_support::TempDir dir("wallpaper_delete_gate");
+        wp::WallpaperService service;
+        if (c.withMediaDir) {
+            const fs::path root = dir.path / "videos";
+            fs::create_directories(root);
+            const std::string a = (root / "only.mp4").make_preferred().string();
+            writeFile(a, 32);
+            service.setSettingsPathForTest(
+                (dir.path / "wallpaper" / "settings.json").string());
+            // 假扫描器必须反映真实目录：成功路径会重扫，恒返回 {a} 会把已删项永远捞回来
+            //（poolCount 卡在 1，稳定态永不达成 → 用例超时红）。真删 + 真探测才与生产同构。
+            service.setVideoScannerForTest([a](const std::string&) {
+                wp::VideoScanResult result;
+                result.status = wp::LibraryScanStatus::Ok;
+                if (fs::exists(a)) result.files = {a};
+                return result;
+            });
+            service.setImageScannerForTest([](const std::string&, int) {
+                return wp::ImageScanResult{};
+            });
+            service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+        }
+        std::atomic<int> trashCalls{0};
+        std::atomic<int> handlerCalls{0};
+        service.setTrashMoverForTest([&](const std::string&) {
+            ++trashCalls;
+            return trash::TrashOutcome{};
+        });
+        service.setDeleteResultHandler(
+            [&](bool, const std::string&, int) { ++handlerCalls; });
 
-    wp::WallpaperService service;
-    service.setSettingsPathForTest((dir.path / "wallpaper" / "settings.json").string());
-    // 假扫描器必须反映真实目录：成功路径会重扫，恒返回 {a} 会把已删项永远捞回来
-    //（poolCount 卡在 1，稳定态永不达成 → 用例超时红）。真删 + 真探测才与生产同构。
-    service.setVideoScannerForTest([a](const std::string&) {
-        wp::VideoScanResult result;
-        result.status = wp::LibraryScanStatus::Ok;
-        if (fs::exists(a)) result.files = {a};
-        return result;
-    });
-    service.setImageScannerForTest([](const std::string&, int) {
-        return wp::ImageScanResult{};
-    });
-    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
-    std::atomic<int> trashCalls{0};
-    service.setTrashMoverForTest([&](const std::string&) {
-        ++trashCalls;
-        return trash::TrashOutcome{};
-    });
-    std::atomic<int> handlerCalls{0};
-    service.setDeleteResultHandler([&](bool, const std::string&, int) { ++handlerCalls; });
-
-    service.start();
-    service.stop();
-    service.requestDeleteCurrent();
-    // 前置门生效：没有线程对象诞生（joinable 即会失败）；也不该碰 mover / 结果出口。
-    DOCTEST_CHECK(service.waitDeleteIdleForTest(2000));
-    DOCTEST_CHECK_EQ(trashCalls.load(), 0);
-    DOCTEST_CHECK_EQ(handlerCalls.load(), 0);
+        if (c.startFirst) {
+            service.start();
+            service.stop();   // stop 后晚到的确认（P0 现场）
+        }
+        service.requestDeleteCurrent();
+        // timeout=0：joinable 时立即返回 false，正好用来证明线程对象未诞生。
+        DOCTEST_CHECK_MESSAGE(service.waitDeleteIdleForTest(c.startFirst ? 2000 : 0),
+                              c.desc);
+        DOCTEST_CHECK_EQ(trashCalls.load(), 0);
+        DOCTEST_CHECK_EQ(handlerCalls.load(), 0);
+    }
     return true;  // service 析构再跑一次 stop()：不得 terminate
-});
-
-// bug358 治本分支：未 start 直接请求同样不建线程（旧实现会留下已结束但 joinable 的对象）。
-REGISTER_TEST(wallpaper_delete_request_before_start_is_noop,
-              "wallpaper delete: 未 start 时 requestDeleteCurrent 不建线程", {
-    wp::WallpaperService service;
-    std::atomic<int> handlerCalls{0};
-    service.setDeleteResultHandler([&](bool, const std::string&, int) { ++handlerCalls; });
-
-    service.requestDeleteCurrent();
-    // timeout=0：joinable 时立即返回 false，正好用来证明线程对象未诞生。
-    DOCTEST_CHECK(service.waitDeleteIdleForTest(0));
-    DOCTEST_CHECK_EQ(handlerCalls.load(), 0);
-    return true;
 });
