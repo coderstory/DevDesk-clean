@@ -480,10 +480,13 @@ else()
                     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/scripts/pnglibconf.c")
 
   # Generate pnglibconf.c
+  # pngusr.dfa 必须列入 DEPENDS：gensrc.cmake.in 只在重新生成时读它，缺这行则
+  # 改动 pngusr.dfa 后增量构建沿用旧 pnglibconf.h（配置静默失效）。
   generate_source(OUTPUT "pnglibconf.c"
                   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/pnglibconf.dfa"
                           "${CMAKE_CURRENT_BINARY_DIR}/scripts/options.awk"
-                          "${CMAKE_CURRENT_SOURCE_DIR}/pngconf.h")
+                          "${CMAKE_CURRENT_SOURCE_DIR}/pngconf.h"
+                          "${CMAKE_CURRENT_SOURCE_DIR}/pngusr.dfa")
   add_custom_target(pnglibconf_c
                     DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/pnglibconf.c")
 
