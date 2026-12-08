@@ -145,8 +145,6 @@ public:
     ContextMenuBuilder& screen(float width, float height) { screenWidth_ = width; screenHeight_ = height; return *this; }
     /** @brief 指定逻辑坐标；Stack 中覆盖自动对齐位置。 */
     ContextMenuBuilder& position(float x, float y) { x_ = x; y_ = y; return *this; }
-    /** @brief 外部菜单栏保留可交互区域；区域之外的点击关闭菜单。坐标相对当前父容器。 */
-    ContextMenuBuilder& dismissExclusion(const core::Rect& rect) { dismissExclusion_ = rect; hasExclusion_ = true; return *this; }
     /** @brief 设置菜单面板宽度和单项逻辑高度，不是整个菜单高度。 */
     ContextMenuBuilder& size(float width, float itemHeight) { width_ = width; itemHeight_ = itemHeight; return *this; }
     /** @brief 提供选项或卡片数据；容器内容被保存供本次构建使用。 */
@@ -190,8 +188,6 @@ public:
     ContextMenuBuilder& onSelectPath(std::function<void(const std::vector<int>&)> callback) { onSelectPath_ = std::move(callback); return *this; }
     /** @brief 绑定弹层展开或关闭通知；受控用法需同步保存新值。 */
     ContextMenuBuilder& onOpenChange(std::function<void(bool)> callback) { onOpenChange_ = std::move(callback); return *this; }
-    /** @brief 绑定菜单键盘导航；返回是否消费按键。 */
-    ContextMenuBuilder& onNavigate(std::function<bool(const core::KeyEvent&)> callback) { onNavigate_ = std::move(callback); return *this; }
 
     /** @brief 把当前配置声明到 Ui；在本次 compose 中调用以生成组件节点。 */
     void build() {

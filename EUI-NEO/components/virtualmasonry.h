@@ -61,11 +61,6 @@ public:
     VirtualMasonryBuilder& step(float value) { step_ = std::max(1.0f, value); return *this; }
     /** @brief 指定可见范围之外预构建的视口数量。 */
     VirtualMasonryBuilder& overscanViewports(float value) { overscanViewports_ = std::max(0.0f, value); return *this; }
-    /** @brief 用视口高度倍数指定触发末尾加载的距离。 */
-    VirtualMasonryBuilder& endReachedThresholdViewports(float value) {
-        endReachedThresholdViewports_ = std::max(0.0f, value);
-        return *this;
-    }
     /** @brief 设置预留滚动条槽的逻辑宽度。 */
     VirtualMasonryBuilder& scrollbarWidth(float value) { scrollbarWidth_ = std::max(0.0f, value); return *this; }
     /** @brief 设置滚动条槽与内容之间的逻辑距离。 */

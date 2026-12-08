@@ -29,10 +29,6 @@ public:
     void setBorder(const Border& border);
     void setShadow(const Shadow& shadow);
     void setBlur(float blur);
-    void setTranslate(float x, float y);
-    void setScale(float x, float y);
-    void setRotate(float radians);
-    void setTransformOrigin(float x, float y);
     void setTransform(const Transform& transform);
     void setTransformMatrix(const TransformMatrix& matrix);
 

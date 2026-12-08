@@ -200,10 +200,6 @@ inline void queuePointerButton(window::Handle window,
     detail::pushPointerEvent(window, state, {x, y, action, button, state.buttons, modifiers, touch});
 }
 
-inline void queuePointerPresence(window::Handle window, bool inside) {
-    detail::pointerState(window).inside = inside;
-}
-
 inline void cancelPointerInput(window::Handle window) {
     detail::PointerState& state = detail::pointerState(window);
     constexpr PointerButton buttons[] = {
@@ -246,14 +242,6 @@ inline void queueTextInput(window::Handle window, const std::string& text) {
     queue.compositionChanged = true;
     detail::setComposing(window, false);
     detail::setCompositionText(window, {});
-}
-
-inline void queueTextEditing(window::Handle window, const std::string& text) {
-    detail::InputQueue& queue = detail::inputQueue(window);
-    queue.compositionText = text;
-    queue.compositionChanged = true;
-    detail::setComposing(window, !text.empty());
-    detail::setCompositionText(window, text);
 }
 
 inline void queueScrollInput(window::Handle window, double x, double y) {

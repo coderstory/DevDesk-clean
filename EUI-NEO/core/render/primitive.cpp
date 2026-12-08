@@ -134,22 +134,6 @@ void RoundedRectPrimitive::setOpacity(float opacity) { impl_->opacity = std::cla
 void RoundedRectPrimitive::setBorder(const Border& border) { impl_->border = border; }
 void RoundedRectPrimitive::setShadow(const Shadow& shadow) { impl_->shadow = shadow; }
 void RoundedRectPrimitive::setBlur(float blur) { impl_->blur = std::max(0.0f, blur); }
-void RoundedRectPrimitive::setTranslate(float x, float y) {
-    impl_->transform.translate = {x, y};
-    impl_->hasTransformMatrix = false;
-}
-void RoundedRectPrimitive::setScale(float x, float y) {
-    impl_->transform.scale = {x, y};
-    impl_->hasTransformMatrix = false;
-}
-void RoundedRectPrimitive::setRotate(float radians) {
-    impl_->transform.rotate = radians;
-    impl_->hasTransformMatrix = false;
-}
-void RoundedRectPrimitive::setTransformOrigin(float x, float y) {
-    impl_->transform.origin = {x, y};
-    impl_->hasTransformMatrix = false;
-}
 void RoundedRectPrimitive::setTransform(const Transform& transform) {
     impl_->transform = transform;
     impl_->hasTransformMatrix = false;

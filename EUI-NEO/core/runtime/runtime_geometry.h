@@ -386,12 +386,6 @@ inline Transform scaleTransform(Transform transform, float dpiScale) {
     return transform;
 }
 
-inline bool usesRuntimeTransform(const Element& element) {
-    return !element.scrollContentSourceId.empty() ||
-           !element.scrollThumbSourceId.empty() ||
-           !element.sliderKnobSourceId.empty();
-}
-
 inline TransformMatrix combinedPrimitiveMatrix(const RenderTransform& renderTransform,
                                                const Rect& frame,
                                                const Transform& localTransform) {

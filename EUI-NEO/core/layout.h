@@ -101,22 +101,10 @@ public:
         return children_.back().get();
     }
 
-    /** @brief 指定节点的 Row、Column、Stack 或 Flow 布局类型。 */
-    void setType(LayoutType type) { type_ = type; }
     /** @brief 指定宽度；数值使用逻辑单位，SizeValue 可选择固定、包裹或填充。 */
     void setWidth(SizeValue width) { width_ = width; }
     /** @brief 指定高度；数值使用逻辑单位，SizeValue 可选择固定、包裹或填充。 */
     void setHeight(SizeValue height) { height_ = height; }
-    /** @brief 同时指定固定逻辑宽高。 */
-    void setFixedSize(float width, float height) {
-        width_ = SizeValue::fixed(width);
-        height_ = SizeValue::fixed(height);
-    }
-    /** @brief 设置叶节点内容的固有逻辑尺寸。 */
-    void setIntrinsicSize(float width, float height) {
-        intrinsicWidth_ = std::max(0.0f, width);
-        intrinsicHeight_ = std::max(0.0f, height);
-    }
     /** @brief 叶节点按父布局分配的内容区域测量；回调不得修改布局树。 */
     void setMeasureFunction(std::function<LayoutRect(float, float)> measure) {
         measureFunction_ = std::move(measure);

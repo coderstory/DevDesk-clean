@@ -320,8 +320,6 @@ public:
     }
     /** @brief 设置语义快照中的勾选状态。 */
     Derived& accessibleChecked(bool value) { element_->accessibleChecked = value; return self(); }
-    /** @brief 设置语义快照中的选择状态。 */
-    Derived& accessibleSelected(bool value) { element_->accessibleSelected = value; return self(); }
     /** @brief 设置面向辅助技术的控件名称，避免仅依赖图标或占位符。 */
     Derived& accessibleName(std::string value) { element_->accessibleName = std::move(value); return self(); }
     /** @brief 设置语义快照中的展开状态。 */
@@ -459,12 +457,6 @@ public:
     /** @brief 设置变换原点相对布局框的比例坐标。 */
     Derived& transformOrigin(float xValue, float yValue) {
         element_->transform.origin = {xValue, yValue};
-        return self();
-    }
-
-    /** @brief 控制 hover 与 press 状态颜色是否平滑过渡。 */
-    Derived& smoothStates(bool value = true) {
-        element_->smoothStateColors = value;
         return self();
     }
 

@@ -162,30 +162,6 @@ inline std::array<PrimitiveGeometryVertex, 6> polygonGeometryVertices(const Rect
     return roundedRectGeometryVertices(bounds, transform, matrix, hasTransformMatrix, geometryBounds);
 }
 
-inline void appendPolygonTriangleFan(std::vector<PrimitiveGeometryVertex>& vertices,
-                                     const Rect& bounds,
-                                     const Transform& transform,
-                                     const TransformMatrix& matrix,
-                                     bool hasTransformMatrix,
-                                     const std::vector<Vec2>& points) {
-    if (points.size() < 3) {
-        return;
-    }
-
-    auto appendPoint = [&](const Vec2& point) {
-        const float localX = bounds.x + point.x;
-        const float localY = bounds.y + point.y;
-        const Vec3 transformed = transformPrimitivePoint(bounds, transform, matrix, hasTransformMatrix, localX, localY);
-        vertices.push_back({{transformed.x, transformed.y, transformed.z}, {localX, localY}});
-    };
-
-    for (std::size_t i = 1; i + 1 < points.size(); ++i) {
-        appendPoint(points.front());
-        appendPoint(points[i]);
-        appendPoint(points[i + 1]);
-    }
-}
-
 inline Vec2 lerpVec2(const Vec2& from, const Vec2& to, float amount) {
     return {
         from.x + (to.x - from.x) * amount,

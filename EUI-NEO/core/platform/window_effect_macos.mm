@@ -79,7 +79,6 @@ namespace core::platform {
 NSColor* euiChromeColor(std::uint32_t rgba);
 void euiChromeButtonColors(NSInteger kind, BOOL pressed, BOOL active, BOOL focused,
                            std::uint32_t& fill, std::uint32_t& symbol);
-std::uint32_t euiChromeStrokeFor(NSInteger kind);
 }  // namespace core::platform
 
 constexpr CGFloat kChromeBarHeight = 40.0;
@@ -350,7 +349,6 @@ void euiChromeReapply(NSWindow* nsWindow);
             userInfo:nil];
     [self addTrackingArea:_surfaceTracking];
 }
-
 
 // 条带其余区域归本层；条带之外必须透给 GL 视图（P0：曾整窗吞掉事件）
 - (NSView*)hitTest:(NSPoint)point {
@@ -1065,13 +1063,6 @@ void euiChromeButtonColors(NSInteger kind, BOOL pressed, BOOL active, BOOL focus
         symbol = g_titlebarSkin.iconHover != 0 ? g_titlebarSkin.iconHover
                                                : g_titlebarSkin.iconNormal;
     }
-}
-
-std::uint32_t euiChromeStrokeFor(NSInteger kind) {
-    const CustomTitlebarButtonSkin& skin = kind == 0   ? g_titlebarSkin.close
-                                           : kind == 1 ? g_titlebarSkin.minimize
-                                                       : g_titlebarSkin.fullscreen;
-    return skin.stroke;
 }
 
 bool customWindowChromeOverlaySupported() {

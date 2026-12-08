@@ -85,8 +85,6 @@ public:
      * @return 最新帧，或空队列时的 nullopt；更早积压被丢弃。
      */
     std::optional<ImageFrame> consumeLatest();
-    /** @brief 线程安全地查询是否有尚未消费的图像帧。 */
-    bool hasPendingFrame() const;
     /** @brief 取得图像队列的容量上限。 */
     std::size_t capacity() const { return capacity_; }
 

@@ -37,7 +37,6 @@ void eui_touch_install(GLFWwindow* window, EuiTouchCallback callback);
 void eui_gesture_reset(GLFWwindow* window);
 #if defined(EUI_GESTURE_TESTING)
 void eui_test_touch_dispatch(GLFWwindow* window, const void* inputs, unsigned int count);
-void eui_test_gesture_dispatch(GLFWwindow* window, const void* info);
 #endif
 #endif
 

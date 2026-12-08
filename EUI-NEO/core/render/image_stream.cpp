@@ -201,9 +201,4 @@ std::optional<ImageFrame> ImageStream::consumeLatest() {
     return frame;
 }
 
-bool ImageStream::hasPendingFrame() const {
-    std::lock_guard lock(mutex_);
-    return !frames_.empty();
-}
-
 } // namespace core::render

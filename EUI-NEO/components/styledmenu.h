@@ -832,9 +832,4 @@ inline bool showStyledMenu(const std::string& id,
     return true;
 }
 
-// 主动关闭当前 styled 菜单（无则无操作）。幂等。
-inline void closeStyledMenu() {
-    styled_menu_detail::requestDismiss(styled_menu_detail::activeRuntime());
-}
-
 } // namespace components

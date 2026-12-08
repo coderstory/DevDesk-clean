@@ -54,10 +54,6 @@ public:
         return paintRequested_;
     }
 
-    void requestPaint() {
-        paintRequested_ = true;
-    }
-
     void requestFullPaint() {
         runtime_.requestFullPaint();
         paintRequested_ = true;

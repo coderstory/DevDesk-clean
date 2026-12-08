@@ -325,34 +325,6 @@ public:
             .build();
     }
 
-private:
-    void buildRealtime() {
-        auto& cache = ui_.state<linechart_detail::Cache>(id_ + ".samples");
-        auto source = data_ ? data_ : std::make_shared<const std::vector<float>>(std::move(values_));
-        const float w = std::max(1.0f, width_ - 56), h = std::max(1.0f, height_ - 112);
-        if (cache.source != source || cache.revision != revision_ || cache.first != first_ || cache.last != last_ ||
-            cache.width != w || cache.height != h || cache.minimum != minimum_ || cache.maximum != maximum_) {
-            cache.source = source; cache.revision = revision_; cache.first = first_; cache.last = last_;
-            cache.width = w; cache.height = h; cache.minimum = minimum_; cache.maximum = maximum_;
-            cache.points = linechart_detail::downsample(*source, first_, last_, w, h, minimum_, maximum_);
-        }
-        layoutRoot(ui_.stack(id_)).size(width_, height_).clip().content([&] {
-            ui_.rect(id_ + ".bg").size(width_, height_).color(style_.background).radius(style_.radius)
-                .border(1, style_.border).build();
-            ui_.text(id_ + ".title").x(28).y(20).size(w, 30).text(title_)
-                .fontSize(tokens_.metrics.typography.title).color(style_.title).build();
-            for (int i = 0; i < 4; ++i) ui_.rect(id_ + ".grid." + std::to_string(i)).x(28).y(70 + h * i / 3)
-                .size(w, 1).color(style_.grid).build();
-            ui_.stack(id_ + ".plot").x(26).y(68).size(w + 4, h + 4).clip().content([&] {
-                ui_.polygon(id_ + ".line").x(2).y(2).size(w, h).points(cache.points).strokeWidth(2)
-                    .color(style_.line).build();
-                if (cache.points.size() == 1 && std::isfinite(cache.points.front().x)) {
-                    const auto p = cache.points.front();
-                    ui_.rect(id_ + ".single").x(p.x).y(p.y).size(4, 4).radius(2).color(style_.line).build();
-                }
-            }).build();
-        }).build();
-    }
     struct AnimState {
         std::vector<float> display;
         std::vector<float> target;

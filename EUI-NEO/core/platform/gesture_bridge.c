@@ -273,12 +273,6 @@ void eui_test_touch_dispatch(GLFWwindow* window, const void* inputs, unsigned in
         eui_touch_dispatch(window, (EuiGestureState*)data, (const TOUCHINPUT*)inputs, count);
     }
 }
-void eui_test_gesture_dispatch(GLFWwindow* window, const void* info) {
-    DWORD_PTR data = 0;
-    if (GetWindowSubclass(glfwGetWin32Window(window), eui_gesture_subclass_proc, (UINT_PTR)window, &data)) {
-        eui_gesture_dispatch(window, (EuiGestureState*)data, (const GESTUREINFO*)info);
-    }
-}
 #endif
 
 #elif defined(__APPLE__)
