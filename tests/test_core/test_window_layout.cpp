@@ -43,41 +43,64 @@ FrameInsets winInsets(float scale) {
 
 } // namespace
 
-REGISTER_TEST(window_layout_fits_at_scale1, "window_layout: 工作区足够 → 用请求尺寸（scale 1.0，与旧默认一致）", {
-    const auto decision = decideInitialWindow(request1600x1000(), area(1920, 1080), 1.0f,
-                                              frameInsetsForScale(1.0f));
-    DOCTEST_CHECK_FALSE(decision.maximize);
-    DOCTEST_CHECK_EQ(decision.width, 1600);
-    DOCTEST_CHECK_EQ(decision.height, 1000);
+// 工作区够放 → 请求尺寸（按缩放换算物理像素）原样落实、不最大化。
+// 三行对应 scale 1.0 基准 / 高 DPI 换算 / 100% 大屏常规档（防收缩策略误伤放得下的请求）。
+REGISTER_TEST(window_layout_fits_matrix,
+              "window_layout: 工作区够放 → 请求尺寸（1.0 / 高 DPI / 大屏）", {
+    struct Case {
+        int areaW;
+        int areaH;
+        float scale;
+        int expectW;
+        int expectH;
+    };
+    const Case cases[] = {
+        {1920, 1080, 1.0f, 1600, 1000},
+        {3840, 2160, 1.25f, 2000, 1250},   // 1600×1.25 / 1000×1.25
+        {2560, 1440, 1.0f, 1600, 1000},
+    };
+    for (const Case& c : cases) {
+        const auto decision = decideInitialWindow(request1600x1000(), area(c.areaW, c.areaH),
+                                                  c.scale, frameInsetsForScale(c.scale));
+        DOCTEST_CHECK_FALSE(decision.maximize);
+        DOCTEST_CHECK_EQ(decision.width, c.expectW);
+        DOCTEST_CHECK_EQ(decision.height, c.expectH);
+    }
     return true;
 })
 
-REGISTER_TEST(window_layout_scales_to_physical, "window_layout: 高 DPI 下请求尺寸换算成物理像素", {
-    // 3840×2160 工作区够放 2000×1250 + 外框（2018×1297）
-    const auto decision = decideInitialWindow(request1600x1000(), area(3840, 2160), 1.25f,
-                                              frameInsetsForScale(1.25f));
-    DOCTEST_CHECK_FALSE(decision.maximize);
-    DOCTEST_CHECK_EQ(decision.width, 2000);   // 1600 × 1.25
-    DOCTEST_CHECK_EQ(decision.height, 1250);  // 1000 × 1.25
-    return true;
-})
-
-REGISTER_TEST(window_layout_too_small_shrinks,
-              "window_layout: 本机 1920×1020 @125% 放不下 → 收缩适配不最大化", {
-    const auto decision = decideInitialWindow(request1600x1000(), area(1920, 1020), 1.25f,
-                                              winInsets(1.25f));
-    // 2000+18 = 2018 > 1920（宽超）；1250+47 = 1297 > 1020（高超）→ 两轴各自钳到
-    // 「工作区 − 外框 − 呼吸边距32」：宽 1920−18−32 = 1870、高 1020−47−32 = 941。
-    // UAT6 前此档走「超出即最大化」，用户反馈每次启动都全屏，不可接受
-    DOCTEST_CHECK_FALSE(decision.maximize);
-    DOCTEST_CHECK_EQ(decision.width, 1870);
-    DOCTEST_CHECK_EQ(decision.height, 941);
-    // 收缩后外框 + 呼吸边距整体放得进工作区（不再越界，也不贴满）
-    DOCTEST_CHECK(decision.width + 18 + 32 <= 1920);
-    DOCTEST_CHECK(decision.height + 47 + 32 <= 1020);
-    // 不低于最小窗换算值（1200×720 逻辑 @1.25 = 1500×900 物理）
-    DOCTEST_CHECK(decision.width >= 1500);
-    DOCTEST_CHECK(decision.height >= 900);
+// 两轴都放不下 → 两轴各自钳到「工作区 − 外框 − 呼吸边距32」，不最大化。
+// 两行是同一策略的两个真机档：1920×1020（本机实测，额外钉住不低于最小窗换算值）
+// 与 UAT6 1080p 1920×1032（用户反馈旧策略每次启动都全屏）。
+REGISTER_TEST(window_layout_both_axis_overflow_matrix,
+              "window_layout: 两轴超出 @125% → 收缩适配不最大化（1920×1020 / 1920×1032）", {
+    struct Case {
+        int areaH;
+        int expectW;
+        int expectH;
+        bool checkMinFloor;   // true = 额外断言不低于最小窗换算值（1500×900）
+    };
+    const Case cases[] = {
+        // 2000+18 > 1920、1250+47 > 1020 → 宽 1920−18−32=1870、高 1020−47−32=941
+        {1020, 1870, 941, true},
+        // 宽 1920−18−32=1870、高 1032−47−32=953
+        {1032, 1870, 953, false},
+    };
+    for (const Case& c : cases) {
+        const auto decision = decideInitialWindow(request1600x1000(), area(1920, c.areaH), 1.25f,
+                                                  winInsets(1.25f));
+        DOCTEST_CHECK_FALSE(decision.maximize);
+        DOCTEST_CHECK_EQ(decision.width, c.expectW);
+        DOCTEST_CHECK_EQ(decision.height, c.expectH);
+        // 收缩后外框 + 呼吸边距整体放得进工作区（不再越界，也不贴满）
+        DOCTEST_CHECK(decision.width + 18 + 32 <= 1920);
+        DOCTEST_CHECK(decision.height + 47 + 32 <= c.areaH);
+        if (c.checkMinFloor) {
+            // 不低于最小窗换算值（1200×720 逻辑 @1.25 = 1500×900 物理）
+            DOCTEST_CHECK(decision.width >= 1500);
+            DOCTEST_CHECK(decision.height >= 900);
+        }
+    }
     return true;
 })
 
@@ -96,33 +119,6 @@ REGISTER_TEST(window_layout_single_axis_overflow_shrinks_that_axis,
     DOCTEST_CHECK_FALSE(tooTall.maximize);
     DOCTEST_CHECK_EQ(tooTall.width, 1600);
     DOCTEST_CHECK_EQ(tooTall.height, 1000 + frame.height - 1 - frame.height - 32);
-    return true;
-})
-
-// UAT6 用户真机档：1080p@125%（屏幕 1920×1080 物理、任务栏后工作区 1920×1032 物理）。
-// 1600×1000 逻辑请求换算 2000×1250 超出 → 旧策略每次启动全屏；新策略收缩、永不默认最大化
-REGISTER_TEST(window_layout_uat6_1080p_at_125_shrinks,
-              "window_layout: UAT6 1080p@125%（工作区 1920×1032）→ 钳到 1870×953 不最大化", {
-    const auto decision = decideInitialWindow(request1600x1000(), area(1920, 1032), 1.25f,
-                                              winInsets(1.25f));
-    DOCTEST_CHECK_FALSE(decision.maximize);
-    // 宽 1920−18−32 = 1870；高 1032−47−32 = 953
-    DOCTEST_CHECK_EQ(decision.width, 1870);
-    DOCTEST_CHECK_EQ(decision.height, 953);
-    // 收缩后外框 + 呼吸边距整体放得进工作区
-    DOCTEST_CHECK(decision.width + 18 + 32 <= 1920);
-    DOCTEST_CHECK(decision.height + 47 + 32 <= 1032);
-    return true;
-})
-
-// 100% 大屏档：请求原样落实、不最大化（防收缩策略误伤放得下的常规档）
-REGISTER_TEST(window_layout_large_screen_scale1_keeps_request,
-              "window_layout: 100% 大屏（2560×1440）→ 1600×1000 原样不最大化", {
-    const auto decision = decideInitialWindow(request1600x1000(), area(2560, 1440), 1.0f,
-                                              frameInsetsForScale(1.0f));
-    DOCTEST_CHECK_FALSE(decision.maximize);
-    DOCTEST_CHECK_EQ(decision.width, 1600);
-    DOCTEST_CHECK_EQ(decision.height, 1000);
     return true;
 })
 

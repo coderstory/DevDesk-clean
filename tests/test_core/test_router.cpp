@@ -121,74 +121,92 @@ REGISTER_TEST(router_compose_without_fallback_degrades_silently,
     return true;
 })
 
-REGISTER_TEST(router_navigate_default_no_payload, "router: 默认导航无负载", {
-    core::Router r;
-    // 必须先挂桩模块：navigateTo 会校验目标页已注册，未注册直接回退 Home
-    StubModule md(core::PageId::Markdown, "md");
-    r.registerModule(&md);
-    r.navigateTo(core::PageId::Markdown);
-    DOCTEST_CHECK_EQ(r.currentPage(), core::PageId::Markdown);
-    DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Markdown).empty());
-    return true;
-})
+// 负载语义一张表：默认无负载 / 设取 / 一次性消费 / 页面隔离 / 纯导航保留 / 覆盖。
+// 每行独立构造 Router（模块注册是前置，navigateTo 会校验目标页已注册）。
+REGISTER_TEST(router_payload_semantics,
+              "router: 负载 设/取/一次性/隔离/保留/覆盖", {
+    struct Case {
+        core::PageId page;
+        const char* payload;          // nullptr = 无负载导航
+        const char* expectConsumed;   // 该页最终取到的负载（"" = 空）
+        bool assertCurrentPage;       // 原用例是否断言 currentPage
+    };
+    const Case cases[] = {
+        {core::PageId::Markdown, nullptr, "", true},
+        {core::PageId::Markdown, "open:notes/a.md", "open:notes/a.md", false},
+    };
 
-REGISTER_TEST(router_payload_set_and_consume, "router: 设负载并取出", {
-    core::Router r;
-    StubModule md(core::PageId::Markdown, "md");
-    r.registerModule(&md);
-    r.navigateTo(core::PageId::Markdown, "open:notes/a.md");
-    DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
-                     std::string("open:notes/a.md"));
-    return true;
-})
+    for (const Case& c : cases) {
+        core::Router r;
+        StubModule md(core::PageId::Markdown, "md");
+        r.registerModule(&md);
+        if (c.payload) {
+            r.navigateTo(c.page, c.payload);
+        } else {
+            r.navigateTo(c.page);
+        }
+        if (c.assertCurrentPage) DOCTEST_CHECK_EQ(r.currentPage(), c.page);
+        DOCTEST_CHECK_EQ(r.consumePendingPayload(c.page), std::string(c.expectConsumed));
+    }
 
-REGISTER_TEST(router_payload_consume_once, "router: 负载一次性消费", {
-    core::Router r;
-    StubModule todo(core::PageId::Todo, "todo");
-    r.registerModule(&todo);
-    r.navigateTo(core::PageId::Todo, "action:new_task");
-    DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Todo),
-                     std::string("action:new_task"));
-    // 取过一次后再次调用返回空：compose 每帧都调，不能重复触发同一个负载
-    DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Todo).empty());
-    return true;
-})
+    // 一次性消费：compose 每帧都调，不能重复触发同一个负载
+    {
+        core::Router r;
+        StubModule todo(core::PageId::Todo, "todo");
+        r.registerModule(&todo);
+        r.navigateTo(core::PageId::Todo, "action:new_task");
+        DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Todo),
+                         std::string("action:new_task"));
+        DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Todo).empty());
+    }
 
-REGISTER_TEST(router_payload_page_isolated, "router: 负载页面隔离", {
-    core::Router r;
-    StubModule md(core::PageId::Markdown, "md");
-    r.registerModule(&md);
-    r.navigateTo(core::PageId::Markdown, "action:new_note");
-    // 别页取不走，且不清掉本页挂起的负载
-    DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Todo).empty());
-    DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Home).empty());
-    DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
-                     std::string("action:new_note"));
-    return true;
-})
+    // 页面隔离：别页取不走，且不清掉本页挂起的负载
+    {
+        core::Router r;
+        StubModule md(core::PageId::Markdown, "md");
+        r.registerModule(&md);
+        r.navigateTo(core::PageId::Markdown, "action:new_note");
+        DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Todo).empty());
+        DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Home).empty());
+        DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
+                         std::string("action:new_note"));
+    }
 
-REGISTER_TEST(router_plain_navigate_keeps_pending, "router: 纯导航不清已挂起负载", {
-    core::Router r;
-    StubModule md(core::PageId::Markdown, "md");
-    StubModule home(core::PageId::Home, "home");
-    r.registerModule(&md);
-    r.registerModule(&home);
-    r.navigateTo(core::PageId::Markdown, "open:x.md");
-    r.navigateTo(core::PageId::Home);
-    r.navigateTo(core::PageId::Markdown);
-    DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
-                     std::string("open:x.md"));
-    return true;
-})
+    // 纯导航不清已挂起负载
+    {
+        core::Router r;
+        StubModule md(core::PageId::Markdown, "md");
+        StubModule home(core::PageId::Home, "home");
+        r.registerModule(&md);
+        r.registerModule(&home);
+        r.navigateTo(core::PageId::Markdown, "open:x.md");
+        r.navigateTo(core::PageId::Home);
+        r.navigateTo(core::PageId::Markdown);
+        DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
+                         std::string("open:x.md"));
+    }
 
-REGISTER_TEST(router_payload_overwrite, "router: 新负载覆盖旧负载", {
-    core::Router r;
-    StubModule md(core::PageId::Markdown, "md");
-    r.registerModule(&md);
-    r.navigateTo(core::PageId::Markdown, "open:old.md");
-    r.navigateTo(core::PageId::Markdown, "open:new.md");
-    DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
-                     std::string("open:new.md"));
+    // 新负载覆盖旧负载
+    {
+        core::Router r;
+        StubModule md(core::PageId::Markdown, "md");
+        r.registerModule(&md);
+        r.navigateTo(core::PageId::Markdown, "open:old.md");
+        r.navigateTo(core::PageId::Markdown, "open:new.md");
+        DOCTEST_CHECK_EQ(r.consumePendingPayload(core::PageId::Markdown),
+                         std::string("open:new.md"));
+    }
+
+    // 目标页未注册：导航回退 Home 且负载整体作废（不得留在任何页）
+    {
+        core::Router r;
+        StubModule home(core::PageId::Home, "home");
+        r.registerModule(&home);
+        r.navigateTo(core::PageId::Markdown, "open:x.md");
+        DOCTEST_CHECK_EQ(r.currentPage(), core::PageId::Home);
+        DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Home).empty());
+        DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Markdown).empty());
+    }
     return true;
 })
 
@@ -316,17 +334,6 @@ REGISTER_TEST(router_navigate_unregistered_falls_back_home, "router: 未注册�
     r.registerModule(&todo);
     r.navigateTo(core::PageId::Todo);
     DOCTEST_CHECK_EQ(r.currentPage(), core::PageId::Todo);
-    return true;
-})
-
-REGISTER_TEST(router_navigate_unregistered_payload_dropped, "router: 未注册页导航负载作废", {
-    core::Router r;
-    StubModule home(core::PageId::Home, "home");
-    r.registerModule(&home);
-    r.navigateTo(core::PageId::Markdown, "open:x.md");
-    DOCTEST_CHECK_EQ(r.currentPage(), core::PageId::Home);
-    DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Home).empty());
-    DOCTEST_CHECK(r.consumePendingPayload(core::PageId::Markdown).empty());
     return true;
 })
 

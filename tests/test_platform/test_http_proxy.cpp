@@ -24,49 +24,39 @@ REGISTER_TEST(proxy_mode_default_is_follow_system, "S6a: Request 默认 proxyMod
     return true;
 })
 
-// 防：FollowSystem + 空代理误接线成「显式空 PROXY」——那会整体杀掉环境变量代理
-//（变直连），所有走系统代理的上游全断。正确口径是 UseSystem：不设 CURLOPT_PROXY，
-// libcurl 现状（环境变量 + 回环排除）照旧。
-REGISTER_TEST(proxy_follow_system_empty_uses_env, "S6a: FollowSystem + 空 proxy → 环境变量 + 回环排除", {
-    const auto d = platform::http::resolveProxy(ProxyMode::FollowSystem, "");
-    DOCTEST_CHECK(d.isOk());
-    DOCTEST_CHECK_EQ(kindAsInt(d.value().kind),
-                     kindAsInt(ProxyDecision::Kind::UseSystem));
-    DOCTEST_CHECK(d.value().proxyUrl.empty());
-    return true;
-})
+// 三模式 × proxy 空/非空的映射表，每行一条防事故口径：
+//  * FollowSystem+空 → UseSystem：误接线成「显式空 PROXY」会整体杀掉环境变量代理（变直连）；
+//  * FollowSystem+非空 → Custom：历史语义「proxy 非空即显式代理」必须保留（claude_proxy
+//    设 proxy 不设 mode，忽略该字段即断本地代理链）；
+//  * Disabled → Disabled 且忽略 proxy 字段：映射错则公司代理环境下直连请求被劫持；
+//  * Custom → Custom：映射错成 UseSystem 则环境代理抢先、渠道级配置静默失效。
+REGISTER_TEST(proxy_mode_matrix, "S6a: resolveProxy 三模式映射（空/非空 proxy）", {
+    struct Case {
+        ProxyMode mode;
+        const char* proxy;
+        ProxyDecision::Kind expectKind;
+        const char* expectUrl;   // nullptr = 断言 proxyUrl 为空
+    };
+    const std::vector<Case> cases = {
+        {ProxyMode::FollowSystem, "", ProxyDecision::Kind::UseSystem, nullptr},
+        {ProxyMode::FollowSystem, "127.0.0.1:7890", ProxyDecision::Kind::Custom,
+         "http://127.0.0.1:7890"},
+        // Disabled 忽略 proxy 字段：带上代理地址也必须是直连口径
+        {ProxyMode::Disabled, "127.0.0.1:7890", ProxyDecision::Kind::Disabled, nullptr},
+        {ProxyMode::Custom, "proxy.corp:8080", ProxyDecision::Kind::Custom,
+         "http://proxy.corp:8080"},
+    };
 
-// 防：既有消费方回归——历史语义「proxy 非空即显式代理」在 FollowSystem 下必须保留
-//（claude_proxy 设 proxy 不设 mode）；若 FollowSystem 忽略 proxy 字段，本地代理链即断。
-REGISTER_TEST(proxy_follow_system_nonempty_legacy, "S6a: FollowSystem + 非空 proxy → 显式代理（历史现状）", {
-    const auto d = platform::http::resolveProxy(ProxyMode::FollowSystem, "127.0.0.1:7890");
-    DOCTEST_CHECK(d.isOk());
-    DOCTEST_CHECK_EQ(kindAsInt(d.value().kind),
-                     kindAsInt(ProxyDecision::Kind::Custom));
-    DOCTEST_CHECK_EQ(d.value().proxyUrl, std::string("http://127.0.0.1:7890"));
-    return true;
-})
-
-// 防：Disabled 漏接线成 UseSystem——语义是「显式置空 CURLOPT_PROXY 压过环境变量」，
-// 映射错则公司代理环境下的直连请求被劫持（与 tcpReachable 失真同源）。
-REGISTER_TEST(proxy_disabled_forces_direct, "S6a: Disabled → CURLOPT_PROXY 显式置空（直连）", {
-    const auto d = platform::http::resolveProxy(ProxyMode::Disabled, "127.0.0.1:7890");
-    DOCTEST_CHECK(d.isOk());
-    DOCTEST_CHECK_EQ(kindAsInt(d.value().kind),
-                     kindAsInt(ProxyDecision::Kind::Disabled));
-    // Disabled 忽略 proxy 字段：带上代理地址也必须是直连口径。
-    DOCTEST_CHECK(d.value().proxyUrl.empty());
-    return true;
-})
-
-// 防：Custom 压环境变量失败——curl 语义「显式设置 CURLOPT_PROXY 覆盖环境变量」，
-// 映射错成 UseSystem 则环境代理抢先、渠道级代理配置静默失效（最难察觉的回归）。
-REGISTER_TEST(proxy_custom_overrides_env, "S6a: Custom → CURLOPT_PROXY 覆盖（压过环境变量）", {
-    const auto d = platform::http::resolveProxy(ProxyMode::Custom, "proxy.corp:8080");
-    DOCTEST_CHECK(d.isOk());
-    DOCTEST_CHECK_EQ(kindAsInt(d.value().kind),
-                     kindAsInt(ProxyDecision::Kind::Custom));
-    DOCTEST_CHECK_EQ(d.value().proxyUrl, std::string("http://proxy.corp:8080"));
+    for (const Case& c : cases) {
+        const auto d = platform::http::resolveProxy(c.mode, c.proxy);
+        DOCTEST_CHECK(d.isOk());
+        DOCTEST_CHECK_EQ(kindAsInt(d.value().kind), kindAsInt(c.expectKind));
+        if (c.expectUrl) {
+            DOCTEST_CHECK_EQ(d.value().proxyUrl, std::string(c.expectUrl));
+        } else {
+            DOCTEST_CHECK(d.value().proxyUrl.empty());
+        }
+    }
     return true;
 })
 

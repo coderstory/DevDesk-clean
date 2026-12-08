@@ -10,34 +10,28 @@
 
 using platform::window_visibility::visibleFromNativeFlags;
 
-REGISTER_TEST(windowVisibilityAllNormalVisible,
-              "主窗可见态：未最小化+已显示+未被系统隐藏 → 可见", {
-    DOCTEST_CHECK(visibleFromNativeFlags(false, true, false));
-    return true;
-});
-
-REGISTER_TEST(windowVisibilityIconifiedHidden,
-              "主窗可见态：最小化 → 不可见", {
-    DOCTEST_CHECK_FALSE(visibleFromNativeFlags(true, true, false));
-    return true;
-});
-
-REGISTER_TEST(windowVisibilityTrayHidden,
-              "主窗可见态：隐藏到托盘（windowShown=false）→ 不可见", {
-    DOCTEST_CHECK_FALSE(visibleFromNativeFlags(false, false, false));
-    return true;
-});
-
-REGISTER_TEST(windowVisibilitySystemCloaked,
-              "主窗可见态：被系统 cloak/occlusion（systemHidden=true）→ 不可见", {
-    // bug#228 核心：Windows 的 DWMWA_CLOAKED!=0、macOS 的 occlusion 缺 visible 位
-    // 都归一到这个入参，未最小化且 IsWindowVisible 为真也必须判不可见。
-    DOCTEST_CHECK_FALSE(visibleFromNativeFlags(false, true, true));
-    return true;
-});
-
-REGISTER_TEST(windowVisibilityMultipleFlagsStillHidden,
-              "主窗可见态：多条件同时成立仍不可见（合取无例外）", {
-    DOCTEST_CHECK_FALSE(visibleFromNativeFlags(true, false, true));
+// 「三条件任一成立即不可见」的合取契约，表驱动逐行覆盖（每行 1 条断言，与拆分前一致）：
+// 最小化 / windowShown=false（隐藏到托盘）/ systemHidden（bug#228 核心：Windows 的
+// DWMWA_CLOAKED!=0、macOS occlusion 缺 visible 位都归一到它，未最小化且
+// IsWindowVisible 为真也必须判不可见）/ 多条件同时成立，一律不可见。
+REGISTER_TEST(windowVisibilityMatrix,
+              "主窗可见态：三原生事实 → 可见裁定（合取契约逐行）", {
+    struct Case {
+        bool iconified;
+        bool shown;
+        bool systemHidden;
+        bool expectVisible;
+    };
+    const Case cases[] = {
+        {false, true, false, true},
+        {true, true, false, false},
+        {false, false, false, false},
+        {false, true, true, false},
+        {true, false, true, false},
+    };
+    for (const Case& c : cases) {
+        DOCTEST_CHECK_EQ(visibleFromNativeFlags(c.iconified, c.shown, c.systemHidden),
+                         c.expectVisible);
+    }
     return true;
 });

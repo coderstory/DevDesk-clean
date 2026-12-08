@@ -29,37 +29,37 @@ REGISTER_TEST(ime_anchor_clamp_inside_viewport_unchanged,
 // 防的事故：bug#570 用户实况（ime-trace session 207）——长文档滚动中持焦输入
 // 的锚点 y 一路走到 -1170.9，27 个越界矩形被原样应用给 IMM，候选窗画到窗顶
 // 上方 1000+px = 应用窗体外。
-REGISTER_TEST(ime_anchor_clamp_scrolled_above_viewport,
-              "IME 锚点滚出视口上方（trace 实况 y=-1170.9）→ 钳到顶边 0", {
-    const core::Rect scrolledOut{490.2f, -1170.9f, 2.0f, 26.0f};
-    const core::Rect out = core::dsl::clampImeRectToViewport(scrolledOut, 2166.0f, 1354.0f);
-    return closeTo(out.x, 490.2f) && closeTo(out.y, 0.0f);
-})
-
-REGISTER_TEST(ime_anchor_clamp_below_and_right_edges,
-              "IME 锚点越过底/右缘 → 钳到边缘-尺寸（锚线 y+height 不超底边）", {
-    const core::Rect below{100.0f, 2000.0f, 10.0f, 23.0f};
-    const core::Rect b = core::dsl::clampImeRectToViewport(below, 2166.0f, 1354.0f);
-    if (!closeTo(b.y, 1331.0f) || !closeTo(b.x, 100.0f)) return false;
-    const core::Rect right{2500.0f, 100.0f, 10.6f, 23.0f};
-    const core::Rect r = core::dsl::clampImeRectToViewport(right, 2166.0f, 1354.0f);
-    return closeTo(r.x, 2155.4f) && closeTo(r.y, 100.0f);
-})
-
-REGISTER_TEST(ime_anchor_clamp_negative_left_edge,
-              "IME 锚点负 x（子窗弹层贴左缘，trace session 201 实况）→ 钳到 0", {
-    const core::Rect left{-30.0f, 50.0f, 2.0f, 22.8f};
-    const core::Rect out = core::dsl::clampImeRectToViewport(left, 2166.0f, 1354.0f);
-    return closeTo(out.x, 0.0f) && closeTo(out.y, 50.0f);
-})
-
-// 防的事故：极小窗口（视口 < 锚点尺寸）时 max(0, viewport-size) 若写反
-// （先减后判）会产生负上限，std::clamp(负上限) = UB/返回负值 → 锚点仍出窗。
-REGISTER_TEST(ime_anchor_clamp_degenerate_tiny_viewport,
-              "视口小于锚点尺寸 → 落 0，不出负值", {
-    const core::Rect big{-5.0f, -5.0f, 30.0f, 40.0f};
-    const core::Rect out = core::dsl::clampImeRectToViewport(big, 10.0f, 10.0f);
-    return closeTo(out.x, 0.0f) && closeTo(out.y, 0.0f);
+// 越界三向（上/左/极小视口）表驱动：每行一条组合断言（与原用例同为单条 return 判据）。
+//  * 上：bug#570 用户实况（ime-trace session 207）——长文档滚动中持焦输入的锚点 y 一路
+//    走到 -1170.9，27 个越界矩形被原样应用给 IMM，候选窗画到窗顶上方 1000+px；
+//  * 左：子窗弹层贴左缘（trace session 201 实况）出负 x；
+//  * 极小视口：max(0, viewport-size) 若写反（先减后判）会产生负上限，
+//    std::clamp(负上限) = UB/返回负值 → 锚点仍出窗。
+REGISTER_TEST(ime_anchor_clamp_out_of_bounds_matrix,
+              "IME 锚点越界钳制：上方实况 / 负 x 实况 / 极小视口负上限", {
+    struct Case {
+        core::Rect in;
+        float viewportW;
+        float viewportH;
+        float expectX;
+        float expectY;
+    };
+    const Case cases[] = {
+        {{490.2f, -1170.9f, 2.0f, 26.0f}, 2166.0f, 1354.0f, 490.2f, 0.0f},
+        // 越过底缘：钳到 视口-高度（锚线 y+height 不超底边）
+        {{100.0f, 2000.0f, 10.0f, 23.0f}, 2166.0f, 1354.0f, 100.0f, 1331.0f},
+        // 越过右缘：钳到 视口-宽度
+        {{2500.0f, 100.0f, 10.6f, 23.0f}, 2166.0f, 1354.0f, 2155.4f, 100.0f},
+        {{-30.0f, 50.0f, 2.0f, 22.8f}, 2166.0f, 1354.0f, 0.0f, 50.0f},
+        {{-5.0f, -5.0f, 30.0f, 40.0f}, 10.0f, 10.0f, 0.0f, 0.0f},
+    };
+    bool ok = true;   // 与原四段各自 `return closeTo && closeTo` 同形态：不引入断言调用
+    for (const Case& c : cases) {
+        const core::Rect out =
+            core::dsl::clampImeRectToViewport(c.in, c.viewportW, c.viewportH);
+        ok = ok && closeTo(out.x, c.expectX) && closeTo(out.y, c.expectY);
+    }
+    return ok;
 })
 
 // 全链形态：聚焦元素 frame(200,84)（侧栏偏移+终端工具栏，trace 实况）×DPI 后

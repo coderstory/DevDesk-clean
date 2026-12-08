@@ -8,55 +8,90 @@ using namespace platform::json;
 // 「左值拷贝构造 / 拷贝赋值 / 左值移动构造 / 移动赋值 / 容器存取」五条搬运路径，
 // 任何一条漏同步（isString() 仍 true 但 asString() 返回空）即失败。
 
-REGISTER_TEST(json_copy_ctor_keeps_value, "json: copy ctor keeps scalar value", {
-    JsonValue src = makeString("x");   // 具名左值：初始化必须是真拷贝构造，不能被省略（prvalue 会直接 elide）
-    JsonValue copied = src;
-    DOCTEST_CHECK_EQ(copied.asString(), std::string("x"));
-    DOCTEST_CHECK(copied.isString());
+// 三条赋值/构造路径（拷贝构造 / 拷贝赋值 / 移动赋值）逐类型读值保真：
+// 每条路径各有自己的特殊成员，漏同步（isString() 仍 true 但 asString() 返回空）即失败。
+REGISTER_TEST(json_scalar_transfer_paths,
+              "json: 拷贝构造/拷贝赋值/移动赋值 逐类型保真", {
+    // 具名左值保证走真拷贝/真移动（prvalue 会被 elide）；赋值路径先造 Null 再覆盖。
+    // 路径 1：拷贝构造
+    {
+        JsonValue src = makeString("x");
+        JsonValue copied = src;
+        DOCTEST_CHECK_EQ(copied.asString(), std::string("x"));
+        DOCTEST_CHECK(copied.isString());
 
-    JsonValue srcNum = makeInt(42);
-    JsonValue copiedNum = srcNum;
-    DOCTEST_CHECK_EQ(copiedNum.asInt(), static_cast<int64_t>(42));
-    DOCTEST_CHECK(copiedNum.isNumber());
+        JsonValue srcNum = makeInt(42);
+        JsonValue copiedNum = srcNum;
+        DOCTEST_CHECK_EQ(copiedNum.asInt(), static_cast<int64_t>(42));
+        DOCTEST_CHECK(copiedNum.isNumber());
 
-    JsonValue srcBool = makeBool(true);
-    JsonValue copiedBool = srcBool;
-    DOCTEST_CHECK(copiedBool.asBool());
+        JsonValue srcBool = makeBool(true);
+        JsonValue copiedBool = srcBool;
+        DOCTEST_CHECK(copiedBool.asBool());
 
-    JsonValue srcDbl = makeDouble(2.5);
-    JsonValue copiedDbl = srcDbl;
-    DOCTEST_CHECK(copiedDbl.asDouble() == 2.5);
+        JsonValue srcDbl = makeDouble(2.5);
+        JsonValue copiedDbl = srcDbl;
+        DOCTEST_CHECK(copiedDbl.asDouble() == 2.5);
+    }
+
+    // 路径 2：拷贝赋值（先造 Null 再覆盖）
+    {
+        JsonValue src = makeString("x");
+        JsonValue dst;
+        dst = src;
+        DOCTEST_CHECK_EQ(dst.asString(), std::string("x"));
+        DOCTEST_CHECK(dst.isString());
+
+        JsonValue srcNum = makeInt(42);
+        JsonValue dstNum;
+        dstNum = srcNum;
+        DOCTEST_CHECK_EQ(dstNum.asInt(), static_cast<int64_t>(42));
+        DOCTEST_CHECK(dstNum.isNumber());
+
+        JsonValue srcBool = makeBool(true);
+        JsonValue dstBool;
+        dstBool = srcBool;
+        DOCTEST_CHECK(dstBool.asBool());
+
+        JsonValue srcDbl = makeDouble(2.5);
+        JsonValue dstDbl;
+        dstDbl = srcDbl;
+        DOCTEST_CHECK(dstDbl.asDouble() == 2.5);
+    }
+
+    // 路径 3：移动赋值
+    {
+        JsonValue src = makeString("x");
+        JsonValue dst;
+        dst = std::move(src);
+        DOCTEST_CHECK_EQ(dst.asString(), std::string("x"));
+        DOCTEST_CHECK(dst.isString());
+
+        JsonValue srcNum = makeInt(42);
+        JsonValue dstNum;
+        dstNum = std::move(srcNum);
+        DOCTEST_CHECK_EQ(dstNum.asInt(), static_cast<int64_t>(42));
+        DOCTEST_CHECK(dstNum.isNumber());
+
+        JsonValue srcBool = makeBool(true);
+        JsonValue dstBool;
+        dstBool = std::move(srcBool);
+        DOCTEST_CHECK(dstBool.asBool());
+
+        JsonValue srcDbl = makeDouble(2.5);
+        JsonValue dstDbl;
+        dstDbl = std::move(srcDbl);
+        DOCTEST_CHECK(dstDbl.asDouble() == 2.5);
+    }
     return true;
 })
 
-REGISTER_TEST(json_copy_assign_keeps_value, "json: copy assignment keeps scalar value", {
+// 左值移动构造：必须是真移动（具名左值 std::move）；被移动后的源对象回到合法
+// null（不得残留旧值/旧类型）。这两面合在一处：同一份移动构造语义。
+REGISTER_TEST(json_move_ctor_keeps_value,
+              "json: 移动构造保真 + 被移动源回到 null", {
     JsonValue src = makeString("x");
-    JsonValue dst;                     // 先造一个 Null，再拷贝赋值覆盖——覆盖的是赋值路径，不是构造
-    dst = src;
-    DOCTEST_CHECK_EQ(dst.asString(), std::string("x"));
-    DOCTEST_CHECK(dst.isString());
-
-    JsonValue srcNum = makeInt(42);
-    JsonValue dstNum;
-    dstNum = srcNum;
-    DOCTEST_CHECK_EQ(dstNum.asInt(), static_cast<int64_t>(42));
-    DOCTEST_CHECK(dstNum.isNumber());
-
-    JsonValue srcBool = makeBool(true);
-    JsonValue dstBool;
-    dstBool = srcBool;
-    DOCTEST_CHECK(dstBool.asBool());
-
-    JsonValue srcDbl = makeDouble(2.5);
-    JsonValue dstDbl;
-    dstDbl = srcDbl;
-    DOCTEST_CHECK(dstDbl.asDouble() == 2.5);
-    return true;
-})
-
-REGISTER_TEST(json_move_ctor_keeps_value, "json: move ctor keeps scalar value", {
-    JsonValue src = makeString("x");
-    JsonValue moved = std::move(src);   // 具名左值 move：必须是真移动构造
+    JsonValue moved = std::move(src);
     DOCTEST_CHECK_EQ(moved.asString(), std::string("x"));
     DOCTEST_CHECK(moved.isString());
 
@@ -73,37 +108,11 @@ REGISTER_TEST(json_move_ctor_keeps_value, "json: move ctor keeps scalar value", 
     JsonValue movedDbl = std::move(srcDbl);
     DOCTEST_CHECK(movedDbl.asDouble() == 2.5);
 
-    // 被移动之后的源对象回到合法 null（不得残留旧值/旧类型）
     JsonValue srcStr2 = makeString("y");
     JsonValue movedStr2 = std::move(srcStr2);
     DOCTEST_CHECK_EQ(movedStr2.asString(), std::string("y"));
     DOCTEST_CHECK(srcStr2.isNull());
     DOCTEST_CHECK_EQ(srcStr2.asString(), std::string(""));
-    return true;
-})
-
-REGISTER_TEST(json_move_assign_keeps_value, "json: move assignment keeps scalar value", {
-    JsonValue src = makeString("x");
-    JsonValue dst;
-    dst = std::move(src);
-    DOCTEST_CHECK_EQ(dst.asString(), std::string("x"));
-    DOCTEST_CHECK(dst.isString());
-
-    JsonValue srcNum = makeInt(42);
-    JsonValue dstNum;
-    dstNum = std::move(srcNum);
-    DOCTEST_CHECK_EQ(dstNum.asInt(), static_cast<int64_t>(42));
-    DOCTEST_CHECK(dstNum.isNumber());
-
-    JsonValue srcBool = makeBool(true);
-    JsonValue dstBool;
-    dstBool = std::move(srcBool);
-    DOCTEST_CHECK(dstBool.asBool());
-
-    JsonValue srcDbl = makeDouble(2.5);
-    JsonValue dstDbl;
-    dstDbl = std::move(srcDbl);
-    DOCTEST_CHECK(dstDbl.asDouble() == 2.5);
     return true;
 })
 

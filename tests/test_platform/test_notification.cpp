@@ -285,48 +285,50 @@ REGISTER_TEST(notify_id_derived_when_empty,
     return true;
 })
 
-REGISTER_TEST(notify_dedupe_same_content,
-              "notify: 2s 内同 id+内容第二次 → deduped 且后端只调一次", {
-    ResetGuard guard;
-    FakeBackend fake;
-    platform::notify::setBackendForTest(&fake);
+// 去重窗口三条语义（同内容去重 / 过期后可重发 / 同 id 不同内容不误去重）。
+// 统一装假时钟：advance 0 的两行与原「真时钟两次连发」等价（同一瞬间），
+// 且不引入真实等待。
+REGISTER_TEST(notify_dedupe_matrix,
+              "notify: 2s 窗口去重 / 过期重发 / 不同内容不去重", {
+    struct Case {
+        const char* id;
+        const char* body1;
+        const char* body2;
+        long advanceMs;
+        Status expectSecond;
+        int expectSendCalls;
+    };
+    const std::vector<Case> cases = {
+        // 2s 内同 id+内容第二次 → deduped 且后端只调一次
+        {"dup-1", "正文", "正文", 0, Status::Deduped, 1},
+        // 假时钟前进 2s 后同内容可再发
+        {"dup-2", "正文", "正文", 2100, Status::Accepted, 2},
+        // 同 id 不同内容不误去重
+        {"dup-3", "第一条", "第二条", 0, Status::Accepted, 2},
+    };
 
-    Notification notification;
-    notification.id = "dup-1";
-    notification.title = "标题";
-    notification.body = "正文";
-    const auto first = platform::notify::send(notification);
-    DOCTEST_REQUIRE(first.isOk());
-    DOCTEST_CHECK(first.value().status == Status::Accepted);
+    for (const Case& c : cases) {
+        ResetGuard guard;
+        FakeBackend fake;
+        FakeClock clock;
+        clock.install();
+        platform::notify::setBackendForTest(&fake);
 
-    const auto second = platform::notify::send(notification);
-    DOCTEST_REQUIRE(second.isOk());
-    DOCTEST_CHECK(second.value().status == Status::Deduped);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 1);
-    return true;
-})
+        Notification notification;
+        notification.id = c.id;
+        notification.title = "标题";
+        notification.body = c.body1;
+        const auto first = platform::notify::send(notification);
+        DOCTEST_REQUIRE(first.isOk());
+        DOCTEST_CHECK(first.value().status == Status::Accepted);
 
-REGISTER_TEST(notify_dedupe_expires,
-              "notify: 假时钟前进 2s 后同内容可再发", {
-    ResetGuard guard;
-    FakeBackend fake;
-    FakeClock clock;
-    clock.install();
-    platform::notify::setBackendForTest(&fake);
-
-    Notification notification;
-    notification.id = "dup-2";
-    notification.title = "标题";
-    notification.body = "正文";
-    auto first = platform::notify::send(notification);
-    DOCTEST_REQUIRE(first.isOk());
-    DOCTEST_CHECK(first.value().status == Status::Accepted);
-
-    clock.advance(2100);
-    const auto second = platform::notify::send(notification);
-    DOCTEST_REQUIRE(second.isOk());
-    DOCTEST_CHECK(second.value().status == Status::Accepted);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 2);
+        clock.advance(c.advanceMs);
+        notification.body = c.body2;
+        const auto second = platform::notify::send(notification);
+        DOCTEST_REQUIRE(second.isOk());
+        DOCTEST_CHECK(second.value().status == c.expectSecond);
+        DOCTEST_CHECK_EQ(fake.sendCalls, c.expectSendCalls);
+    }
     return true;
 })
 
@@ -366,139 +368,98 @@ REGISTER_TEST(notify_dedupe_expired_rebuild_still_dedupes,
     return true;
 })
 
-REGISTER_TEST(notify_dedupe_different_content,
-              "notify: 同 id 不同内容不误去重", {
-    ResetGuard guard;
-    FakeBackend fake;
-    platform::notify::setBackendForTest(&fake);
+// 三条限速语义：3 条突发通过第 4 条限流（retryAfterMs>0 且 ≤1000）；假时钟前进 1s
+// 恢复一条令牌。逐行只换是否推进时钟与由此产生的调用数变化。
+REGISTER_TEST(notify_rate_limit_matrix,
+              "notify: 突发 3 条后限流 / 假时钟 1s 恢复一条", {
+    struct Case {
+        bool advanceBeforeFifth;   // 第 5 条前是否推进 1s
+        bool hasFifth;             // 是否发第 5 条（burst 行不发）
+        int expectSendCalls;
+    };
+    const Case cases[] = {
+        {false, false, 3},
+        {true, true, 4},
+    };
 
-    Notification notification;
-    notification.id = "dup-3";
-    notification.title = "标题";
-    notification.body = "第一条";
-    auto result = platform::notify::send(notification);
-    DOCTEST_REQUIRE(result.isOk());
-    DOCTEST_CHECK(result.value().status == Status::Accepted);
+    for (const Case& c : cases) {
+        ResetGuard guard;
+        FakeBackend fake;
+        FakeClock clock;
+        clock.install();
+        platform::notify::setBackendForTest(&fake);
 
-    notification.body = "第二条";
-    result = platform::notify::send(notification);
-    DOCTEST_REQUIRE(result.isOk());
-    DOCTEST_CHECK(result.value().status == Status::Accepted);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 2);
-    return true;
-})
+        for (int i = 0; i < 3; ++i) {
+            Notification notification;
+            notification.title = "突发";
+            notification.body = "第" + std::to_string(i) + "条";
+            auto result = platform::notify::send(notification);
+            DOCTEST_REQUIRE(result.isOk());
+            DOCTEST_CHECK(result.value().status == Status::Accepted);
+        }
 
-REGISTER_TEST(notify_rate_limit_burst,
-              "notify: 3 条突发通过，第 4 条 rate_limited 且 retryAfterMs>0", {
-    ResetGuard guard;
-    FakeBackend fake;
-    platform::notify::setBackendForTest(&fake);
+        Notification fourth;
+        fourth.title = "突发";
+        fourth.body = "第4条";
+        const auto limited = platform::notify::send(fourth);
+        DOCTEST_REQUIRE(limited.isOk());
+        DOCTEST_CHECK(limited.value().status == Status::RateLimited);
+        // burst 行（原 notify_rate_limit_burst）额外钉住重试窗口上界
+        if (!c.hasFifth) {
+            DOCTEST_CHECK(limited.value().retryAfterMs > 0);
+            DOCTEST_CHECK(limited.value().retryAfterMs <= 1000);
+        }
 
-    for (int i = 0; i < 3; ++i) {
-        Notification notification;
-        notification.title = "突发";
-        notification.body = "第" + std::to_string(i) + "条";
-        auto result = platform::notify::send(notification);
-        DOCTEST_REQUIRE(result.isOk());
-        DOCTEST_CHECK(result.value().status == Status::Accepted);
+        if (c.hasFifth) {
+            clock.advance(c.advanceBeforeFifth ? 1000 : 0);
+            Notification fifth;
+            fifth.title = "突发";
+            fifth.body = "第5条";
+            const auto refilled = platform::notify::send(fifth);
+            DOCTEST_REQUIRE(refilled.isOk());
+            DOCTEST_CHECK(refilled.value().status == Status::Accepted);
+        }
+        DOCTEST_CHECK_EQ(fake.sendCalls, c.expectSendCalls);
     }
-
-    Notification fourth;
-    fourth.title = "突发";
-    fourth.body = "第4条";
-    const auto limited = platform::notify::send(fourth);
-    DOCTEST_REQUIRE(limited.isOk());
-    DOCTEST_CHECK(limited.value().status == Status::RateLimited);
-    DOCTEST_CHECK(limited.value().retryAfterMs > 0);
-    DOCTEST_CHECK(limited.value().retryAfterMs <= 1000);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 3);
     return true;
 })
 
-REGISTER_TEST(notify_rate_limit_refill,
-              "notify: 假时钟前进 1s 后令牌恢复一条", {
-    ResetGuard guard;
-    FakeBackend fake;
-    FakeClock clock;
-    clock.install();
-    platform::notify::setBackendForTest(&fake);
+// 授权状态 → 发送前分流（已拒 / 未决 / 未知）。逐行只换后端授权状态与期望回执，
+// expectAuthReqs < 0 = 该行原本不断言授权请求数（保持断言执行次数一致）。
+REGISTER_TEST(notify_authorization_dispatch,
+              "notify: 授权 Denied/NotDetermined/Unknown 三条分流", {
+    struct Case {
+        Authorization status;
+        Status expectStatus;
+        int expectAuthReqs;   // -1 = 不断言
+        int expectSendCalls;
+    };
+    const std::vector<Case> cases = {
+        // 已拒绝不再弹窗
+        {Authorization::Denied, Status::PermissionDenied, 0, 0},
+        // 未决：异步请求授权、不调后端
+        {Authorization::NotDetermined, Status::NotDetermined, 1, 0},
+        // 无法查询：仍尝试后端
+        {Authorization::Unknown, Status::Accepted, -1, 1},
+    };
 
-    for (int i = 0; i < 3; ++i) {
+    for (const Case& c : cases) {
+        ResetGuard guard;
+        FakeBackend fake;
+        fake.status = c.status;
+        platform::notify::setBackendForTest(&fake);
+
         Notification notification;
-        notification.title = " refill";
-        notification.body = "第" + std::to_string(i) + "条";
-        auto result = platform::notify::send(notification);
+        notification.title = "标题";
+        notification.body = "正文";
+        const auto result = platform::notify::send(notification);
         DOCTEST_REQUIRE(result.isOk());
-        DOCTEST_CHECK(result.value().status == Status::Accepted);
+        DOCTEST_CHECK(result.value().status == c.expectStatus);
+        if (c.expectAuthReqs >= 0) {
+            DOCTEST_CHECK_EQ(fake.authorizationRequests, c.expectAuthReqs);
+        }
+        DOCTEST_CHECK_EQ(fake.sendCalls, c.expectSendCalls);
     }
-    Notification fourth;
-    fourth.title = " refill";
-    fourth.body = "第4条";
-    auto limited = platform::notify::send(fourth);
-    DOCTEST_REQUIRE(limited.isOk());
-    DOCTEST_CHECK(limited.value().status == Status::RateLimited);
-
-    clock.advance(1000);
-    Notification fifth;
-    fifth.title = " refill";
-    fifth.body = "第5条";
-    const auto refilled = platform::notify::send(fifth);
-    DOCTEST_REQUIRE(refilled.isOk());
-    DOCTEST_CHECK(refilled.value().status == Status::Accepted);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 4);
-    return true;
-})
-
-REGISTER_TEST(notify_authorization_denied,
-              "notify: 授权 Denied → ok(PermissionDenied) 且后端零调用", {
-    ResetGuard guard;
-    FakeBackend fake;
-    fake.status = Authorization::Denied;
-    platform::notify::setBackendForTest(&fake);
-
-    Notification notification;
-    notification.title = "标题";
-    notification.body = "正文";
-    const auto result = platform::notify::send(notification);
-    DOCTEST_REQUIRE(result.isOk());
-    DOCTEST_CHECK(result.value().status == Status::PermissionDenied);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 0);
-    DOCTEST_CHECK_EQ(fake.authorizationRequests, 0);   // 已拒绝不再弹窗
-    return true;
-})
-
-REGISTER_TEST(notify_authorization_not_determined,
-              "notify: 授权 NotDetermined → ok(NotDetermined)、异步请求授权、后端零调用", {
-    ResetGuard guard;
-    FakeBackend fake;
-    fake.status = Authorization::NotDetermined;
-    platform::notify::setBackendForTest(&fake);
-
-    Notification notification;
-    notification.title = "标题";
-    notification.body = "正文";
-    const auto result = platform::notify::send(notification);
-    DOCTEST_REQUIRE(result.isOk());
-    DOCTEST_CHECK(result.value().status == Status::NotDetermined);
-    DOCTEST_CHECK_EQ(fake.authorizationRequests, 1);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 0);
-    return true;
-})
-
-REGISTER_TEST(notify_authorization_unknown_proceeds,
-              "notify: 授权 Unknown（无法查询）仍尝试后端", {
-    ResetGuard guard;
-    FakeBackend fake;
-    fake.status = Authorization::Unknown;
-    platform::notify::setBackendForTest(&fake);
-
-    Notification notification;
-    notification.title = "标题";
-    notification.body = "正文";
-    const auto result = platform::notify::send(notification);
-    DOCTEST_REQUIRE(result.isOk());
-    DOCTEST_CHECK(result.value().status == Status::Accepted);
-    DOCTEST_CHECK_EQ(fake.sendCalls, 1);
     return true;
 })
 

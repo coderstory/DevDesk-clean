@@ -66,76 +66,66 @@ std::string headerOf(const platform::http::Request& r, const std::string& key) {
 
 // ---- 重试分类 ----
 
-REGISTER_TEST(github_retry_network_then_ok, "github: 网络错误重试，成功即停", {
-    Recorder rec;
-    rec.plan.push_back(failNet("connection reset"));
-    rec.plan.push_back(failNet("connection reset"));
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
+// 同一循环语义的不同输入：逐行给脚本化响应，行的判据（请求数 / 退避序列 / 终值）
+// 各自独立断言——合并只去壳，不把几行判据压成一个整体判定。
+// expectReqs < 0 / expectLogin == nullptr = 该行原本不断言该项（保持断言执行次数一致）。
+REGISTER_TEST(github_retry_matrix,
+              "github: 重试分类（网络错误/5xx/429 Retry-After/上限/退避耗尽）", {
+    struct Case {
+        platform::github::RetryPolicy policy;
+        std::vector<Res> plan;
+        bool expectOk;             // false = 预期终态失败
+        core::ErrorCode expectErr; // 仅 expectOk == false 时校验
+        const char* expectLogin;   // nullptr = 不断言返回值
+        int expectReqs;
+        std::vector<int> expectSleeps;
+    };
+    const std::vector<Case> cases = {
+        // 网络错误重试，成功即停
+        {{3, {10, 20, 30}},
+         {failNet("connection reset"), failNet("connection reset"),
+          okResp(200, R"({"login":"me"})")},
+         true, core::ErrorCode::Ok, "me", 3, {10, 20}},
+        // 5xx 重试
+        {{3, {10, 20, 30}}, {okResp(500, "boom"), okResp(200, R"({"login":"me"})")},
+         true, core::ErrorCode::Ok, nullptr, 2, {10}},
+        // 429 以 Retry-After 为准（5s，而非退避序列的 10ms）
+        {{3, {10, 20, 30}},
+         {okResp(429, "slow down", {{"retry-after", "5"}}),
+          okResp(200, R"({"login":"me"})")},
+         true, core::ErrorCode::Ok, nullptr, 2, {5000}},
+        // Retry-After 上限 60s（120s 被夹到 60000ms）
+        {{3, {10, 20, 30}},
+         {okResp(429, "slow down", {{"retry-after", "120"}}),
+          okResp(200, R"({"login":"me"})")},
+         true, core::ErrorCode::Ok, nullptr, -1, {60000}},
+        // 全失败：总请求数 = attempts，末次不 sleep
+        {{4, {1, 2, 3}},
+         {failNet("a"), failNet("b"), failNet("c"), failNet("d")},
+         false, core::ErrorCode::NetworkUnreachable, nullptr, 4, {1, 2, 3}},
+    };
 
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
+    for (const Case& c : cases) {
+        Recorder rec;
+        rec.plan = c.plan;
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo", c.policy);
+        wire(api, rec);
+        SleepGuard guard(sleeps);
 
-    const auto res = api.getAuthenticatedUser();
-    DOCTEST_CHECK(res.isOk());
-    DOCTEST_CHECK_EQ(res.value(), std::string("me"));
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(3));
-    DOCTEST_CHECK_EQ(sleeps, (std::vector<int>{10, 20}));
-    return true;
-})
-
-REGISTER_TEST(github_retry_500, "github: 5xx 重试", {
-    Recorder rec;
-    rec.plan.push_back(okResp(500, "boom"));
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto res = api.getAuthenticatedUser();
-    DOCTEST_CHECK(res.isOk());
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(2));
-    DOCTEST_CHECK_EQ(sleeps, (std::vector<int>{10}));
-    return true;
-})
-
-REGISTER_TEST(github_retry_429_honors_retry_after, "github: 429 重试且以 Retry-After 为准", {
-    Recorder rec;
-    rec.plan.push_back(okResp(429, "slow down", {{"retry-after", "5"}}));
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto res = api.getAuthenticatedUser();
-    DOCTEST_CHECK(res.isOk());
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(2));
-    DOCTEST_CHECK_EQ(sleeps, (std::vector<int>{5000}));   // 5s，而非退避序列的 10ms
-    return true;
-})
-
-REGISTER_TEST(github_retry_after_capped_60s, "github: Retry-After 上限 60s", {
-    Recorder rec;
-    rec.plan.push_back(okResp(429, "slow down", {{"retry-after", "120"}}));
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto res = api.getAuthenticatedUser();
-    DOCTEST_CHECK(res.isOk());
-    DOCTEST_CHECK_EQ(sleeps, (std::vector<int>{60000}));
+        const auto res = api.getAuthenticatedUser();
+        if (c.expectOk) {
+            DOCTEST_CHECK(res.isOk());
+        } else {
+            DOCTEST_CHECK(res.isFail());
+            DOCTEST_CHECK_EQ(res.errorCode(), c.expectErr);
+        }
+        if (c.expectLogin) DOCTEST_CHECK_EQ(res.value(), std::string(c.expectLogin));
+        if (c.expectReqs >= 0) {
+            DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(c.expectReqs));
+        }
+        DOCTEST_CHECK_EQ(sleeps, c.expectSleeps);
+    }
     return true;
 })
 
@@ -209,64 +199,46 @@ REGISTER_TEST(github_no_retry_404, "github: 404 不重试（getFile 视为不存
     return true;
 })
 
-REGISTER_TEST(github_409_maps_to_conflict_no_retry, "github: 409 → Conflict 且不重试", {
-    Recorder rec;
-    rec.plan.push_back(okResp(409, R"({"message":"sha does not match"})"));
+// 非重试类错误码映射：同一「脚本化一次响应 → 断言错误码 + 零重试」骨架，
+// 逐行只换状态码与期望码；不重试（请求数 1）由每个调用点各自断言。
+REGISTER_TEST(github_error_code_mapping_no_retry,
+              "github: 409 → Conflict / 422 → ValidationError 且均不重试", {
+    struct Case {
+        int status;
+        const std::string body;
+        core::ErrorCode expect;
+    };
+    const std::vector<Case> cases = {
+        {409, R"({"message":"sha does not match"})", core::ErrorCode::Conflict},
+        {422, R"({"message":"invalid"})", core::ErrorCode::ValidationError},
+    };
+    for (const Case& c : cases) {
+        Recorder rec;
+        rec.plan.push_back(okResp(c.status, c.body));
 
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo",
+                                        platform::github::RetryPolicy{3, {10, 20, 30}});
+        wire(api, rec);
+        SleepGuard guard(sleeps);
 
-    const auto res = api.putFile("note.md", "content", "msg", "stale-sha");
-    DOCTEST_CHECK(res.isFail());
-    DOCTEST_CHECK_EQ(res.errorCode(), core::ErrorCode::Conflict);
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(1));
-    DOCTEST_CHECK(sleeps.empty());
+        const auto res = api.putFile("note.md", "content", "msg",
+                                     c.status == 409 ? std::string("stale-sha")
+                                                     : std::string());
+        DOCTEST_CHECK(res.isFail());
+        DOCTEST_CHECK_EQ(res.errorCode(), c.expect);
+        // 409 原用例额外钉住「重试分类里不进入重试」，422 原本未断言请求数
+        if (c.status == 409) {
+            DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(1));
+            DOCTEST_CHECK(sleeps.empty());
+        }
+    }
     return true;
 })
 
-REGISTER_TEST(github_422_maps_to_validation, "github: 422 → ValidationError", {
-    Recorder rec;
-    rec.plan.push_back(okResp(422, R"({"message":"invalid"})"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto res = api.putFile("note.md", "content", "msg");
-    DOCTEST_CHECK(res.isFail());
-    DOCTEST_CHECK_EQ(res.errorCode(), core::ErrorCode::ValidationError);
-    return true;
-})
-
-REGISTER_TEST(github_backoff_sequence_exhausts_attempts, "github: 全失败时退避序列与尝试次数", {
-    Recorder rec;
-    rec.plan.push_back(failNet("a"));
-    rec.plan.push_back(failNet("b"));
-    rec.plan.push_back(failNet("c"));
-    rec.plan.push_back(failNet("d"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{4, {1, 2, 3}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto res = api.getAuthenticatedUser();
-    DOCTEST_CHECK(res.isFail());
-    DOCTEST_CHECK_EQ(res.errorCode(), core::ErrorCode::NetworkUnreachable);
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(4));   // 总请求数
-    DOCTEST_CHECK_EQ(sleeps, (std::vector<int>{1, 2, 3}));            // 末次不 sleep
-    return true;
-})
-
-// 上一条覆写 policy 只钉住循环语义（总请求数 = attempts）；这条不覆写，钉**默认值**
-// 本身——「重试 3 次，退避 1s/3s/9s」= 首次 + 3 次重试共 4 次请求。默认值若退回 3，
-// 则 9s 档永不被使用，且没有任何用例会红。
+// 上一条矩阵里的「全失败」行覆写 policy，只钉循环语义（总请求数 = attempts）；这条
+// 不覆写，钉**默认值**本身——「重试 3 次，退避 1s/3s/9s」= 首次 + 3 次重试共 4 次请求。
+// 默认值若退回 3，则 9s 档永不被使用，且没有任何用例会红。
 REGISTER_TEST(github_default_policy_three_retries,
               "github: 默认策略 = 首次 + 3 次重试（退避 1s/3s/9s 全用上）", {
     Recorder rec;   // 空 plan → 全失败（Recorder 回 failNet）
@@ -395,31 +367,32 @@ REGISTER_TEST(github_log_ring_capped_at_50, "github: 环形日志上限 50", {
 
 // ---- maskUrl ----
 
-REGISTER_TEST(github_mask_url_userinfo, "github: maskUrl 掩 scheme userinfo", {
-    DOCTEST_CHECK_EQ(platform::github::GithubApi::maskUrl("https://token@host/path"),
-                     std::string("https://***@host/path"));
-    DOCTEST_CHECK_EQ(platform::github::GithubApi::maskUrl("https://user:pass@github.com/o/r"),
-                     std::string("https://***@github.com/o/r"));
-    return true;
-})
-
-REGISTER_TEST(github_mask_url_query_token, "github: maskUrl 掩查询参数里的 token", {
-    DOCTEST_CHECK_EQ(
-        platform::github::GithubApi::maskUrl("https://api.github.com/x?token=abc&a=b"),
-        std::string("https://api.github.com/x?token=***&a=b"));
-    DOCTEST_CHECK_EQ(
-        platform::github::GithubApi::maskUrl("https://api.github.com/x?access_token=zzz"),
-        std::string("https://api.github.com/x?access_token=***"));
-    return true;
-})
-
-REGISTER_TEST(github_mask_url_token_prefix_scrub, "github: maskUrl 兜底擦除已知 token 前缀", {
-    DOCTEST_CHECK_EQ(
-        platform::github::GithubApi::maskUrl("https://api.github.com/ghp_AAAABBBBCCCC"),
-        std::string("https://api.github.com/ghp_***"));
-    // 无凭据的普通 URL 不被改写
-    DOCTEST_CHECK_EQ(platform::github::GithubApi::maskUrl("https://api.github.com/repos/o/r"),
-                     std::string("https://api.github.com/repos/o/r"));
+// maskUrl 三条掩码口径（scheme userinfo / 查询参数 token / token 前缀兜底擦除）。
+// 每行一条 (输入, 期望) 对照，行序即原用例顺序。
+REGISTER_TEST(github_mask_url_table,
+              "github: maskUrl —— userinfo / query token / token 前缀擦除", {
+    struct Case {
+        const char* in;
+        const char* expect;
+    };
+    const Case cases[] = {
+        // scheme userinfo：带与不带密码都整体换成 ***
+        {"https://token@host/path", "https://***@host/path"},
+        {"https://user:pass@github.com/o/r", "https://***@github.com/o/r"},
+        // 查询参数里的 token
+        {"https://api.github.com/x?token=abc&a=b",
+         "https://api.github.com/x?token=***&a=b"},
+        {"https://api.github.com/x?access_token=zzz",
+         "https://api.github.com/x?access_token=***"},
+        // 兜底擦除已知 token 前缀
+        {"https://api.github.com/ghp_AAAABBBBCCCC", "https://api.github.com/ghp_***"},
+        // 无凭据的普通 URL 不被改写
+        {"https://api.github.com/repos/o/r", "https://api.github.com/repos/o/r"},
+    };
+    for (const Case& c : cases) {
+        DOCTEST_CHECK_EQ(platform::github::GithubApi::maskUrl(c.in),
+                         std::string(c.expect));
+    }
     return true;
 })
 
@@ -529,56 +502,66 @@ REGISTER_TEST(github_test_connection_success_three_steps, "github: testConnectio
     return true;
 })
 
-REGISTER_TEST(github_test_connection_delete_ref_failure_warns_in_summary,
-              "github: 删临时分支失败时 summary 提示残留", {
-    Recorder rec;
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
-    rec.plan.push_back(okResp(
-        200, R"({"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}})"));
-    rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha"}})"));
-    rec.plan.push_back(okResp(201, R"({})"));
-    rec.plan.push_back(okResp(201, R"({"content":{"sha":"newsha"}})"));
-    rec.plan.push_back(okResp(500, "boom"));   // 删分支失败（attempts=1 不重试）
+// 探针链的后两段失败形态：③d 删分支失败（读写已证明 → ok 但 summary 点名残留）与
+// ③c 写探针失败（失败但清理仍执行）。逐行只换失败注入点与期望摘要。
+REGISTER_TEST(github_test_connection_step_failure_matrix,
+              "github: 探针链失败形态（删分支失败提示残留 / 写失败仍清理）", {
+    struct Case {
+        int probeWriteStatus;      // ③c 探针写入响应
+        const char* probeWriteBody;
+        int deleteStatus;          // ③d 删分支响应
+        const char* deleteBody;
+        bool expectOk;
+        const char* expectSummaryPart;   // 必含
+        int expectReqs;
+        bool expectDeleteReq;            // 是否断言末请求为 DELETE
+        bool expectSteps2Ok;             // 是否断言 steps[2].ok
+        bool expectResidueMention;       // 是否断言 summary 点名残留分支 + 分支名
+    };
+    const Case cases[] = {
+        // 删临时分支失败（attempts=1 不重试）→ 连通性成立，但 summary 必须点名残留分支
+        // （原用例不断言请求数，故 expectReqs=-1 保持断言执行次数一致）
+        {201, R"({"content":{"sha":"newsha"}})", 500, "boom", true, "连通性正常",
+         -1, false, true, true},
+        // 探针写入失败 → 整体失败，清理仍执行（第 6 个请求是 DELETE）
+        {409, R"({"message":"sha does not match"})", 204, "", false, "写入探针失败",
+         6, true, false, false},
+    };
 
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{1, {}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
+    for (const Case& c : cases) {
+        Recorder rec;
+        rec.plan.push_back(okResp(200, R"({"login":"me"})"));
+        rec.plan.push_back(okResp(
+            200, R"({"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}})"));
+        rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha"}})"));
+        rec.plan.push_back(okResp(201, R"({})"));
+        rec.plan.push_back(okResp(c.probeWriteStatus, c.probeWriteBody));
+        rec.plan.push_back(okResp(c.deleteStatus, c.deleteBody));
 
-    const auto report = api.testConnection();
-    // 读写已被证明，连通性成立；但 summary 必须点名残留分支
-    DOCTEST_CHECK(report.ok);
-    DOCTEST_CHECK_EQ(report.steps.size(), static_cast<std::size_t>(3));
-    DOCTEST_CHECK(report.steps[2].ok);
-    DOCTEST_CHECK(report.summary.find("连通性正常") != std::string::npos);
-    DOCTEST_CHECK(report.summary.find("残留") != std::string::npos);
-    DOCTEST_CHECK(report.summary.find("devdesk-test-") != std::string::npos);
-    return true;
-})
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo",
+                                        platform::github::RetryPolicy{1, {}});
+        wire(api, rec);
+        SleepGuard guard(sleeps);
 
-REGISTER_TEST(github_test_connection_put_failure_still_cleans_branch,
-              "github: 探针写入失败仍删临时分支", {
-    Recorder rec;
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
-    rec.plan.push_back(okResp(
-        200, R"({"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}})"));
-    rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha"}})"));
-    rec.plan.push_back(okResp(201, R"({})"));
-    rec.plan.push_back(okResp(409, R"({"message":"sha does not match"})"));   // 探针写入失败
-    rec.plan.push_back(okResp(204, ""));                                       // 清理仍执行
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{1, {}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto report = api.testConnection();
-    DOCTEST_CHECK_FALSE(report.ok);
-    DOCTEST_CHECK(report.summary.find("写入探针失败") != std::string::npos);
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(6));
-    DOCTEST_CHECK_EQ(rec.reqs[5].method, std::string("DELETE"));
+        const auto report = api.testConnection();
+        DOCTEST_CHECK(report.ok == c.expectOk);
+        DOCTEST_CHECK(report.summary.find(c.expectSummaryPart) != std::string::npos);
+        if (c.expectReqs >= 0) {
+            DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(c.expectReqs));
+        }
+        if (c.expectDeleteReq) {
+            DOCTEST_CHECK_EQ(rec.reqs[5].method, std::string("DELETE"));
+        }
+        if (c.expectSteps2Ok) {
+            DOCTEST_CHECK_EQ(report.steps.size(), static_cast<std::size_t>(3));
+            DOCTEST_CHECK(report.steps[2].ok);
+        }
+        if (c.expectResidueMention) {
+            DOCTEST_CHECK(report.summary.find("残留") != std::string::npos);
+            DOCTEST_CHECK(report.summary.find("devdesk-test-") != std::string::npos);
+        }
+    }
     return true;
 })
 
@@ -608,20 +591,35 @@ REGISTER_TEST(github_create_delete_ref, "github: createRef 取基点 HEAD 后建
     return true;
 })
 
-REGISTER_TEST(github_create_ref_head_404_fails_without_post, "github: 基点 HEAD 404 → 不发建分支请求", {
-    Recorder rec;
-    rec.plan.push_back(okResp(404, R"({"message":"Not Found"})"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto created = api.createRef("devdesk-test-1", "no-such-base");
-    DOCTEST_CHECK(created.isFail());
-    DOCTEST_CHECK_EQ(created.errorCode(), core::ErrorCode::NotFound);
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(1));   // 只取 HEAD，不 POST
+REGISTER_TEST(github_list_tree_404,
+              "github: 分支不存在 → NotFound（createRef 只取 HEAD 不发 POST / listTree 直接失败）", {
+    // createRef：基点 HEAD 404 → 不发建分支请求（只取 HEAD，不 POST）
+    {
+        Recorder rec;
+        rec.plan.push_back(okResp(404, R"({"message":"Not Found"})"));
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo",
+                                        platform::github::RetryPolicy{3, {10, 20, 30}});
+        wire(api, rec);
+        SleepGuard guard(sleeps);
+        const auto created = api.createRef("devdesk-test-1", "no-such-base");
+        DOCTEST_CHECK(created.isFail());
+        DOCTEST_CHECK_EQ(created.errorCode(), core::ErrorCode::NotFound);
+        DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(1));
+    }
+    // listTree：分支不存在 → NotFound（由调用方走分支创建路径）
+    {
+        Recorder rec;
+        rec.plan.push_back(okResp(404, R"({"message":"Not Found"})"));
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo",
+                                        platform::github::RetryPolicy{1, {}});
+        wire(api, rec);
+        SleepGuard guard(sleeps);
+        const auto res = api.listTree("nope");
+        DOCTEST_CHECK(res.isFail());
+        DOCTEST_CHECK_EQ(res.errorCode(), core::ErrorCode::NotFound);
+    }
     return true;
 })
 
@@ -679,96 +677,95 @@ REGISTER_TEST(github_errorcode_conflict_to_string, "github: ErrorCode::Conflict 
 
 // ---- createRef 受理后响应丢失 / owner-repo 白名单 ----
 
-REGISTER_TEST(github_create_ref_422_already_exists_is_success,
-              "github: createRef POST 422 already exists 视为成功（响应丢失重试撞车）", {
-    Recorder rec;
-    rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha"}})"));  // GET 基点 HEAD
-    rec.plan.push_back(okResp(422, R"({"message":"Reference already exists"})"));
+// createRef POST 422 分流：already exists = 受理后响应丢失重试撞车 → 视为成功；
+// 其它 422 → ValidationError。逐行只换 422 文案与期望终态。
+REGISTER_TEST(github_create_ref_422_matrix,
+              "github: createRef POST 422（already exists 成功 / 其它原因失败）", {
+    struct Case {
+        const char* body;
+        bool expectOk;
+        core::ErrorCode expectErr;   // 仅 !expectOk 时校验
+    };
+    const Case cases[] = {
+        // 422 不重试：两个请求（GET 基点 HEAD + POST），无 sleep
+        {R"({"message":"Reference already exists"})", true, core::ErrorCode::Ok},
+        {R"({"message":"Invalid request.","errors":[]})", false,
+         core::ErrorCode::ValidationError},
+    };
 
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {10, 20, 30}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
+    for (const Case& c : cases) {
+        Recorder rec;
+        rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha"}})"));  // GET 基点 HEAD
+        rec.plan.push_back(okResp(422, c.body));
 
-    const auto created = api.createRef("devdesk-test-1", "main");
-    DOCTEST_CHECK(created.isOk());
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(2));  // 422 不重试
-    DOCTEST_CHECK(sleeps.empty());
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo",
+                                        platform::github::RetryPolicy{3, {10, 20, 30}});
+        wire(api, rec);
+        SleepGuard guard(sleeps);
+
+        const auto created = api.createRef("devdesk-test-1", "main");
+        if (c.expectOk) {
+            DOCTEST_CHECK(created.isOk());
+            DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(2));  // 422 不重试
+            DOCTEST_CHECK(sleeps.empty());
+        } else {
+            DOCTEST_CHECK(created.isFail());
+            DOCTEST_CHECK_EQ(created.errorCode(), c.expectErr);
+        }
+    }
     return true;
 })
 
-REGISTER_TEST(github_create_ref_422_other_reason_still_fails,
-              "github: createRef POST 422 非 already exists 仍失败", {
-    Recorder rec;
-    rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha"}})"));
-    rec.plan.push_back(okResp(422, R"({"message":"Invalid request.","errors":[]})"));
+// 建临时分支失败 → 兜底删除：删到 404 = 分支没建成（无残留、summary 不提示）；
+// 删到 403 = 真残留（summary 点名）。逐行只换 POST 批次失败形态与兜底删除响应。
+REGISTER_TEST(github_test_connection_create_fail_fallback_matrix,
+              "github: 建分支失败后兜底删除（404 无残留 / 403 提示残留）", {
+    struct Case {
+        bool postFailsByNetwork;   // true = POST×3 网络错；false = POST×3 500
+        int deleteStatus;
+        const char* deleteBody;
+        bool expectResidueMention;
+        bool assertDeleteShape;    // 原用例是否断言末请求为 DELETE + url（404 行不断言）
+    };
+    const Case cases[] = {
+        {false, 404, R"({"message":"Not Found"})", false, true},
+        {true, 403, R"({})", true, false},
+    };
 
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{1, {}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
+    for (const Case& c : cases) {
+        Recorder rec;
+        rec.plan.push_back(okResp(200, R"({"login":"me"})"));
+        rec.plan.push_back(okResp(
+            200, R"({"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}})"));
+        rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha","type":"commit"}})"));
+        for (int i = 0; i < 3; ++i) {
+            rec.plan.push_back(c.postFailsByNetwork ? failNet("connection reset")
+                                                    : okResp(500, R"({})"));
+        }
+        rec.plan.push_back(okResp(c.deleteStatus, c.deleteBody));
 
-    const auto created = api.createRef("devdesk-test-1", "main");
-    DOCTEST_CHECK(created.isFail());
-    DOCTEST_CHECK_EQ(created.errorCode(), core::ErrorCode::ValidationError);
-    return true;
-})
+        std::vector<int> sleeps;
+        platform::github::GithubApi api("tok", "owner", "repo",
+                                        platform::github::RetryPolicy{3, {1, 2, 3}});
+        wire(api, rec);
+        SleepGuard guard(sleeps);
 
-REGISTER_TEST(github_test_connection_create_fail_delete_fallback_no_residue,
-              "github: 建临时分支失败 → 兜底删除；删到 404 = 无残留无提示", {
-    Recorder rec;
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));                       // ①
-    rec.plan.push_back(okResp(                                                  // ②
-        200, R"({"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}})"));
-    rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha","type":"commit"}})"));  // ③a
-    rec.plan.push_back(okResp(500, R"({})"));  // ③b POST 三次全 500（分支可能已建成）
-    rec.plan.push_back(okResp(500, R"({})"));
-    rec.plan.push_back(okResp(500, R"({})"));
-    rec.plan.push_back(okResp(404, R"({"message":"Not Found"})"));  // 兜底 DELETE：没建成 → 404
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {1, 2, 3}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto report = api.testConnection({});
-    DOCTEST_CHECK(!report.ok);
-    DOCTEST_CHECK(report.summary.find("创建临时分支失败") != std::string::npos);
-    // 兜底删除真的发出了（POST×3 + DELETE×1）
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(7));
-    DOCTEST_CHECK_EQ(rec.reqs[6].method, std::string("DELETE"));
-    DOCTEST_CHECK(rec.reqs[6].url.find("/git/refs/heads/devdesk-test-") != std::string::npos);
-    // 404 = 分支没建成，不算残留，summary 不带提示
-    DOCTEST_CHECK(report.summary.find("残留") == std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(github_test_connection_create_fail_delete_fails_hints_residue,
-              "github: 建临时分支失败且兜底删除也失败 → summary 提示残留", {
-    Recorder rec;
-    rec.plan.push_back(okResp(200, R"({"login":"me"})"));
-    rec.plan.push_back(okResp(
-        200, R"({"full_name":"owner/repo","default_branch":"main","permissions":{"push":true}})"));
-    rec.plan.push_back(okResp(200, R"({"object":{"sha":"basesha","type":"commit"}})"));
-    rec.plan.push_back(failNet("connection reset"));  // POST 三次全网络错（分支可能已建成）
-    rec.plan.push_back(failNet("connection reset"));
-    rec.plan.push_back(failNet("connection reset"));
-    rec.plan.push_back(okResp(403, R"({})"));  // 兜底 DELETE 被拒（非 404）→ 真残留
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{3, {1, 2, 3}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto report = api.testConnection({});
-    DOCTEST_CHECK(!report.ok);
-    DOCTEST_CHECK(report.summary.find("创建临时分支失败") != std::string::npos);
-    DOCTEST_CHECK(report.summary.find("残留") != std::string::npos);
-    DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(7));
+        const auto report = api.testConnection({});
+        DOCTEST_CHECK(!report.ok);
+        DOCTEST_CHECK(report.summary.find("创建临时分支失败") != std::string::npos);
+        // 兜底删除真的发出了（POST×3 + DELETE×1）
+        DOCTEST_CHECK_EQ(rec.reqs.size(), static_cast<std::size_t>(7));
+        if (c.assertDeleteShape) {
+            DOCTEST_CHECK_EQ(rec.reqs[6].method, std::string("DELETE"));
+            DOCTEST_CHECK(rec.reqs[6].url.find("/git/refs/heads/devdesk-test-") != std::string::npos);
+        }
+        if (c.expectResidueMention) {
+            DOCTEST_CHECK(report.summary.find("残留") != std::string::npos);
+        } else {
+            DOCTEST_CHECK(report.summary.find("残留") == std::string::npos);
+        }
+    }
     return true;
 })
 
@@ -863,23 +860,6 @@ REGISTER_TEST(github_list_tree_truncated_fails,
     const auto res = api.listTree("main");
     DOCTEST_CHECK(res.isFail());
     DOCTEST_CHECK(res.errorMessage().find("截断") != std::string::npos);
-    return true;
-})
-
-REGISTER_TEST(github_list_tree_404_fails_not_found,
-              "github listTree: 分支不存在 → NotFound（由调用方走分支创建路径）", {
-    Recorder rec;
-    rec.plan.push_back(okResp(404, R"({"message":"Not Found"})"));
-
-    std::vector<int> sleeps;
-    platform::github::GithubApi api("tok", "owner", "repo",
-                                    platform::github::RetryPolicy{1, {}});
-    wire(api, rec);
-    SleepGuard guard(sleeps);
-
-    const auto res = api.listTree("nope");
-    DOCTEST_CHECK(res.isFail());
-    DOCTEST_CHECK_EQ(res.errorCode(), core::ErrorCode::NotFound);
     return true;
 })
 

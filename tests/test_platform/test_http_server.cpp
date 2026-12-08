@@ -217,23 +217,53 @@ REGISTER_TEST(http_server_post_body, "http_server: POST handler reads body", {
     return true;
 })
 
-REGISTER_TEST(http_server_404_unknown, "http_server: unknown path returns 404", {
-    platform::http::Server srv("127.0.0.1", 0);
-    srv.route("GET", "/known", [](const platform::http::RequestCtx&,
-                                 platform::http::ResponseWriter& w) {
-        w.write("known");
-        w.end();
-    });
-    DOCTEST_CHECK(srv.start());
-    int port = srv.actualPort();
-    DOCTEST_CHECK(waitForReady(port));
+// 路由表本身的两条判定：未命中路径回 404；handler 内的自定义状态码与头被原样回写。
+// 两者骨架相同（起服 → 单次 GET → 断言），逐行只换路由、期望状态与 body。
+REGISTER_TEST(http_server_routing_table,
+              "http_server: 未命中路径 404 / handler 自定义状态码与头", {
+    struct Case {
+        const char* routePath;
+        int handlerStatus;
+        const char* handlerBody;
+        bool customHeaders;   // true = handler 里写 X-Custom + Content-Type
+        const char* reqPath;
+        long expectStatus;
+        const char* expectBody;   // nullptr = 原用例不断言 body
+    };
+    const Case cases[] = {
+        // 未命中路径：handler 挂在 /known，请求 /unknown → 404（原用例只断言状态码）
+        {"/known", 200, "known", false, "/unknown", 404L, nullptr},
+        // 自定义状态码 418 与头（X-Custom / Content-Type）被原样回写
+        {"/x", 418, "teapot", true, "/x", 418L, "teapot"},
+    };
+    for (const Case& c : cases) {
+        platform::http::Server srv("127.0.0.1", 0);
+        const int handlerStatus = c.handlerStatus;
+        const std::string handlerBody = c.handlerBody;
+        const bool customHeaders = c.customHeaders;
+        srv.route("GET", c.routePath, [handlerStatus, handlerBody, customHeaders](
+                                          const platform::http::RequestCtx&,
+                                          platform::http::ResponseWriter& w) {
+            w.setStatus(handlerStatus);
+            if (customHeaders) {
+                w.setHeader("X-Custom", "yes");
+                w.setHeader("Content-Type", "text/plain");
+            }
+            w.write(handlerBody.c_str());
+            w.end();
+        });
+        DOCTEST_CHECK(srv.start());
+        int port = srv.actualPort();
+        DOCTEST_CHECK(waitForReady(port));
 
-    std::string body;
-    long status = httpGet("http://127.0.0.1:" + std::to_string(port) +
-                          "/unknown", body);
-    DOCTEST_CHECK_EQ(status, 404L);
+        std::string body;
+        long status = httpGet("http://127.0.0.1:" + std::to_string(port) +
+                              c.reqPath, body);
+        DOCTEST_CHECK_EQ(status, c.expectStatus);
+        if (c.expectBody) DOCTEST_CHECK_EQ(body, std::string(c.expectBody));
 
-    srv.stop();
+        srv.stop();
+    }
     return true;
 })
 
@@ -273,31 +303,6 @@ REGISTER_TEST(http_server_no_auth_required,
     DOCTEST_CHECK_EQ(statusAnyToken, 200L);
     DOCTEST_CHECK_EQ(bodyAny, std::string("ok"));
     DOCTEST_CHECK_EQ(handledCount, 2);
-
-    srv.stop();
-    return true;
-})
-
-REGISTER_TEST(http_server_custom_status_and_headers,
-              "http_server: custom status code and headers", {
-    platform::http::Server srv("127.0.0.1", 0);
-    srv.route("GET", "/x", [](const platform::http::RequestCtx&,
-                               platform::http::ResponseWriter& w) {
-        w.setStatus(418);
-        w.setHeader("X-Custom", "yes");
-        w.setHeader("Content-Type", "text/plain");
-        w.write("teapot");
-        w.end();
-    });
-    DOCTEST_CHECK(srv.start());
-    int port = srv.actualPort();
-    DOCTEST_CHECK(waitForReady(port));
-
-    std::string body;
-    long status =
-        httpGet("http://127.0.0.1:" + std::to_string(port) + "/x", body);
-    DOCTEST_CHECK_EQ(status, 418L);
-    DOCTEST_CHECK_EQ(body, std::string("teapot"));
 
     srv.stop();
     return true;
