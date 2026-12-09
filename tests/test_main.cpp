@@ -532,6 +532,13 @@ int main(int argc, char** argv) {
     // 都没跑」（如 --no_run 误拼降级成过滤器、过滤词打错）判成 ✅ 全绿——静默绕过
     // 「未运行测试 = 未完成」纪律。
     if (total == 0) {
+        // 分片模式空片合法（need#605 F2，clue#352 根因）：过滤词把小集合哈希打散后
+        // 必有片 0 命中，片级退出 2 会把并行路径整批判红。防「0 命中 = 全绿」的职责
+        // 上移——脚本对分片总和仍断言「总计 0 = 红」（build-test-run.sh 汇总层）；
+        // 串行路径退出码语义不变（打错过滤词照样退 2）。
+        if (shardCount > 0) {
+            return 0;
+        }
         std::cout << "[ERROR] 未命中任何用例"
                   << (terms.empty() ? std::string()
                                     : "（过滤词 \"" + joinFilterTerms(terms) + "\"）")

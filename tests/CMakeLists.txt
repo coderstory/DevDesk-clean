@@ -774,6 +774,14 @@ foreach(_probe_source ${_devdesk_probe_sources})
     # 建一个探针同等要求的隐藏窗，建不出来且错误码属「平台/能力不可用」才跳）。
     # 本行只负责告诉 ctest「77 = 跳过」，不负责判定；少这一行 77 会被当失败。
     set_tests_properties(${_probe_name} PROPERTIES SKIP_RETURN_CODE 77)
+    # need#605 F4：桌面抢占族（wallpaper_* / notepad / todo_drag / jelly；2026-11-30
+    # 并发实测互抢真桌面假红；2026-12-09 全量轮再实证 logo_collapse_win_probe 的真实
+    # 输入注入/前台断言同族——need#541 后加入的成员）共享资源锁 desktop——ctest 同锁
+    # 互斥（族内串行）、异锁并发，替代「整个 probe 段全串行」。锁名是 ctest 资源锁
+    # 标识串，不是文件路径。
+    if(_probe_name MATCHES "^(wallpaper_.*|notepad_probe|todo_drag_probe|jelly_probe|logo_collapse_win_probe)$")
+        set_tests_properties(${_probe_name} PROPERTIES RESOURCE_LOCKS "desktop")
+    endif()
     # need356 F-02 删除确认弹窗实物证据：带 --shot-* 的变体落两张真渲染 PNG
     #（视频态 / 图片态），路径指向仓库 evidence/ 目录（可提交的证据物）。
     # 默认那条不带参数只跑结构断言（零落盘），这条负责「开关真能出图」。

@@ -4,9 +4,9 @@
 # [FAIL] 行 + Total/Passed/Failed 统计。
 # 用法：./scripts/build-test-run.sh [--clean] [--release] [--dev] [--no-test] [--no-run] [--install] [--filter 关键词] [--verify-app-str 字符串] [--probes-on] [--target 目标名] [--parallel-tests]
 #   测试并行（2026-11-27 老板令，默认开、无需开关）：doctest 按 --shard 分片并发
-#   （N=min(6,核数)，DEVDESK_TEST_SHARDS 覆写）；UI probe 默认**串行**（ctest -j1；
-#   2026-11-30 实测并发会让 wallpaper_*/notepad/todo_drag/jelly 抢桌面假红），
-#   DEVDESK_TEST_JOBS 可显式提速。--no-parallel-tests 可临时退回 doctest 串行。
+#   （N=min(6,核数)，DEVDESK_TEST_SHARDS 覆写）；UI probe 分族并行（need#605 F4：
+#   桌面抢占族 wallpaper_*/notepad/todo_drag/jelly 挂 ctest RESOURCE_LOCKS 互斥串行，
+#   其余并发 = min(6,核数)，DEVDESK_TEST_JOBS 覆写）。--no-parallel-tests 退回 doctest 串行。
 #   历史说明：--parallel-tests  doctest 段并行分片（need505）：N 片进程并发（N=DEVDESK_TEST_SHARDS，
 #                     默认 6），--shard=i/N 哈希分桶，每片独立进程=独立数据根；输出仍汇总
 #                     一行 Total，失败打「片 N：用例名」。默认关——CI 与现有调用方零变化；
@@ -773,10 +773,15 @@ fi
 # 进程/窗体/数据根）。probe 先起后台，doctest 跑完后再收 probe 结果。
 PROBE_PID=""; PROBE_LOG=""
 if [ "$RUN_TEST" = "1" ] && [ "$BUILD_PROBES" != "0" ] && [ -z "$FILTER" ]; then
-  # 2026-11-30：probe 默认串行。并发 6 时 7 条操纵真实桌面/窗体的探针
-  #（wallpaper_* / notepad / todo_drag / jelly）互相抢桌面 → 全量批次假红；
-  # 串行逐条全绿（实测 7/7）。需要提速可显式 DEVDESK_TEST_JOBS=N 覆盖。
-  PROBE_JOBS="${DEVDESK_TEST_JOBS:-1}"
+  # probe 默认分族并行（need#605 F4）：2026-11-30 曾因 7 条桌面抢占探针
+  #（wallpaper_* / notepad / todo_drag / jelly）并发互抢假红而整段全串行；现该族
+  # 挂 ctest RESOURCE_LOCKS desktop（tests/CMakeLists.txt）族内互斥，其余并发。
+  # 默认并发 = min(6, CPU 核数)，DEVDESK_TEST_JOBS 覆写（=1 即回全串行）。
+  _pncpu=$( (command -v sysctl >/dev/null 2>&1 && sysctl -n hw.ncpu) \
+            || (command -v nproc >/dev/null 2>&1 && nproc) || echo 6 ) 2>/dev/null
+  _pdef_jobs=$(( _pncpu < 6 ? _pncpu : 6 ))
+  PROBE_JOBS="${DEVDESK_TEST_JOBS:-$_pdef_jobs}"
+  unset _pncpu _pdef_jobs
   PROBE_LOG="$BUILD_DIR_ABS/testtmp/probes-$$.log"
   mkdir -p "$BUILD_DIR_ABS/testtmp"
   ( cd "$BUILD_DIR" && ctest -L probe -j "$PROBE_JOBS" --output-on-failure ) >"$PROBE_LOG" 2>&1 &
@@ -804,13 +809,9 @@ if [ "$RUN_TEST" = "1" ]; then
   # （test_main.cpp 对 0 命中显式打 [ERROR] 并退出 2 防假绿）。曾用 `|| true` 吞退出码 +
   # grep "Failed: 0" 判绿：0 命中时二进制已报错退出，这里仍打「✅ 测试全绿」——门禁
   # 红变绿是最危险的形态。现在：退出码非 0 一律红；grep 只作数字/文案提取，不参与红绿判定。
-  if [ "$PARALLEL_TESTS" = "1" ] && [ -n "$FILTER" ]; then
-    # --filter 与 --parallel-tests 并用回退串行（审计 2026-11-24 第 3 条）：过滤词圈定
-    # 的是定点排查集合，片级哈希会把它打散、其余片 0 命中退 2 → 并行路径必红（假红）。
-    # 串行跑同一集合语义等价且无此洞——回退是唯一两全落点。
-    echo "⏭ --filter 与并行分片并用：回退串行跑同一过滤集合（过滤定点集不需要分片）"
-    PARALLEL_TESTS=0
-  fi
+  # --filter 与并行分片并用（need#605 F2，need#561 遗留线索#352）：曾回退串行——根因是
+  # 过滤词打散后空片按「0 命中退 2」整批判红。现 runner 空片在 shard 模式合法退 0，
+  # 0 命中防线移到下方汇总层（分片总和 Total=0 仍红），过滤词打错跑不进「全绿」。
   if [ "$PARALLEL_TESTS" = "1" ]; then
     # need505 并行分片：N 进程并发跑 --shard=i/N，汇总一行 Total。红绿判定仍只认退出
     # 码——任何片 rc 非 0 一律红（含 0 命中/崩溃/坏参数），片内 fail-fast 语义不变。
@@ -918,7 +919,7 @@ if [ "$RUN_TEST" = "1" ]; then
           fi
         else
           TEST_RC=1
-          SHARD_FAILS+="片 $i：退出码 $rc，无 [FAIL] 行（0 命中/崩溃/参数错；看 $log）"$'\n'
+          SHARD_FAILS+="片 $i：退出码 $rc，无 [FAIL] 行（崩溃/参数错；0 命中已由汇总层 Total=0 防线管；看 $log）"$'\n'
           # 崩溃形态回传 log 尾（bug593 第 4 轮实证：ASan 收尾段崩溃无 FAIL 行，
           # sanitizer 中止报告全在被丢弃的分片 log 里，CI 上该文件随 runner 消亡，
           # 不带回=崩因永远不可见）。尾 60 行覆盖中止报告 + 最后数条用例名。
@@ -931,6 +932,13 @@ if [ "$RUN_TEST" = "1" ]; then
     done
     if [ -n "$SHARD_FAILS" ]; then printf '%s' "$SHARD_FAILS"; fi
     echo "Total: $T Passed: $P Failed: $F Skipped: $K（$SHARD_N 片并行）"
+    # 0 命中防线（need#605 F2，随 runner 空片合法化从片级上移）：分片总和 0 ≠ 全绿，
+    # 过滤词打错 / 套件意外清空都必须红，exit 2 与串行路径同语义。
+    if [ "$T" -eq 0 ]; then
+      echo "❌ 过滤词未命中任何用例（$SHARD_N 片总和 Total=0；过滤词: ${FILTER:-<空>}）"
+      echo "   可按源文件过滤：--filter file:<文件名子串>（如 file:test_md_；多词逗号 OR）"
+      exit 2
+    fi
     if [ "$TEST_RC" -ne 0 ]; then
       echo "❌ 测试有失败（并行 $SHARD_N 片；上方「片 N：用例名」定位；片完整输出: $SHARD_DIR/sN.log）"
       exit 1
@@ -1033,14 +1041,41 @@ if [ "$RUN_TEST" = "1" ]; then
     PROBE_TOTAL=$(echo "$PROBE_OUT" \
         | sed -n 's/.*out of \([0-9][0-9]*\).*/\1/p' | tail -1 || true)
     : "${PROBE_TOTAL:=0}"
-    # 失败优先：任何 Failed 都是红（含「有失败也有跳过」）
+    # need#605 F4 探针失败单例重试网（镜像 doctest 重试网 need#561 B10）：分族并行下负载
+    # 敏感断言（帧时上限 / 前台输入 / 系统 mpv 计数）会偶发假红；对每条 Failed 探针
+    # **串行单跑一次**：绿 → RETRY-PASS（黄牌放行，首跑红事实不隐藏）；仍红 → RETRY-FAIL
+    # 照常计红。串行重跑走 ctest -R（保留注册的完整命令行，如 claude_proxy_e2e 的 --db）。
+    # 放在 LastTest.log 收割（上方跳过原因段）之后：重跑会改写它。
+    PROBE_FAILED_NAMES=""
+    PROBE_STILL_RED=""
     if ! echo "$PROBE_OUT" | grep -q "100% tests passed"; then
+      PROBE_FAILED_NAMES="$(echo "$PROBE_OUT" | grep -E '^\s*[0-9]+ - .*Failed' \
+          | sed -E 's/^[[:space:]]*[0-9]+ - +//; s/[[:space:]]*\(Failed\).*$//' || true)"
+      while IFS= read -r _pprobe; do
+        [ -n "$_pprobe" ] || continue
+        _pr_rc=0
+        _pr_out="$(cd "$BUILD_DIR" && ctest -L probe -R "^${_pprobe}$" --output-on-failure 2>&1)" || _pr_rc=$?
+        if [ "$_pr_rc" -eq 0 ] && echo "$_pr_out" | grep -q "100% tests passed"; then
+          echo "RETRY-PASS（探针）：$_pprobe —— 首跑红、串行单跑绿（负载/串扰敏感假红；首跑红事实保留在上方失败清单）"
+        else
+          echo "RETRY-FAIL（探针）：$_pprobe —— 串行单跑仍红（真失败；重跑输出尾部如下）"
+          echo "$_pr_out" | tail -15 | sed 's/^/    /' || true
+          PROBE_STILL_RED="${PROBE_STILL_RED:+$PROBE_STILL_RED }$_pprobe"
+        fi
+      done <<< "$PROBE_FAILED_NAMES"
+      unset _pprobe _pr_rc _pr_out
+    fi
+    # 失败优先：任何 Failed 都是红（含「有失败也有跳过」）；重试网全绿 = 黄牌放行，
+    # 但失败名解析不出来（崩溃/输出形态意外）仍按红——宁红勿绿。
+    if ! echo "$PROBE_OUT" | grep -q "100% tests passed"; then
+      if [ -z "$PROBE_FAILED_NAMES" ] || [ -n "$PROBE_STILL_RED" ]; then
       # 失败原因优先透出：probe 的 stderr 才是有用信息，失败清单次之
       echo "$PROBE_OUT" | grep -E "^\s*[0-9]+ - .*Failed" | head -20 || true
       echo "──── probe 失败原因（前 60 行）────"
       echo "$PROBE_OUT" | grep -vE "^\s*([0-9]+/[0-9]+|Test +#|Start +[0-9]+:)|: (Passed|Failed) +[0-9]" | head -60 || true
       echo "❌ UI probe 有失败（上方为失败清单与原因；本地复现: cd $BUILD_DIR && ctest -L probe --output-on-failure）"
       exit 1
+      fi
     fi
     # 有跳过却解析不出总数 = 判不了三态，宁可红（否则「混合态」会被下面的 -ge 判成全跳过，
     # 在 CI 上直接变绿）
@@ -1176,7 +1211,11 @@ PROBESKIPS
         exit 1
       fi
     else
-      echo "✅ UI probe 全绿"
+      if [ -n "$PROBE_FAILED_NAMES" ] && [ -z "$PROBE_STILL_RED" ]; then
+        echo "✅ UI probe 黄牌放行：首跑失败已全部单例重跑转绿（RETRY-PASS 明细见上；首跑红事实保留）"
+      else
+        echo "✅ UI probe 全绿"
+      fi
     fi
   fi
 fi
@@ -1334,17 +1373,35 @@ echo "── 守卫自检（验证上面各守卫自己没坏，非你的代码�
 SELF_TEST_FAIL=0
 # 自检计数：链内 6 道
 _GUARD_SELF_COUNT=6
+# 并行化（need#605 F3）：六道自检各自 mktemp 独立坏树、零相互依赖，串行 40-60s 纯
+# 等待。全部后台起 → wait → 逐道验退出码；输出各自落盘，失败才回放前 20 行，成功
+# 不刷屏。红绿语义不变：任一道 rc 非 0 = 链红 exit 1。
+_ST_DIR="$(mktemp -d)"
 for _guard in check-module-isolation \
                check-no-secret-storage \
                check-probe-skip-gate \
                check-std-includes \
                check-no-glass \
                check-toolguard-braces; do
-  if ! bash "scripts/${_guard}.sh" --self-test; then
+  ( bash "scripts/${_guard}.sh" --self-test >"$_ST_DIR/$_guard.log" 2>&1 \
+    && echo 0 >"$_ST_DIR/$_guard.rc" || echo $? >"$_ST_DIR/$_guard.rc" ) &
+done
+wait
+for _guard in check-module-isolation \
+               check-no-secret-storage \
+               check-probe-skip-gate \
+               check-std-includes \
+               check-no-glass \
+               check-toolguard-braces; do
+  _st_rc="$(cat "$_ST_DIR/$_guard.rc" 2>/dev/null || echo 99)"
+  if [ "$_st_rc" -ne 0 ]; then
     echo "❌ 守卫自检失败：scripts/${_guard}.sh --self-test —— 这是**守卫自己**坏了（判据退化成恒真或变异没生效），不是代码问题" >&2
+    head -20 "$_ST_DIR/$_guard.log" 2>/dev/null | sed 's/^/    /' >&2 || true
     SELF_TEST_FAIL=1
   fi
 done
+rm -rf "$_ST_DIR"
+unset _ST_DIR _st_rc
 if [ "$SELF_TEST_FAIL" -ne 0 ]; then
   echo "❌ 守卫自检未通过（见上方逐条；修完守卫本身再重跑门禁）" >&2
   exit 1

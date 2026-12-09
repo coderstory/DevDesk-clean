@@ -18,12 +18,13 @@
 #   CCACHE_NOHASHDIR 命令哈希不含工作目录；-g 的调试信息里也含绝对路径，靠 BASEDIR 一起改写。
 #   CCACHE_DIR       缓存放持久盘。不能放 build/ 里——worktree 用完即删，缓存会被一起删掉。
 
-# 三个默认值按平台取：Windows 的数值是实测基线，不要改。
+# 三个默认值按平台取：Windows 的 dir/basedir 是实测基线不要改；max_size 2026-12-09
+# need#605 由 20G 上调 40G（D 盘余 205G，实测 17.5G 接近满会开始驱逐降低命中）。
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*)
     _ccache_dir_default="D:/software/ccache-devdesk"
     _ccache_basedir_default="D:/project/gui"
-    _ccache_maxsize_default="20G"
+    _ccache_maxsize_default="40G"
     ;;
   Darwin)
     # 本机 $HOME=/Users/coderstory：展开即 /Users/coderstory/Library/Caches/ccache-devdesk 与
