@@ -169,7 +169,22 @@ static void eui_ime_apply_cursor_rect(HWND hwnd,
     // 不跟光标。坐标为窗口客户区物理像素，runtime 传入前已换算，此处不做
     // DPI 二次缩放。
     const LONG caretX = eui_ime_round_long(x);
-    const LONG caretY = eui_ime_round_long(y + height); /* 光标 cell 底部 */
+    LONG caretY = eui_ime_round_long(y + height); /* 光标 cell 底部 */
+
+    // bug607（DevDesk）：IMM 锚点只管「点在哪」，候选窗由输入法画在锚点下方——
+    // 光标贴客户区底行时窗内没有下方空间，候选窗伸出窗外（窗口化小窗可复现；
+    // 全屏窗高、光标远离窗底不受影响，故「全屏对、窗口化出界」）。窗底余量不足
+    // （组合串+候选窗高度 ≈ 3×行高，经验估算）时把锚点翻到光标行上方，编辑器
+    // 贴底翻转同款。rcArea 仍用真实光标 rect（排除区不变，行本身不被盖）。
+    RECT imeClientRect;
+    if (GetClientRect(hwnd, &imeClientRect)) {
+        const double imeRoomNeeded = 3.0 * (height > 0.0 ? height : 20.0);
+        const double imeClientBottom = (double)(imeClientRect.bottom - imeClientRect.top);
+        if ((double)caretY + imeRoomNeeded > imeClientBottom) {
+            const double imeFlippedY = y - imeRoomNeeded;
+            caretY = eui_ime_round_long(imeFlippedY > 0.0 ? imeFlippedY : 0.0);
+        }
+    }
 
     // ① composition 窗：CFS_POINT 锚在光标 cell 底部——拼音候选窗跟随的
     //   关键通道（winit ime.rs:116-139 同款）。
