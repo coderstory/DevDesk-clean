@@ -489,16 +489,36 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
     int start = totalLines - viewRows - scrollOffset;
     if (start < 0) start = 0;
 
+    // bug#606：行容器缺位 ≠ 行槽消失。term.body 是流式列，光标/选区/IME 锚却按
+    // 行号绝对定位（gridTop + visRow*cellH）——空行不建容器时下方文字整体上移，
+    // 光标落在所在文字行的下面、IME 锚被推低（贴底时候选窗画出窗外）。跳过的空行
+    // 必须以占位元素补槽；连续空行坍缩成单个 n×cellH spacer，空屏成本仍是 1 元素
+    //（bug#598 的省建目标不丢）。尾部连续空行无内容跟随、绝对定位覆盖层也不依赖其
+    // 后的流位置，不补。
+    int blankRun = 0;
     for (int v = 0; v < viewRows; v++) {
         const int lineIdx = start + v;
         const int frameRow = lineIdx - scrollbackCount;
         // bug#598：帧行先定位 cell 指针；全空行 / 越界行不建容器（空提示符屏的大片空白
         // 每帧白建 viewRows 个 stack）。行容器只是内容载体——光标、选区、搜索带由页另画。
         const platform::TerminalCell* cells = nullptr;
+        bool hasContent = frameRow < 0;  // 回滚行恒建容器（原逻辑）
         if (frameRow >= 0) {
-            if (frameRow >= frame.rows || frame.cells.empty()) continue;
-            cells = &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
-            if (rowAllBlank(cells, std::min(viewCols, frame.cols))) continue;
+            if (frameRow < frame.rows && !frame.cells.empty()) {
+                cells = &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
+                hasContent = !rowAllBlank(cells, std::min(viewCols, frame.cols));
+            }
+        }
+        if (!hasContent) {
+            ++blankRun;
+            continue;
+        }
+        if (blankRun > 0) {
+            ui.stack("term.grid.gap." + std::to_string(v - blankRun))
+                .size(availW, static_cast<float>(blankRun) * cellH)
+                .content([] {})
+                .build();
+            blankRun = 0;
         }
         const std::string id = "term.grid.row." + std::to_string(v);
         // 行容器：固定高 stack，run 元素按列前缀宽绝对定位（列漂移根除）

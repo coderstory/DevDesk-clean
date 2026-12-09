@@ -201,6 +201,57 @@ int main(int argc, char* argv[]) {
     probe::click(window, runtime, cx, cy);
     composeFrame();
 
+    // ── G. 真空行占位（bug#606）：文字行在 term.body 流式列里排布，光标/选区/
+    // IME 锚按行号绝对定位——空行不建行容器时下方文字流整体上移，光标就落在
+    // 所在文字行的下面（IME 锚同被推低，贴底时候选窗画出窗外）。帧：行0有字、
+    // 行1真空行（cp=0 且默认底色）、行2有字、光标在行2。
+    {
+        platform::TerminalFrame& f = backend.last->frame;
+        const platform::TerminalFrame saved = f;
+        f.cells.assign(f.cells.size(), platform::TerminalCell{});
+        const auto putText = [&](int row, const char* s) {
+            for (int c = 0; s[c] != '\0'; ++c) {
+                f.cells[static_cast<std::size_t>(row) * f.cols + c] =
+                    platform::TerminalCell{static_cast<uint32_t>(s[c]), 0, 0, 0, 1};
+            }
+        };
+        putText(0, "row0");
+        putText(2, "row2");
+        f.cursorRow = 2;
+        f.cursorCol = 4;
+        ++backend.last->generation;  // 控制器只在代数变化时重新收割帧
+        composeFrame();
+        const core::dsl::Element* g0r0 = uiPtr->find("term.grid.row.0");
+        const core::dsl::Element* g0r2 = uiPtr->find("term.grid.row.2");
+        check(g0r0 != nullptr && g0r2 != nullptr, "G0 行0/行2 行容器在位（真空行1不建容器）");
+        if (g0r0 != nullptr && g0r2 != nullptr) {
+            check(approxEq(g0r2->frame.y, g0r0->frame.y + 2.0f * layout.cellH, 0.5f),
+                  "G1 行2 流位 == 行0 + 2×cellH（空行占位不断流；实测 y2=" +
+                      std::to_string(g0r2->frame.y) + " y0=" + std::to_string(g0r0->frame.y) +
+                      " cellH=" + std::to_string(layout.cellH) + "）");
+        }
+        // 光标 1100ms 阶跃闪烁，暗半周期不入树：等到亮半周期。等待循环里的
+        // composeFrame 会重建元素树（Element* 跨 compose 失效），之后断言用的
+        // 元素必须重新 find。
+        for (int i = 0; i < 3 && uiPtr->find("term.cursor") == nullptr; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1150));
+            composeFrame();
+        }
+        const core::dsl::Element* g0cur = uiPtr->find("term.cursor");
+        check(g0cur != nullptr, "G2 光标入树（term.cursor）");
+        const core::dsl::Element* g0r2Now = uiPtr->find("term.grid.row.2");
+        if (g0cur != nullptr && g0r2Now != nullptr) {
+            check(approxEq(g0cur->frame.y, g0r2Now->frame.y, 0.5f),
+                  "G3 光标 y == 行2 y（光标不落在所在文字行的下面）");
+        }
+        const core::dsl::Element* g0input = uiPtr->find("term.input");
+        check(g0input != nullptr && approxEq(g0input->imeRect.y, 2.0f * layout.cellH, 0.5f),
+              "G4 IME 锚 y == 2×cellH（真空行不推移锚位）");
+        f = saved;
+        ++backend.last->generation;
+        composeFrame();
+    }
+
     // --cjk-typing：bug516 真机复现帧——`~ % ` 后逐字输入 24 个「呃」，行尾真空格铺满
     // 整行（与真机同构：同色 = 一个 run）。帧像素回读量相邻「呃」字距与光标前空隙。
     if (cjkTyping) {
