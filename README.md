@@ -2,26 +2,21 @@
 
 <br>
 
-<img src="docs/screenshots/app-home.png" alt="DevDesk" width="580">
-
-<br>
-<br>
-
 # DevDesk
 
 **把日常散落的开发琐事，收进同一个窗口**
 
-原生 C++20 GUI · 单文件可执行 · 零外部运行时依赖
+原生 C++20 GUI · 本地优先 · 零外部运行时依赖
 
 [![platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-1f2328?style=flat-square)](#平台支持)
 [![c++](https://img.shields.io/badge/C%2B%2B-20-00599C?style=flat-square&logo=cplusplus&logoColor=white)](#架构)
-[![gui](https://img.shields.io/badge/GUI-EUI--NEO-D97757?style=flat-square)](#架构)
+[![gui](https://img.shields.io/badge/GUI-EUI--NEO-36D399?style=flat-square)](#架构)
 [![deps](https://img.shields.io/badge/runtime%20deps-none-2ea44f?style=flat-square)](#快速开始)
 [![tests](https://img.shields.io/github/actions/workflow/status/coderstory/DevDesk/ci.yml?branch=dev&label=tests&style=flat-square)](#项目状态)
 
 <br>
 
-[功能](#功能) · [截图](#截图) · [快速开始](#快速开始) · [架构](#架构) · [项目状态](#项目状态) · [文档](#文档)
+[功能](#功能) · [快速开始](#快速开始) · [架构](#架构) · [项目状态](#项目状态) · [文档](#文档)
 
 </div>
 
@@ -48,7 +43,7 @@ FTS5 全文搜索（中文可用）、目录树、标签、大纲面板；编辑
 </tr>
 <tr>
 <td><b>智能体</b></td>
-<td>任务 / 运行 / 工具管理；单次运行墙钟与 token 上限、cron 定时调度、14 个内置工具（fs×6 / git×8，2026-10-30 实测）。</td>
+<td>任务 / 运行 / 工具管理（并入 MCP 页，不再单独成页）；单次运行墙钟与 token 上限、cron 定时调度、内置文件与 git 工具。</td>
 </tr>
 <tr>
 <td><b>首页仪表盘</b></td>
@@ -62,33 +57,6 @@ FTS5 全文搜索（中文可用）、目录树、标签、大纲面板；编辑
 <td><b>MCP 服务</b></td>
 <td>本机 <code>127.0.0.1</code> 的 MCP（Streamable HTTP）服务，把 DevDesk 能力暴露给 Claude Code 等 MCP 客户端：内置 <code>devdesk_server_info</code>（版本 / 平台信息）与 <code>web_fetch_markdown</code>（抓网页转 Markdown，SSRF 防护 + 10 秒总时限）。<br>
 默认关闭；设置 → 模块 → 「MCP 服务」开关即时生效，端口默认 8931（设置页可改，运行中改端口自动重启；仅监听回环，无鉴权）。</td>
-</tr>
-</table>
-
----
-
-<h2 align="center"><a name="截图"></a>📸 截图</h2>
-
-<table align="center">
-<tr>
-<td width="48%">
-<img src="docs/screenshots/app-todo.png" alt="Todo 看板">
-<p align="center"><sub><b>Todo 看板</b><br>优先级即卡片底色，拖拽跨列 / 同列重排</sub></p>
-</td>
-<td width="48%">
-<img src="docs/screenshots/app-markdown.png" alt="Markdown 笔记本">
-<p align="center"><sub><b>Markdown 笔记本</b><br>目录树、标签与三态视图</sub></p>
-</td>
-</tr>
-<tr>
-<td width="48%">
-<img src="docs/screenshots/app-claude.png" alt="Claude 配置切换器">
-<p align="center"><sub><b>Claude 切换器</b><br>Profile / 模型映射 / 环境变量 / 调用记录</sub></p>
-</td>
-<td width="48%">
-<img src="docs/screenshots/app-about.png" alt="关于页">
-<p align="center"><sub><b>关于</b><br>版本、依赖与构建信息一目了然</sub></p>
-</td>
 </tr>
 </table>
 
@@ -203,7 +171,7 @@ claude mcp add --transport http devdesk http://127.0.0.1:8931/mcp
 <h2 align="center"><a name="项目状态"></a>📌 项目状态</h2>
 
 <p align="center">
-十三页全功能运行（可插拔模块 11 个：笔记 / Git / 待办 / 定时 / Claude / 智能体 / 记忆 / 壁纸 / MCP / 终端 / 上线；壁纸默认关闭）<br>
+11 页全部注册（可插拔模块 8 个：笔记 / 变更管理 / 待办 / 定时 / Claude / MCP / 终端 / 动态壁纸；壁纸默认关闭。<code>首页</code> / <code>设置</code> / <code>关于</code> 恒在）<br>
 全量测试以每次运行输出 <b><code>Total:</code></b> 为准（CI 双平台运行刷新，不在文档固化数字）<br>
 <sub>Total 与 Passed 的差额是按平台条件 <code>DOCTEST_SKIP</code> 的用例（Windows 专属实现 / soak 门控 / 非活跃平台分支等），不是失败</sub>
 </p>
@@ -222,10 +190,20 @@ claude mcp add --transport http devdesk http://127.0.0.1:8931/mcp
 
 <table align="center">
 <tr><th align="left">文件</th><th align="left">内容</th></tr>
+<tr><td><a href="AGENTS.md"><code>AGENTS.md</code></a></td><td>仓库结构与开发纪律入口（平台支持、构建纪律、代码约定）</td></tr>
 <tr><td><a href="CLAUDE.md"><code>CLAUDE.md</code></a></td><td>开发指南：工具链、构建约定、架构约束、协作纪律</td></tr>
+<tr><td><a href="docs/ARCHITECTURE.md"><code>docs/ARCHITECTURE.md</code></a></td><td>架构总览：分层、模块边界、数据流</td></tr>
 <tr><td><a href="docs/superpowers/specs/"><code>docs/superpowers/specs/</code></a></td><td>设计与需求 spec（权威文档）</td></tr>
 <tr><td><a href="docs/USER_GUIDE.md"><code>docs/USER_GUIDE.md</code></a></td><td>使用说明</td></tr>
 </table>
+
+---
+
+<div align="center">
+
+<sub>仓库只收录源码与配置：截图、构建产物、实验脚本与过程报告不入库（界面效果请本地构建后查看）</sub>
+
+</div>
 
 ---
 
