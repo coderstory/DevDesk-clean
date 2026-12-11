@@ -6,6 +6,7 @@
 #include "core/runtime/runtime_geometry.h"
 
 #include <algorithm>
+#include <cmath>
 
 
 namespace {

@@ -1,6 +1,7 @@
 // 终端页纯函数单测（P0/P1 治理）：视口顶行公式、可视行→历史/屏幕两段映射、
 // 搜索命中行增长重基准、按显示列裁文本。均为无 UI 依赖的纯逻辑。
 #include "doctest.h"
+#include <memory>
 
 #include "module_terminal/terminal_context_menu.h"
 #include "module_terminal/terminal_page.h"

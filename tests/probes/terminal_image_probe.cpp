@@ -8,6 +8,7 @@
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（链接需要）
 
 #include "core/paths.h"
+#include <iterator>
 #include "module_terminal/terminal_page.h"
 #include "module_terminal/terminal_session_controller.h"
 #include "module_terminal/terminal_settings.h"

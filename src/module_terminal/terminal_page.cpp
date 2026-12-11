@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <system_error>
 #include <mutex>
 #include <thread>
 #include <unordered_map> // bug248：textWidth 缓存
