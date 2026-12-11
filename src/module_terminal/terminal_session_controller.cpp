@@ -68,6 +68,7 @@ void SessionController::installHandle_(Session& s,
     s.state = SessionState::Running;
     s.lastGeneration = -1;
     s.lastScrollbackCount = s.handle->scrollbackCount(); // 锚定基线：接入前的输出不算增长
+    s.lastScrollbackPushed = s.handle->scrollbackTotalPushed();
     s.pendingSpawnId = -1;
     s.spawnCancel.reset();
     s.error.clear();
@@ -329,14 +330,24 @@ void SessionController::pollAll() {
     for (size_t si = 0; si < sessions_.size(); ++si) {
         Session& s = sessions_[si];
         if (s.state != SessionState::Running || !s.handle) continue;
-        // P1 回看锚定：scrollback 增长时把回看视口一起上移（scrollOffset=距底行数），
+        // P1 回看锚定：回滚增长时把回看视口一起上移（scrollOffset=距底行数），
         // 否则贴着旧行看时新输出会把内容整体顶走；贴底(0)保持跟随。每帧 clamp 到
         // 当前回滚范围（用户/搜索写入的偏移也在这里收口）。
+        //
+        // 增量必须取**累计推入行数**：回滚满上限后 push 与 trim 同帧发生，count 不变，
+        // 按 count 增量锚定会失效（用户实测历史内容在视口里下漂）。后端未接
+        // totalPushed（恒 0）时回落到 count 增量。
         const int sbNow = s.handle->scrollbackCount();
-        if (sbNow > s.lastScrollbackCount && s.scrollOffset > 0) {
+        const uint64_t pushedNow = s.handle->scrollbackTotalPushed();
+        if (pushedNow > s.lastScrollbackPushed) {
+            const uint64_t grown = pushedNow - s.lastScrollbackPushed;
+            if (s.scrollOffset > 0)
+                s.scrollOffset += static_cast<int>(std::min<uint64_t>(grown, 0x7fffffff));
+        } else if (sbNow > s.lastScrollbackCount && s.scrollOffset > 0) {
             s.scrollOffset += sbNow - s.lastScrollbackCount;
         }
         s.lastScrollbackCount = sbNow;
+        s.lastScrollbackPushed = pushedNow;
         s.scrollOffset = std::clamp(s.scrollOffset, 0, sbNow);
         // bell 是边沿量：每次巡检都取，不受「本帧有无新输出」影响
         s.bells += s.handle->takeBells();

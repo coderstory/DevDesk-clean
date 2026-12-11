@@ -31,6 +31,7 @@ public:
     platform::TerminalFrame nextFrame;
     platform::TerminalFrame frame_;
     int scrollbackN = 0;
+    uint64_t scrollbackPushed = 0;
 
     core::Result<void> write(const uint8_t*, int32_t, bool) override {
         writeCount++;
@@ -53,6 +54,7 @@ public:
     platform::TerminalFrame poll() override { return nextFrame; }
     int pendingGeneration() override { return generation; }
     int scrollbackCount() override { return scrollbackN; }
+    uint64_t scrollbackTotalPushed() const override { return scrollbackPushed; }
     bool scrollbackLine(int, std::string&) override { return false; }
     bool selectionText(int, int, int, int, std::string&) override { return false; }
     uint32_t takeBells() override {
@@ -944,6 +946,51 @@ REGISTER_TEST(controllerStaleSpawnOutcomeDropped,
     DOCTEST_CHECK(c.at(0)->titleNumber == 2);
     DOCTEST_CHECK(backend.spawns.load() == 1); // 旧请求被取消，只有新请求 spawn
     DOCTEST_CHECK(c.count() == 1);
+    return true;
+})
+
+// 回滚满上限后 push+trim 同帧：count 不再增长，锚定必须改按累计推入增量，否则
+// 用户上滚看历史时新输出会把内容在视口里整体下漂（用户实测 bug）。
+REGISTER_TEST(controllerScrollAnchorAtScrollbackCap,
+              "terminal controller: 回滚满上限后按累计推入数锚定（count 不变/裁旧 clamp）", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    DOCTEST_REQUIRE(c.startSession() == 0);
+    FakeHandle* h = backend.last;
+
+    // 满上限：count 封顶 10000，推入数与之一致
+    h->scrollbackN = 10000;
+    h->scrollbackPushed = 10000;
+    c.pollAll(); // 基线
+    c.at(0)->scrollOffset = 40;
+
+    // 新推入 5 行、同帧裁掉 5 行 → count 仍是 10000
+    h->scrollbackPushed = 10005;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 45); // 视口随内容上移 5 行
+
+    // 贴底跟随新输出，不加偏移
+    c.at(0)->scrollOffset = 0;
+    h->scrollbackPushed = 10020;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 0);
+
+    // 上限收窄：count 缩到 100，pushed 继续涨 → 偏移按 pushed 增量上移后 clamp 到 count
+    c.at(0)->scrollOffset = 90;
+    h->scrollbackN = 100;
+    h->scrollbackPushed = 10100;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 100);
+
+    // 后端未接 totalPushed（恒 0）回落 count 增量
+    h->scrollbackPushed = 0;
+    h->scrollbackN = 100;
+    c.pollAll(); // 基线重定（pushed 0）
+    c.at(0)->scrollOffset = 10;
+    h->scrollbackN = 115;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 25);
     return true;
 })
 

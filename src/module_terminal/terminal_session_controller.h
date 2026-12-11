@@ -66,7 +66,8 @@ struct Session {
     int rows = 0;
     int cols = 0;
     int scrollOffset = 0;      // scrollback 回滚偏移（每会话记忆，0=贴底）
-    int lastScrollbackCount = 0; // 上帧 scrollback 行数（pollAll 增量锚定回看视口）
+    int lastScrollbackCount = 0; // 上帧 scrollback 行数（pollAll 增量锚定回看视口；伪后端回落用）
+    uint64_t lastScrollbackPushed = 0; // 上帧累计推入行数（满上限后 count 不变，锚定以此为准）
     float scrollRemainder = 0.0f;
     int titleNumber = 0;       // 「终端 N」，进程内递增不复用
     std::string title;         // 用户/网页改名（优先展示）；空 = 回落到 oscTitle / 「终端 N」
