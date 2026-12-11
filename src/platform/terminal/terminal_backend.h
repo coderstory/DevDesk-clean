@@ -76,6 +76,16 @@ public:
     virtual std::int64_t childPid() const { return -1; }
     // 读回滚行 UTF-8 文本（0=最旧已推入行）；false=越界/溢出
     virtual bool scrollbackLine(int index, std::string& out) = 0;
+    // 回滚第 index 行全部 cell（0=最旧，与 scrollbackLine 同一行号空间）：历史行按屏幕
+    // 同一转译管线出样式。默认实现 = 该后端不支持（现有假后端不受影响）。
+    virtual bool scrollbackCells(int index, std::vector<TerminalCell>& out) {
+        (void)index;
+        (void)out;
+        return false;
+    }
+    // 会话生命周期内累计推入回滚的总行数（单调；上限裁旧不回退）。历史选区文档锚点
+    // base = scrollbackTotalPushed() - scrollbackCount()。默认 0 = 后端未接。
+    virtual std::uint64_t scrollbackTotalPushed() const { return 0; }
     // 回滚上限（need250 设置面板）：改上限即裁掉最旧行。默认空实现 = 后端维持自身
     // 固定上限（mac 桥本批不动，终端设置回滚项 mac 侧暂不生效）。
     virtual void setScrollbackLimit(int lines) { (void)lines; }

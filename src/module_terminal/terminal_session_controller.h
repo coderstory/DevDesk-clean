@@ -137,6 +137,10 @@ public:
     void resizeActive(int rows, int cols);
     int activeScrollbackCount() const;
     bool activeScrollbackLine(int index, std::string& out) const;
+    // 回滚行全部 cell（与 activeScrollbackLine 同一行号空间）；历史选区按样式渲染用
+    bool activeScrollbackCells(int index, std::vector<platform::TerminalCell>& out) const;
+    // 累计推入行数（历史选区文档坐标锚点 base = totalPushed - count）
+    uint64_t activeScrollbackTotalPushed() const;
     bool activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                              std::string& out) const;
     // 激活会话当前工作目录：实时后端查询（OSC 7 / 内核 cwd）→ 缓存 workDir → 启动目录 → 用户主目录。

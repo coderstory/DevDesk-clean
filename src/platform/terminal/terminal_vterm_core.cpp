@@ -151,6 +151,9 @@ struct VtermCore::Impl {
     VTermRect pending{0, 0, 0, 0};
     std::deque<std::vector<VTermScreenCell>> scrollback;
     size_t scrollbackLimit = kScrollbackMax;  // need250：设置面板可改（改小即裁最旧）
+    // 累计真推入行数（历史选区文档锚点 base = totalPushed - scrollback.size()）。
+    // popline 把行搬回屏幕、setScrollbackLimit 裁旧都不回退——只增不减，否则锚点漂移。
+    uint64_t totalPushed = 0;
     // bracketed paste 字节级跟踪残留（≤7 字节候选前缀）
     std::string bpTail;
     // 鼠标模式字节级跟踪残留（未走完的 `ESC [ ? …` 候选序列，上限 64 字节）
@@ -414,6 +417,7 @@ struct VtermCore::Impl {
 
     int pushlineCbImpl(int c, const VTermScreenCell* lineCells) {
         scrollback.emplace_back(lineCells, lineCells + c);
+        ++totalPushed;
         // need250：上限可由设置面板动态收窄（setScrollbackLimit 写 scrollbackLimit）
         if (scrollback.size() > scrollbackLimit) scrollback.pop_front();
         generation++;
@@ -616,6 +620,20 @@ bool VtermCore::scrollbackLine(int index, std::string& out) const {
             appendCodepointUtf8(out, sc.chars[0]);
     }
     return true;
+}
+
+bool VtermCore::scrollbackCells(int index, std::vector<TerminalCell>& out) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (index < 0 || size_t(index) >= impl_->scrollback.size()) return false;
+    const std::vector<VTermScreenCell>& line = impl_->scrollback[size_t(index)];
+    out.resize(line.size());
+    for (size_t i = 0; i < line.size(); ++i) out[i] = impl_->translateCell(line[i]);
+    return true;
+}
+
+uint64_t VtermCore::scrollbackTotalPushed() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->totalPushed;
 }
 
 bool VtermCore::selectionText(int rowStart, int colStart, int rowEnd, int colEnd,

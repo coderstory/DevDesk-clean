@@ -422,6 +422,17 @@ bool SessionController::activeScrollbackLine(int index, std::string& out) const 
     return s && s->handle ? s->handle->scrollbackLine(index, out) : false;
 }
 
+bool SessionController::activeScrollbackCells(int index,
+                                              std::vector<platform::TerminalCell>& out) const {
+    const Session* s = active();
+    return s && s->handle ? s->handle->scrollbackCells(index, out) : false;
+}
+
+uint64_t SessionController::activeScrollbackTotalPushed() const {
+    const Session* s = active();
+    return s && s->handle ? s->handle->scrollbackTotalPushed() : 0;
+}
+
 bool SessionController::activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                                             std::string& out) const {
     const Session* s = active();

@@ -90,6 +90,11 @@ public:
     int32_t pendingGeneration() const;
     int32_t scrollbackCount();
     bool scrollbackLineText(int32_t index, std::string& out);
+    // 回滚行全部 cell（0=最旧，与 scrollbackLineText 同行号空间）。固定 640 列上限；
+    // false=越界/超限/不可用。与 snapshotCells 同一 BridgeCell 编码（含宽字占位规范化）。
+    bool scrollbackRowCells(int32_t index, std::vector<TerminalCell>& out);
+    // 会话生命周期内累计推入回滚的行数（单调，Corta grid.scrollback.totalPushed）
+    uint64_t scrollbackTotalPushed();
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd, std::string& out);
 
     // 鼠标上报（0 基行列，页面契约见 terminal_backend.h:74-92）。

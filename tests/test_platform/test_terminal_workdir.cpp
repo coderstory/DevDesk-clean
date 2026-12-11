@@ -406,4 +406,52 @@ REGISTER_TEST(terminal_bridge_scrollback_generation,
 })
 
 
+// 回看历史带样式（W3-A）：带色行滚入历史后 scrollbackRowCells 必须保 fg/attrs/宽度，
+// 且与 scrollbackLineText 同编码（cell 拼出的文本逐行相等）；totalPushed 单调且
+// >= 当前回滚行数（历史选区文档锚点 base = totalPushed - count）。
+REGISTER_TEST(terminal_bridge_scrollback_cells,
+              "terminal_bridge: 回滚行 cell 保样式且与行文本同编码（mac）", {
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 6, 80, "");
+    DOCTEST_REQUIRE(s != nullptr);
+    const char* cmd = "printf '\\033[31;1mCOLOURED\\033[0m\\n'; seq 1 10\n";
+    DOCTEST_REQUIRE(s->write(reinterpret_cast<const uint8_t*>(cmd),
+                             static_cast<int32_t>(std::strlen(cmd)), false));
+
+    // 6 行屏 + 11 行输出：COLOURED 必被推入历史。按行文本定位（rc 提示符可插行）。
+    int idx = -1;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kTerminalPollBudgetMs);
+    while (std::chrono::steady_clock::now() < deadline) {
+        const int n = s->scrollbackCount();
+        std::string line;
+        for (int i = 0; i < n && idx < 0; ++i) {
+            line.clear();
+            if (s->scrollbackLineText(i, line) && line == "COLOURED") idx = i;
+        }
+        if (idx >= 0) break;
+        usleep(50000);
+    }
+    DOCTEST_REQUIRE_MESSAGE(idx >= 0, "COLOURED 未滚入回滚区");
+
+    std::vector<platform::TerminalCell> cells;
+    DOCTEST_REQUIRE(s->scrollbackRowCells(idx, cells));
+    DOCTEST_REQUIRE(cells.size() >= 8);
+    DOCTEST_CHECK_EQ(cells[0].cp, uint32_t('C'));
+    DOCTEST_CHECK_EQ(cells[0].fg, 0x01000001u); // 索引红（ANSI 31）
+    DOCTEST_CHECK(cells[0].attrs != 0);          // 粗体
+    DOCTEST_CHECK_EQ(cells[0].width, uint8_t(1));
+
+    // 同编码：cell 拼出的文本与 scrollbackLineText 完全一致
+    std::string fromCells;
+    for (const platform::TerminalCell& c : cells) {
+        if (c.cp == 0) continue;
+        fromCells.push_back(char(c.cp)); // 本行仅 ASCII
+    }
+    DOCTEST_CHECK_EQ(fromCells, std::string("COLOURED"));
+    DOCTEST_CHECK(s->scrollbackTotalPushed() >= uint64_t(s->scrollbackCount()));
+    DOCTEST_CHECK_FALSE(s->scrollbackRowCells(idx + 1000, cells));
+    s->stop();
+    return true;
+})
+
 #endif // __APPLE__

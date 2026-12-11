@@ -93,6 +93,9 @@ struct SwiftBridgeSession::Impl {
     std::vector<CortaBridge::BridgeCell> cells =
         std::vector<CortaBridge::BridgeCell>(kCellCapacity, CortaBridge::BridgeCell::init());
     CortaBridge::BridgeCellMeta meta = CortaBridge::BridgeCellMeta::init();
+    // 回滚单行读取复用缓冲（固定 640 列上限，与 Swift BridgeLimits.maxCols 同值）
+    std::vector<CortaBridge::BridgeCell> rowCells =
+        std::vector<CortaBridge::BridgeCell>(kMaxCols, CortaBridge::BridgeCell::init());
     bool resizeWarned = false;
     // 鼠标上报的按下配对与移动去重。SGR Cb 只有单按钮位（多键同时按下无编码），
     // 故按按钮逐个配对；release 只对「上报过的按下」发，避免应用卡在按下态。
@@ -364,6 +367,27 @@ bool SwiftBridgeSession::scrollbackLineText(int32_t index, std::string& out) {
     }
     out.assign(buf);
     return true;
+}
+
+bool SwiftBridgeSession::scrollbackRowCells(int32_t index, std::vector<TerminalCell>& out) {
+    if (impl_->session.isNone()) return false;
+    const int32_t n = impl_->session.getSome().scrollbackRowCells(
+        index, impl_->rowCells.data(), kMaxCols);
+    if (n < 0) return false;
+    out.resize(static_cast<size_t>(n));
+    for (size_t i = 0; i < out.size(); i++) {
+        const CortaBridge::BridgeCell& c = impl_->rowCells[i];
+        uint32_t cp = c.getCp();
+        const uint8_t w = c.getWidth();
+        if (w == 0 && cp != 0) cp = 0;  // 宽字占位归一，与 snapshotCells 同契约
+        out[i] = TerminalCell{cp, c.getFg(), c.getBg(), c.getAttrs(), w};
+    }
+    return true;
+}
+
+uint64_t SwiftBridgeSession::scrollbackTotalPushed() {
+    if (impl_->session.isNone()) return 0;
+    return static_cast<uint64_t>(impl_->session.getSome().scrollbackTotalPushed());
 }
 
 bool SwiftBridgeSession::selectionText(int rowStart, int colStart, int rowEnd, int colEnd,

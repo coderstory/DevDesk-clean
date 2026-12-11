@@ -99,6 +99,10 @@ public:
     bool scrollbackLine(int index, std::string& out) override {
         return s_->scrollbackLineText(index, out);
     }
+    bool scrollbackCells(int index, std::vector<TerminalCell>& out) override {
+        return s_->scrollbackRowCells(index, out);
+    }
+    uint64_t scrollbackTotalPushed() const override { return s_->scrollbackTotalPushed(); }
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                        std::string& out) override {
         return s_->selectionText(rowStart, colStart, rowEnd, colEnd, out);

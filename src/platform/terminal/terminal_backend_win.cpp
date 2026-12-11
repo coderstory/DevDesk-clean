@@ -827,6 +827,14 @@ public:
         return vterm_ ? vterm_->scrollbackLine(index, out) : false;
     }
 
+    bool scrollbackCells(int index, std::vector<TerminalCell>& out) override {
+        return vterm_ ? vterm_->scrollbackCells(index, out) : false;
+    }
+
+    uint64_t scrollbackTotalPushed() const override {
+        return vterm_ ? vterm_->scrollbackTotalPushed() : 0;
+    }
+
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                        std::string& out) override {
         return vterm_ ? vterm_->selectionText(rowStart, colStart, rowEnd, colEnd, out) : false;

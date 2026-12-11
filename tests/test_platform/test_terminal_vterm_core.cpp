@@ -168,6 +168,78 @@ REGISTER_TEST(vtermScrollbackCjkWide,
     return true;
 })
 
+REGISTER_TEST(vtermScrollbackCellsStyle,
+              "vterm core: 回滚行 cell 保真（文本/色/attrs/宽度）与 totalPushed 单调", {
+    platform::VtermCore core(3, 20); // 3 行视口
+    feed(core, "\x1b[31;1mAB\x1b[0m\r\n");
+    feed(core, "\xe4\xbd\xa0\xe5\xa5\xbd\r\n"); // 你好
+    feed(core, "C\r\nD\r\nE\r\n");
+    const int count = core.scrollbackCount();
+    DOCTEST_REQUIRE(count >= 3);
+    const uint64_t total = core.scrollbackTotalPushed();
+    DOCTEST_CHECK_EQ(total, uint64_t(count)); // 未裁旧：一一对应
+
+    // ① 首行（红 + 粗体）全 cell 保留样式；② 宽字行 lead/spacer 宽度口径与屏幕一致
+    std::vector<platform::TerminalCell> cells;
+    DOCTEST_REQUIRE(core.scrollbackCells(0, cells));
+    DOCTEST_CHECK_EQ(cells.size(), size_t(20));
+    DOCTEST_CHECK_EQ(cells[0].cp, uint32_t('A'));
+    DOCTEST_CHECK_EQ(cells[0].fg, kIndexed(1));
+    DOCTEST_CHECK_EQ(cells[0].attrs, kAttrBold);
+    DOCTEST_CHECK_EQ(cells[0].width, uint8_t(1));
+    DOCTEST_CHECK_EQ(cells[1].cp, uint32_t('B'));
+    DOCTEST_CHECK_EQ(cells[1].attrs, kAttrBold);
+
+    DOCTEST_REQUIRE(core.scrollbackCells(1, cells));
+    DOCTEST_CHECK_EQ(cells[0].cp, uint32_t(0x4f60)); // 你
+    DOCTEST_CHECK_EQ(cells[0].width, uint8_t(2));
+    DOCTEST_CHECK_EQ(cells[1].cp, uint32_t(0));      // 宽字 spacer
+    DOCTEST_CHECK_EQ(cells[1].width, uint8_t(0));
+
+    // ③ 每行 cell 文本 == scrollbackLine 文本（同一行号空间、同一空白口径）
+    for (int i = 0; i < count; ++i) {
+        DOCTEST_REQUIRE(core.scrollbackCells(i, cells));
+        std::string fromCells;
+        for (const platform::TerminalCell& c : cells) {
+            if (c.cp == 0) continue;
+            if (c.cp < 0x80) fromCells.push_back(char(c.cp));
+            else if (c.cp < 0x800) {
+                fromCells.push_back(char(0xC0 | (c.cp >> 6)));
+                fromCells.push_back(char(0x80 | (c.cp & 0x3F)));
+            } else {
+                fromCells.push_back(char(0xE0 | (c.cp >> 12)));
+                fromCells.push_back(char(0x80 | ((c.cp >> 6) & 0x3F)));
+                fromCells.push_back(char(0x80 | (c.cp & 0x3F)));
+            }
+        }
+        std::string line;
+        DOCTEST_REQUIRE(core.scrollbackLine(i, line));
+        DOCTEST_CHECK_EQ(fromCells, line);
+    }
+    DOCTEST_CHECK_FALSE(core.scrollbackCells(count, cells));  // 越界
+    DOCTEST_CHECK_FALSE(core.scrollbackCells(-1, cells));     // 越界
+
+    // ④ 裁旧：totalPushed 不回退，base = total - count 指向当前最旧行
+    std::vector<platform::TerminalCell> newest;
+    DOCTEST_REQUIRE(core.scrollbackCells(count - 1, newest));
+    core.setScrollbackLimit(1);
+    DOCTEST_CHECK_EQ(core.scrollbackCount(), 1);
+    DOCTEST_CHECK_EQ(core.scrollbackTotalPushed(), total);
+    std::vector<platform::TerminalCell> only;
+    DOCTEST_REQUIRE(core.scrollbackCells(0, only));
+    DOCTEST_CHECK_EQ(only.size(), newest.size());
+    DOCTEST_CHECK_EQ(only[0].cp, newest[0].cp);
+    DOCTEST_CHECK_EQ(only[0].fg, newest[0].fg);
+
+    // ⑤ alt-screen 进出只增不减
+    const uint64_t beforeAlt = core.scrollbackTotalPushed();
+    feed(core, "\x1b[?1049h");
+    feed(core, "alt\r\n");
+    feed(core, "\x1b[?1049l");
+    DOCTEST_CHECK(core.scrollbackTotalPushed() >= beforeAlt);
+    return true;
+})
+
 REGISTER_TEST(vtermResize, "vterm core: resize 行列重排 + 全量重转译", {
     platform::VtermCore core(5, 20);
     feed(core, "keep");

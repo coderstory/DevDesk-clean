@@ -44,6 +44,10 @@ public:
     // 回滚 ring（0=最旧；差一语义对齐 corta #22 实测口径：尾部空行推送差一非缺陷）。
     int scrollbackCount() const;
     bool scrollbackLine(int index, std::string& out) const;
+    // 回滚行全部 cell（与 snapshot 同一 translateCell 编码/宽度口径）
+    bool scrollbackCells(int index, std::vector<TerminalCell>& out) const;
+    // 累计真推入行数（单调；popline 恢复与 setScrollbackLimit 裁旧都不回退）
+    uint64_t scrollbackTotalPushed() const;
     // need250：动态上限（默认 10000 不变；改小即裁最旧行，UI 线程锁内）。
     void setScrollbackLimit(size_t lines);
 

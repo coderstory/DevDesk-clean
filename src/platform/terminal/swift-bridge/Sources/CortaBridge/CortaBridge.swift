@@ -270,31 +270,35 @@ public final class CortaBridgeSession: @unchecked Sendable {
         metaOut.pointee.cursorCol = Int32(grid.cursor.column)
         for r in 0..<rows {
             for c in 0..<cols {
-                let cell = grid[r, c]
-                var bc = BridgeCell()
-                // 池 bug248：宽字对（.wide lead + .wideSpacer）必须映射成
-                //   lead  → cp=汉字,  width=2
-                //   spacer→ cp=0,     width=0
-                // 与 libvterm 后端（terminal_vterm_core.cpp translateCell）同一契约，
-                // 下游 rowSliceText 靠「跳过 cp==0 的零宽占位格」拼出连续的 "杭州"。
-                //
-                // 旧实现用 `cell.grapheme.isNone ? 1 : 2` 判宽——错了：Corta 的
-                // 宽字 lead 与 spacer **都** 满足 grapheme.isNone（grapheme 只标记
-                // 超出单 scalar 的 cluster），于是两者都被记成 width=1，而 spacer
-                // 的 scalar 是真实 0x20 空格 → 终端文本变成 "杭 州 今 天 天 气"，
-                // 中文永远无法连续匹配（UI 渲染看不出，只有文本提取是脏的）。
-                // 正确判据是 Corta 自己打的属性位：.wide / .wideSpacer。
-                let isSpacer = cell.attributes.contains(.wideSpacer)
-                let isWide = cell.attributes.contains(.wide)
-                bc.cp = isSpacer ? 0 : cell.scalar
-                bc.fg = cell.foreground.rawValue
-                bc.bg = cell.background.rawValue
-                bc.attrs = cell.attributes.rawValue
-                bc.width = isSpacer ? 0 : (isWide ? 2 : 1)
-                cellsOut[r * cols + c] = bc
+                cellsOut[r * cols + c] = Self.bridgeCell(grid[r, c])
             }
         }
         return true
+    }
+
+    /// 单 cell → BridgeCell 映射（可见网格与回滚行共用，保证同编码）。
+    /// 池 bug248：宽字对（.wide lead + .wideSpacer）必须映射成
+    ///   lead  → cp=汉字,  width=2
+    ///   spacer→ cp=0,     width=0
+    /// 与 libvterm 后端（terminal_vterm_core.cpp translateCell）同一契约，
+    /// 下游 rowSliceText 靠「跳过 cp==0 的零宽占位格」拼出连续的 "杭州"。
+    ///
+    /// 旧实现用 `cell.grapheme.isNone ? 1 : 2` 判宽——错了：Corta 的
+    /// 宽字 lead 与 spacer **都** 满足 grapheme.isNone（grapheme 只标记
+    /// 超出单 scalar 的 cluster），于是两者都被记成 width=1，而 spacer
+    /// 的 scalar 是真实 0x20 空格 → 终端文本变成 "杭 州 今 天 天 气"，
+    /// 中文永远无法连续匹配（UI 渲染看不出，只有文本提取是脏的）。
+    /// 正确判据是 Corta 自己打的属性位：.wide / .wideSpacer。
+    private static func bridgeCell(_ cell: Cell) -> BridgeCell {
+        let isSpacer = cell.attributes.contains(.wideSpacer)
+        let isWide = cell.attributes.contains(.wide)
+        var bc = BridgeCell()
+        bc.cp = isSpacer ? 0 : cell.scalar
+        bc.fg = cell.foreground.rawValue
+        bc.bg = cell.background.rawValue
+        bc.attrs = cell.attributes.rawValue
+        bc.width = isSpacer ? 0 : (isWide ? 2 : 1)
+        return bc
     }
 
     // MARK: - 回滚与选区文本（POC-3）
@@ -316,6 +320,26 @@ public final class CortaBridgeSession: @unchecked Sendable {
             if let scalar = Unicode.Scalar(cell.scalar) { text.unicodeScalars.append(scalar) }
         }
         return Self.copyUTF8(text, to: out, capacity: capacity)
+    }
+
+    /// 回滚第 index 行全部 cell 写入调用方缓冲；返回 cell 数，越界/超缓冲返回 -1。
+    /// 与 snapshotCells 同一 BridgeCell 映射（历史行与屏幕同一编码）。
+    public func scrollbackRowCells(
+        _ index: Int32, _ cells: UnsafeMutableRawPointer, capacity: Int32
+    ) -> Int32 {
+        guard index >= 0 else { return -1 }
+        let sb = snapshotForRead().scrollback
+        guard Int(index) < sb.count else { return -1 }
+        let line = sb[Int(index)]
+        guard line.cells.count <= Int(capacity) else { return -1 }
+        let out = cells.assumingMemoryBound(to: BridgeCell.self)
+        for (i, cell) in line.cells.enumerated() { out[i] = Self.bridgeCell(cell) }
+        return Int32(line.cells.count)
+    }
+
+    /// 累计推入回滚的行数（Corta Scrollback.totalPushed；裁旧/reflow 不回退）。
+    public func scrollbackTotalPushed() -> Int64 {
+        Int64(session.scrollbackTotalPushed)
     }
 
     /// 选区矩形→文本提取（所见即所得走核心 Selection.text；Phase 2 接 UI，本签名即 POC-3 API 存在性验证）。
