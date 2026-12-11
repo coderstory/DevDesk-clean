@@ -58,7 +58,7 @@
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "timeoutMs": 5000
     },
     {
@@ -69,7 +69,7 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar"
+      "id": "app.term.tab.2.bar"
     },
     {
       "type": "type",
@@ -94,7 +94,7 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.0.bg",
+      "id": "app.term.tab.1.bg",
       "_comment": "切回 TAB0：页面内容应显示 M0MARK"
     },
     {
@@ -105,7 +105,7 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.0.bar",
+      "id": "app.term.tab.1.bar",
       "_comment": "激活高亮迁移"
     },
     {
@@ -122,7 +122,7 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.1.bg"
+      "id": "app.term.tab.2.bg"
     },
     {
       "type": "wait",
@@ -131,7 +131,7 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar"
+      "id": "app.term.tab.2.bar"
     },
     {
       "type": "wait",

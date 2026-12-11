@@ -237,7 +237,10 @@ add_executable(devdesk_tests
     test_modules/test_terminal_controller.cpp
     # need#511：零会话空态三变体 + 进页不建会话 + ⌘T
     test_modules/test_terminal_empty_state.cpp
+    # P0/P1 终端页纯函数：视口顶行/选区两段映射/搜索命中重基准/按列裁剪
+    test_modules/test_terminal_page_viewport.cpp
     test_modules/test_terminal_metrics.cpp
+    test_modules/test_terminal_text_util.cpp
     test_modules/test_terminal_links.cpp
     test_modules/test_terminal_settings.cpp
     test_modules/test_terminal_frame.cpp

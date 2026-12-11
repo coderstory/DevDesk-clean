@@ -5,6 +5,7 @@
 //（bug243）；IME 锚光标 cell（bug245）；block 字符逐列定位（bug244）。
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -24,6 +25,29 @@
 #include "ui_kit/toast.h"
 
 namespace terminal {
+
+// 视口顶行（全局行号）唯一公式：totalLines - viewRows - scrollOffset（scrollOffset=距底行数）。
+int viewportStartLine(int totalLines, int viewRows, int scrollOffset);
+
+// 可视行区间 → 全局历史行段 [historyBegin, historyEnd) + 屏幕帧行段 [screenBegin, screenEnd)。
+// 截到 [0, scrollbackCount+frameRows) 内；整段越界 → valid=false（不产出半截文本）。
+struct SelectionLineMap {
+    int historyBegin = 0;
+    int historyEnd = 0;
+    int screenBegin = 0;
+    int screenEnd = 0;
+    bool valid = false;
+};
+SelectionLineMap mapSelectionLines(int topRow, int bottomRow, int startLine,
+                                   int scrollbackCount, int frameRows);
+
+// 搜索命中行随输出增长的锚定：与 pollAll 的 scrollOffset 锚定同口径——视口贴底
+//（offset=0，顶行随增长下移）时命中行同量下移；回看中（offset>0，pollAll 已补
+// offset、顶行不动）时命中行不动。结果按 totalLines 由调用方钳制。
+int rebaseSearchMatchLine(int matchLine, int scrollbackGrowth, int scrollOffset);
+
+// UTF-8 文本按终端显示列裁 [colBegin, colEnd]（含；宽字 2 列，与 textDisplayColumns 同口径）。
+std::string sliceTextColumns(const std::string& text, int colBegin, int colEnd);
 
 class TerminalPage {
 public:
@@ -113,6 +137,10 @@ public:
     int selHRow() const { return input_.head().row; }
     int selHCol() const { return input_.head().col; }
 
+    // 当前选区文本（可视行→历史/屏幕两段映射；历史走 scrollback、屏幕走后端选区）。
+    // 无选区/越界/任一段提取失败 → false。module 级 Cmd+C 兜底与页面内复制同口径。
+    bool selectionText(const SessionController& controller, std::string& out) const;
+
 private:
     TerminalCellMetrics metrics_{};  // 每帧刷新（(fontFamily,fontSize) 复合键缓存）
     TerminalGridWidget grid_;
@@ -138,8 +166,11 @@ private:
     int lastActiveIndex_ = -2;       // 会话切换侦测（清选区/滚动余量）
     // 池#365：终端历史搜索态（成员级存活——搜索条闭包跨帧引用）
     TerminalSearchState search_;
+    int lastSearchSb_ = -1;          // 上次扫描时的 scrollback 行数（命中行增长重基准锚）
     // 拖选/滚轮输入路由（M2 Task 1：从 compose 抽出的纯状态机）
     TerminalInputRouter input_;
+    int lastViewRows_ = 0;  // 上帧可视行数（选区两段映射换算；module Cmd+C 复用）
+    int lastViewCols_ = 0;  // 上帧可视列数（同上）
     // M2 Task 8：链接悬停 + 鼠标上报路由态
     bool linkHoverHand_ = false;   // 悬停命中链接且按住快捷修饰键（光标 Hand 判据，跨帧）
     bool modShift_ = false;        // 最近一次键盘/指针事件的 Shift 位（ScrollEvent 不带修饰键）
@@ -152,6 +183,7 @@ private:
     int clickStreak_ = 0;
     float tabDragStartX_ = 0.0f; // 标签拖拽起点（按下帧逻辑 x）
     // M2 Task 4：标签改名/右键/拖拽排序
+    std::vector<float> tabWidths_;   // 每帧 TAB 宽（top 布局 + 可视图循环共用，避免逐帧分配）
     std::vector<float> tabX_;
     std::vector<float> tabW_;
     std::chrono::steady_clock::time_point lastTabClickAt_{};

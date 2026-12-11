@@ -24,7 +24,7 @@
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "timeoutMs": 5000
     },
     {
@@ -34,13 +34,13 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar",
+      "id": "app.term.tab.2.bar",
       "_comment": "基线：全屏前激活条在"
     },
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.close.icon",
+      "id": "app.term.tab.2.close.icon",
       "_comment": "基线：全屏前激活 TAB 关闭钮在"
     },
     {
@@ -74,13 +74,13 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar",
+      "id": "app.term.tab.2.bar",
       "_comment": "全屏态 TAB 激活条保留"
     },
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.close.icon",
+      "id": "app.term.tab.2.close.icon",
       "_comment": "全屏态激活 TAB 关闭钮保留"
     },
     {
@@ -110,12 +110,12 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar"
+      "id": "app.term.tab.2.bar"
     },
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.close.icon"
+      "id": "app.term.tab.2.close.icon"
     },
     {
       "type": "screenshot",

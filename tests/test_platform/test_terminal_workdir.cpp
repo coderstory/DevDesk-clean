@@ -46,6 +46,13 @@ namespace {
 #define TERMINAL_WD_TEST_SANITIZED 1
 #endif
 
+// 轮询预算（墙钟 deadline）：sanitizer 档 25s，常规档 10s。
+#if defined(TERMINAL_WD_TEST_SANITIZED)
+constexpr int kTerminalPollBudgetMs = 25000;
+#else
+constexpr int kTerminalPollBudgetMs = 10000;
+#endif
+
 // 状态驱动轮询：读到期望值即过（断言条件满足，不空等）；轮询上限 = 墙钟
 // deadline（耐心非阈值，禁缩短等待）。超时返回最后读到的非空内容供断言
 // 输出诊断；从未写出则返回空。
@@ -68,6 +75,17 @@ std::string pollPwdOut(const std::string& path, const std::string& expected) {
         }
     }
     return last;
+}
+
+// 回滚区扫描：存在一行整行等于 needle（不含行尾 NUL；读失败的行跳过）。
+bool hasScrollbackLine(platform::SwiftBridgeSession& s, const std::string& needle) {
+    const int n = s.scrollbackCount();
+    std::string line;
+    for (int i = 0; i < n; ++i) {
+        line.clear();
+        if (s.scrollbackLineText(i, line) && line == needle) return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -306,6 +324,84 @@ REGISTER_TEST(terminal_prompt_trim_hostname_e2e,
                           std::string("用户 rc 的 alias 未生效（overlay 替换而非叠加）：") + body);
     DOCTEST_CHECK_MESSAGE(body.find("%1~") != std::string::npos,
                           std::string("目录段 %1~ 丢失（老板只要去掉 @hostname）：") + body);
+    return true;
+})
+
+// P1：选区文本旧实现固定 8K 缓冲，整屏×多行选区（>8K）静默失败。本用例真会话说
+// 「清屏 + 40 行 × 250 列 x」，选满这 40 行查长后完整拷回（10039 字节 = 40*250+39）。
+// 行起点按内容探测（用户 rc 的 preexec 可能插行），不钉绝对行号。
+REGISTER_TEST(terminal_bridge_selection_large,
+              "terminal_bridge: 大选区（>8K）完整拷回，不再固定 8K 截断", {
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 50, 300, "");
+    DOCTEST_REQUIRE(s != nullptr);
+    const char* cmd =
+        "printf '\\033[2J\\033[H'; for i in {1..40}; do "
+        "printf 'x%.0s' {1..250}; printf '\\n'; done\n";
+    DOCTEST_REQUIRE(s->write(reinterpret_cast<const uint8_t*>(cmd),
+                             static_cast<int32_t>(std::strlen(cmd)), false));
+
+    int32_t rows = 0, cols = 0, cursorRow = 0, cursorCol = 0;
+    std::vector<platform::TerminalCell> cells;
+    int firstX = -1;
+    for (int i = 0; i < 200 && firstX < 0; ++i) {
+        usleep(50000);
+        if (!s->snapshotCells(&rows, &cols, &cursorRow, &cursorCol, cells)) continue;
+        if (cols != 300) continue;
+        for (int32_t r = 0; r + 39 < rows; ++r) {
+            bool block = true;
+            for (int32_t k = 0; k < 40 && block; ++k) {
+                block = cells[static_cast<size_t>(r + k) * static_cast<size_t>(cols)].cp == 'x';
+            }
+            if (block) {
+                firstX = r;
+                break;
+            }
+        }
+    }
+    DOCTEST_REQUIRE_MESSAGE(firstX >= 0, "清屏后 40 行 x 未就绪");
+
+    std::string sel;
+    DOCTEST_REQUIRE(s->selectionText(firstX, 0, firstX + 39, 249, sel));
+    const size_t expected = 40 * 250 + 39;  // 每行 250 字符 + 39 个换行
+    DOCTEST_CHECK_EQ(sel.size(), expected);
+    DOCTEST_CHECK(sel.size() > 8192);
+    DOCTEST_CHECK_EQ(sel[0], 'x');
+    DOCTEST_CHECK_EQ(sel[249], 'x');
+    DOCTEST_CHECK_EQ(sel[250], '\n');
+    DOCTEST_CHECK_EQ(sel.back(), 'x');
+    s->stop();
+    return true;
+})
+
+// P1：回滚读取按唤醒代际复用快照——新输出推进代际后行数/文本必须刷新（缓存不失效则
+// 第二批内容永远读不到）。两批输出夹 2s 睡眠；断言只认「第二批独有」的整行 14，
+// 且 14 后面必有 15..20 六行 → 必已滚入历史，不受提示符/回显行数影响。
+REGISTER_TEST(terminal_bridge_scrollback_generation,
+              "terminal_bridge: 回滚读取跨输出代际刷新快照（不读陈旧缓存）", {
+    const auto waitLine = [](platform::SwiftBridgeSession& sess, const char* needle,
+                             int budgetMs) {
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(budgetMs);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (hasScrollbackLine(sess, needle)) return true;
+            usleep(50000);
+        }
+        return hasScrollbackLine(sess, needle);
+    };
+
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 6, 80, "");
+    DOCTEST_REQUIRE(s != nullptr);
+    const char* cmd = "seq 1 10; sleep 2; seq 11 20\n";
+    DOCTEST_REQUIRE(s->write(reinterpret_cast<const uint8_t*>(cmd),
+                             static_cast<int32_t>(std::strlen(cmd)), false));
+
+    DOCTEST_REQUIRE_MESSAGE(waitLine(*s, "4", kTerminalPollBudgetMs),
+                            "首批输出未进回滚（seq 1 10 在 6 行屏应把 4 推入历史）");
+    DOCTEST_CHECK_FALSE(hasScrollbackLine(*s, "14"));
+    DOCTEST_CHECK_MESSAGE(waitLine(*s, "14", kTerminalPollBudgetMs),
+                          "第二批输出后回滚未刷新（快照缓存跨代际未重取）");
+    DOCTEST_CHECK(hasScrollbackLine(*s, "1"));
+    s->stop();
     return true;
 })
 

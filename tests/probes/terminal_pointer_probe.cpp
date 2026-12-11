@@ -9,7 +9,7 @@
 // 因此断言不依赖「布局长什么样」，只依赖「点下去有没有反应」。
 //
 // 三段断言（缺一不可）：
-//   A 标签可点击：从 term.tab.1.bg 几何中心注入「移动→按下(左)→松开(左)」，
+//   A 标签可点击：从 term.tab.<titleNumber>.bg 几何中心注入「移动→按下(左)→松开(左)」，
 //     controller.activeIndex() 应从 0 变 1。
 //     A1b 是老板真手感的变体：按下后指针抖 3px 再松开（真实鼠标/触控板常态）。
 //     EUI-NEO 默认 dragThreshold=2.0f（dsl.h:194），抖动 >2px → InteractionState
@@ -305,10 +305,17 @@ int main(int argc, char* argv[]) {
 
     // ── A. 标签可点击（老板报的「顶部 tab 无法点击」）──
     {
-        const core::dsl::Element* tab0 = uiPtr->find("term.tab.0.bg");
-        const core::dsl::Element* tab1 = uiPtr->find("term.tab.1.bg");
+        // 元素 id = 会话稳定序号 titleNumber（索引会随排序漂移，id 不跟索引）
+        const auto tabBgId = [&controller](int idx) {
+            const auto* s = controller.at(idx);
+            return std::string("term.tab.") +
+                   std::to_string(s != nullptr ? s->titleNumber : idx) + ".bg";
+        };
+        const std::string tab0Id = tabBgId(0), tab1Id = tabBgId(1);
+        const core::dsl::Element* tab0 = uiPtr->find(tab0Id);
+        const core::dsl::Element* tab1 = uiPtr->find(tab1Id);
         check(tab0 != nullptr && tab1 != nullptr,
-              "A0 TAB 命中区存在：term.tab.1.bg（实测 tab0=" + rectText(tab0) +
+              "A0 TAB 命中区存在：" + tab1Id + "（实测 tab0=" + rectText(tab0) +
                   " tab1=" + rectText(tab1) + "）");
         if (tab1 != nullptr) {
             const double cx = tab1->frame.x + tab1->frame.width * 0.5;
@@ -330,7 +337,10 @@ int main(int argc, char* argv[]) {
         std::this_thread::sleep_for(std::chrono::milliseconds(450));
         controller.setActive(0);
         composeFrame();
-        const core::dsl::Element* tab1 = uiPtr->find("term.tab.1.bg");
+        const auto* tab1Session = controller.at(1);
+        const std::string tab1Id = "term.tab." +
+            std::to_string(tab1Session != nullptr ? tab1Session->titleNumber : 1) + ".bg";
+        const core::dsl::Element* tab1 = uiPtr->find(tab1Id);
         if (tab1 != nullptr) {
             const double cx = tab1->frame.x + tab1->frame.width * 0.5;
             const double cy = tab1->frame.y + tab1->frame.height * 0.5;

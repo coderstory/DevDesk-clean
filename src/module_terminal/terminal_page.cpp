@@ -49,9 +49,112 @@ namespace terminal {
 
 using core::Color;
 
+int viewportStartLine(int totalLines, int viewRows, int scrollOffset) {
+    return std::max(0, totalLines - viewRows - scrollOffset);
+}
+
+SelectionLineMap mapSelectionLines(int topRow, int bottomRow, int startLine,
+                                   int scrollbackCount, int frameRows) {
+    SelectionLineMap m;
+    if (topRow > bottomRow) return m;
+    const int sb = std::max(0, scrollbackCount);
+    const int total = sb + std::max(0, frameRows);
+    if (total <= 0) return m;
+    int top = startLine + topRow;
+    int bottom = startLine + bottomRow;
+    if (bottom < 0 || top >= total) return m;
+    top = std::clamp(top, 0, total - 1);
+    bottom = std::clamp(bottom, 0, total - 1);
+    m.valid = true;
+    m.historyBegin = std::min(top, sb);
+    m.historyEnd = std::min(bottom + 1, sb);
+    m.screenBegin = m.screenEnd = 0;
+    if (bottom >= sb) {
+        m.screenBegin = std::max(top, sb) - sb;
+        m.screenEnd = bottom + 1 - sb;
+    }
+    return m;
+}
+
+int rebaseSearchMatchLine(int matchLine, int scrollbackGrowth, int scrollOffset) {
+    if (matchLine < 0 || scrollbackGrowth <= 0 || scrollOffset > 0) return matchLine;
+    return matchLine + scrollbackGrowth;
+}
+
+std::string sliceTextColumns(const std::string& text, int colBegin, int colEnd) {
+    if (colBegin < 0) colBegin = 0;
+    if (colEnd < colBegin) return {};
+    std::string out;
+    int col = 0;
+    for (size_t i = 0; i < text.size();) {
+        int len = 0;
+        int w = 0;
+        utf8CharAt(text, i, len, w);
+        if (len <= 0) break;
+        if (col + w > colBegin && col <= colEnd) {
+            out.append(text, i, static_cast<size_t>(len));
+        }
+        col += w;
+        i += static_cast<size_t>(len);
+    }
+    return out;
+}
+
 namespace {
 
-// need250 面板几何（设计 §4.1）
+// 选区文本提取：可视行 → 历史/屏幕两段同一映射；历史走 scrollbackLine，屏幕走后端
+// selectionText（其行号系=当前视口）。任一段取不到 → false，不产出半截。
+// 页面内复制与 module 级 Cmd+C 兜底共用。
+bool buildSelectionText(const SessionController& controller, const TerminalInputRouter& input,
+                        int viewRows, int viewCols, std::string& out) {
+    const Session* s = controller.active();
+    if (!input.hasSelection() || s == nullptr) return false;
+    const int sbNow = controller.activeScrollbackCount();
+    const int totalNow = sbNow + s->frame.rows;
+    const int startLine = viewportStartLine(totalNow, viewRows, s->scrollOffset);
+    const int topRow = std::min(input.anchor().row, input.head().row);
+    const int bottomRow = std::max(input.anchor().row, input.head().row);
+    const SelectionLineMap map =
+        mapSelectionLines(topRow, bottomRow, startLine, sbNow, s->frame.rows);
+    if (!map.valid) return false;
+    const int topLine = startLine + topRow;
+    const int bottomLine = startLine + bottomRow;
+    const int cTop = std::min(input.anchor().col, input.head().col);
+    const int cBottom = std::max(input.anchor().col, input.head().col);
+    const int fullCols = std::max(1, s->frame.cols > 0 ? s->frame.cols : viewCols);
+    std::string acc;
+    bool first = true;
+    const auto append = [&acc, &first](const std::string& t) {
+        std::string line = t;
+        while (!line.empty() && line.back() == ' ') line.pop_back();
+        if (!first) acc.push_back('\n');
+        first = false;
+        acc += line;
+    };
+    for (int line = map.historyBegin; line < map.historyEnd; ++line) {
+        std::string text;
+        if (!controller.activeScrollbackLine(line, text)) return false;
+        const int c0 = line == topLine ? cTop : 0;
+        const int c1 = line == bottomLine ? cBottom : fullCols - 1;
+        append(sliceTextColumns(text, c0, c1));
+    }
+    if (map.screenEnd > map.screenBegin) {
+        const int r0 = map.screenBegin;
+        const int r1 = map.screenEnd - 1;
+        const int c0 = sbNow + r0 == topLine ? cTop : 0;
+        const int c1 = sbNow + r1 == bottomLine ? cBottom : fullCols - 1;
+        std::string text;
+        if (!controller.activeSelectionText(r0, c0, r1, c1, text)) return false;
+        append(text);
+    }
+    if (first) return false;
+    out = std::move(acc);
+    return true;
+}
+
+} // namespace
+
+namespace {
 constexpr float kPanelW = 520.0f;
 constexpr float kPanelPad = 16.0f;
 constexpr float kLabelW = 128.0f;
@@ -231,6 +334,10 @@ void TerminalPage::requestCloseConfirm(int index) {
     confirmIndex_ = index;
 }
 
+bool TerminalPage::selectionText(const SessionController& controller, std::string& out) const {
+    return buildSelectionText(controller, input_, lastViewRows_, lastViewCols_, out);
+}
+
 bool TerminalPage::startNewSession(SessionController& controller,
                                    const TerminalSettings& settings) {
     if (!settings.startupDir.empty() && !workDirUsableForSpawn(settings.startupDir)) {
@@ -401,14 +508,14 @@ GridLayout TerminalPage::compose(
                            : ("终端 " + std::to_string(s ? s->titleNumber : i + 1)));
         }
     }
-    std::vector<float> tabW(static_cast<size_t>(sessionCount), 0.0f);
+    tabWidths_.assign(static_cast<size_t>(sessionCount), 0.0f);
     float tabsTotalW = 0.0f;
     for (int i = 0; i < sessionCount; i++) {
         const std::string& title = tabTitles_[static_cast<size_t>(i)];
         const float titleW = std::min(ui_kit::cachedTextWidth(title, titleFs, 400) + 2.0f, kTabTitleMaxW);
         float w = 12.0f + 8.0f + 6.0f + titleW + 6.0f + 16.0f + 12.0f;
         w = std::clamp(w, narrowWindow ? kTabMinWNarrow : kTabMinW, kTabMaxW);
-        tabW[static_cast<size_t>(i)] = w;
+        tabWidths_[static_cast<size_t>(i)] = w;
         tabsTotalW += w + (i > 0 ? kTabGap : 0.0f);
     }
     const float maxTabScroll = std::max(0.0f, tabsTotalW - tabAreaW);
@@ -417,6 +524,18 @@ GridLayout TerminalPage::compose(
     const platform::TerminalFrame emptyFrame;
     const platform::TerminalFrame& frame = act ? act->frame : emptyFrame;
     const int totalLines = sb + frame.rows;
+
+    // 池#365/P1：命中行锚定——与 pollAll 的 scrollOffset 锚定同口径重基准，持续输出时
+    // Enter 从「当前视口相对位置」继续而不是旧行号（贴底时视口下移，命中同量下移）。
+    // shortcut: 回滚满上限后 sb 不再增长（trim 无计数），此时下标平移感知不到；
+    // 根治需后端暴露累计推入行数（Corta totalPushed），当前后端契约无此值。
+    if (search_.matchLine >= 0 && lastSearchSb_ >= 0 && totalLines > 0) {
+        search_.matchLine = std::clamp(
+            rebaseSearchMatchLine(search_.matchLine, sb - lastSearchSb_,
+                                  act ? act->scrollOffset : 0),
+            0, std::max(0, totalLines - 1));
+    }
+    lastSearchSb_ = sb;
 
     // 池#365：搜索步进消费——必须在 grid_.compose **之前**（本帧网格即按新偏移
     // 组行，命中行同帧滚入视口 + 高亮带行号同口径）。onEnter 只置 pendingStep，
@@ -446,8 +565,8 @@ GridLayout TerminalPage::compose(
             } else {
                 const int viewRows =
                     std::max(1, static_cast<int>(bodyH / cellH));
-                const int startLine = std::max(
-                    0, totalLines - viewRows - (act ? act->scrollOffset : 0));
+                const int startLine = viewportStartLine(
+                    totalLines, viewRows, act ? act->scrollOffset : 0);
                 // 方向：+1 下一处（回绕首处）/ -1 上一处（回绕末处）
                 const bool forward = search_.stepDirection >= 0;
                 int chosen = forward ? matches[0] : matches.back();
@@ -583,7 +702,7 @@ GridLayout TerminalPage::compose(
             if (act != nullptr && !frame.cells.empty() && layout.rows > 0 &&
                 layout.cols > 0) {
                 const int startLine =
-                    std::max(0, totalLines - layout.rows - act->scrollOffset);
+                    viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 const int visRow = (sb + frame.cursorRow) - startLine;
                 if (visRow >= 0 && visRow < layout.rows && frame.cursorCol < frame.cols) {
                     const int frameRow = visRow + startLine - sb;
@@ -631,7 +750,7 @@ GridLayout TerminalPage::compose(
         if (s == nullptr) return text;
         const int sbNow = ctrl->activeScrollbackCount();
         const int totalNow = sbNow + s->frame.rows;
-        const int start = std::max(0, totalNow - layout.rows - s->scrollOffset);
+        const int start = viewportStartLine(totalNow, layout.rows, s->scrollOffset);
         const int line = start + r;
         if (line < sbNow) {
             (void)ctrl->activeScrollbackLine(line, text);
@@ -645,24 +764,18 @@ GridLayout TerminalPage::compose(
                             s->frame.cols, 0, s->frame.cols);
     };
 
+    // 选区文本提取（P0）：两段映射的实现在 buildSelectionText（页面内复制与 module
+    // Cmd+C 兜底同口径）；compose 期视口行列取本帧值。
+    auto extractSelection = [ctrl, layout](TerminalInputRouter& input, std::string& out) -> bool {
+        return buildSelectionText(*ctrl, input, layout.rows, layout.cols, out);
+    };
+
     // M2 Task 2：选区文本 → 剪贴板（Ctrl+C 与「选即复制」共用同一换算口径）
-    auto copySelection = [this, ctrl, onCopyText, layout]() -> bool {
-        Session* s = ctrl->active();
-        if (!input_.hasSelection() || s == nullptr) return false;
-        const int sbNow = ctrl->activeScrollbackCount();
-        const int totalNow = sbNow + s->frame.rows;
-        const int startLine =
-            std::max(0, totalNow - layout.rows - s->scrollOffset);
-        const int fR0 = input_.anchor().row + startLine - sbNow;
-        const int fR1 = input_.head().row + startLine - sbNow;
+    auto copySelection = [this, onCopyText, extractSelection]() -> bool {
         std::string sel;
-        if (fR0 >= 0 && fR1 >= 0 &&
-            ctrl->activeSelectionText(fR0, input_.anchor().col, fR1, input_.head().col,
-                                      sel)) {
-            onCopyText(sel);
-            return true;
-        }
-        return false;
+        if (!extractSelection(input_, sel)) return false;
+        onCopyText(sel);
+        return true;
     };
 
     // 层 2：交互层（IBeam 文本光标，bug243 现象 1；拖选/滚轮/键盘/IME）
@@ -844,7 +957,7 @@ GridLayout TerminalPage::compose(
                         input_.scrollBy(static_cast<float>(e.y), s->scrollOffset,
                                         ctrl->activeScrollbackCount());
                 })
-                .onKeyEvent([this, ctrl, onKeyBytes, onCopyText, settingsPtr,
+                .onKeyEvent([this, ctrl, onKeyBytes, copySelection, settingsPtr,
                              layout](const eui::KeyEvent& e) {
                     modShift_ = e.modifiers.shift;  // 滚轮路由用（ScrollEvent 不带修饰键）
                     if (!e.isDown()) return false;
@@ -897,29 +1010,22 @@ GridLayout TerminalPage::compose(
                         (void)startNewSession(*ctrl, *settingsPtr);
                         return true;
                     }
+                    // mac 惯例下 Cmd+C 是本页复制主键（Ctrl+C 恒中断）；有选区即复制并吞，
+                    // 无选区放行（不编译成中断）。提取失败也吞，不得漏进 shell。
+                    if (e.modifiers.super && e.key == eui::InputKey::C &&
+                        input_.hasSelection()) {
+                        (void)copySelection();
+                        return true;
+                    }
                     // Ctrl+C 二象性（技术卡 v2 决策 4/§5）：win 惯例且选区非空 → 复制并吞
-                    // 事件；无选区/mac 惯例 → keyencoder 语义（\x03 中断）
+                    // 事件；无选区/mac 惯例 → keyencoder 语义（\x03 中断）。
+                    // P0：有选区但提取失败也必须吞（复制不得落回 \x03 变中断）。
                     if (e.modifiers.control && e.key == eui::InputKey::C) {
                         std::string bytes;
                         if (terminal::encodeCtrlC(platform::terminalKeyConventions(),
                                                   input_.hasSelection(), e.modifiers.shift, bytes)) {
-                            // P3-2：映射全用事件期现值——compose 捕获的 totalLines 在
-                            // 新输出（scrollback push）后已过期，选区行号会被平移
-                            Session* sNow = ctrl->active();
-                            const int sbNow = ctrl->activeScrollbackCount();
-                            const int totalNow = sbNow + (sNow ? sNow->frame.rows : 0);
-                            const int startLine =
-                                std::max(0, totalNow - layout.rows -
-                                                (sNow ? sNow->scrollOffset : 0));
-                            const int fR0 = input_.anchor().row + startLine - sbNow;
-                            const int fR1 = input_.head().row + startLine - sbNow;
-                            std::string sel;
-                            if (fR0 >= 0 && fR1 >= 0 && fR1 < layout.rows &&
-                                ctrl->activeSelectionText(fR0, input_.anchor().col, fR1, input_.head().col, sel)) {
-                                onCopyText(sel);
-                                return true;
-                            }
-                            bytes.assign(1, '\x03'); // 裁掉/提取失败 → 落回中断
+                            (void)copySelection();
+                            return true;
                         }
                         if (!bytes.empty()) {
                             onKeyBytes(reinterpret_cast<const uint8_t*>(bytes.data()),
@@ -955,12 +1061,14 @@ GridLayout TerminalPage::compose(
                 // M2 Task 8②：悬停链接 + 快捷修饰键时 Hand（linkHoverHand_ 由 onMove 维护）
                 .cursor(linkHoverHand_ ? eui::CursorShape::Hand : eui::CursorShape::IBeam);
 
-            // 层 3：选区高亮 rects（primary α0.30 暗 / α0.18 亮；列→像素按 width 折算）
-            if (input_.hasSelection() && act != nullptr && !frame.cells.empty() && frame.cols > 0) {
+            // 层 3：选区高亮 rects（primary α0.30 暗 / α0.18 亮；列→像素按 width 折算）。
+            // P0：历史/屏幕两段同一映射（与 copySelection 同口径）；历史行无 cell 数组，
+            // 按文本显示列折算像素（与 gridCellX/cellSpanOf 的列宽口径一致）。
+            if (input_.hasSelection() && act != nullptr && layout.rows > 0) {
                 const int top = std::min(input_.anchor().row, input_.head().row);
                 const int bottom = std::max(input_.anchor().row, input_.head().row);
                 const float selAlpha = t.isDark ? 0.30f : 0.18f;
-                const int startLine = std::max(0, totalLines - layout.rows - act->scrollOffset);
+                const int startLine = viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 for (int r = std::max(top, 0); r <= bottom && r < layout.rows; r++) {
                     const int c0 = (r == top)
                                        ? std::min(input_.anchor().col, input_.head().col)
@@ -970,14 +1078,31 @@ GridLayout TerminalPage::compose(
                             ? std::max(input_.anchor().col, input_.head().col)
                             : std::max(1, layout.cols);
                     if (c1 <= c0) continue;
-                    const int frameRow = r + startLine - sb;
-                    if (frameRow < 0 || frameRow >= frame.rows) continue;
-                    const platform::TerminalCell* row =
-                        &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
+                    const int global = startLine + r;
+                    float x = 0.0f;
+                    float w = 0.0f;
+                    if (global < sb) {
+                        std::string text;
+                        if (!controller.activeScrollbackLine(global, text)) continue;
+                        const int x0 = textDisplayColumns(sliceTextColumns(text, 0, c0 - 1));
+                        const int x1 = textDisplayColumns(sliceTextColumns(text, 0, c1));
+                        w = static_cast<float>(std::max(0, x1 - x0)) * cellW;
+                        if (w <= 0.0f) continue;
+                        x = gridCellX(static_cast<float>(x0) * cellW);
+                    } else {
+                        const int frameRow = global - sb;
+                        if (frameRow < 0 || frameRow >= frame.rows || frame.cells.empty() ||
+                            frame.cols <= 0) {
+                            continue;
+                        }
+                        const platform::TerminalCell* row =
+                            &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
+                        x = gridCellX(cellXOf(row, frame.cols, c0, cellW));
+                        w = cellSpanOf(row, frame.cols, c0, c1, cellW);
+                    }
                     ui.rect("term.sel." + std::to_string(r))
-                        .position(gridCellX(cellXOf(row, frame.cols, c0, cellW)),
-                                  gridTop + static_cast<float>(r) * cellH)
-                        .size(cellSpanOf(row, frame.cols, c0, c1, cellW), cellH)
+                        .position(x, gridTop + static_cast<float>(r) * cellH)
+                        .size(w, cellH)
                         .color(Color{t.colors.primary.r, t.colors.primary.g, t.colors.primary.b,
                                      selAlpha});
                 }
@@ -988,7 +1113,7 @@ GridLayout TerminalPage::compose(
             if (act != nullptr && act->state == SessionState::Running && !frame.cells.empty() &&
                 frame.cols > 0 && layout.rows > 0) {
                 const int visRow = (sb + frame.cursorRow) -
-                                   std::max(0, totalLines - layout.rows - act->scrollOffset);
+                                   viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 if (visRow >= 0 && visRow < layout.rows && frame.cursorCol < frame.cols) {
                     const platform::TerminalCell* crow =
                         &frame.cells[static_cast<size_t>(
@@ -1027,8 +1152,8 @@ GridLayout TerminalPage::compose(
             // 与选区叠加不冲突）。行号 → 可视行换算与选区/光标同口径（startLine 式）。
             if (search_.open && search_.matchLine >= 0 && act != nullptr &&
                 layout.rows > 0) {
-                const int startLine = std::max(
-                    0, totalLines - layout.rows - act->scrollOffset);
+                const int startLine =
+                    viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 const int v = search_.matchLine - startLine;
                 if (v >= 0 && v < layout.rows) {
                     ui.rect("term.search.hit")
@@ -1043,8 +1168,8 @@ GridLayout TerminalPage::compose(
             // 层 3.7（M2 Task 2）：命中子串高亮——逐可视行找 needle 的列区间画底色块。
             // 历史行无 cell 数组，按显示宽折算列（findMatchColumns 同一口径）。
             if (search_.open && !search_.query.empty() && act != nullptr && layout.rows > 0) {
-                const int startLine = std::max(
-                    0, totalLines - layout.rows - act->scrollOffset);
+                const int startLine =
+                    viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 std::string lineText;
                 for (int r = 0; r < layout.rows; ++r) {
                     const int line = startLine + r;
@@ -1085,8 +1210,8 @@ GridLayout TerminalPage::compose(
                 const float contentPx = static_cast<float>(totalLines) * cellH;
                 const float maxEui = std::max(0.0f, contentPx - viewportPx);
                 const float euiOffset =
-                    std::clamp(static_cast<float>(totalLines - layout.rows -
-                                                  act->scrollOffset) *
+                    std::clamp(static_cast<float>(viewportStartLine(
+                                   totalLines, layout.rows, act->scrollOffset)) *
                                    cellH,
                                0.0f, maxEui);
                 const int sbCount = sb;
@@ -1261,9 +1386,12 @@ GridLayout TerminalPage::compose(
                         for (int i = 0; i < sessionCount; i++) {
                             const Session* s = controller.at(i);
                             const bool isActive = i == controller.activeIndex();
-                            const float w = tabW[static_cast<size_t>(i)];
+                            const float w = tabWidths_[static_cast<size_t>(i)];
                             if (x + w > 0.0f && x < tabAreaW) {
-                                const std::string id = "term.tab." + std::to_string(i);
+                                // P1：元素 id 用会话稳定序号（titleNumber 进程内不复用）——
+                                // 排序/增删后索引会漂移，id 跟随索引会让 drag 手势落到别的会话。
+                                const int titleNumber = s != nullptr ? s->titleNumber : i;
+                                const std::string id = "term.tab." + std::to_string(titleNumber);
                                 const std::string& title =
                                     tabTitles_[static_cast<size_t>(i)]; // bug248：复用缓存
                                 const float titleW = std::min(
@@ -1273,7 +1401,7 @@ GridLayout TerminalPage::compose(
                                 ui.stack(id)
                                     .position(x, 0.0f)
                                     .size(w, kTabH)
-                                    .content([&, id, i, w, isActive, title, titleW, s] {
+                                    .content([&, id, i, titleNumber, w, isActive, title, titleW, s] {
                                         // TAB 底（激活=surface 实色+1px 边+底缘绿条；
                                         // 非激活=透明/hover/press 三态）
                                         ui.rect(id + ".bg")
@@ -1301,24 +1429,31 @@ GridLayout TerminalPage::compose(
                                             // 参与判定（阈值同时喂给 EUI 的 click/drag 互斥），
                                             // 且只在落点越过某邻标签中线时换位一次
                                             .dragThreshold(tabDragPx)
-                                            .onDrag([this, ctrl, i, tabDragPx, scale = screen.scale](
+                                            .onDrag([this, ctrl, titleNumber, tabDragPx,
+                                                     scale = screen.scale](
                                                         const core::dsl::DragEvent& d) {
                                                 if (std::fabs(d.totalX) < tabDragPx) return;
-                                                if (i >= static_cast<int>(tabX_.size())) return;
+                                                // 每次事件按稳定序号重解当前索引——
+                                                // 上一次 moveSession 后闭包里的旧索引已失效
+                                                const int cur = ctrl->indexOfTitleNumber(titleNumber);
+                                                if (cur < 0 ||
+                                                    cur >= static_cast<int>(tabX_.size())) {
+                                                    return;
+                                                }
                                                 // d.totalX 是物理 px（EUI 契约），布局坐标是逻辑 px
                                                 const float logicalDx =
                                                     static_cast<float>(d.totalX) /
                                                     (scale > 0.0f ? scale : 1.0f);
                                                 const float dropX = tabDragStartX_ + logicalDx;
-                                                int target = i;
+                                                int target = cur;
                                                 for (int k = 0; k < static_cast<int>(tabX_.size());
                                                      ++k) {
                                                     const float mid = tabX_[static_cast<size_t>(k)] +
                                                                       tabW_[static_cast<size_t>(k)] * 0.5f;
                                                     if (dropX > mid) target = k;
                                                 }
-                                                if (target != i) {
-                                                    ctrl->moveSession(i, target);
+                                                if (target != cur) {
+                                                    ctrl->moveSession(cur, target);
                                                     lastTabClickIndex_ = -1; // 换位后序号语义变了
                                                 }
                                             })
@@ -2827,7 +2962,9 @@ GridLayout TerminalPage::compose(
         }
     }
 
-    // Cmd+C 兜底路径：module 级 onKeyEvent 捕 super+C → onCopyText（见 module_terminal.cpp）
+    lastViewRows_ = layout.rows;
+    lastViewCols_ = layout.cols;
+    // Cmd+C 兜底路径：module 级 onKeyEvent 捕 super+C → TerminalPage::selectionText（见 module_terminal.cpp）
     return layout;
 }
 

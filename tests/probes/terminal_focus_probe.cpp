@@ -167,7 +167,10 @@ int main(int argc, char* argv[]) {
     composeFrame();
     check(focused(), "K0 进页首帧即获焦（未点网格）");
     const int other = controller.activeIndex() == 0 ? 1 : 0;
-    const std::string tabBg = "term.tab." + std::to_string(other) + ".bg";
+    const auto* otherSession = controller.at(other);
+    const std::string tabBg =
+        "term.tab." +
+        std::to_string(otherSession != nullptr ? otherSession->titleNumber : other) + ".bg";
     float x = 0.0f;
     float y = 0.0f;
     bool ok = centerOf(tabBg.c_str(), x, y);
@@ -251,8 +254,12 @@ int main(int argc, char* argv[]) {
     // tab 底双击判定 dt<0.4s（lastTabClickAt_）：先隔开 K/T/S 的点击，保证首击是单击。
     std::this_thread::sleep_for(std::chrono::milliseconds(450));
     {
+        const auto* activeSession = controller.at(controller.activeIndex());
         const std::string titleId =
-            "term.tab." + std::to_string(controller.activeIndex()) + ".title";
+            "term.tab." +
+            std::to_string(activeSession != nullptr ? activeSession->titleNumber
+                                                    : controller.activeIndex()) +
+            ".title";
         ok = centerOf(titleId.c_str(), x, y);
         check(ok, "R0 激活 tab 标题在位（" + titleId + "）");
         if (ok) {

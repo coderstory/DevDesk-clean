@@ -6,12 +6,18 @@ namespace terminal {
 
 namespace {
 
-// CSI 字母键（方向系）修饰变体：\x1b[1;<m><ch>
-void csiArrow(char ch, const eui::KeyModifiers& mods, std::string& out) {
+// CSI 修饰参数 m = 1 + shift(1) + alt(2) + ctrl(4)（super 在入口已拒）
+int modifierParam(const eui::KeyModifiers& mods) {
     int m = 1;
     if (mods.shift) m += 1;
     if (mods.alt) m += 2;
     if (mods.control) m += 4;
+    return m;
+}
+
+// CSI 字母键（方向系）修饰变体：\x1b[1;<m><ch>
+void csiArrow(char ch, const eui::KeyModifiers& mods, std::string& out) {
+    const int m = modifierParam(mods);
     if (m == 1) {
         out += "\x1b[";
         out += ch;
@@ -21,14 +27,42 @@ void csiArrow(char ch, const eui::KeyModifiers& mods, std::string& out) {
 }
 
 void csiTilde(int n, const eui::KeyModifiers& mods, std::string& out) {
-    int m = 1;
-    if (mods.shift) m += 1;
-    if (mods.alt) m += 2;
-    if (mods.control) m += 4;
+    const int m = modifierParam(mods);
     out += "\x1b[";
     out += std::to_string(n);
     if (m != 1) out += ";" + std::to_string(m);
     out += '~';
+}
+
+// F1-F4：无修饰走 SS3（\x1bOP）；带修饰转 xterm CSI 1;<m>P..S
+void ss3Function(char ch, const eui::KeyModifiers& mods, std::string& out) {
+    const int m = modifierParam(mods);
+    if (m == 1) {
+        out += "\x1bO";
+        out += ch;
+    } else {
+        out += "\x1b[1;" + std::to_string(m) + ch;
+    }
+}
+
+// Alt+标点的 xterm meta 字符（未启用 kitty 键盘协议，保留传统 ESC 前缀形态）
+char altPunctChar(eui::InputKey key) {
+    using IK = eui::InputKey;
+    switch (key) {
+        case IK::Space: return ' ';
+        case IK::Apostrophe: return '\'';
+        case IK::Comma: return ',';
+        case IK::Minus: return '-';
+        case IK::Period: return '.';
+        case IK::Slash: return '/';
+        case IK::Semicolon: return ';';
+        case IK::Equal: return '=';
+        case IK::LeftBracket: return '[';
+        case IK::Backslash: return '\\';
+        case IK::RightBracket: return ']';
+        case IK::GraveAccent: return '`';
+        default: return 0;
+    }
 }
 
 } // namespace
@@ -41,10 +75,19 @@ bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& by
     switch (key) {
         case IK::Enter:
         case IK::NumpadEnter:
-            bytes += '\r';
+            if (mods.alt) bytes += "\x1b\r"; // Alt+Enter = meta+CR
+            else bytes += '\r';
             return true;
         case IK::Tab:
-            bytes += mods.shift ? "\x1b[Z" : "\t";
+            if (!mods.shift) {
+                bytes += '\t';
+            } else {
+                // Shift+Tab = CBT；带 ctrl/alt 时保留修饰参数（CSI 1;<m>Z）
+                const int m = modifierParam(mods);
+                bytes += "\x1b[";
+                if (m > 2) bytes += "1;" + std::to_string(m);
+                bytes += 'Z';
+            }
             return true;
         case IK::Backspace:
             bytes += '\x7f';
@@ -82,10 +125,10 @@ bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& by
         case IK::Left:
             csiArrow('D', mods, bytes);
             return true;
-        case IK::F1: bytes += "\x1bOP"; return true;
-        case IK::F2: bytes += "\x1bOQ"; return true;
-        case IK::F3: bytes += "\x1bOR"; return true;
-        case IK::F4: bytes += "\x1bOS"; return true;
+        case IK::F1: ss3Function('P', mods, bytes); return true;
+        case IK::F2: ss3Function('Q', mods, bytes); return true;
+        case IK::F3: ss3Function('R', mods, bytes); return true;
+        case IK::F4: ss3Function('S', mods, bytes); return true;
         case IK::F5: csiTilde(15, mods, bytes); return true;
         case IK::F6: csiTilde(17, mods, bytes); return true;
         case IK::F7: csiTilde(18, mods, bytes); return true;
@@ -115,11 +158,20 @@ bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& by
             return true;
         }
     }
-    // Alt+字母 → ESC 前缀（xterm meta）
-    if (mods.alt && key >= IK::A && key <= IK::Z) {
-        bytes += '\x1b';
-        bytes += static_cast<char>('a' + static_cast<char>(key) - static_cast<char>(IK::A));
-        return true;
+    // Alt+字母/标点 → ESC 前缀（xterm meta）。字母按 shift 产出实际大小写字符。
+    if (mods.alt) {
+        char ch = 0;
+        if (key >= IK::A && key <= IK::Z) {
+            const char base = mods.shift ? 'A' : 'a';
+            ch = static_cast<char>(base + static_cast<char>(key) - static_cast<char>(IK::A));
+        } else {
+            ch = altPunctChar(key);
+        }
+        if (ch != 0) {
+            bytes += '\x1b';
+            bytes += ch;
+            return true;
+        }
     }
     return false; // 可打印字符/IME 文本走 TextInputEvent
 }

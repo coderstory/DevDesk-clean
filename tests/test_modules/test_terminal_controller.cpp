@@ -1025,3 +1025,27 @@ REGISTER_TEST(terminalGitOpenBridgeForwarding,
     app::git_open::setHandler(nullptr);
     return true;
 })
+
+REGISTER_TEST(terminalSearchMatchColumnsNonOverlapping,
+              "terminal search: 重叠命中按契约互不重叠（aaaa 搜 aa → 0..2 / 2..4）", {
+    using terminal::findMatchColumns;
+    auto spans = findMatchColumns("aaaa", "aa");
+    DOCTEST_REQUIRE(spans.size() == 2u);
+    DOCTEST_CHECK_EQ(spans[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(spans[0].colEnd, 2);
+    DOCTEST_CHECK_EQ(spans[1].colBegin, 2);
+    DOCTEST_CHECK_EQ(spans[1].colEnd, 4);
+
+    // 奇数长度残留尾巴不成命中；相邻字符仍各自匹配
+    auto odd = findMatchColumns("aaaaa", "aa");
+    DOCTEST_REQUIRE(odd.size() == 2u);
+    DOCTEST_CHECK_EQ(odd[1].colBegin, 2);
+    DOCTEST_CHECK_EQ(odd[1].colEnd, 4);
+
+    // 框线前缀单宽：─abc 搜 abc → 从第 1 列起（旧宽字口径会错成 2）
+    auto box = findMatchColumns("\xE2\x94\x80" "abc", "abc");
+    DOCTEST_REQUIRE(box.size() == 1u);
+    DOCTEST_CHECK_EQ(box[0].colBegin, 1);
+    DOCTEST_CHECK_EQ(box[0].colEnd, 4);
+    return true;
+})

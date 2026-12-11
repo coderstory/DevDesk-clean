@@ -393,8 +393,15 @@ int main(int argc, char* argv[]) {
     };
 
     // 入口①双击：同一 tab 两次左键（onPress 自判 dt<0.4s）
-    const core::dsl::Element* tabTitle = uiPtr->find("term.tab.0.title");
-    check(tabTitle != nullptr, "R0 标签在位（term.tab.0.title）");
+    // 元素 id = 会话稳定序号 titleNumber（索引会随排序漂移）
+    const auto tabTitleId = [&controller](int idx) {
+        const auto* s = controller.at(idx);
+        return std::string("term.tab.") +
+               std::to_string(s != nullptr ? s->titleNumber : idx) + ".title";
+    };
+    const std::string firstTabTitleId = tabTitleId(0);
+    const core::dsl::Element* tabTitle = uiPtr->find(firstTabTitleId);
+    check(tabTitle != nullptr, "R0 标签在位（" + firstTabTitleId + "）");
     if (tabTitle != nullptr) {
         const float tx = tabTitle->frame.x + tabTitle->frame.width * 0.5f;
         const float ty = tabTitle->frame.y + tabTitle->frame.height * 0.5f;
@@ -417,7 +424,7 @@ int main(int argc, char* argv[]) {
     }
 
     // 入口②右键菜单「重命名」：tab 右键 → term.tabctx → 点第 0 项
-    tabTitle = uiPtr->find("term.tab.0.title");
+    tabTitle = uiPtr->find(firstTabTitleId);
     if (tabTitle != nullptr) {
         const float tx = tabTitle->frame.x + tabTitle->frame.width * 0.5f;
         const float ty = tabTitle->frame.y + tabTitle->frame.height * 0.5f;
@@ -565,7 +572,11 @@ int main(int argc, char* argv[]) {
         controller.startSession();
         composeFrame();
         const int before = controller.count();
-        const std::string victimId = "term.tab." + std::to_string(before - 1) + ".bg";
+        const auto* lastSession = controller.at(before - 1);
+        const std::string victimId =
+            "term.tab." +
+            std::to_string(lastSession != nullptr ? lastSession->titleNumber : before - 1) +
+            ".bg";
         const auto* victim = uiPtr->find(victimId);
         check(before >= 2 && victim != nullptr, "W0 末位 TAB 在位（" + victimId + "）");
         if (victim != nullptr && before >= 2) {

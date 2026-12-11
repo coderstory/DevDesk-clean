@@ -21,8 +21,21 @@ bool isStopByte(char c) {
 }
 
 bool isTrailingAsciiPunct(char c) {
-    return c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?' || c == ')' ||
-           c == ']' || c == '}';
+    return c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?';
+}
+
+bool isCloser(char c) { return c == ')' || c == ']' || c == '}'; }
+
+// 尾字符 closer 在 [begin,end) 内的闭括号多于开括号 → 是句读包裹而非实体自身的括号
+bool unbalancedCloser(const std::string& text, size_t begin, size_t end, char closer) {
+    const char opener = closer == ')' ? '(' : (closer == ']' ? '[' : '{');
+    int opens = 0;
+    int closes = 0;
+    for (size_t k = begin; k < end; ++k) {
+        if (text[k] == opener) ++opens;
+        else if (text[k] == closer) ++closes;
+    }
+    return closes > opens;
 }
 
 // 尾部要连续剥掉的全角标点（各 3 字节 UTF-8）：，。；：！？）】
@@ -37,9 +50,18 @@ const char* const kTrailingCjkPunct[] = {
     "\xE3\x80\x91", // 】
 };
 
-size_t stripTrailingPunct(const std::string& text, size_t begin, size_t end) {
+size_t stripTrailingPunct(const std::string& text, size_t begin, size_t end, LinkKind kind) {
     while (end > begin) {
-        if (isTrailingAsciiPunct(text[end - 1])) {
+        const char last = text[end - 1];
+        // 括号按配平剥离：实体自身成对的括号（Wikipedia 式 URL 等）保留
+        if (isCloser(last)) {
+            if (!unbalancedCloser(text, begin, end, last)) break;
+            --end;
+            continue;
+        }
+        // 路径可以点结尾（目录名含点），URL 尾点按句读剥
+        if (last == '.' && kind == LinkKind::Path) break;
+        if (isTrailingAsciiPunct(last)) {
             --end;
             continue;
         }
@@ -58,10 +80,10 @@ size_t stripTrailingPunct(const std::string& text, size_t begin, size_t end) {
     return end;
 }
 
-size_t scanEntityEnd(const std::string& text, size_t begin) {
+size_t scanEntityEnd(const std::string& text, size_t begin, LinkKind kind) {
     size_t end = begin;
     while (end < text.size() && !isStopByte(text[end])) ++end;
-    return stripTrailingPunct(text, begin, end);
+    return stripTrailingPunct(text, begin, end, kind);
 }
 
 // —— 前缀判定 ——
@@ -98,18 +120,13 @@ bool containsPathSeparator(const std::string& text, size_t begin, size_t end) {
     return false;
 }
 
-// 字节偏移 → 终端列（与 textDisplayColumns / wordBoundsAt 同口径）
-int columnAtByte(const std::string& text, size_t byteIndex) {
-    if (byteIndex == 0) return 0;
-    if (byteIndex >= text.size()) return textDisplayColumns(text);
-    return textDisplayColumns(text.substr(0, byteIndex));
-}
-
 } // namespace
 
 std::vector<LinkSpan> findLinks(const std::string& lineText) {
     std::vector<LinkSpan> links;
+    // 列随字节游标单次前缀推进（begin/colEnd 就地累加，不再每条链接 substr 全扫）
     size_t i = 0;
+    int col = 0;
     while (i < lineText.size()) {
         LinkKind kind = LinkKind::Url;
         size_t schemeLen = 0;
@@ -145,27 +162,49 @@ std::vector<LinkSpan> findLinks(const std::string& lineText) {
         }
 
         if (!matched) {
-            ++i;
+            int len = 0;
+            int w = 0;
+            utf8CharAt(lineText, i, len, w);
+            col += w;
+            i += static_cast<size_t>(len);
             continue;
         }
 
         const size_t begin = i;
-        const size_t end = scanEntityEnd(lineText, begin);
+        const size_t end = scanEntityEnd(lineText, begin, kind);
+        // [begin,end) 的列宽一次前向累加；每字节只被累加一次（i 跳到 end）
+        int colEnd = col;
+        for (size_t k = begin; k < end;) {
+            int len = 0;
+            int w = 0;
+            utf8CharAt(lineText, k, len, w);
+            colEnd += w;
+            k += static_cast<size_t>(len);
+        }
         bool valid = false;
         if (kind == LinkKind::Url) {
             valid = end > begin + schemeLen; // scheme 之后至少一个字节实体
         } else {
             valid = end > begin + 1 && containsPathSeparator(lineText, begin, end);
         }
-        if (valid) {
+        if (valid && colEnd > col) {
             LinkSpan span;
-            span.colBegin = columnAtByte(lineText, begin);
-            span.colEnd = columnAtByte(lineText, end);
+            span.colBegin = col;
+            span.colEnd = colEnd;
             span.target = lineText.substr(begin, end - begin);
             span.kind = kind;
-            if (span.colEnd > span.colBegin) links.push_back(std::move(span));
+            links.push_back(std::move(span));
         }
-        i = (end > i) ? end : i + 1;
+        if (end > i) {
+            i = end;
+            col = colEnd;
+        } else {
+            int len = 0;
+            int w = 0;
+            utf8CharAt(lineText, i, len, w);
+            col += w;
+            i += static_cast<size_t>(len);
+        }
     }
     return links;
 }

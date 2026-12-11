@@ -128,3 +128,59 @@ REGISTER_TEST(keyencoderCtrlShiftC0,
     DOCTEST_CHECK(out.size() == 1 && out[0] == '\0');
     return true;
 })
+
+REGISTER_TEST(keyencoderFunctionAndTabModifiers,
+              "terminal keyencoder: F1-F4 带修饰转 CSI 1;m，Shift+Tab 保留 ctrl/alt", {
+    std::string out;
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F1, mods(false, false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[1;2P"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F2, mods(false, true, false), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[1;3Q"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F4, mods(true, true, false), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[1;7S"));
+    out.clear();
+    // 无修饰仍是 SS3 形态
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::F3, mods(), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1bOR"));
+    out.clear();
+    // Shift+Tab 裸：CBT；带 ctrl / alt 保留修饰参数
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Tab, mods(false, false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[Z"));
+    out.clear();
+    DOCTEST_CHECK(
+        terminal::encodeKey(eui::InputKey::Tab, mods(true, false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[1;6Z"));
+    out.clear();
+    DOCTEST_CHECK(
+        terminal::encodeKey(eui::InputKey::Tab, mods(false, true, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[1;4Z"));
+    return true;
+})
+
+REGISTER_TEST(keyencoderAltMeta,
+              "terminal keyencoder: Alt+Enter/标点/字母按实际字符发 ESC 前缀", {
+    std::string out;
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Enter, mods(false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b\r"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Slash, mods(false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b/"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Period, mods(false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b."));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Space, mods(false, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b "));
+    out.clear();
+    // Alt+Shift+字母 → 大写实际字符（旧实现恒小写）
+    DOCTEST_CHECK(
+        terminal::encodeKey(eui::InputKey::A, mods(false, true, true), out));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b" "A"));
+    out.clear();
+    // 无 Alt 的标点仍走 TextInputEvent（不编键流）
+    DOCTEST_CHECK(!terminal::encodeKey(eui::InputKey::Period, mods(), out));
+    DOCTEST_CHECK(out.empty());
+    return true;
+})

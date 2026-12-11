@@ -232,14 +232,13 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
         return true;
     }
     if (event.isDown() && event.modifiers.super && event.key == eui::InputKey::C) {
-        std::string text;
-        // 行列=page 记录的拖选范围（视口系，Selection.text 同系）
-        int r0 = page_.selARow(), c0 = page_.selACol();
-        int r1 = page_.selHRow(), c1 = page_.selHCol();
-        if (page_.hasSelection() &&
-            controller_.activeSelectionText(r0, c0, r1, c1, text)) {
-            platform::clipboardCopyText(reinterpret_cast<const uint8_t*>(text.data()),
-                                        static_cast<int32_t>(text.size()));
+        if (page_.hasSelection()) {
+            // 两段映射（历史+屏幕）与页面内复制同口径；提取失败也吞——不得漏进 shell。
+            std::string text;
+            if (page_.selectionText(controller_, text)) {
+                platform::clipboardCopyText(reinterpret_cast<const uint8_t*>(text.data()),
+                                            static_cast<int32_t>(text.size()));
+            }
             return true;
         }
     }

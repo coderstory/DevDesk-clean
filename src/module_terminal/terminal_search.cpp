@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "terminal_grid_widget.h"
+#include "terminal_text_util.h"
 #include "ui_kit/card.h"
 
 #include "core/component_theme.h"
@@ -38,13 +39,6 @@ bool containsCaseInsensitive(const std::string& haystack, const std::string& nee
     return false;
 }
 
-// UTF-8 首字节 → 该字符占用的终端列数（3/4 字节族按宽字 2 列；ASCII 1 列）
-int cellWidthOfUtf8Lead(unsigned char lead) {
-    if (lead < 0x80) return 1;
-    if ((lead & 0xE0) == 0xC0) return 1;   // 拉丁扩展等：单列
-    return 2;                              // 3/4 字节：CJK/emoji 区按宽字
-}
-
 } // namespace
 
 std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::string& needle) {
@@ -61,17 +55,14 @@ std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::stri
     int col = 0;
     for (size_t i = 0; i < text.size();) {
         colAtByte[i] = col;
-        const int w = cellWidthOfUtf8Lead(static_cast<unsigned char>(text[i]));
+        int len = 0;
+        int w = 0;
+        utf8CharAt(text, i, len, w);
         // 该字符的多字节余位共享同一列（命中落在字符内部时不产生错位）
-        size_t step = 1;
-        if (w == 2) {
-            step = (static_cast<unsigned char>(text[i]) & 0xF0) == 0xE0 ? 3 : 4;
-        } else if ((static_cast<unsigned char>(text[i]) & 0xE0) == 0xC0) {
-            step = 2;
-        }
-        for (size_t k = 1; k < step && i + k < text.size(); ++k) colAtByte[i + k] = col;
+        for (size_t k = 1; static_cast<size_t>(len) > k && i + k < text.size(); ++k)
+            colAtByte[i + k] = col;
         col += w;
-        i += step;
+        i += static_cast<size_t>(len);
     }
     colAtByte[text.size()] = col;
 
@@ -83,7 +74,7 @@ std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::stri
         const int colBegin = colAtByte[pos];
         const int colEnd = colAtByte[endByte];
         if (colEnd > colBegin) out.push_back({colBegin, colEnd});
-        from = pos + 1;
+        from = pos + needleLower.size(); // 契约：互不重叠（"aaaa" 搜 "aa" → 0..2 / 2..4）
     }
     return out;
 }

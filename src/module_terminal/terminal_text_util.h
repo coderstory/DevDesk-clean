@@ -1,11 +1,21 @@
 // 终端文本 → 列坐标的小工具（M2 Task 2 双击选词用）。纯函数、可单测。
-// 列口径：ASCII 1 列、3/4 字节 UTF-8（CJK/emoji）2 列、2 字节族 1 列——与 findMatchColumns 一致。
+// 列口径唯一权威（findMatchColumns / findLinks 同口径，不得各自复制宽度表）。
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 
 namespace terminal {
+
+// 码点显示列宽：ASCII / 2 字节族 1 列；框线 U+2500–257F、块元素 U+2580–259F
+// 确定单宽（终端与网格同为一格）；其余 3/4 字节族（CJK/emoji）2 列。
+// 保守集合——只收确定单宽的框线系，不动 CJK/emoji/箭头等宽度模糊区。
+int cellWidthOfCodepoint(uint32_t cp);
+
+// text[i] 起一个字符的字节长度与显示列宽（非法/截断首字节按剩余字节、宽度按解码结果）。
+void utf8CharAt(const std::string& text, size_t i, int& byteLen, int& width);
 
 // 字符是否算「词」内：字母/数字/下划线/非 ASCII（CJK 等）
 bool isWordByte(unsigned char c);

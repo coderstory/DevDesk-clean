@@ -64,13 +64,13 @@
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "timeoutMs": 4000
     },
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar",
+      "id": "app.term.tab.2.bar",
       "_comment": "新 TAB 激活（底缘绿条）"
     },
     {
@@ -79,20 +79,20 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.0.bg",
+      "id": "app.term.tab.1.bg",
       "_comment": "切回 TAB0（激活迁移）"
     },
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.0.bar",
+      "id": "app.term.tab.1.bar",
       "timeoutMs": 4000,
       "_comment": "debt254：driver 的 click 只泵 update 不重组树——必须先 wait 泵一次重组，断言才读到点击后的新树"
     },
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.0.bar",
+      "id": "app.term.tab.1.bar",
       "_comment": "TAB0 激活（绿条）"
     },
     {
@@ -160,19 +160,19 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.1.close.hit",
+      "id": "app.term.tab.2.close.hit",
       "_comment": "关 TAB1（独立命中区）"
     },
     {
       "type": "wait",
       "until": "missing",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "timeoutMs": 4000
     },
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.0.bg",
+      "id": "app.term.tab.1.bg",
       "_comment": "剩 TAB0"
     },
     {
@@ -181,7 +181,7 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.0.close.hit",
+      "id": "app.term.tab.1.close.hit",
       "_comment": "关最后一个 → 空态"
     },
     {
@@ -202,7 +202,7 @@
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.0.bg",
+      "id": "app.term.tab.1.bg",
       "timeoutMs": 4000
     },
     {

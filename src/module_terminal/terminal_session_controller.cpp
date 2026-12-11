@@ -412,19 +412,19 @@ void SessionController::resizeActive(int rows, int cols) {
     }
 }
 
-int SessionController::activeScrollbackCount() {
-    Session* s = active();
+int SessionController::activeScrollbackCount() const {
+    const Session* s = active();
     return s && s->handle ? s->handle->scrollbackCount() : 0;
 }
 
-bool SessionController::activeScrollbackLine(int index, std::string& out) {
-    Session* s = active();
+bool SessionController::activeScrollbackLine(int index, std::string& out) const {
+    const Session* s = active();
     return s && s->handle ? s->handle->scrollbackLine(index, out) : false;
 }
 
 bool SessionController::activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd,
-                                            std::string& out) {
-    Session* s = active();
+                                            std::string& out) const {
+    const Session* s = active();
     return s && s->handle ? s->handle->selectionText(rowStart, colStart, rowEnd, colEnd, out)
                           : false;
 }

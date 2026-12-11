@@ -135,9 +135,10 @@ public:
     // 滚动偏移不在此路由：折算需要 cell 真高（page 持 metrics），直接写 Session.scrollOffset。
     void writeToActive(const uint8_t* bytes, int32_t count, bool paste = false);
     void resizeActive(int rows, int cols);
-    int activeScrollbackCount();
-    bool activeScrollbackLine(int index, std::string& out);
-    bool activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd, std::string& out);
+    int activeScrollbackCount() const;
+    bool activeScrollbackLine(int index, std::string& out) const;
+    bool activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd,
+                             std::string& out) const;
     // 激活会话当前工作目录：实时后端查询（OSC 7 / 内核 cwd）→ 缓存 workDir → 启动目录 → 用户主目录。
     std::string activeWorkingDirectory() const;
 

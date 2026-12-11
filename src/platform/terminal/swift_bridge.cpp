@@ -369,14 +369,23 @@ bool SwiftBridgeSession::scrollbackLineText(int32_t index, std::string& out) {
 bool SwiftBridgeSession::selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                                        std::string& out) {
     if (impl_->session.isNone()) return false;
-    char buf[8192];
-    if (!impl_->session.getSome().selectionText(rowStart, colStart, rowEnd, colEnd,
-                                                reinterpret_cast<uint8_t*>(buf), sizeof buf)) {
-        LOG_WARN("Terminal bridge: 选区文本提取失败（越界或超 8K 缓冲）");
-        return false;
+    // 动态缓冲：固定 8K 会在整屏×多行选区下静默失败。两次查长之间若输出到达，长度会变
+    //（同代际走桥缓存的同一快照，正常情况下第二次必命中），重试一次；仍失败 = 选区在
+    // 拷贝期间持续被改写，本条丢弃并留日志。
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const int32_t need = impl_->session.getSome().selectionTextSize(
+            rowStart, colStart, rowEnd, colEnd);
+        std::string buf(static_cast<size_t>(need) + 1, '\0');
+        if (impl_->session.getSome().selectionText(
+                rowStart, colStart, rowEnd, colEnd,
+                reinterpret_cast<uint8_t*>(buf.data()),
+                static_cast<int32_t>(buf.size()))) {
+            out.assign(buf.data(), static_cast<size_t>(need));
+            return true;
+        }
     }
-    out.assign(buf);
-    return true;
+    LOG_WARN("Terminal bridge: 选区文本拷贝失败（选区在查长与拷贝之间被改写）");
+    return false;
 }
 
 // ---- 鼠标上报 ----

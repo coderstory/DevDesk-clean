@@ -29,7 +29,7 @@
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "timeoutMs": 4000
     },
     {
@@ -48,7 +48,7 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "_comment": "点 TAB1（bug251 触发点）"
     },
     {

@@ -67,6 +67,12 @@ public final class CortaBridgeSession: @unchecked Sendable {
     private var phase: Int32 = 0
     private var exitCode: Int32 = 0
     private var generation: Int32 = 0
+    /// 回看/选区读取面复用同一唤醒代际的快照：每次读取都 session.snapshot() 要走
+    /// 状态锁 + Grid 值拷贝 + waiter 计数，长回滚区逐行搜索时按行放大。generation 只在
+    /// onOutput/onChildExit 推进（resize 的 reflow 提交后同样触发 onOutput），
+    /// 两代之间网格不可变 —— 同代际复用与重新取内容等价。
+    private var cachedGrid: Grid?
+    private var cachedGridGeneration: Int32 = -1
 
     /// 最近一次 spawn 失败原因（let 盒子=并发安全；Swift 6 全局可变态禁令绕行）。
     private static let errorBox = SpawnErrorBox()
@@ -228,6 +234,25 @@ public final class CortaBridgeSession: @unchecked Sendable {
 
     // MARK: - 快照（主线程拉取）
 
+    /// 回看/选区读取用的同代际快照。不持锁调 session.snapshot()（避免阻塞主线程每帧
+    /// 的 pendingGeneration/status 轮询）；拷贝期间代际若推进，本次按旧代际入缓存，
+    /// 下次调用的代际比对自然重取。
+    private func snapshotForRead() -> Grid {
+        lock.lock()
+        let gen = generation
+        if let grid = cachedGrid, cachedGridGeneration == gen {
+            lock.unlock()
+            return grid
+        }
+        lock.unlock()
+        let grid = session.snapshot()
+        lock.lock()
+        cachedGrid = grid
+        cachedGridGeneration = gen
+        lock.unlock()
+        return grid
+    }
+
     /// 拉取平铺缓冲。返回 false = 网格超 capacity（溢出契约，不部分拷贝）。
     /// 边界用 UnsafeMutableRawPointer（void*）：typed `UnsafeMutablePointer<Struct>`
     /// 参数会被 C++ interop 丢弃（实测）；Swift 侧 rebind 回类型指针。
@@ -276,14 +301,14 @@ public final class CortaBridgeSession: @unchecked Sendable {
 
     /// 已推入 scrollback 的总行数。
     public func scrollbackCount() -> Int32 {
-        Int32(session.snapshot().scrollback.count)
+        Int32(snapshotForRead().scrollback.count)
     }
 
     /// 读 scrollback 第 index 行（0=最旧）UTF-8 文本；容量不足或越界返回 false。
     public func scrollbackLineText(
         _ index: Int32, _ out: UnsafeMutablePointer<UInt8>, capacity: Int32
     ) -> Bool {
-        let grid = session.snapshot()
+        let grid = snapshotForRead()
         let sb = grid.scrollback
         guard Int(index) < sb.count else { return false }
         var text = ""
@@ -298,11 +323,28 @@ public final class CortaBridgeSession: @unchecked Sendable {
         rowStart: Int32, colStart: Int32, rowEnd: Int32, colEnd: Int32,
         _ out: UnsafeMutablePointer<UInt8>, capacity: Int32
     ) -> Bool {
-        let grid = session.snapshot()
+        Self.copyUTF8(selectionString(
+            rowStart: rowStart, colStart: colStart, rowEnd: rowEnd, colEnd: colEnd),
+            to: out, capacity: capacity)
+    }
+
+    /// 选区文本的 UTF-8 字节数（不含结尾 NUL）。调用方据此分配缓冲后调 selectionText，
+    /// 大选区不再受固定缓冲截断（整屏×多行可超 8K）。
+    public func selectionTextSize(
+        rowStart: Int32, colStart: Int32, rowEnd: Int32, colEnd: Int32
+    ) -> Int32 {
+        Int32(selectionString(
+            rowStart: rowStart, colStart: colStart, rowEnd: rowEnd, colEnd: colEnd).utf8.count)
+    }
+
+    private func selectionString(
+        rowStart: Int32, colStart: Int32, rowEnd: Int32, colEnd: Int32
+    ) -> String {
+        let grid = snapshotForRead()
         let range = SelectionRange(
             anchor: SelectionPoint(row: Int(rowStart), column: Int(colStart)),
             head: SelectionPoint(row: Int(rowEnd), column: Int(colEnd)))
-        return Self.copyUTF8(Selection.text(of: range, in: grid), to: out, capacity: capacity)
+        return Selection.text(of: range, in: grid)
     }
 
     private static func copyUTF8(

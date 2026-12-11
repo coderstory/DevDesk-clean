@@ -107,3 +107,52 @@ REGISTER_TEST(terminalLinksLinkAtColumn,
     DOCTEST_CHECK_TRUE(terminal::linkAtColumn({}, 0) == nullptr);
     return true;
 })
+
+REGISTER_TEST(terminalLinksBracketBalance,
+              "terminal links: 括号按配平剥尾——成对保留、句读包裹剥掉", {
+    // Wikipedia 式 URL 自身括号成对 → 保留
+    const auto balanced = findLinks("https://en.wikipedia.org/wiki/Foo_(bar)");
+    DOCTEST_REQUIRE(balanced.size() == 1);
+    DOCTEST_CHECK_EQ(balanced[0].target,
+                     std::string("https://en.wikipedia.org/wiki/Foo_(bar)"));
+
+    // 句读右括号无配对 → 剥掉
+    const auto wrapped = findLinks("see (https://a.b/c)");
+    DOCTEST_REQUIRE(wrapped.size() == 1);
+    DOCTEST_CHECK_EQ(wrapped[0].target, std::string("https://a.b/c"));
+
+    // 闭括号多于开括号：只剥到配平为止
+    const auto extra = findLinks("https://x/a(b)c)");
+    DOCTEST_REQUIRE(extra.size() == 1);
+    DOCTEST_CHECK_EQ(extra[0].target, std::string("https://x/a(b)c"));
+
+    // 方括号同理；配对保留
+    const auto bracket = findLinks("https://x/a[1]");
+    DOCTEST_REQUIRE(bracket.size() == 1);
+    DOCTEST_CHECK_EQ(bracket[0].target, std::string("https://x/a[1]"));
+    return true;
+})
+
+REGISTER_TEST(terminalLinksTrailingDot,
+              "terminal links: URL 尾点按句读剥离，路径尾点保留", {
+    const auto url = findLinks("see https://a.b/c.");
+    DOCTEST_REQUIRE(url.size() == 1);
+    DOCTEST_CHECK_EQ(url[0].target, std::string("https://a.b/c"));
+
+    // 路径可以点结尾（目录名含点）——不得切掉
+    const auto path = findLinks("~/.config.");
+    DOCTEST_REQUIRE(path.size() == 1);
+    DOCTEST_CHECK_EQ(path[0].target, std::string("~/.config."));
+    DOCTEST_CHECK_EQ(path[0].colEnd, 10);
+    return true;
+})
+
+REGISTER_TEST(terminalLinksBoxDrawingColumns,
+              "terminal links: 框线前缀按单宽计列（不再右漂一格）", {
+    // │ = 1 列 + 空格 1 列 → URL 从第 2 列起
+    const auto links = findLinks("│ https://a.b/c");
+    DOCTEST_REQUIRE(links.size() == 1);
+    DOCTEST_CHECK_EQ(links[0].colBegin, 2);
+    DOCTEST_CHECK_EQ(links[0].colEnd, 15);
+    return true;
+})

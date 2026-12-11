@@ -25,7 +25,7 @@
     {
       "type": "wait",
       "until": "exists",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "timeoutMs": 5000
     },
     {
@@ -36,7 +36,7 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar",
+      "id": "app.term.tab.2.bar",
       "_comment": "新 TAB 为激活态（底部高亮条）"
     },
     {
@@ -45,7 +45,7 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.0.bg",
+      "id": "app.term.tab.1.bg",
       "_comment": "bug251 触发点：点 TAB0"
     },
     {
@@ -56,13 +56,13 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.0.bar",
+      "id": "app.term.tab.1.bar",
       "_comment": "激活迁移到 TAB0"
     },
     {
       "type": "assert",
       "check": "missing",
-      "id": "app.term.tab.1.bar",
+      "id": "app.term.tab.2.bar",
       "_comment": "TAB1 高亮条撤下"
     },
     {
@@ -75,7 +75,7 @@
     },
     {
       "type": "click",
-      "id": "app.term.tab.1.bg",
+      "id": "app.term.tab.2.bg",
       "_comment": "再点回 TAB1"
     },
     {
@@ -85,12 +85,12 @@
     {
       "type": "assert",
       "check": "exists",
-      "id": "app.term.tab.1.bar"
+      "id": "app.term.tab.2.bar"
     },
     {
       "type": "assert",
       "check": "missing",
-      "id": "app.term.tab.0.bar"
+      "id": "app.term.tab.1.bar"
     },
     {
       "type": "screenshot",

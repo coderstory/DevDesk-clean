@@ -16,12 +16,33 @@ int utf8LeadLen(unsigned char lead) {
     return 1;
 }
 
-int cellWidthOfLead(unsigned char lead) {
-    if (lead < 0x80) return 1;
-    if ((lead & 0xE0) == 0xC0) return 1;
-    return 2;
-}
 } // namespace
+
+int cellWidthOfCodepoint(uint32_t cp) {
+    if (cp < 0x80) return 1;
+    if (cp >= 0x2500 && cp <= 0x259F) return 1; // 框线 / 块元素
+    if (cp < 0x800) return 1;                   // 2 字节族
+    return 2;                                   // CJK / emoji 等宽字
+}
+
+void utf8CharAt(const std::string& text, size_t i, int& byteLen, int& width) {
+    if (i >= text.size()) {
+        byteLen = 0;
+        width = 0;
+        return;
+    }
+    const unsigned char lead = static_cast<unsigned char>(text[i]);
+    int len = utf8LeadLen(lead);
+    if (static_cast<size_t>(len) > text.size() - i) len = static_cast<int>(text.size() - i);
+    uint32_t cp = lead;
+    if (len > 1) {
+        cp = lead & (0xFFu >> (len + 1));
+        for (int k = 1; k < len; ++k)
+            cp = (cp << 6) | (static_cast<unsigned char>(text[i + static_cast<size_t>(k)]) & 0x3Fu);
+    }
+    byteLen = len;
+    width = cellWidthOfCodepoint(cp);
+}
 
 bool isWordByte(unsigned char c) {
     if (c >= 0x80) return true; // CJK 等在 UTF-8 中为高位字节，按词处理
@@ -32,9 +53,11 @@ bool isWordByte(unsigned char c) {
 int textDisplayColumns(const std::string& text) {
     int col = 0;
     for (size_t i = 0; i < text.size();) {
-        const unsigned char lead = static_cast<unsigned char>(text[i]);
-        col += cellWidthOfLead(lead);
-        i += static_cast<size_t>(utf8LeadLen(lead));
+        int len = 0;
+        int w = 0;
+        utf8CharAt(text, i, len, w);
+        col += w;
+        i += static_cast<size_t>(len);
     }
     return col;
 }
@@ -50,8 +73,9 @@ std::pair<int, int> wordBoundsAt(const std::string& text, int col) {
     std::vector<Ch> chars;
     for (size_t i = 0; i < text.size();) {
         const unsigned char lead = static_cast<unsigned char>(text[i]);
-        const int w = cellWidthOfLead(lead);
-        const int len = utf8LeadLen(lead);
+        int len = 0;
+        int w = 0;
+        utf8CharAt(text, i, len, w);
         const int begin = chars.empty() ? 0 : chars.back().end;
         chars.push_back({begin, begin + w, isWordByte(lead)});
         i += static_cast<size_t>(len);
