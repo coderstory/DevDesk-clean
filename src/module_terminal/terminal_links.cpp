@@ -120,6 +120,51 @@ bool containsPathSeparator(const std::string& text, size_t begin, size_t end) {
     return false;
 }
 
+bool isAsciiDigit(char c) { return c >= '0' && c <= '9'; }
+
+// [begin,end) 全为数字且不超 int 上界 → 写入 out
+bool parseNumber(const std::string& text, size_t begin, size_t end, int& out) {
+    if (begin >= end) return false;
+    long long value = 0;
+    for (size_t i = begin; i < end; ++i) {
+        if (!isAsciiDigit(text[i])) return false;
+        value = value * 10 + (text[i] - '0');
+        if (value > 2147483647LL) return false;
+    }
+    out = static_cast<int>(value);
+    return true;
+}
+
+// path:line(:col) 的尾部解析：成功时 pathEnd 指向路径末（不含 ':'），line/column 取值。
+// 单数字形式 path:12 / 双数字 path:12:5；两数字要求第一段前有 ':'，避免把路径里
+// 以数字结尾的片段（如 a1:12）误当 line:col。
+bool parsePathLineSuffix(const std::string& text, size_t begin, size_t end, size_t& pathEnd,
+                         int& line, int& column) {
+    if (end <= begin) return false;
+    size_t d2begin = end;
+    while (d2begin > begin && isAsciiDigit(text[d2begin - 1])) --d2begin;
+    if (d2begin == end || d2begin == begin || text[d2begin - 1] != ':') return false;
+    int second = 0;
+    if (!parseNumber(text, d2begin, end, second)) return false;
+    const size_t colon = d2begin - 1;
+
+    size_t d1begin = colon;
+    while (d1begin > begin && isAsciiDigit(text[d1begin - 1])) --d1begin;
+    if (d1begin < colon && d1begin > begin && text[d1begin - 1] == ':') {
+        int first = 0;
+        if (parseNumber(text, d1begin, colon, first)) {
+            pathEnd = d1begin - 1;
+            line = first;
+            column = second;
+            return pathEnd > begin;
+        }
+    }
+    pathEnd = colon;
+    line = second;
+    column = 0;
+    return pathEnd > begin;
+}
+
 } // namespace
 
 std::vector<LinkSpan> findLinks(const std::string& lineText) {
@@ -159,6 +204,19 @@ std::vector<LinkSpan> findLinks(const std::string& lineText) {
                 kind = LinkKind::Path;
                 matched = true;
             }
+            // 含 '/' 的相对路径 + :line(:col)：只有带定位后缀才识别（a/b 本身不算）
+            if (!matched && !wordBefore) {
+                const size_t probeEnd = scanEntityEnd(lineText, i, LinkKind::Url);
+                size_t pathEnd = 0;
+                int lineNo = 0;
+                int colNo = 0;
+                if (probeEnd > i + 1 &&
+                    parsePathLineSuffix(lineText, i, probeEnd, pathEnd, lineNo, colNo) &&
+                    containsPathSeparator(lineText, i, pathEnd)) {
+                    kind = LinkKind::Path;
+                    matched = true;
+                }
+            }
         }
 
         if (!matched) {
@@ -171,7 +229,25 @@ std::vector<LinkSpan> findLinks(const std::string& lineText) {
         }
 
         const size_t begin = i;
-        const size_t end = scanEntityEnd(lineText, begin, kind);
+        size_t end = scanEntityEnd(lineText, begin, kind);
+        // path:line(:col)：target 只留路径（打开契约不变），区间覆盖整段定位符。
+        size_t targetEnd = end;
+        int lineNo = 0;
+        int colNo = 0;
+        if (kind == LinkKind::Path) {
+            if (!parsePathLineSuffix(lineText, begin, end, targetEnd, lineNo, colNo)) {
+                // 尾巴带句读（如 "file:12:"）：剥掉后重试，链接区间也止于定位号
+                const size_t trimmed = stripTrailingPunct(lineText, begin, end, LinkKind::Url);
+                if (trimmed != end && trimmed > begin &&
+                    parsePathLineSuffix(lineText, begin, trimmed, targetEnd, lineNo, colNo)) {
+                    end = trimmed;
+                } else {
+                    targetEnd = end;
+                    lineNo = 0;
+                    colNo = 0;
+                }
+            }
+        }
         // [begin,end) 的列宽一次前向累加；每字节只被累加一次（i 跳到 end）
         int colEnd = col;
         for (size_t k = begin; k < end;) {
@@ -185,14 +261,17 @@ std::vector<LinkSpan> findLinks(const std::string& lineText) {
         if (kind == LinkKind::Url) {
             valid = end > begin + schemeLen; // scheme 之后至少一个字节实体
         } else {
-            valid = end > begin + 1 && containsPathSeparator(lineText, begin, end);
+            valid = targetEnd > begin + 1 &&
+                    containsPathSeparator(lineText, begin, targetEnd);
         }
         if (valid && colEnd > col) {
             LinkSpan span;
             span.colBegin = col;
             span.colEnd = colEnd;
-            span.target = lineText.substr(begin, end - begin);
+            span.target = lineText.substr(begin, targetEnd - begin);
             span.kind = kind;
+            span.line = lineNo;
+            span.column = colNo;
             links.push_back(std::move(span));
         }
         if (end > i) {

@@ -472,6 +472,60 @@ int main(int argc, char* argv[]) {
                   "；实际 " + std::to_string(after) + "）");
     }
 
+    // ── F. 链接悬停：命中画 1px 下划线，离开即清除 ──
+    {
+        controller.setActive(0);
+        composeFrame();
+        PointerFakeHandle* h = backend.handles.empty() ? nullptr : backend.handles[0];
+        const double padL = static_cast<double>(terminal::kTerminalGridPadLeft);
+        if (h != nullptr && layout.rows > 2 && layout.cellW > 0.0f && layout.cellH > 0.0f) {
+            // 最后一行恒定映射到屏幕帧末行（视口顶随 rows 量化提前，见 B 段同口径）
+            const int visRow = std::min(layout.rows, h->frame.rows) - 1;
+            const std::string link = "/tmp/x:12";
+            for (int c = 0; c < h->frame.cols; ++c) {
+                h->frame.cells[static_cast<size_t>(h->frame.rows - 1) * h->frame.cols + c] =
+                    platform::TerminalCell{
+                        c < static_cast<int>(link.size())
+                            ? static_cast<uint32_t>(link[static_cast<size_t>(c)])
+                            : static_cast<uint32_t>(' '),
+                        0, 0, 0, 1};
+            }
+            ++h->generation;
+            composeFrame();
+            const double lx = padL + 0.5 * layout.cellW;
+            const double ly =
+                gridTop + (static_cast<double>(visRow) + 0.5) * layout.cellH;
+            const core::KeyModifiers noMods;
+            core::queuePointerMotion(window, lx, ly, core::PointerButtons{}, noMods);
+            probe::pollOnce(window, runtime);
+            composeFrame();
+            const core::dsl::Element* underline = uiPtr->find("term.link.underline");
+            check(underline != nullptr,
+                  "F1 悬停 path:line 画下划线（term.link.underline；实际=" +
+                      rectText(underline) + "）");
+            if (underline != nullptr) {
+                check(std::fabs(underline->frame.height - 1.0f) <= 0.01f,
+                      "F2 下划线高 = 1px（实际=" +
+                          std::to_string(underline->frame.height) + "）");
+                check(std::fabs(underline->frame.width -
+                                static_cast<float>(link.size()) * layout.cellW) <= 0.5f,
+                      "F3 下划线宽覆盖整段 path:line（期望=" +
+                          std::to_string(static_cast<float>(link.size()) * layout.cellW) +
+                          "；实际=" + std::to_string(underline->frame.width) + "）");
+            }
+            // 移到首行（无链接）→ 离开链接，下划线清除
+            const double bx = padL + 0.5 * layout.cellW;
+            const double by = gridTop + 0.5 * layout.cellH;
+            core::queuePointerMotion(window, bx, by, core::PointerButtons{}, noMods);
+            probe::pollOnce(window, runtime);
+            composeFrame();
+            check(uiPtr->find("term.link.underline") == nullptr,
+                  "F4 离开链接后下划线清除（term.link.underline 不在了）");
+        } else {
+            check(false, "F0 假后端/度量不可用，无法驱动链接悬停");
+        }
+    }
+
     // ── E. 输出增长 → 选区随内容平移（文档锚定，非视口行号）──
     {
         controller.setActive(0);

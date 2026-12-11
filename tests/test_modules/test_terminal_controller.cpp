@@ -732,6 +732,36 @@ REGISTER_TEST(terminalSearchMatchColumns,
         DOCTEST_CHECK_EQ(cjk[1].colBegin, 5);
         DOCTEST_CHECK_EQ(cjk[1].colEnd, 9);
     }
+    // 正则按字符匹配：CJK 宽字不能被 "." 拆成半个字形
+    auto cjkRegex = findMatchColumns("x杭州杭州", "杭.", false, true);
+    DOCTEST_CHECK_EQ(cjkRegex.size(), 2u);
+    if (cjkRegex.size() == 2u) {
+        DOCTEST_CHECK_EQ(cjkRegex[0].colBegin, 1);
+        DOCTEST_CHECK_EQ(cjkRegex[0].colEnd, 5);
+        DOCTEST_CHECK_EQ(cjkRegex[1].colBegin, 5);
+        DOCTEST_CHECK_EQ(cjkRegex[1].colEnd, 9);
+    }
+    auto dotCjk = findMatchColumns("杭州", ".", false, true);
+    DOCTEST_CHECK_EQ(dotCjk.size(), 2u);
+    if (dotCjk.size() == 2u) {
+        DOCTEST_CHECK_EQ(dotCjk[0].colBegin, 0);
+        DOCTEST_CHECK_EQ(dotCjk[0].colEnd, 2);
+        DOCTEST_CHECK_EQ(dotCjk[1].colBegin, 2);
+        DOCTEST_CHECK_EQ(dotCjk[1].colEnd, 4);
+    }
+    auto digits = findMatchColumns("ab12cd", "\\d+", false, true);
+    DOCTEST_CHECK_EQ(digits.size(), 1u);
+    if (digits.size() == 1u) {
+        DOCTEST_CHECK_EQ(digits[0].colBegin, 2);
+        DOCTEST_CHECK_EQ(digits[0].colEnd, 4);
+    }
+    // 非法正则回退子串（不抛、仍能命中）
+    auto invalid = findMatchColumns("a(b", "a(b", false, true);
+    DOCTEST_CHECK_EQ(invalid.size(), 1u);
+    if (invalid.size() == 1u) {
+        DOCTEST_CHECK_EQ(invalid[0].colBegin, 0);
+        DOCTEST_CHECK_EQ(invalid[0].colEnd, 3);
+    }
     // 空查询 / 无命中 / 查询比行还长
     DOCTEST_CHECK_TRUE(findMatchColumns("abc", "").empty());
     DOCTEST_CHECK_TRUE(findMatchColumns("abc", "zzz").empty());
@@ -1207,7 +1237,7 @@ REGISTER_TEST(terminalSearchMatchColumnsNonOverlapping,
 })
 
 REGISTER_TEST(terminalSearchCaseInsensitiveOnly,
-              "terminal search: 现接口只有大小写不敏感匹配（无敏感开关），非 ASCII 按字节比较", {
+              "terminal search: 默认口径大小写不敏感（开关见新用例），非 ASCII 按字节比较", {
     using terminal::collectMatchLines;
     using terminal::findMatchColumns;
 
@@ -1307,5 +1337,106 @@ REGISTER_TEST(terminalSearchEmptyQueryAndWrapEndpoints,
     DOCTEST_CHECK(collectMatchLines("nope", total, sbCount, scrollbackLine, frame).empty());
     DOCTEST_CHECK(findMatchColumns("abc", "zzz").empty());
     DOCTEST_CHECK(findMatchColumns("ab", "abc").empty());
+    return true;
+})
+
+REGISTER_TEST(terminalSearchCaseSensitiveToggle,
+              "terminal search: 区分大小写开关（默认不区分；开启后只命中原文大小写）", {
+    using terminal::collectMatchLines;
+    using terminal::findMatchColumns;
+
+    const auto insensitive = findMatchColumns("AbC abc", "abc");
+    DOCTEST_REQUIRE(insensitive.size() == 2u);  // 默认口径不变
+    const auto sensitive = findMatchColumns("AbC abc", "abc", true);
+    DOCTEST_REQUIRE(sensitive.size() == 1u);
+    DOCTEST_CHECK_EQ(sensitive[0].colBegin, 4);
+    DOCTEST_CHECK_EQ(sensitive[0].colEnd, 7);
+    DOCTEST_CHECK(findMatchColumns("AbC", "abc", true).empty());
+
+    const std::vector<std::string> sb = {"HELLO world", "hello world", "Hello"};
+    auto scrollbackLine = [&sb](int idx, std::string& out) {
+        if (idx < 0 || idx >= static_cast<int>(sb.size())) return false;
+        out = sb[static_cast<size_t>(idx)];
+        return true;
+    };
+    const auto all = collectMatchLines("hello", 3, 3, scrollbackLine,
+                                      platform::TerminalFrame{});
+    DOCTEST_CHECK_EQ(all.size(), 3u);
+    const auto exact = collectMatchLines("hello", 3, 3, scrollbackLine,
+                                         platform::TerminalFrame{}, true);
+    DOCTEST_REQUIRE(exact.size() == 1u);
+    DOCTEST_CHECK_EQ(exact[0], 1);
+    return true;
+})
+
+REGISTER_TEST(terminalSearchRegexMode,
+              "terminal search: 正则模式命中/大小写/非重叠契约（std::regex）", {
+    using terminal::collectMatchLines;
+    using terminal::findMatchColumns;
+    using terminal::searchPatternUsable;
+
+    DOCTEST_CHECK(searchPatternUsable("\\d+", true));
+    const auto digits = findMatchColumns("foo123 bar45", "\\d+", false, true);
+    DOCTEST_REQUIRE(digits.size() == 2u);
+    DOCTEST_CHECK_EQ(digits[0].colBegin, 3);
+    DOCTEST_CHECK_EQ(digits[0].colEnd, 6);
+    DOCTEST_CHECK_EQ(digits[1].colBegin, 10);
+    DOCTEST_CHECK_EQ(digits[1].colEnd, 12);
+
+    // 正则 + 区分大小写：默认 icase 命中两处，开启后只命中原文大写
+    DOCTEST_CHECK_EQ(findMatchColumns("abc ABC", "ABC", false, true).size(), 2u);
+    const auto cs = findMatchColumns("abc ABC", "ABC", true, true);
+    DOCTEST_REQUIRE(cs.size() == 1u);
+    DOCTEST_CHECK_EQ(cs[0].colBegin, 4);
+
+    // 非重叠契约与子串一致：aaaa 搜 aa → 0..2 / 2..4
+    const auto nonOverlap = findMatchColumns("aaaa", "aa", false, true);
+    DOCTEST_REQUIRE(nonOverlap.size() == 2u);
+    DOCTEST_CHECK_EQ(nonOverlap[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(nonOverlap[1].colBegin, 2);
+    DOCTEST_CHECK_EQ(nonOverlap[1].colEnd, 4);
+
+    // 行级收集同一口径
+    const std::vector<std::string> sb = {"id=42", "no digits"};
+    auto scrollbackLine = [&sb](int idx, std::string& out) {
+        if (idx < 0 || idx >= static_cast<int>(sb.size())) return false;
+        out = sb[static_cast<size_t>(idx)];
+        return true;
+    };
+    const auto lines = collectMatchLines("\\d+", 2, 2, scrollbackLine,
+                                         platform::TerminalFrame{}, false, true);
+    DOCTEST_REQUIRE(lines.size() == 1u);
+    DOCTEST_CHECK_EQ(lines[0], 0);
+    return true;
+})
+
+REGISTER_TEST(terminalSearchRegexFallback,
+              "terminal search: 非法/超长正则与超长单行退回子串，不抛异常且提示位可判", {
+    using terminal::findMatchColumns;
+    using terminal::kSearchPatternMaxBytes;
+    using terminal::searchPatternUsable;
+
+    // 非法正则：不可用 → 匹配退回字面子串
+    DOCTEST_CHECK_FALSE(searchPatternUsable("a[b", true));
+    const auto literal = findMatchColumns("a[b", "a[b", false, true);
+    DOCTEST_REQUIRE(literal.size() == 1u);
+    DOCTEST_CHECK_EQ(literal[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(literal[0].colEnd, 3);
+
+    // 超长模式（>128 字节）→ 退回子串；等长文本仍可命中
+    const std::string longPattern(kSearchPatternMaxBytes + 1, 'x');
+    DOCTEST_CHECK_FALSE(searchPatternUsable(longPattern, true));
+    const auto longLiteral = findMatchColumns(longPattern, longPattern, false, true);
+    DOCTEST_REQUIRE(longLiteral.size() == 1u);
+    DOCTEST_CHECK_EQ(longLiteral[0].colEnd, static_cast<int>(longPattern.size()));
+
+    // 单行超 8KB：正则不再执行，退回字面子串（"^h" 含元字符 → 找不到）
+    std::string longLine = "hit" + std::string(8193, ' ');
+    DOCTEST_CHECK(searchPatternUsable("^h", true));
+    DOCTEST_CHECK(findMatchColumns(longLine, "^h", false, true).empty());
+
+    // 关闭正则开关时同名模式按子串处理（对照）
+    const auto off = findMatchColumns("a[b", "a[b", false, false);
+    DOCTEST_REQUIRE(off.size() == 1u);
     return true;
 })

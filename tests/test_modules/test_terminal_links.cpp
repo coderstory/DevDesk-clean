@@ -234,3 +234,70 @@ REGISTER_TEST(terminalLinksWideAndBoxPrefixColumns,
     DOCTEST_CHECK_EQ(path[0].colEnd, 8);
     return true;
 })
+
+REGISTER_TEST(terminalLinksFileLineColumn,
+              "terminal links: path:line(:col) 解析（相对/绝对/~/盘符），target 只留路径", {
+    // 带斜杠相对路径 + 行号
+    const auto rel = findLinks("src/main.cpp:12");
+    DOCTEST_REQUIRE(rel.size() == 1);
+    DOCTEST_CHECK(rel[0].kind == LinkKind::Path);
+    DOCTEST_CHECK_EQ(rel[0].target, std::string("src/main.cpp"));
+    DOCTEST_CHECK_EQ(rel[0].line, 12);
+    DOCTEST_CHECK_EQ(rel[0].column, 0);
+    DOCTEST_CHECK_EQ(rel[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(rel[0].colEnd, 15);  // 12 字节路径 + ":12"
+
+    // 行 + 列：链接区间覆盖整段定位符，列按显示宽计
+    const auto rowcol = findLinks("at foo/bar.cpp:12:5 done");
+    DOCTEST_REQUIRE(rowcol.size() == 1);
+    DOCTEST_CHECK_EQ(rowcol[0].target, std::string("foo/bar.cpp"));
+    DOCTEST_CHECK_EQ(rowcol[0].line, 12);
+    DOCTEST_CHECK_EQ(rowcol[0].column, 5);
+    DOCTEST_CHECK_EQ(rowcol[0].colBegin, 3);
+    DOCTEST_CHECK_EQ(rowcol[0].colEnd, 19);
+    DOCTEST_CHECK(terminal::linkAtColumn(rowcol, 18) == &rowcol[0]); // 列号也在命中区
+    DOCTEST_CHECK(terminal::linkAtColumn(rowcol, 19) == nullptr);
+
+    // 绝对路径 / ~ 前缀同样支持定位后缀（原路径识别不回退）
+    const auto abs = findLinks("/tmp/x:99");
+    DOCTEST_REQUIRE(abs.size() == 1);
+    DOCTEST_CHECK_EQ(abs[0].target, std::string("/tmp/x"));
+    DOCTEST_CHECK_EQ(abs[0].line, 99);
+    DOCTEST_CHECK_EQ(abs[0].colEnd, 9);
+
+    const auto home = findLinks("~/a/b.rs:7");
+    DOCTEST_REQUIRE(home.size() == 1);
+    DOCTEST_CHECK_EQ(home[0].target, std::string("~/a/b.rs"));
+    DOCTEST_CHECK_EQ(home[0].line, 7);
+
+    // 盘符路径
+    const auto drive = findLinks("C:/Users/a:3:4");
+    DOCTEST_REQUIRE(drive.size() == 1);
+    DOCTEST_CHECK_EQ(drive[0].target, std::string("C:/Users/a"));
+    DOCTEST_CHECK_EQ(drive[0].line, 3);
+    DOCTEST_CHECK_EQ(drive[0].column, 4);
+    return true;
+})
+
+REGISTER_TEST(terminalLinksFileLineExclusions,
+              "terminal links: 无冒号相对路径 / 无斜杠 token / 路径尾数字歧义都不误判", {
+    // a/b 本身仍不算链接
+    DOCTEST_CHECK(findLinks("a/b").empty());
+    // 时间/比例这类无路径分隔符的 :数字 不算
+    DOCTEST_CHECK(findLinks("12:34").empty());
+    DOCTEST_CHECK(findLinks("foo:42").empty());
+    // 路径以数字结尾时单冒号按 line 解析（不吞掉路径里的数字当列号）
+    const auto trailingDigit = findLinks("src/a1:12");
+    DOCTEST_REQUIRE(trailingDigit.size() == 1);
+    DOCTEST_CHECK_EQ(trailingDigit[0].target, std::string("src/a1"));
+    DOCTEST_CHECK_EQ(trailingDigit[0].line, 12);
+    DOCTEST_CHECK_EQ(trailingDigit[0].column, 0);
+    // 尾巴句读不吞：区间止于定位号
+    const auto trailingColon = findLinks("src/a.cpp:12:5:");
+    DOCTEST_REQUIRE(trailingColon.size() == 1);
+    DOCTEST_CHECK_EQ(trailingColon[0].target, std::string("src/a.cpp"));
+    DOCTEST_CHECK_EQ(trailingColon[0].line, 12);
+    DOCTEST_CHECK_EQ(trailingColon[0].column, 5);
+    DOCTEST_CHECK_EQ(trailingColon[0].colEnd, 14);
+    return true;
+})

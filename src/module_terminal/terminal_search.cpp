@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <regex>
 
 #include "terminal_grid_widget.h"
 #include "terminal_text_util.h"
@@ -39,16 +40,79 @@ bool containsCaseInsensitive(const std::string& haystack, const std::string& nee
     return false;
 }
 
+std::regex_constants::syntax_option_type regexFlags(bool caseSensitive) {
+    return caseSensitive
+               ? std::regex_constants::ECMAScript
+               : (std::regex_constants::ECMAScript | std::regex_constants::icase);
+}
+
+// regex 按 wchar 单元匹配：UTF-8 多字节字符不能被 "." 拆开（字节级 regex 会
+// 命中半个字形，CJK 高亮错位）。unitStart 记每个 wchar 单元的字节起点，命中区间
+// 靠它换回字节偏移；Windows wchar_t 为 UTF-16，增补平面拆代理对（两单元同起点）。
+bool toWide(const std::string& text, std::wstring& out,
+            std::vector<size_t>* unitStart) {
+    out.clear();
+    if (unitStart) unitStart->clear();
+    for (size_t i = 0; i < text.size();) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        int len = 0;
+        uint32_t cp = 0;
+        if (c < 0x80) {
+            len = 1;
+            cp = c;
+        } else if ((c & 0xE0) == 0xC0) {
+            len = 2;
+            cp = c & 0x1F;
+        } else if ((c & 0xF0) == 0xE0) {
+            len = 3;
+            cp = c & 0x0F;
+        } else if ((c & 0xF8) == 0xF0) {
+            len = 4;
+            cp = c & 0x07;
+        } else {
+            return false;
+        }
+        if (i + static_cast<size_t>(len) > text.size()) return false;
+        for (int k = 1; k < len; ++k) {
+            const unsigned char cc = static_cast<unsigned char>(text[i + k]);
+            if ((cc & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        const auto emit = [&](wchar_t unit) {
+            if (unitStart) unitStart->push_back(i);
+            out.push_back(unit);
+        };
+        if (sizeof(wchar_t) == 2 && cp > 0xFFFF) {
+            const uint32_t v = cp - 0x10000;
+            emit(static_cast<wchar_t>(0xD800 + (v >> 10)));
+            emit(static_cast<wchar_t>(0xDC00 + (v & 0x3FF)));
+        } else {
+            emit(static_cast<wchar_t>(cp));
+        }
+        i += static_cast<size_t>(len);
+    }
+    return true;
+}
+
 } // namespace
 
-std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::string& needle) {
+bool searchPatternUsable(const std::string& pattern, bool regexMode) {
+    if (!regexMode) return true;
+    if (pattern.size() > kSearchPatternMaxBytes) return false;
+    std::wstring wide;
+    if (!toWide(pattern, wide, nullptr)) return false;
+    try {
+        std::wregex probe(wide);
+        return true;
+    } catch (const std::regex_error&) {
+        return false;
+    }
+}
+
+std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::string& needle,
+                                        bool caseSensitive, bool regexMode) {
     std::vector<MatchSpan> out;
     if (needle.empty() || text.empty() || text.size() < needle.size()) return out;
-    // 大小写不敏感（ASCII 折算）用等长小写副本做匹配，偏移与原文一致
-    std::string lowered = text;
-    for (char& c : lowered) c = asciiLower(c);
-    std::string needleLower = needle;
-    for (char& c : needleLower) c = asciiLower(c);
 
     // 每个字节偏移对应的终端列与前缀宽（命中起点/终点换算用）
     std::vector<int> colAtByte(text.size() + 1, 0);
@@ -66,15 +130,60 @@ std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::stri
     }
     colAtByte[text.size()] = col;
 
+    // 正则：模式/单行超限或编译失败 → 落回下方子串路径（不抛异常）
+    if (regexMode && text.size() <= kSearchLineMaxBytes &&
+        searchPatternUsable(needle, true)) {
+        std::wstring wideText;
+        std::wstring wideNeedle;
+        std::vector<size_t> unitStart;
+        if (toWide(text, wideText, &unitStart) &&
+            toWide(needle, wideNeedle, nullptr)) {
+            try {
+                const std::wregex re(wideNeedle, regexFlags(caseSensitive));
+                for (std::wsregex_iterator it(wideText.begin(), wideText.end(), re), end;
+                     it != end; ++it) {
+                    const std::wsmatch& m = *it;
+                    // 非重叠契约不变；零长命中不产生高亮段（行级匹配仍成立）
+                    if (m.length() == 0) continue;
+                    const size_t wBegin = static_cast<size_t>(m.position());
+                    const size_t wEnd = wBegin + static_cast<size_t>(m.length());
+                    const size_t beginByte = unitStart[wBegin];
+                    const size_t endByte =
+                        wEnd < unitStart.size() ? unitStart[wEnd] : text.size();
+                    const int colBegin = colAtByte[beginByte];
+                    const int colEnd = colAtByte[endByte];
+                    if (colEnd > colBegin) out.push_back({colBegin, colEnd});
+                }
+                return out;
+            } catch (const std::regex_error&) {
+                out.clear(); // 意外编译/匹配失败：按子串继续
+            }
+        }
+    }
+
+    // 子串：区分大小写直接用原文；否则等长小写副本做匹配（偏移与原文一致）
+    std::string lowered;
+    std::string needleLower;
+    const std::string* haystack = &text;
+    const std::string* pattern = &needle;
+    if (!caseSensitive) {
+        lowered = text;
+        for (char& c : lowered) c = asciiLower(c);
+        needleLower = needle;
+        for (char& c : needleLower) c = asciiLower(c);
+        haystack = &lowered;
+        pattern = &needleLower;
+    }
+
     size_t from = 0;
-    while (from + needleLower.size() <= lowered.size()) {
-        const size_t pos = lowered.find(needleLower, from);
+    while (from + pattern->size() <= haystack->size()) {
+        const size_t pos = haystack->find(*pattern, from);
         if (pos == std::string::npos) break;
-        const size_t endByte = pos + needleLower.size();
+        const size_t endByte = pos + pattern->size();
         const int colBegin = colAtByte[pos];
         const int colEnd = colAtByte[endByte];
         if (colEnd > colBegin) out.push_back({colBegin, colEnd});
-        from = pos + needleLower.size(); // 契约：互不重叠（"aaaa" 搜 "aa" → 0..2 / 2..4）
+        from = pos + pattern->size(); // 契约：互不重叠（"aaaa" 搜 "aa" → 0..2 / 2..4）
     }
     return out;
 }
@@ -82,10 +191,26 @@ std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::stri
 std::vector<int> collectMatchLines(
     const std::string& needle, int totalLines, int scrollbackCount,
     const std::function<bool(int, std::string&)>& scrollbackLine,
-    const platform::TerminalFrame& frame) {
+    const platform::TerminalFrame& frame, bool caseSensitive, bool regexMode) {
     std::vector<int> out;
     if (needle.empty() || totalLines <= 0) return out;
+    // 正则在循环外编译一次；编译失败/超长 → 全程子串
+    const bool useRegex = regexMode && searchPatternUsable(needle, true);
+    std::wregex re;
+    bool regexReady = false;
+    if (useRegex) {
+        std::wstring wideNeedle;
+        if (toWide(needle, wideNeedle, nullptr)) {
+            try {
+                re = std::wregex(wideNeedle, regexFlags(caseSensitive));
+                regexReady = true;
+            } catch (const std::regex_error&) {
+                // usable 已保证可编译；兜底退回子串
+            }
+        }
+    }
     std::string text;
+    std::wstring wideText;
     for (int line = 0; line < totalLines; ++line) {
         text.clear();
         if (line < scrollbackCount) {
@@ -100,9 +225,20 @@ std::vector<int> collectMatchLines(
                 &frame.cells[static_cast<size_t>(row) * frame.cols],
                 frame.cols, 0, frame.cols);
         }
-        if (containsCaseInsensitive(text, needle)) {
-            out.push_back(line);
+        bool hit = false;
+        if (regexReady && text.size() <= kSearchLineMaxBytes &&
+            toWide(text, wideText, nullptr)) {
+            try {
+                hit = std::regex_search(wideText, re);
+            } catch (const std::regex_error&) {
+                hit = caseSensitive ? text.find(needle) != std::string::npos
+                                    : containsCaseInsensitive(text, needle);
+            }
+        } else {
+            hit = caseSensitive ? text.find(needle) != std::string::npos
+                                : containsCaseInsensitive(text, needle);
         }
+        if (hit) out.push_back(line);
     }
     return out;
 }
@@ -124,13 +260,26 @@ void drawTerminalSearchBar(eui::Ui& ui, float pageW, float gridTop,
     constexpr float kInputW = 200.0f;
     constexpr float kCountW = 72.0f;
     constexpr float kStepW = 26.0f;
+    constexpr float kToggleW = 24.0f;
     constexpr float kCloseW = 28.0f;
     constexpr float kPad = 8.0f;
-    const float barW = kPad + kInputW + kPad + 2.0f * kStepW + kCountW + kCloseW + kPad;
     const float stepX0 = kPad + kInputW + kPad;
-    const float countX = stepX0 + 2.0f * kStepW;
+    const float caseX = stepX0 + 2.0f * kStepW + 4.0f;
+    const float regexX = caseX + kToggleW + 2.0f;
+    const float countX = regexX + kToggleW + 4.0f;
+    const float barW = countX + kCountW + kCloseW + kPad;
     const float x = std::max(12.0f, pageW - barW - 12.0f);
     const float y = gridTop + 8.0f;
+
+    // 查询/开关变更 → 命中态作废（下次 Enter 从视口顶行重扫）
+    const auto invalidate = [&st]() {
+        st.matchLine = -1;
+        st.matchOrdinal = 0;
+        st.matchCount = 0;
+        st.searched = false;
+        st.pendingStep = false;
+        st.regexFallback = false;
+    };
 
     ui.stack("term.search.bar")
         .position(x, y)
@@ -149,20 +298,18 @@ void drawTerminalSearchBar(eui::Ui& ui, float pageW, float gridTop,
                 .placeholder("搜索历史，Enter/↑↓ 切换")
                 .fontSize(core::theme::scaled(13.0f))
                 .theme(core::theme::componentTokens(t))
-                .onChange([&st](const std::string& v) {
+                .onChange([&st, invalidate](const std::string& v) {
                     st.query = v;
-                    // 查询变 → 命中态作废（下次 Enter 从视口顶行重扫）
-                    st.matchLine = -1;
-                    st.matchOrdinal = 0;
-                    st.matchCount = 0;
-                    st.searched = false;
+                    invalidate();
                 })
                 .onEnter([&st] { st.pendingStep = true; })
                 .onCancel(onClose)
                 .build();
             // 命中计数：未搜过留空；无匹配/第几处。右对齐省字面拼接宽度重算。
             std::string count;
-            if (st.searched && !st.query.empty()) {
+            if (st.regexFallback) {
+                count = "回退子串";
+            } else if (st.searched && !st.query.empty()) {
                 count = st.matchCount > 0
                     ? std::to_string(st.matchOrdinal) + "/" +
                           std::to_string(st.matchCount)
@@ -209,6 +356,49 @@ void drawTerminalSearchBar(eui::Ui& ui, float pageW, float gridTop,
                 .verticalAlign(eui::VerticalAlign::Center)
                 .color(t.colors.textSecondary)
                 .build();
+            // 大小写 / 正则开关：点击翻转状态并作废命中态（纯状态，Enter 才重扫）
+            ui.rect("term.search.case.bg")
+                .position(caseX, (kBarH - 24.0f) * 0.5f)
+                .size(kToggleW, 24.0f)
+                .radius(6.0f)
+                .states(st.caseSensitive ? t.colors.primarySoftBg
+                                         : core::Color{0.0f, 0.0f, 0.0f, 0.0f},
+                        t.colors.hover, t.colors.primarySoftBg)
+                .onClick([&st, invalidate] {
+                    st.caseSensitive = !st.caseSensitive;
+                    invalidate();
+                })
+                .build();
+            ui.text("term.search.case.icon")
+                .position(caseX, (kBarH - 24.0f) * 0.5f)
+                .size(kToggleW, 24.0f)
+                .text("Aa")
+                .fontSize(core::theme::scaled(12.0f))
+                .horizontalAlign(eui::HorizontalAlign::Center)
+                .verticalAlign(eui::VerticalAlign::Center)
+                .color(st.caseSensitive ? t.colors.primaryText : t.colors.textTertiary)
+                .build();
+            ui.rect("term.search.regex.bg")
+                .position(regexX, (kBarH - 24.0f) * 0.5f)
+                .size(kToggleW, 24.0f)
+                .radius(6.0f)
+                .states(st.regexMode ? t.colors.primarySoftBg
+                                     : core::Color{0.0f, 0.0f, 0.0f, 0.0f},
+                        t.colors.hover, t.colors.primarySoftBg)
+                .onClick([&st, invalidate] {
+                    st.regexMode = !st.regexMode;
+                    invalidate();
+                })
+                .build();
+            ui.text("term.search.regex.icon")
+                .position(regexX, (kBarH - 24.0f) * 0.5f)
+                .size(kToggleW, 24.0f)
+                .text(".*")
+                .fontSize(core::theme::scaled(12.0f))
+                .horizontalAlign(eui::HorizontalAlign::Center)
+                .verticalAlign(eui::VerticalAlign::Center)
+                .color(st.regexMode ? t.colors.primaryText : t.colors.textTertiary)
+                .build();
             ui.text("term.search.count")
                 .position(countX, 0.0f)
                 .size(kCountW, kBarH)
@@ -217,9 +407,11 @@ void drawTerminalSearchBar(eui::Ui& ui, float pageW, float gridTop,
                 .lineHeight(kBarH)
                 .horizontalAlign(eui::HorizontalAlign::Right)
                 .verticalAlign(eui::VerticalAlign::Center)
-                .color(st.searched && st.matchCount == 0 && !st.query.empty()
-                           ? t.colors.errorText
-                           : t.colors.textTertiary)
+                .color(st.regexFallback
+                           ? t.colors.warningText
+                           : (st.searched && st.matchCount == 0 && !st.query.empty()
+                                  ? t.colors.errorText
+                                  : t.colors.textTertiary))
                 .build();
             // 关闭钮（Esc 同效，走 input onCancel）
             ui.rect("term.search.close.bg")

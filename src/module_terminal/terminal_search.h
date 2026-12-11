@@ -27,22 +27,35 @@ struct TerminalSearchState {
     //（scrollback 增长后 compose 期捕获的 totalLines 已过期，P3-2 同款坑）。
     bool pendingStep = false;
     int stepDirection = 1;    // +1 下一处 / -1 上一处（搜索条 ↑↓ 钮或 Shift+Enter）
+    bool caseSensitive = false; // 区分大小写开关（纯状态，默认不区分）
+    bool regexMode = false;     // 正则开关；非法/超长模式退回子串
+    bool regexFallback = false; // 最近一次搜索已退回子串（搜索条提示）
 };
+
+// 正则输入护栏：模式 ≤128 字节且能编译。非法/超长 → 匹配函数退回子串。
+constexpr size_t kSearchPatternMaxBytes = 128;
+constexpr size_t kSearchLineMaxBytes = 8 * 1024; // 正则单行文本上限（超限退回子串）
+bool searchPatternUsable(const std::string& pattern, bool regexMode);
 
 // 一行文本里所有命中位置的「列区间」（终端格坐标，宽字按显示宽 2 计）。
 // 用于子串高亮：返回 [colBegin, colEnd) 升序、互不重叠的段。
+// caseSensitive=false 时 ASCII 大小写折半；regexMode=true 走 std::wregex（UTF-8 按字符，"." 不拆多字节；模式/单行
+// 超限或编译失败退回子串），regex 零长命中跳过高亮（行级匹配仍算命中）。
 struct MatchSpan {
     int colBegin;
     int colEnd;
 };
-std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::string& needle);
+std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::string& needle,
+                                        bool caseSensitive = false,
+                                        bool regexMode = false);
 
 // 收集全部命中行（升序）。大小写不敏感（ASCII 折算，避免 locale 依赖）。
 // needle 空 / totalLines ≤ 0 → 空。scrollbackLine 取不到的行按空串参与匹配。
 std::vector<int> collectMatchLines(
     const std::string& needle, int totalLines, int scrollbackCount,
     const std::function<bool(int, std::string&)>& scrollbackLine,
-    const platform::TerminalFrame& frame);
+    const platform::TerminalFrame& frame, bool caseSensitive = false,
+    bool regexMode = false);
 
 // 命中行滚到视口垂直居中 → 回滚偏移；钳 [0, maxOffset]（maxOffset=scrollbackCount）。
 int scrollOffsetToCenter(int matchLine, int totalLines, int viewRows, int maxOffset);

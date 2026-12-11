@@ -212,6 +212,14 @@ private:
     int lastViewCols_ = 0;  // 上帧可视列数（同上）
     // M2 Task 8：链接悬停 + 鼠标上报路由态
     bool linkHoverHand_ = false;   // 悬停命中链接且按住快捷修饰键（光标 Hand 判据，跨帧）
+    bool linkHover_ = false;       // 悬停命中链接（下划线判据，跨帧）
+    int hoverLinkRow_ = -1;        // 悬停命中的可视行/列（下划线绘制重算用）
+    int hoverLinkCol_ = -1;
+    // 选区文本签名：TUI 原地重绘（文档顶不动但内容变）时旧行列失效 → 清选区
+    uint64_t lastSelSig_ = 0;
+    bool hasSelSig_ = false;
+    int lastSelTop_ = 0;     // 上帧选中可见行区间（区间自身变了 = 用户改选区，不清）
+    int lastSelBottom_ = 0;
     bool modShift_ = false;        // 最近一次键盘/指针事件的 Shift 位（ScrollEvent 不带修饰键）
     int reportedButton_ = -1;      // 已上报给应用的按下键（左0/中1/右2；-1=无），保证 release 配对
     int hoverRow_ = 0;             // 最近指针所在 cell（滚轮上报没有坐标，取最近值）

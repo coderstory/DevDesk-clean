@@ -212,6 +212,38 @@ bool buildSelectionText(const SessionController& controller, const TerminalInput
     return true;
 }
 
+// 选中可见行的文本签名（FNV-1a）：TUI 每帧原地重绘时行列不变但内容可能全换，
+// 旧选区指向的已不是原文 → 调用方据此清选区。只扫可见段，不碰整段历史。
+uint64_t selectionVisibleSignature(const SessionController& controller,
+                                   const TerminalInputRouter& input, int startLine,
+                                   int scrollbackCount, const platform::TerminalFrame& frame,
+                                   int viewRows) {
+    if (!input.hasSelection() || viewRows <= 0) return 0;
+    const int top =
+        std::clamp(std::min(input.anchor().row, input.head().row), 0, viewRows - 1);
+    const int bottom =
+        std::clamp(std::max(input.anchor().row, input.head().row), 0, viewRows - 1);
+    uint64_t h = 1469598103934665603ull;
+    std::string text;
+    for (int r = top; r <= bottom; ++r) {
+        const int line = startLine + r;
+        text.clear();
+        if (line < scrollbackCount) {
+            (void)controller.activeScrollbackLine(line, text);
+        } else {
+            const int fr = line - scrollbackCount;
+            if (fr >= 0 && fr < frame.rows && !frame.cells.empty() && frame.cols > 0) {
+                text = rowSliceText(
+                    &frame.cells[static_cast<size_t>(fr) * frame.cols], frame.cols, 0,
+                    frame.cols);
+            }
+        }
+        for (unsigned char c : text) h = (h ^ c) * 1099511628211ull;
+        h = (h ^ 0xFFull) * 1099511628211ull; // 行边界，防跨行拼接碰撞
+    }
+    return h;
+}
+
 } // namespace
 
 namespace {
@@ -505,6 +537,9 @@ GridLayout TerminalPage::compose(
         // tabScroll_ 不清（P3-3）：TAB 栏横滚是栏视口态非会话态，切会话保位
         lastActiveIndex_ = controller.activeIndex();
         input_.reset();
+        hasSelSig_ = false;
+        linkHover_ = false;
+        linkHoverHand_ = false;
         newOutputPending_ = false;
         dragEdgeDir_ = 0;
         lastOutputAtMs_ = 0;
@@ -752,13 +787,17 @@ GridLayout TerminalPage::compose(
             search_.matchLine = -1;
             search_.matchOrdinal = 0;
             search_.matchCount = 0;
+            search_.regexFallback = false;
         } else {
+            // 正则开关但模式非法/超长：匹配函数已退回子串，这里置提示位
+            search_.regexFallback =
+                search_.regexMode && !searchPatternUsable(search_.query, true);
             const auto matches = collectMatchLines(
                 search_.query, totalLines, sb,
                 [&controller](int idx, std::string& out) {
                     return controller.activeScrollbackLine(idx, out);
                 },
-                frame);
+                frame, search_.caseSensitive, search_.regexMode);
             search_.matchCount = static_cast<int>(matches.size());
             if (matches.empty()) {
                 search_.matchLine = -1;
@@ -872,6 +911,7 @@ GridLayout TerminalPage::compose(
                     pushed >= lastDocTotalPushed_;
                 if (!sameSession) {
                     input_.clear();  // 旧会话/旧内容的选区跨身份无意义
+                    hasSelSig_ = false;
                 } else if (!frameReflow && docTop != lastDocTop_ && input_.hasSelection()) {
                     input_.shiftRows(static_cast<int>(lastDocTop_ - docTop));
                 }
@@ -880,6 +920,33 @@ GridLayout TerminalPage::compose(
                     const int startLine =
                         viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                     input_.clipRows(-startLine, totalLines - 1 - startLine);
+                    if (input_.hasSelection()) {
+                        const uint64_t sig = selectionVisibleSignature(
+                            controller, input_, startLine, sb, frame, layout.rows);
+                        const int selTop = std::clamp(
+                            std::min(input_.anchor().row, input_.head().row), 0,
+                            layout.rows - 1);
+                        const int selBottom = std::clamp(
+                            std::max(input_.anchor().row, input_.head().row), 0,
+                            layout.rows - 1);
+                        // 文档顶/尺寸/选区行区间都没变（未滚动、未缩放、未改选区）但文本
+                        // 变了 = TUI 原地重绘，旧行列已不指向原文 → 清选区，避免复制错内容。
+                        if (hasSelSig_ && !frameReflow && docTop == lastDocTop_ &&
+                            selTop == lastSelTop_ && selBottom == lastSelBottom_ &&
+                            sig != lastSelSig_) {
+                            input_.clear();
+                            hasSelSig_ = false;
+                        } else {
+                            lastSelSig_ = sig;
+                            lastSelTop_ = selTop;
+                            lastSelBottom_ = selBottom;
+                            hasSelSig_ = input_.hasSelection();
+                        }
+                    } else {
+                        hasSelSig_ = false;
+                    }
+                } else {
+                    hasSelSig_ = false;
                 }
                 lastDocTop_ = docTop;
                 lastDocTitleNumber_ = act->titleNumber;
@@ -1052,8 +1119,9 @@ GridLayout TerminalPage::compose(
                 .tabStop(false)
                 // M2 Task 8②：指针离开网格 → 撤销链接 Hand 判据（光标回 IBeam）
                 .onHover([this](bool hovered) {
-                    if (!hovered && linkHoverHand_) {
+                    if (!hovered && (linkHoverHand_ || linkHover_)) {
                         linkHoverHand_ = false;
+                        linkHover_ = false;
                         ::core::platform::requestUiUpdate();
                     }
                 })
@@ -1141,13 +1209,20 @@ GridLayout TerminalPage::compose(
                     modShift_ = e.modifiers.shift;
                     hoverRow_ = row;
                     hoverCol_ = col;
-                    // M2 Task 8②：悬停链接 + Cmd/Ctrl → Hand（光标形状按帧取，翻转才请求重绘）
+                    // M2 Task 8②：悬停链接 → 下划线；按住快捷修饰键 → Hand 光标
+                    bool hoverLink = false;
                     bool hand = false;
-                    if (e.modifiers.shortcut() && row >= 0 && row < layout.rows) {
-                        const std::vector<LinkSpan> links = findLinks(lineTextAtVisibleRow(row));
-                        hand = linkAtColumn(links, col) != nullptr;
+                    if (row >= 0 && row < layout.rows) {
+                        const std::vector<LinkSpan> links =
+                            findLinks(lineTextAtVisibleRow(row));
+                        hoverLink = linkAtColumn(links, col) != nullptr;
+                        hand = hoverLink && e.modifiers.shortcut();
                     }
-                    if (hand != linkHoverHand_) {
+                    const bool hoverChanged = hoverLink != linkHover_;
+                    linkHover_ = hoverLink;
+                    hoverLinkRow_ = hoverLink ? row : -1;
+                    hoverLinkCol_ = hoverLink ? col : -1;
+                    if (hoverChanged || hand != linkHoverHand_) {
                         linkHoverHand_ = hand;
                         ::core::platform::requestUiUpdate();
                     }
@@ -1538,7 +1613,9 @@ GridLayout TerminalPage::compose(
                             &frame.cells[static_cast<size_t>(frameRow) * frame.cols],
                             frame.cols, 0, frame.cols);
                     }
-                    const auto spans = findMatchColumns(lineText, search_.query);
+                    const auto spans = findMatchColumns(lineText, search_.query,
+                                                        search_.caseSensitive,
+                                                        search_.regexMode);
                     for (size_t k = 0; k < spans.size(); ++k) {
                         const float x = gridCellX(static_cast<float>(spans[k].colBegin) * cellW);
                         const float w =
@@ -1549,6 +1626,37 @@ GridLayout TerminalPage::compose(
                             .color(Color{t.colors.warning.r, t.colors.warning.g,
                                          t.colors.warning.b, t.isDark ? 0.34f : 0.24f});
                     }
+                }
+            }
+
+            // 层 3.8：悬停链接下划线（1px，链接色）。命中区按当前帧文本重算——内容
+            // 变了就自然不画，绝不指向旧位置。
+            if (linkHover_ && hoverLinkRow_ >= 0 && hoverLinkRow_ < layout.rows &&
+                act != nullptr && layout.rows > 0) {
+                const int startLine =
+                    viewportStartLine(totalLines, layout.rows, act->scrollOffset);
+                const int line = startLine + hoverLinkRow_;
+                std::string lineText;
+                if (line < sb) {
+                    (void)controller.activeScrollbackLine(line, lineText);
+                } else {
+                    const int frameRow = line - sb;
+                    if (frameRow >= 0 && frameRow < frame.rows && !frame.cells.empty() &&
+                        frame.cols > 0) {
+                        lineText = rowSliceText(
+                            &frame.cells[static_cast<size_t>(frameRow) * frame.cols],
+                            frame.cols, 0, frame.cols);
+                    }
+                }
+                const auto links = findLinks(lineText);
+                if (const LinkSpan* link = linkAtColumn(links, hoverLinkCol_)) {
+                    ui.rect("term.link.underline")
+                        .position(gridCellX(static_cast<float>(link->colBegin) * cellW),
+                                  gridTop + static_cast<float>(hoverLinkRow_) * cellH +
+                                      cellH - 1.0f)
+                        .size(static_cast<float>(link->colEnd - link->colBegin) * cellW,
+                              1.0f)
+                        .color(t.colors.primaryText);
                 }
             }
 

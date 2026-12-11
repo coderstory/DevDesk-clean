@@ -223,3 +223,129 @@ REGISTER_TEST(terminalPageMaxScrollOffset,
     DOCTEST_CHECK_EQ(maxScrollOffsetFor(-5, 24, 0), 23);
     return true;
 })
+
+// ---- P1：TUI 每帧原地重绘时选区内容已被改写 → 清选区 ----
+namespace {
+
+class RewriteFakeHandle : public platform::TerminalSessionHandle {
+public:
+    core::Result<void> write(const uint8_t*, int32_t, bool) override {
+        return core::Result<void>::ok();
+    }
+    core::Result<void> resize(const platform::TerminalSize&) override {
+        return core::Result<void>::ok();
+    }
+    void terminate() override {}
+    bool exited(int32_t* code) override {
+        *code = 0;
+        return false;
+    }
+    platform::TerminalFrame poll() override { return frame; }
+    int pendingGeneration() override { return generation; }
+    int scrollbackCount() override { return 0; }
+    bool scrollbackLine(int, std::string&) override { return false; }
+    bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
+                       std::string& out) override {
+        if (frame.cols <= 0 || frame.rows <= 0 || frame.cells.empty()) return false;
+        if (rowStart < 0 || rowEnd < rowStart || rowEnd >= frame.rows) return false;
+        std::string text;
+        for (int r = rowStart; r <= rowEnd; ++r) {
+            const int c0 = (r == rowStart) ? std::max(0, colStart) : 0;
+            const int c1 = (r == rowEnd) ? std::min(frame.cols - 1, colEnd)
+                                         : frame.cols - 1;
+            if (c1 < c0) return false;
+            for (int c = c0; c <= c1; ++c)
+                text.push_back(static_cast<char>(
+                    frame.cells[static_cast<size_t>(r) * frame.cols + c].cp));
+            if (r != rowEnd) text.push_back('\n');
+        }
+        out = std::move(text);
+        return true;
+    }
+
+    platform::TerminalFrame frame;
+    int generation = 1;
+};
+
+class RewriteFakeBackend : public platform::TerminalBackend {
+public:
+    core::Result<std::unique_ptr<platform::TerminalSessionHandle>> spawn(
+        const std::string&, const platform::TerminalSize&, const std::string&) override {
+        auto h = std::make_unique<RewriteFakeHandle>();
+        h->frame.rows = 10;
+        h->frame.cols = 40;
+        h->frame.cells.resize(static_cast<size_t>(10) * 40);
+        for (auto& cell : h->frame.cells) {
+            cell.cp = 'a';
+            cell.width = 1;
+        }
+        last = h.get();
+        return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(
+            std::move(h));
+    }
+    bool available() const override { return true; }
+    const char* unavailableReason() const override { return ""; }
+
+    RewriteFakeHandle* last = nullptr;
+};
+
+} // namespace
+
+REGISTER_TEST(terminalPageSelectionRewriteClears,
+              "terminal page: TUI 原地重绘（同文档顶、同尺寸）改写选中行 → 选区清空", {
+    RewriteFakeBackend backend;
+    terminal::SessionController ctrl;
+    ctrl.setBackend(&backend);
+    DOCTEST_REQUIRE(ctrl.startSession() == 0);
+    terminal::TerminalSettings settings;
+    terminal::TerminalPage page;
+    eui::Screen screen;
+    screen.width = 960.0f;
+    screen.height = 640.0f;
+
+    terminal::GridLayout layout{};
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        layout = page.compose(
+            ui, screen, ctrl, [](const uint8_t*, int32_t) {},
+            [](const std::string&, bool) {}, [](const std::string&) {}, settings);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    eui::Ui ui1;
+    compose(ui1, "sel_rewrite_0");
+    const core::dsl::Element* input = ui1.find("term.input");
+    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE(input->onPress != nullptr);
+    DOCTEST_REQUIRE(input->onMove != nullptr);
+    DOCTEST_REQUIRE(layout.cellW > 0.0f && layout.cellH > 0.0f && layout.rows > 3);
+
+    const eui::Rect rect{input->frame.x, input->frame.y, input->frame.width,
+                         input->frame.height};
+    const float padL = static_cast<float>(terminal::kTerminalGridPadLeft);
+    eui::PointerEvent ev{};
+    ev.space = eui::PointerSpace::Logical;
+    ev.scale = 1.0f;
+    ev.button = eui::PointerButton::Left;
+    ev.x = padL + 0.5f * layout.cellW;
+    ev.y = input->frame.y + 2.5f * layout.cellH;
+    input->onPress(ev, rect);
+    ev.x = padL + 5.5f * layout.cellW;
+    ev.buttons = eui::PointerButtons(eui::PointerButton::Left);
+    input->onMove(ev, rect);
+    DOCTEST_CHECK(page.hasSelection());
+
+    // 第一帧记录选区可见行签名（选区已建立、文档顶与尺寸稳定）
+    eui::Ui ui2;
+    compose(ui2, "sel_rewrite_1");
+    DOCTEST_CHECK(page.hasSelection());
+
+    // TUI 原地重绘：同文档顶/同尺寸，但选中行首字符变了 → 旧行列失效
+    backend.last->frame.cells[2 * 40 + 0].cp = 'z';
+    backend.last->generation++;
+    eui::Ui ui3;
+    compose(ui3, "sel_rewrite_2");
+    DOCTEST_CHECK_FALSE(page.hasSelection());
+    return true;
+})

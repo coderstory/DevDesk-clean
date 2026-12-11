@@ -479,8 +479,9 @@ int main(int argc, char* argv[]) {
     }
     check(bar != nullptr, "S1 搜索条存在（term.search.bar，经 Cmd/Ctrl+F 或降级钮打开）");
     if (bar != nullptr) {
-        check(approxEq(bar->frame.width, 376.0f, 0.5f),
-              "S2 搜索条宽 = 376（实测=" + std::to_string(bar->frame.width) + "）");
+        check(approxEq(bar->frame.width, 434.0f, 0.5f),
+              "S2 搜索条宽 = 434（两条开关钮入列；实测=" +
+                  std::to_string(bar->frame.width) + "）");
         check(approxEq(pageW - (bar->frame.x + bar->frame.width), 12.0f, 1.0f),
               "S3 搜索条右缘距页宽 12（实测=" +
                   std::to_string(pageW - (bar->frame.x + bar->frame.width)) + "）");
@@ -492,6 +493,12 @@ int main(int argc, char* argv[]) {
               "S6 命中计数在（term.search.count）");
         check(uiPtr->find("term.search.close.bg") != nullptr,
               "S7 关闭钮在（term.search.close.bg）");
+        check(uiPtr->find("term.search.case.bg") != nullptr &&
+                  uiPtr->find("term.search.regex.bg") != nullptr,
+              "S8 区分大小写/正则开关在（term.search.case.bg / regex.bg）");
+        check(uiPtr->find("term.search.case.icon") != nullptr &&
+                  uiPtr->find("term.search.regex.icon") != nullptr,
+              "S9 开关标签在（Aa / .*）");
     } else {
         dumpIdsContaining(*uiPtr, "search");
     }
