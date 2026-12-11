@@ -23,6 +23,17 @@ std::wstring utf8ToWide(const std::string& s) {
     return w;
 }
 
+std::string wideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                                      nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n,
+                        nullptr, nullptr);
+    return s;
+}
+
 int CALLBACK collectFixedPitchFamily(const LOGFONTW* logFont, const TEXTMETRICW* metrics,
                                      DWORD, LPARAM lParam) {
     if (logFont == nullptr || metrics == nullptr) return 1;
