@@ -42,6 +42,9 @@ constexpr int32_t kMaxRows = 240;
 constexpr int32_t kCellCapacity = kMaxCols * kMaxRows;
 // Corta ImagePlacementTable 上限 256 placements；镜像缓冲留一倍余量（超限桥返回 -1）。
 constexpr size_t kMaxImagePlacements = 512;
+// Corta CommandRecordStore.defaultCapacity（未传 commandHistoryLimit 时的会话容量）；
+// 镜像缓冲同值，两侧镜像常量见 Swift CommandRecordStore.defaultCapacity。
+constexpr size_t kMaxCommandRecords = 512;
 
 // SGR 鼠标编码（xterm ?1006）：`ESC [ < Cb ; Cx ; Cy {M|m}`，坐标 **1 基**。
 // final='m' 表示松开，'M' 表示按下/移动/滚轮（与 X10 的「松开永远 Cb=3」不同）。
@@ -101,6 +104,8 @@ struct SwiftBridgeSession::Impl {
     // 内联图片放置表缓冲（核心上限 256 placements；512 留余量）与字节复制缓冲。
     std::vector<CortaBridge::BridgeImagePlacement> placementBuf;
     std::vector<uint8_t> imageBuf;
+    // 命令记录镜像缓冲（Corta 默认容量 512，见 kMaxCommandRecords）。
+    std::vector<CortaBridge::BridgeCommandRecord> commandRecordBuf;
     bool resizeWarned = false;
     // 鼠标上报的按下配对与移动去重。SGR Cb 只有单按钮位（多键同时按下无编码），
     // 故按按钮逐个配对；release 只对「上报过的按下」发，避免应用卡在按下态。
@@ -426,6 +431,29 @@ void SwiftBridgeSession::imagePlacements(std::vector<TerminalImagePlacement>& ou
         o.pixelWidth = p.getPixelWidth();
         o.pixelHeight = p.getPixelHeight();
         o.generation = static_cast<uint64_t>(p.getGeneration());
+    }
+}
+
+void SwiftBridgeSession::commandRecords(std::vector<TerminalCommandRecord>& out) {
+    out.clear();
+    if (!impl_ || impl_->session.isNone()) return;
+    if (impl_->commandRecordBuf.size() != kMaxCommandRecords) {
+        impl_->commandRecordBuf.resize(kMaxCommandRecords,
+                                       CortaBridge::BridgeCommandRecord::init());
+    }
+    const int32_t n = impl_->session.getSome().commandRecords(
+        impl_->commandRecordBuf.data(), static_cast<int32_t>(impl_->commandRecordBuf.size()));
+    if (n <= 0) return;  // 0 = 无记录；-1 = 超缓冲（容量镜像 512，不发生）
+    out.resize(static_cast<size_t>(n));
+    for (int32_t i = 0; i < n; ++i) {
+        const CortaBridge::BridgeCommandRecord& r =
+            impl_->commandRecordBuf[static_cast<size_t>(i)];
+        TerminalCommandRecord& o = out[static_cast<size_t>(i)];
+        o.id = r.getId();
+        o.promptRow = r.getPromptRow();
+        o.outputStartRow = r.getOutputStartRow();
+        o.endRow = r.getEndRow();
+        o.exitStatus = r.getExitStatus();
     }
 }
 

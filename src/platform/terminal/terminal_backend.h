@@ -54,6 +54,20 @@ struct TerminalFrame {
     std::vector<TerminalCell> cells;
 };
 
+// OSC 133 命令记录可选字段的无值哨兵（outputStartRow / endRow / exitStatus 共用）。
+// endRow = 哨兵即命令仍在运行；exitStatus = 哨兵即无状态（didFail 判据见页面）。
+constexpr int32_t kTerminalCommandNoValue = -0x7fffffff - 1;
+
+// shell 集成命令记录（mac=Corta 解析 OSC 133；Windows libvterm 无 OSC133 → 空表）。
+// 行号 = 文档绝对行（回滚与当前屏同一坐标系；裁旧/reflow 由引擎重映射）。
+struct TerminalCommandRecord {
+    int32_t id = 0;
+    int32_t promptRow = 0;
+    int32_t outputStartRow = kTerminalCommandNoValue;
+    int32_t endRow = kTerminalCommandNoValue;
+    int32_t exitStatus = kTerminalCommandNoValue;
+};
+
 // 一帧的一致性读取包（bug：frame 与回滚计数分两次取，接缝处会跨 generation 混源——
 // 大输出时上滚视口整块跳行/重复）。同一后端锁/同一快照内一次取齐。
 struct TerminalReadSnapshot {
@@ -124,6 +138,8 @@ public:
     // 当前屏内联图片放置表（只读）。mac 桥与 readSnapshot 从同一代际快照导出；
     // 默认空 = 该后端无内联图片能力（Windows libvterm 没有图片通道）。
     virtual void imagePlacements(std::vector<TerminalImagePlacement>& out) { out.clear(); }
+    // OSC 133 命令记录（旧→新）。默认空 = 该后端无命令记录能力（Windows libvterm）。
+    virtual void commandRecords(std::vector<TerminalCommandRecord>& out) { out.clear(); }
     // 图片原始编码字节（PNG/JPEG/raw RGB）。false = 无此图/该后端无图片能力。
     virtual bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out) {
         (void)imageID;

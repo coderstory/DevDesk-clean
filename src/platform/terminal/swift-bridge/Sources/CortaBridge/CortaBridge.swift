@@ -52,6 +52,18 @@ public struct BridgeImagePlacement {
     public init() {}
 }
 
+/// OSC 133 命令记录 POD（C++ 侧 platform::TerminalCommandRecord 同布局）。
+/// 行号 = 文档绝对行（回滚+当前屏同一坐标系，裁旧/reflow 由核重映射）。
+/// 三个可选字段用 Int32.min 哨兵：endRow 无值 = 仍在运行；exitStatus 无值 = 无状态。
+public struct BridgeCommandRecord {
+    public var id: Int32 = 0
+    public var promptRow: Int32 = 0
+    public var outputStartRow: Int32 = Int32.min
+    public var endRow: Int32 = Int32.min
+    public var exitStatus: Int32 = Int32.min
+    public init() {}
+}
+
 /// 可视网格容量上限 640 列 × 240 行 = 153600 cell。
 /// bug508 起因：旧上限 200×60=12000 在 4K 外接屏或 12px 小字号下（列数 ≈550）整帧丢弃 → 白屏；
 /// 新上限按 640×240 覆盖 6K 屏 + 小字号余量，镜像缓冲常驻增量 ≈3MB（五维预算内）。
@@ -396,6 +408,24 @@ public final class CortaBridgeSession: @unchecked Sendable {
             }
         }
         return Int32(bytes.count)
+    }
+
+    /// OSC 133 命令记录（旧→新）。capacity 不足返回 -1（不部分拷贝）。
+    /// 三个可选字段用 Int32.min 哨兵；endRow 无值 = 仍在运行。
+    public func commandRecords(_ out: UnsafeMutableRawPointer, capacity: Int32) -> Int32 {
+        let records = Array(session.commandRecords.recordsInOrder)
+        guard records.count <= Int(capacity) else { return -1 }
+        let outPtr = out.assumingMemoryBound(to: BridgeCommandRecord.self)
+        for (i, r) in records.enumerated() {
+            var row = BridgeCommandRecord()
+            row.id = Int32(clamping: r.id)
+            row.promptRow = Int32(clamping: r.promptRow)
+            row.outputStartRow = r.outputStartRow.map { Int32(clamping: $0) } ?? Int32.min
+            row.endRow = r.endRow.map { Int32(clamping: $0) } ?? Int32.min
+            row.exitStatus = r.exitStatus.map { Int32(clamping: $0) } ?? Int32.min
+            outPtr[i] = row
+        }
+        return Int32(records.count)
     }
 
     private func fillCells(

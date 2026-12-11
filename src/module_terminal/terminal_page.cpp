@@ -57,15 +57,70 @@ int viewportStartLine(int totalLines, int viewRows, int scrollOffset) {
     return std::max(0, totalLines - viewRows - scrollOffset);
 }
 
-int64_t documentTopLine(uint64_t totalPushed, int scrollbackCount, int totalLines,
-                        int viewRows, int scrollOffset) {
+int64_t documentBaseLine(uint64_t totalPushed, int scrollbackCount) {
     const int64_t sb = std::max(0, scrollbackCount);
     // shortcut: 后端未接 totalPushed（默认 0，值 < count）时 base 取 0——历史裁旧不可感知，
     // 待后端全面接入后自然生效，无需改调用方。
-    const int64_t base = static_cast<int64_t>(totalPushed) >= sb
-                             ? static_cast<int64_t>(totalPushed) - sb
-                             : 0;
-    return base + viewportStartLine(totalLines, viewRows, scrollOffset);
+    return static_cast<int64_t>(totalPushed) >= sb ? static_cast<int64_t>(totalPushed) - sb : 0;
+}
+
+int64_t documentTopLine(uint64_t totalPushed, int scrollbackCount, int totalLines,
+                        int viewRows, int scrollOffset) {
+    return documentBaseLine(totalPushed, scrollbackCount) +
+           viewportStartLine(totalLines, viewRows, scrollOffset);
+}
+
+CommandRowRange commandOutputRowRange(const platform::TerminalCommandRecord& record,
+                                      int64_t fallbackEndRowExclusive) {
+    CommandRowRange out;
+    const int64_t start = record.outputStartRow == platform::kTerminalCommandNoValue
+                              ? static_cast<int64_t>(record.promptRow) + 1
+                              : static_cast<int64_t>(record.outputStartRow);
+    // Corta `endRow` / running fallback 都是「输出结束后的下一行」（排他），
+    // 复制区间要含最后一行输出 → end = 排他端 − 1。
+    const int64_t endExclusive =
+        record.endRow == platform::kTerminalCommandNoValue
+            ? fallbackEndRowExclusive
+            : static_cast<int64_t>(record.endRow);
+    if (endExclusive <= start) return out;
+    out.begin = start;
+    out.end = endExclusive - 1;
+    out.valid = true;
+    return out;
+}
+
+int jumpCommandOffset(const std::vector<platform::TerminalCommandRecord>& records,
+                      int64_t currentDocLine, int direction, int64_t totalDocLines,
+                      int viewRows, int maxOffset) {
+    if (viewRows <= 0 || maxOffset < 0 || direction == 0) return -1;
+    int64_t target = platform::kTerminalCommandNoValue;
+    if (direction < 0) {
+        // 记录按 promptRow 升序：取中心线之上最近的一条。
+        for (const auto& r : records) {
+            if (r.promptRow < currentDocLine) target = r.promptRow;
+            else break;
+        }
+    } else {
+        // 中心线之下最近的一条（运行中的命令同样是有效目标：可跳去看它的输出）。
+        for (const auto& r : records) {
+            if (r.promptRow > currentDocLine) {
+                target = r.promptRow;
+                break;
+            }
+        }
+    }
+    if (target == platform::kTerminalCommandNoValue) return -1;
+    const int64_t offset = totalDocLines - viewRows / 2 - target;
+    return static_cast<int>(std::clamp<int64_t>(offset, 0, maxOffset));
+}
+
+bool commandFailMarkY(int64_t docRow, int64_t totalDocLines, float trackH, float& outY) {
+    if (totalDocLines <= 0 || trackH <= 0.0f) return false;
+    if (docRow < 0 || docRow >= totalDocLines) return false;
+    const float raw = static_cast<float>(static_cast<double>(docRow) /
+                                         static_cast<double>(totalDocLines)) * trackH;
+    outY = std::clamp(raw, 0.0f, std::max(0.0f, trackH - 2.0f));
+    return true;
 }
 
 SelectionLineMap mapSelectionLines(int topRow, int bottomRow, int startLine,
@@ -267,6 +322,57 @@ void TerminalPage::clearImageCacheExcept(int keepTitle) {
         std::filesystem::remove(entry.path(), ec);
         ec.clear();
     }
+}
+
+void TerminalPage::jumpToCommand(SessionController& controller, int direction, int viewRows,
+                                 int maxOffset) {
+    Session* s = controller.active();
+    if (s == nullptr || commandRecords_.empty()) return;
+    const int sbNow = controller.activeScrollbackCountCached();
+    const uint64_t pushed = controller.activeScrollbackTotalPushedCached();
+    const int totalNow = sbNow + s->frame.rows;
+    const int64_t base = documentBaseLine(pushed, sbNow);
+    const int64_t docTop =
+        documentTopLine(pushed, sbNow, totalNow, viewRows, s->scrollOffset);
+    const int offset = jumpCommandOffset(commandRecords_, docTop + viewRows / 2, direction,
+                                         base + totalNow, viewRows, maxOffset);
+    if (offset < 0) return;
+    s->scrollOffset = offset;
+    input_.clear();
+}
+
+void TerminalPage::copyLastCommandOutput(SessionController& controller) {
+    if (!copySink_ || commandRecords_.empty()) return;
+    const Session* s = controller.active();
+    if (s == nullptr) return;
+    // 「上一条」= 最近一条记录（运行中也可复制已产出的部分）。
+    const platform::TerminalCommandRecord& target = commandRecords_.back();
+    const int sbNow = controller.activeScrollbackCountCached();
+    const int totalNow = sbNow + s->frame.rows;
+    const int64_t base = documentBaseLine(controller.activeScrollbackTotalPushedCached(), sbNow);
+    // 运行中的命令没有 endRow：截到当前屏末行（排他端），末行光标所在的那行不复制。
+    const CommandRowRange range = commandOutputRowRange(target, base + totalNow - 1);
+    if (!range.valid) return;
+    std::string acc;
+    bool first = true;
+    for (int64_t doc = range.begin; doc <= range.end; ++doc) {
+        const int64_t global = doc - base;
+        std::string text;
+        if (global < 0 || global >= totalNow) continue;
+        if (global < sbNow) {
+            if (!controller.activeScrollbackLine(static_cast<int>(global), text)) continue;
+        } else {
+            const int fr = static_cast<int>(global - sbNow);
+            if (fr < 0 || fr >= s->frame.rows || s->frame.cols <= 0) continue;
+            text = rowSliceText(&s->frame.cells[static_cast<size_t>(fr) * s->frame.cols],
+                                s->frame.cols, 0, s->frame.cols - 1);
+        }
+        while (!text.empty() && text.back() == ' ') text.pop_back();
+        if (!first) acc.push_back('\n');
+        first = false;
+        acc += text;
+    }
+    if (!first) copySink_(acc);  // 提取失败/空输出静默，不弹窗
 }
 
 int edgeScrollOffset(int scrollOffset, int maxOffset, int edgeDir) {
@@ -609,6 +715,7 @@ GridLayout TerminalPage::compose(
     const std::function<void(const std::string&)>& onCopyText,
     TerminalSettings& settings) {
     textSink_ = onTextInput;  // module Ctrl+V 兜底/多行粘贴确认共用同一送达通道
+    copySink_ = onCopyText;   // 「复制上一条命令输出」与选区复制同通道
     // TermPerf（bug248）：compose 入口时间戳 + 与上次 compose 的帧间隔
     const auto composeT0 = std::chrono::steady_clock::now();
     TermPerfUi& pf = termPerfUi();
@@ -694,6 +801,9 @@ GridLayout TerminalPage::compose(
         clearPendingResize();
     }
     Session* act = controller.active();
+    // OSC 133 命令记录（右键菜单/快捷键/失败标记共用本帧快照）。Windows 默认空。
+    commandRecords_.clear();
+    if (act != nullptr && act->handle) act->handle->commandRecords(commandRecords_);
     const int sessionCount = controller.count();
     const int sb = controller.activeScrollbackCountCached();
     if (sessionCount < lastTabCount_) {
@@ -1557,6 +1667,19 @@ GridLayout TerminalPage::compose(
                             return true;
                         }
                     }
+                    // OSC 133：Cmd+Shift+↑/↓（win=Ctrl+Shift）跳上/下一命令并居中。
+                    // 无记录不劫持（方向键原样进 shell）；有记录但该方向无命令则吞掉。
+                    {
+                        const bool macConv = !platform::terminalKeyConventions().ctrlCIsCopy;
+                        const bool jumpMod = macConv ? e.modifiers.super : e.modifiers.control;
+                        if (e.modifiers.shift && jumpMod && !e.modifiers.alt &&
+                            (e.key == eui::InputKey::Up || e.key == eui::InputKey::Down)) {
+                            if (commandRecords_.empty()) return false;
+                            jumpToCommand(*ctrl, e.key == eui::InputKey::Up ? -1 : 1,
+                                          layout.rows, maxScrollOffset);
+                            return true;
+                        }
+                    }
                     // M2 Task 2：Shift+PageUp/PageDown 回看一页（终端惯例）
                     if (e.modifiers.shift &&
                         (e.key == eui::InputKey::PageUp ||
@@ -1932,6 +2055,27 @@ GridLayout TerminalPage::compose(
                             static_cast<int>((maxEui - v) / cellH + 0.5f), 0, maxOff);
                     })
                     .build();
+
+                // OSC 133 失败命令标记：2px 红线钉在对应文档行（装饰层，无指针事件，
+                // 不抢 thumb/轨道的拖拽）。
+                if (!commandRecords_.empty()) {
+                    const int64_t docTotal =
+                        documentBaseLine(controller.activeScrollbackTotalPushedCached(), sb) +
+                        totalLines;
+                    const float markX = screen.width - barW;
+                    for (const auto& r : commandRecords_) {
+                        if (r.exitStatus == platform::kTerminalCommandNoValue ||
+                            r.exitStatus == 0) {
+                            continue;
+                        }
+                        float markY = 0.0f;
+                        if (!commandFailMarkY(r.promptRow, docTotal, bodyH, markY)) continue;
+                        ui.rect("term.grid.scroll.fail." + std::to_string(r.id))
+                            .position(markX, gridTop + markY)
+                            .size(barW, 2.0f)
+                            .color(t.colors.error);
+                    }
+                }
             }
 
             // 层 5：TAB 栏带 44px（全屏保留）
@@ -2782,10 +2926,11 @@ GridLayout TerminalPage::compose(
                     .build();
             }
 
-            // 层 8.6：网格右键菜单（7 项 + 2 分组分隔线，托盘 styled 风格图标与对称居中布局）
+            // 层 8.6：网格右键菜单（7 项 + 2 分组分隔线；有命令记录时追加命令组）
             if (ctxMenuOpen_) {
                 const auto entries = buildTerminalContextMenuEntries(
-                    input_.hasSelection(), platform::file_open::openInFileManagerLabel());
+                    input_.hasSelection(), platform::file_open::openInFileManagerLabel(),
+                    !commandRecords_.empty());
                 const auto compTokens = core::theme::componentTokens(t);
                 const components::ContextMenuStyle menuStyle(compTokens);
                 const float inset = 4.0f;
@@ -2826,8 +2971,8 @@ GridLayout TerminalPage::compose(
                     Color{menuStyle.border.r, menuStyle.border.g, menuStyle.border.b,
                           menuStyle.border.a * 0.75f};
 
-                auto runAction = [this, ctrl, copySelection, clearScreen,
-                                  onCopyText](TerminalCtxAction action) {
+                auto runAction = [this, ctrl, copySelection, clearScreen, onCopyText, layout,
+                                  maxScrollOffset](TerminalCtxAction action) {
                     ctxMenuOpen_ = false;
                     switch (action) {
                         case TerminalCtxAction::Copy:
@@ -2869,6 +3014,15 @@ GridLayout TerminalPage::compose(
                             break;
                         case TerminalCtxAction::Search:
                             search_.open = true;
+                            break;
+                        case TerminalCtxAction::JumpPrevCommand:
+                            jumpToCommand(*ctrl, -1, layout.rows, maxScrollOffset);
+                            break;
+                        case TerminalCtxAction::JumpNextCommand:
+                            jumpToCommand(*ctrl, 1, layout.rows, maxScrollOffset);
+                            break;
+                        case TerminalCtxAction::CopyLastCommandOutput:
+                            copyLastCommandOutput(*ctrl);
                             break;
                     }
                 };

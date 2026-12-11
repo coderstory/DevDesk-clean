@@ -2,6 +2,7 @@
 // 搜索命中行增长重基准、按显示列裁文本。均为无 UI 依赖的纯逻辑。
 #include "doctest.h"
 
+#include "module_terminal/terminal_context_menu.h"
 #include "module_terminal/terminal_page.h"
 
 REGISTER_TEST(terminalPageViewportStart,
@@ -464,5 +465,132 @@ REGISTER_TEST(terminalPageImagePlacementRect,
         DOCTEST_CHECK_FALSE(
             imagePlacementRect(p, 0, 5, 10, kCellW, kCellH).visible);
     }
+    return true;
+})
+
+REGISTER_TEST(terminalPageCommandOutputRange,
+              "terminal page: 命令输出行区间（endRow 排他、无 outputStartRow 回落 promptRow+1）", {
+    using platform::kTerminalCommandNoValue;
+    using platform::TerminalCommandRecord;
+    using terminal::CommandRowRange;
+    using terminal::commandOutputRowRange;
+
+    // 已完成：endRow 是输出结束后的下一行（排他）→ 含端区间 [12, 17]
+    TerminalCommandRecord r;
+    r.promptRow = 10;
+    r.outputStartRow = 12;
+    r.endRow = 18;
+    r.exitStatus = 0;
+    const CommandRowRange done = commandOutputRowRange(r, 98);
+    DOCTEST_CHECK(done.valid);
+    DOCTEST_CHECK_EQ(done.begin, 12);
+    DOCTEST_CHECK_EQ(done.end, 17);
+
+    // 运行中（endRow 哨兵）：fallback 也是排他端 → 末行 = 97
+    r.endRow = kTerminalCommandNoValue;
+    const CommandRowRange running = commandOutputRowRange(r, 98);
+    DOCTEST_CHECK(running.valid);
+    DOCTEST_CHECK_EQ(running.end, 97);
+
+    // shell 只发 A/D（无 outputStartRow）：promptRow+1 起（上游同口径）
+    TerminalCommandRecord noOutput;
+    noOutput.promptRow = 5;
+    const CommandRowRange fallback = commandOutputRowRange(noOutput, 98);
+    DOCTEST_CHECK(fallback.valid);
+    DOCTEST_CHECK_EQ(fallback.begin, 6);
+    DOCTEST_CHECK_EQ(fallback.end, 97);
+
+    // 排他端落在起点之前/相等（命令刚开始、屏上无输出行）：空区间无效
+    r.outputStartRow = 99;
+    r.endRow = kTerminalCommandNoValue;
+    DOCTEST_CHECK_FALSE(commandOutputRowRange(r, 98).valid);
+    r.outputStartRow = 99;
+    r.endRow = 99;
+    DOCTEST_CHECK_FALSE(commandOutputRowRange(r, 98).valid);
+    return true;
+})
+
+REGISTER_TEST(terminalPageJumpCommand,
+              "terminal page: 命令跳转（上下方向/边界/无记录/运行中记录可作目标）", {
+    using platform::kTerminalCommandNoValue;
+    using platform::TerminalCommandRecord;
+    using terminal::documentBaseLine;
+    using terminal::jumpCommandOffset;
+
+    // 文档基线唯一来源：pushed >= sb 取差，否则 0（与 documentTopLine 同口径）
+    DOCTEST_CHECK_EQ(documentBaseLine(120, 20), 100);
+    DOCTEST_CHECK_EQ(documentBaseLine(0, 20), 0);
+
+    std::vector<TerminalCommandRecord> records(3);
+    records[0].promptRow = 10;
+    records[1].promptRow = 30;
+    records[2].promptRow = 50;  // 运行中（endRow 哨兵）
+    records[2].endRow = kTerminalCommandNoValue;
+
+    // 100 行文档 / 视口 10 行：居中偏移 = total - viewRows/2 - promptRow
+    // 中心 40 向上 → 30：100 - 5 - 30 = 65
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 40, -1, 100, 10, 100), 65);
+    // 中心 40 向下 → 50（运行中的命令同样是有效目标）：100 - 5 - 50 = 45
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 40, +1, 100, 10, 100), 45);
+    // 正好落在 30 上：向上取 10，向下取 50（严格大于/小于，不粘原地）
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 30, -1, 100, 10, 100), 85);
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 30, +1, 100, 10, 100), 45);
+    // 边界：最上一条之上无目标 / 最下一条之下无目标
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 10, -1, 100, 10, 100), -1);
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 50, +1, 100, 10, 100), -1);
+    // 偏移钳到 [0, maxOffset]
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 40, +1, 100, 10, 20), 20);
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 40, -1, 10, 10, 100), 0);
+    // 无记录 / 非法视口 → 无目标
+    DOCTEST_CHECK_EQ(jumpCommandOffset({}, 40, +1, 100, 10, 100), -1);
+    DOCTEST_CHECK_EQ(jumpCommandOffset(records, 40, -1, 100, 0, 100), -1);
+    return true;
+})
+
+REGISTER_TEST(terminalPageCommandFailMarkY,
+              "terminal page: 失败命令滚动条标记几何（文档行→y、越界不画）", {
+    using terminal::commandFailMarkY;
+    float y = -1.0f;
+    // 100 行文档、200px 轨道：行 50 正中间
+    DOCTEST_CHECK(commandFailMarkY(50, 100, 200.0f, y));
+    DOCTEST_CHECK_EQ(y, 100.0f);
+    // 首行贴顶；末行钳到「轨道 − 2px」（2px 线不越出轨道）
+    DOCTEST_CHECK(commandFailMarkY(0, 100, 200.0f, y));
+    DOCTEST_CHECK_EQ(y, 0.0f);
+    DOCTEST_CHECK(commandFailMarkY(99, 100, 200.0f, y));
+    DOCTEST_CHECK_EQ(y, 198.0f);
+    // 行在文档外 / 空文档 / 零轨道 → 不画
+    DOCTEST_CHECK_FALSE(commandFailMarkY(100, 100, 200.0f, y));
+    DOCTEST_CHECK_FALSE(commandFailMarkY(-1, 100, 200.0f, y));
+    DOCTEST_CHECK_FALSE(commandFailMarkY(0, 0, 200.0f, y));
+    DOCTEST_CHECK_FALSE(commandFailMarkY(0, 100, 0.0f, y));
+    return true;
+})
+
+REGISTER_TEST(terminalPageCommandMenuEntries,
+              "terminal page: 右键菜单命令组（有记录才出现 3 项，无记录保持原 9 行）", {
+    using terminal::buildTerminalContextMenuEntries;
+    using terminal::TerminalCtxAction;
+    using terminal::TerminalCtxEntry;
+
+    const auto has = [](const std::vector<TerminalCtxEntry>& entries,
+                        TerminalCtxAction action, const std::string& label) {
+        for (const auto& e : entries) {
+            if (!e.isSeparator && e.action == action && e.label == label) return true;
+        }
+        return false;
+    };
+
+    const auto withCmds = buildTerminalContextMenuEntries(true, "在访达中打开", true);
+    DOCTEST_CHECK(has(withCmds, TerminalCtxAction::JumpPrevCommand, "跳上一条命令"));
+    DOCTEST_CHECK(has(withCmds, TerminalCtxAction::JumpNextCommand, "跳下一条命令"));
+    DOCTEST_CHECK(
+        has(withCmds, TerminalCtxAction::CopyLastCommandOutput, "复制上一条命令输出"));
+    DOCTEST_CHECK_EQ(static_cast<int>(withCmds.size()), 13);  // 9 + 分隔线 + 3 项
+
+    const auto noCmds = buildTerminalContextMenuEntries(true, "在访达中打开", false);
+    DOCTEST_CHECK_EQ(static_cast<int>(noCmds.size()), 9);
+    DOCTEST_CHECK_FALSE(
+        has(noCmds, TerminalCtxAction::JumpPrevCommand, "跳上一条命令"));
     return true;
 })

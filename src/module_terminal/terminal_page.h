@@ -31,6 +31,9 @@ namespace terminal {
 // 视口顶行（全局行号）唯一公式：totalLines - viewRows - scrollOffset（scrollOffset=距底行数）。
 int viewportStartLine(int totalLines, int viewRows, int scrollOffset);
 
+// 文档坐标基线：累计推入 >= 回滚行数时 base = pushed - sb，否则 0（历史裁旧不可感知）。
+int64_t documentBaseLine(uint64_t totalPushed, int scrollbackCount);
+
 // 视口顶的文档绝对行：base + 视口顶全局行；base = totalPushed - scrollbackCount。
 // 后端未接 totalPushed（默认恒 0）或值 < count 时 base=0（历史裁旧不可感知）。
 int64_t documentTopLine(uint64_t totalPushed, int scrollbackCount, int totalLines,
@@ -96,6 +99,28 @@ ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
 
 // 危险多行粘贴判定：≥3 行（含换行计数）需确认。
 bool pasteNeedsConfirm(const std::string& text);
+
+// 「复制上一条命令输出」的行区间（文档绝对行，含端）。outputStartRow 无值（shell 只发
+// A/D）→ promptRow+1（与上游同口径）；endRow / fallbackEndRow 是**排他端**（输出结束后
+// 的下一行），结果 end = 排他端 − 1。
+struct CommandRowRange {
+    int64_t begin = 0;
+    int64_t end = 0;
+    bool valid = false;
+};
+CommandRowRange commandOutputRowRange(const platform::TerminalCommandRecord& record,
+                                      int64_t fallbackEndRowExclusive);
+
+// 命令跳转的目标滚动偏移（距底行数）。currentDocLine = 当前视口中心文档行
+//（documentTopLine() + viewRows/2），direction = -1 上一条 / +1 下一条；
+// totalDocLines = 文档总行数（documentBaseLine() + totalLines）。目标 promptRow 居中，
+// 钳 [0, maxOffset]；返回 -1 = 无目标（无记录 / 该方向没有命令）。
+int jumpCommandOffset(const std::vector<platform::TerminalCommandRecord>& records,
+                      int64_t currentDocLine, int direction, int64_t totalDocLines,
+                      int viewRows, int maxOffset);
+
+// 失败命令在滚动条上的标记 y（滚动条内 0..trackH-2）。行不在 [0,totalDocLines) → false。
+bool commandFailMarkY(int64_t docRow, int64_t totalDocLines, float trackH, float& outY);
 
 class TerminalPage {
 public:
@@ -228,6 +253,13 @@ private:
     bool imageCacheSwept_ = false;
     // 会话关闭/切换清旧文件：保留 keepTitle（-1 = 全清）的文件，其余删掉。
     void clearImageCacheExcept(int keepTitle);
+    // OSC 133 命令跳转/复制（键盘与右键菜单共用；成员 commandRecords_ 由 compose 刷新）。
+    void jumpToCommand(SessionController& controller, int direction, int viewRows,
+                       int maxOffset);
+    void copyLastCommandOutput(SessionController& controller);
+    // 最近一帧的命令记录（active 会话；空 = 无 shell 集成/该后端不支持）。
+    std::vector<platform::TerminalCommandRecord> commandRecords_;
+    std::function<void(const std::string&)> copySink_;  // 每帧由 compose 注入
     // 拖选/滚轮输入路由（M2 Task 1：从 compose 抽出的纯状态机）
     TerminalInputRouter input_;
     // 文档锚定：上帧视口顶文档行 + 会话身份（titleNumber 进程内唯一不复用，pushed 单调性

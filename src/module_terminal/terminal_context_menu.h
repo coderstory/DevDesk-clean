@@ -17,6 +17,9 @@ enum class TerminalCtxAction {
     CopyPath,
     Clear,
     Search,
+    JumpPrevCommand,
+    JumpNextCommand,
+    CopyLastCommandOutput,
 };
 
 struct TerminalCtxEntry {
@@ -29,22 +32,34 @@ struct TerminalCtxEntry {
 
 // 菜单 7 项 + 2 条分组分隔线（顺序：复制 / 粘贴 / ─ / 在 Git 模块打开 /
 // 在访达|资源管理器中打开 / 复制当前路径 / ─ / 清屏 / 搜索）。
+// hasCommands（OSC 133 有记录）时在「复制当前路径」后插一组命令跳转/复制，
+// 分隔线随组出现；无记录保持原 9 行（Windows libvterm 恒无记录）。
 // 平台文案由调用方经 platform::file_open::openInFileManagerLabel() 注入，零平台宏。
 inline std::vector<TerminalCtxEntry> buildTerminalContextMenuEntries(
-    bool hasSelection, const std::string& openInFileManagerLabel) {
+    bool hasSelection, const std::string& openInFileManagerLabel, bool hasCommands = false) {
     const std::string fmLabel =
         openInFileManagerLabel.empty() ? std::string("在文件管理器中打开") : openInFileManagerLabel;
-    return {
+    std::vector<TerminalCtxEntry> entries = {
         {false, TerminalCtxAction::Copy, "复制", 0xF0C5, !hasSelection},        // fa-copy
         {false, TerminalCtxAction::Paste, "粘贴", 0xF0EA, false},               // fa-paste
         {true, TerminalCtxAction::Copy, {}, 0, false},                          // separator
         {false, TerminalCtxAction::OpenInGit, "在 Git 模块打开", 0xF126, false}, // fa-code-branch
         {false, TerminalCtxAction::OpenInFileManager, fmLabel, 0xF07C, false},  // fa-folder-open
         {false, TerminalCtxAction::CopyPath, "复制当前路径", 0xF0C1, false},    // fa-link
-        {true, TerminalCtxAction::Copy, {}, 0, false},                          // separator
-        {false, TerminalCtxAction::Clear, "清屏", 0xF12D, false},               // fa-eraser
-        {false, TerminalCtxAction::Search, "搜索", 0xF002, false},              // fa-magnifying-glass
     };
+    if (hasCommands) {
+        entries.push_back({true, TerminalCtxAction::Copy, {}, 0, false});
+        entries.push_back(
+            {false, TerminalCtxAction::JumpPrevCommand, "跳上一条命令", 0xF062, false});
+        entries.push_back(
+            {false, TerminalCtxAction::JumpNextCommand, "跳下一条命令", 0xF063, false});
+        entries.push_back({false, TerminalCtxAction::CopyLastCommandOutput,
+                           "复制上一条命令输出", 0xF0C5, false});
+    }
+    entries.push_back({true, TerminalCtxAction::Copy, {}, 0, false});  // separator
+    entries.push_back({false, TerminalCtxAction::Clear, "清屏", 0xF12D, false});   // fa-eraser
+    entries.push_back({false, TerminalCtxAction::Search, "搜索", 0xF002, false});  // fa-magnifying-glass
+    return entries;
 }
 
 // 终端右键菜单锚点换算：X 与 Y 同步扣页面原点（Router::pageOriginX / pageOriginY）；

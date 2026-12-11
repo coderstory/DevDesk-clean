@@ -108,6 +108,9 @@ public:
     void imagePlacements(std::vector<TerminalImagePlacement>& out) override {
         s_->imagePlacements(out);
     }
+    void commandRecords(std::vector<TerminalCommandRecord>& out) override {
+        s_->commandRecords(out);
+    }
     bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out) override {
         return s_->imageBytes(imageID, out);
     }

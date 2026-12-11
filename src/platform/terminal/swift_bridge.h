@@ -101,6 +101,8 @@ public:
     // 当前屏内联图片放置表（只读；与 readSnapshot 同一 snapshotForRead() 代际，
     // zIndex 升序、同 z 传输序）。桥不可用/无图填空。
     void imagePlacements(std::vector<TerminalImagePlacement>& out);
+    // OSC 133 命令记录（旧→新；行号=文档绝对行）。桥不可用/无记录填空。
+    void commandRecords(std::vector<TerminalCommandRecord>& out);
     // 图片原始编码字节（PNG/JPEG/raw）。false = 无此图/桥不可用。
     bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out);
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd, std::string& out);
