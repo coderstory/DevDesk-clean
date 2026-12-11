@@ -6,9 +6,13 @@
 #endif
 #include <windows.h>
 
+#include <algorithm>
+
 namespace terminal {
 
 namespace {
+constexpr size_t kMaxSystemFontFamilies = 200;
+
 std::wstring utf8ToWide(const std::string& s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()),
@@ -18,10 +22,43 @@ std::wstring utf8ToWide(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
 }
+
+int CALLBACK collectFixedPitchFamily(const LOGFONTW* logFont, const TEXTMETRICW* metrics,
+                                     DWORD, LPARAM lParam) {
+    if (logFont == nullptr || metrics == nullptr) return 1;
+    if (logFont->lfFaceName[0] == L'@') return 1;  // 竖排别名，不是可选族
+    // TMPF_FIXED_PITCH 置位 = 变宽（历史命名反义），判定别改成 == TMPF_FIXED_PITCH
+    if ((metrics->tmPitchAndFamily & TMPF_FIXED_PITCH) != 0) return 1;
+    std::string name = wideToUtf8(logFont->lfFaceName);
+    if (name.empty()) return 1;
+    reinterpret_cast<std::vector<std::string>*>(lParam)->push_back(name);
+    return 1;
+}
 } // namespace
 
 std::vector<std::string> terminalFontOptionValues() {
-    return {"", "Cascadia Mono", "Consolas", "JetBrains Mono"};
+    // 静态缓存：sanitize 每次存/读都会查表，枚举不能重复跑。
+    static const std::vector<std::string> cached = [] {
+        std::vector<std::string> families;
+        const HDC dc = GetDC(nullptr);
+        if (dc != nullptr) {
+            LOGFONTW pattern = {};
+            pattern.lfCharSet = DEFAULT_CHARSET;
+            EnumFontFamiliesExW(dc, &pattern, collectFixedPitchFamily,
+                                reinterpret_cast<LPARAM>(&families), 0);
+            ReleaseDC(nullptr, dc);
+        }
+        // 枚举失败 / 空表 → 保留内置 4 项回退。
+        if (families.empty()) {
+            return std::vector<std::string>{"", "Cascadia Mono", "Consolas", "JetBrains Mono"};
+        }
+        std::sort(families.begin(), families.end());
+        families.erase(std::unique(families.begin(), families.end()), families.end());
+        if (families.size() > kMaxSystemFontFamilies) families.resize(kMaxSystemFontFamilies);
+        families.insert(families.begin(), "");  // 首项恒 "" = 内置等宽
+        return families;
+    }();
+    return cached;
 }
 
 std::vector<std::string> terminalShellOptionValues() {

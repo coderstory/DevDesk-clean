@@ -7,6 +7,7 @@
 #include "module_terminal/terminal_dir_menu.h"
 #include "test_support.h"
 
+#include <algorithm>
 #include <fstream>
 
 #if !defined(_WIN32)
@@ -135,6 +136,43 @@ REGISTER_TEST(terminalSettingsPlatformTables,
     DOCTEST_CHECK(!shells.empty());
     DOCTEST_CHECK(shells.front().empty()); // 首项 = 平台默认
     DOCTEST_CHECK(!terminalDefaultShellName().empty());
+    return true;
+})
+
+// 平台专属字体表断言（#if 不能进 REGISTER_TEST 宏实参）
+bool checkPlatformFontList(const std::vector<std::string>& fonts) {
+#if defined(__APPLE__)
+    DOCTEST_CHECK(fonts.size() > 4);  // 真枚举到系统等宽，非回退表
+    const bool hasKnownMonospace =
+        std::find(fonts.begin(), fonts.end(), "Menlo") != fonts.end() ||
+        std::find(fonts.begin(), fonts.end(), "Monaco") != fonts.end() ||
+        std::find(fonts.begin(), fonts.end(), "SF Mono") != fonts.end();
+    DOCTEST_CHECK(hasKnownMonospace);
+    // Helvetica 真实存在但比例宽度，不得混进等宽表
+    DOCTEST_CHECK(std::find(fonts.begin(), fonts.end(), "Helvetica") == fonts.end());
+#endif
+    return true;
+}
+
+REGISTER_TEST(terminalSettingsPlatformFonts,
+              "terminal settings: 字体表=内置+系统等宽（去重升序/非等宽不入表）", {
+    using namespace terminal;
+    const std::vector<std::string> fonts = terminalFontOptionValues();
+    DOCTEST_CHECK(!fonts.empty());
+    DOCTEST_CHECK(fonts.front().empty());  // 首项 = 内置等宽
+    DOCTEST_CHECK(fonts.size() <= 201);    // 系统族名上限 200
+    // 系统族名去重且升序（下拉位置跨次启动稳定）
+    for (size_t i = 2; i < fonts.size(); ++i) DOCTEST_CHECK(fonts[i - 1] < fonts[i]);
+    if (!checkPlatformFontList(fonts)) return false;
+    // sanitize 接受全部枚举值、拒绝表外值（含真实存在但非等宽的 Helvetica）
+    for (const std::string& family : fonts) {
+        TerminalSettings s;
+        s.fontFamily = family;
+        DOCTEST_CHECK_EQ(sanitizedTerminalSettings(s).fontFamily, family);
+    }
+    TerminalSettings bogus;
+    bogus.fontFamily = "Helvetica";
+    DOCTEST_CHECK(sanitizedTerminalSettings(bogus).fontFamily.empty());
     return true;
 })
 

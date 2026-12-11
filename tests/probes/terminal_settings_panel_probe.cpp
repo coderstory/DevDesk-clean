@@ -279,6 +279,30 @@ int main(int argc, char* argv[]) {
     check(gridbgFollow != nullptr && approxEq(gridbgFollow->color.a, 0.0f, 0.002f),
           "gridbg: 跟随应用 alpha==0（透出卡面）");
 
+    // ── F. 字体表：内置 + 系统等宽；表外已存字体回退显示内置等宽 ──
+    page.openSettings();
+    terminal::TerminalSettings staleFont;
+    staleFont.fontFamily = "Not A Real Monospace Family";
+    probe::composeModuleFrame(runtime, window, "probe", kW, kH,
+                              [&](eui::Ui& ui, const eui::Screen& screen) {
+                                  uiPtr = &ui;
+                                  page.compose(ui, screen, controller,
+                                               [](const uint8_t*, int32_t) {},
+                                               [](const std::string&, bool) {},
+                                               [](const std::string&) {}, staleFont);
+                              });
+    int fontItemCount = 0;
+    while (uiPtr->find("term.set.row.font.dd.item." + std::to_string(fontItemCount)) !=
+           nullptr) {
+        ++fontItemCount;
+    }
+    check(fontItemCount > 4, "⑤ 字体下拉项数 > 内置 4 项（系统等宽并入）");
+    check(terminal::sanitizedTerminalSettings(staleFont).fontFamily.empty(),
+          "⑤ 表外字体 sanitize 回空（内置等宽语义）");
+    const core::dsl::Element* fontFieldLabel = uiPtr->find("term.set.row.font.dd.label");
+    check(fontFieldLabel != nullptr && fontFieldLabel->text == "默认（内置等宽）",
+          "⑤ 表外字体在下拉显示内置等宽（不空白/不越界）");
+
     probe::terminateWindowBackend();
     std::cout << (g_failures == 0 ? "terminal_settings_panel_probe: PASS\n"
                                   : "terminal_settings_panel_probe: FAIL\n");
