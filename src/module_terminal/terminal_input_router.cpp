@@ -41,6 +41,31 @@ void TerminalInputRouter::reset() {
     scrollRemainder_ = 0.0f;
 }
 
+void TerminalInputRouter::shiftRows(int delta) {
+    if (!hasSelection_) return;
+    anchor_.row += delta;
+    head_.row += delta;
+}
+
+void TerminalInputRouter::selectAll(int startLine, int totalLines, int cols) {
+    pressing_ = false;
+    anchor_ = {-startLine, 0};
+    head_ = {totalLines - 1 - startLine, std::max(0, cols - 1)};
+    hasSelection_ = totalLines > 0;
+}
+
+void TerminalInputRouter::clipRows(int minRow, int maxRow) {
+    if (!hasSelection_) return;
+    const int top = std::min(anchor_.row, head_.row);
+    const int bottom = std::max(anchor_.row, head_.row);
+    if (bottom < minRow || top > maxRow) {
+        clear();
+        return;
+    }
+    anchor_.row = std::clamp(anchor_.row, minRow, maxRow);
+    head_.row = std::clamp(head_.row, minRow, maxRow);
+}
+
 int TerminalInputRouter::scrollBy(float notches, int currentOffset, int maxOffset) {
     scrollRemainder_ += notches * kWheelLinesPerNotch;
     const int lines = static_cast<int>(scrollRemainder_);

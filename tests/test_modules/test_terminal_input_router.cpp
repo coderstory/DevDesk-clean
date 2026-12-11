@@ -77,6 +77,81 @@ REGISTER_TEST(inputRouterScrollClearsSelection,
     return true;
 })
 
+REGISTER_TEST(inputRouterShiftRowsAnchorsSelection,
+              "terminal input router: shiftRows 往返抵消、无选区 no-op", {
+    terminal::TerminalInputRouter r;
+    r.shiftRows(-3); // 无选区：安全 no-op
+    DOCTEST_CHECK_FALSE(r.hasSelection());
+    DOCTEST_CHECK_EQ(r.anchor().row, 0);
+
+    r.selectRange({2, 5}, {6, 1});
+    r.shiftRows(-2); // 视口顶行前进 2 → 选区行号反向平移，选中内容不动
+    DOCTEST_CHECK_EQ(r.anchor().row, 0);
+    DOCTEST_CHECK_EQ(r.head().row, 4);
+    DOCTEST_CHECK_EQ(r.anchor().col, 5);
+    r.shiftRows(2); // 往返回到原位
+    DOCTEST_CHECK_EQ(r.anchor().row, 2);
+    DOCTEST_CHECK_EQ(r.head().row, 6);
+    DOCTEST_CHECK_TRUE(r.hasSelection());
+    return true;
+})
+
+REGISTER_TEST(inputRouterSelectAllCoversHistoryAndScreen,
+              "terminal input router: selectAll 覆盖负行（历史）到正行（屏幕）", {
+    terminal::TerminalInputRouter r;
+    // 视口顶行 = 历史第 5 行 → 锚点行 -5（屏幕上方），尾行 3-1-5 = -3
+    r.selectAll(5, 3, 80);
+    DOCTEST_CHECK_TRUE(r.hasSelection());
+    DOCTEST_CHECK_EQ(r.anchor().row, -5);
+    DOCTEST_CHECK_EQ(r.anchor().col, 0);
+    DOCTEST_CHECK_EQ(r.head().row, -3);
+    DOCTEST_CHECK_EQ(r.head().col, 79);
+
+    // 视口顶行 = 0 → 行号非负
+    r.selectAll(0, 40, 10);
+    DOCTEST_CHECK_EQ(r.anchor().row, 0);
+    DOCTEST_CHECK_EQ(r.head().row, 39);
+    DOCTEST_CHECK_EQ(r.head().col, 9);
+
+    // cols<=0 仍有效，列取 0（行全选）
+    r.selectAll(0, 2, 0);
+    DOCTEST_CHECK_TRUE(r.hasSelection());
+    DOCTEST_CHECK_EQ(r.head().col, 0);
+
+    // 空缓冲：不构成选区
+    r.selectAll(0, 0, 80);
+    DOCTEST_CHECK_FALSE(r.hasSelection());
+    return true;
+})
+
+REGISTER_TEST(inputRouterClipRowsToScrollback,
+              "terminal input router: clipRows 全外清空 / 部分夹紧 / 无选区安全", {
+    terminal::TerminalInputRouter r;
+    r.clipRows(0, 10); // 无选区：安全 no-op
+    DOCTEST_CHECK_FALSE(r.hasSelection());
+
+    // 完全在裁掉的老历史里 → 清空
+    r.selectRange({-8, 0}, {-3, 0});
+    r.clipRows(0, 100);
+    DOCTEST_CHECK_FALSE(r.hasSelection());
+
+    // 部分在外：行夹到边界，列不动
+    r.selectRange({0, 2}, {10, 7});
+    r.clipRows(5, 100);
+    DOCTEST_CHECK_TRUE(r.hasSelection());
+    DOCTEST_CHECK_EQ(r.anchor().row, 5);
+    DOCTEST_CHECK_EQ(r.anchor().col, 2);
+    DOCTEST_CHECK_EQ(r.head().row, 10);
+
+    // 反向选区（head 在上）也按区间夹紧
+    r.selectRange({-2, 1}, {3, 4});
+    r.clipRows(0, 2);
+    DOCTEST_CHECK_EQ(r.anchor().row, 0);
+    DOCTEST_CHECK_EQ(r.head().row, 2);
+    DOCTEST_CHECK_TRUE(r.hasSelection());
+    return true;
+})
+
 REGISTER_TEST(gridLeftPaddingColAndCellX,
               "terminal grid padding: 12px 左内边距下 colOf 换算正确且首格 x == 12", {
     constexpr float cellW = 8.0f;

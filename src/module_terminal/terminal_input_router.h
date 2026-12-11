@@ -43,6 +43,14 @@ public:
     // 切会话/重启：清选区并复位滚轮余数（抽缝前 page 的两处显式复位）
     void reset();
 
+    // 文档锚定：视口顶行变化时反向平移选区行，选中内容不随滚动移动。无选区 no-op。
+    void shiftRows(int delta);
+    // 全选保留历史 + 屏幕。行号以「视口顶行」为 0，故可为负（位于屏幕上方）；下游映射截到 [0,total)。
+    // totalLines<=0 时不构成选区。cols<=0 时列取 0（行全选）。
+    void selectAll(int startLine, int totalLines, int cols);
+    // 回滚裁旧后调用：选区完全在 [minRow,maxRow] 外则清空，部分在外则行夹到边界。
+    void clipRows(int minRow, int maxRow);
+
     bool pressing() const { return pressing_; }
     bool hasSelection() const { return hasSelection_; }
     CellPos anchor() const { return anchor_; }
