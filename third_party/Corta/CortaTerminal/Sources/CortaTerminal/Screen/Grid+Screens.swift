@@ -39,21 +39,16 @@ extension Grid {
         }
 
         if newRows < rows {
-            // Off the top, into scrollback: the bottom holds the cursor and the
-            // newest output, and truncating there loses the last commands silently.
-            // Only enough rows to keep the cursor on screen; the rest are blank.
-            let excess = rows - newRows
-            let fromTop = min(excess, max(0, cursor.row - (newRows - 1)))
-            // Counted even with no history (`Scrollback.push`), so images and
-            // marks anchored below keep their rows.
+            // DevDesk fork (not upstream): a row shrink moves every row that
+            // no longer fits off the top, in order, so content below the
+            // cursor survives; the cursor moves up and may leave the screen.
+            // Upstream pushes only enough rows to keep the cursor on screen
+            // and deletes the rest from the bottom, losing what was below it.
+            let fromTop = rows - newRows
             for row in 0..<fromTop { scrollback.push(lines[row]) }
-            if fromTop > 0 {
-                dropImagesLeftWithoutHistory()
-                lines.removeFirst(fromTop)
-                cursor.row -= fromTop
-            }
-            let surplus = excess - fromTop
-            if surplus > 0 { lines.removeLast(surplus) }
+            dropImagesLeftWithoutHistory()
+            lines.removeFirst(fromTop)
+            cursor.row = max(0, cursor.row - fromTop)
         } else if newRows > rows {
             lines.append(contentsOf: repeatElement(Line(), count: newRows - rows))
         }

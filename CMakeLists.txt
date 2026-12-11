@@ -336,6 +336,9 @@ if(APPLE)
     set(CORTA_GEN_DIR ${CMAKE_BINARY_DIR}/gen/corta)
     set(CORTA_COMMIT_STAMP ${CMAKE_BINARY_DIR}/corta-commit.stamp)
     file(GLOB CORTA_BRIDGE_SOURCES ${CORTA_BRIDGE_PKG}/Sources/CortaBridge/*.swift)
+    # vendored 引擎源码不回传，必须进 DEPENDS：否则改 Swift 源不触发 swift build，静默链旧 .o。
+    file(GLOB_RECURSE CORTA_VENDOR_SWIFT_SOURCES
+         ${CMAKE_SOURCE_DIR}/third_party/Corta/CortaTerminal/*.swift)
 
     # need#561 B9：third_party/Corta 由 submodule 改为仓内 vendor 目录，其内已无 .git，
     # `git -C third_party/Corta rev-parse HEAD` 会解析到主仓 HEAD（错的 commit 号）。
@@ -363,7 +366,7 @@ if(APPLE)
                 ${CMAKE_BINARY_DIR}/swift-build/out/Intermediates.noindex/GeneratedModuleMaps/CortaBridge-Swift.h
                 ${CORTA_GEN_DIR}/CortaBridge-Swift.h
         DEPENDS ${CORTA_BRIDGE_SOURCES} ${CORTA_BRIDGE_PKG}/Package.swift
-                ${CORTA_COMMIT_STAMP}
+                ${CORTA_VENDOR_SWIFT_SOURCES} ${CORTA_COMMIT_STAMP}
         VERBATIM)
 
     add_library(devdesk_terminal_bridge STATIC

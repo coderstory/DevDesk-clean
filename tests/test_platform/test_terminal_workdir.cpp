@@ -454,4 +454,362 @@ REGISTER_TEST(terminal_bridge_scrollback_cells,
     return true;
 })
 
+// 大输出 + 分屏缩高（reflow）内容完整性：20x80 会话打 80 行 LINE-<n>，缩到 10 行
+//（老板分屏场景）再长回 20 行。判据只看整行形态 LINE-<n> 的行号序列——提示符/回显
+// 等杂行自动过滤。用户反馈「大输出后上滚缺段」「reflow 丢光标下方行」在此复现：
+// 缺口/重复的行号必须原样写进失败消息，作为证据（本卡只取证，不改源码）。
+namespace {
+
+// 整行形态 "LINE-<十进制>" → 行号；其余返回 -1。
+int parseLineNo(const std::string& text) {
+    constexpr char kPrefix[] = "LINE-";
+    constexpr size_t kPrefixLen = sizeof(kPrefix) - 1;
+    if (text.size() <= kPrefixLen || text.compare(0, kPrefixLen, kPrefix) != 0) return -1;
+    int n = 0;
+    for (size_t i = kPrefixLen; i < text.size(); ++i) {
+        if (text[i] < '0' || text[i] > '9') return -1;
+        n = n * 10 + (text[i] - '0');
+    }
+    return n;
+}
+
+std::string trimRightSpaces(std::string s) {
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s;
+}
+
+// 阅读顺序的行文本：先回滚 0..n-1，再 frame 自上而下（includeFrame=false 只取回滚）。
+// 跨两次桥调用可能跨代际，但用在本会话静止态（输出已收尾 / resize 后已轮询到目标行数）。
+std::vector<std::string> readLines(platform::SwiftBridgeSession& s, bool includeFrame) {
+    std::vector<std::string> lines;
+    std::string line;
+    const int n = s.scrollbackCount();
+    for (int i = 0; i < n; ++i) {
+        line.clear();
+        if (s.scrollbackLineText(i, line)) lines.push_back(trimRightSpaces(std::move(line)));
+    }
+    if (includeFrame) {
+        int32_t rows = 0, cols = 0, cursorRow = 0, cursorCol = 0;
+        std::vector<platform::TerminalCell> cells;
+        if (s.snapshotCells(&rows, &cols, &cursorRow, &cursorCol, cells)) {
+            for (int32_t r = 0; r < rows; ++r) {
+                line.clear();
+                const platform::TerminalCell* row =
+                    cells.data() + static_cast<size_t>(r) * static_cast<size_t>(cols);
+                for (int32_t c = 0; c < cols; ++c) {
+                    const uint32_t cp = row[c].cp;
+                    if (cp == 0) break; // 空白/宽字占位
+                    line.push_back(cp < 0x80 ? static_cast<char>(cp) : '?'); // 本卡输出纯 ASCII
+                }
+                lines.push_back(trimRightSpaces(std::move(line)));
+            }
+        }
+    }
+    return lines;
+}
+
+std::vector<int> numbersIn(const std::vector<std::string>& lines) {
+    std::vector<int> nums;
+    for (const std::string& line : lines) {
+        const int n = parseLineNo(line);
+        if (n >= 0) nums.push_back(n);
+    }
+    return nums;
+}
+
+bool hasLine(const std::vector<std::string>& lines, const std::string& needle) {
+    for (const std::string& line : lines)
+        if (line == needle) return true;
+    return false;
+}
+
+// 行号序列完整性判定（空 = 通过）。expectedLast < 0 = 不校验末行（回滚只是前缀）。
+// 失败描述列出具体缺口/重复/回退的 LINE 编号——本卡的红就是证据。
+std::string sequenceProblem(const std::vector<int>& nums, int expectedLast) {
+    if (nums.empty()) return "没有任何 LINE-<n> 行";
+    std::string err;
+    if (nums.front() != 0) err += " 首行是 LINE-" + std::to_string(nums.front()) + "（期望 LINE-0）";
+    if (expectedLast >= 0 && nums.back() != expectedLast)
+        err += " 末行是 LINE-" + std::to_string(nums.back()) + "（期望 LINE-" +
+               std::to_string(expectedLast) + "）";
+    for (size_t i = 1; i < nums.size(); ++i) {
+        if (nums[i] == nums[i - 1]) {
+            err += " 重复 LINE-" + std::to_string(nums[i]);
+        } else if (nums[i] < nums[i - 1]) {
+            err += " 顺序回退 LINE-" + std::to_string(nums[i - 1]) + "→LINE-" +
+                   std::to_string(nums[i]);
+        } else if (nums[i] != nums[i - 1] + 1) {
+            err += " 缺口:";
+            for (int k = nums[i - 1] + 1; k < nums[i]; ++k)
+                err += " LINE-" + std::to_string(k);
+        }
+    }
+    return err;
+}
+
+// 末 5 行（75..79）在阅读顺序中按序出现的判定描述（空 = 通过）。
+std::string lastFiveProblem(const std::vector<std::string>& lines) {
+    std::string err;
+    size_t cursor = 0;
+    for (int want = 75; want <= 79; ++want) {
+        size_t pos = lines.size();
+        for (size_t i = cursor; i < lines.size(); ++i) {
+            if (parseLineNo(lines[i]) == want) {
+                pos = i;
+                break;
+            }
+        }
+        if (pos == lines.size()) {
+            err += " LINE-" + std::to_string(want) + " 缺失或乱序";
+            continue;
+        }
+        cursor = pos + 1;
+    }
+    return err;
+}
+
+int32_t frameRows(platform::SwiftBridgeSession& s) {
+    int32_t rows = 0, cols = 0, cursorRow = 0, cursorCol = 0;
+    std::vector<platform::TerminalCell> cells;
+    return s.snapshotCells(&rows, &cols, &cursorRow, &cursorCol, cells) ? rows : 0;
+}
+
+template <typename Fn>
+bool pollUntil(Fn fn, int budgetMs) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(budgetMs);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (fn()) return true;
+        usleep(50000);
+    }
+    return fn();
+}
+
+} // namespace
+
+REGISTER_TEST(terminal_reflow_scrollback_integrity,
+              "terminal_reflow: 大输出→缩高 10 行→回 20 行，LINE 行号连续不丢（真会话）", {
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 20, 80, "");
+    DOCTEST_REQUIRE(s != nullptr);
+
+    const char* cmd = "for i in {0..79}; do echo LINE-$i; done; echo __LINES_DONE__\n";
+    DOCTEST_REQUIRE(s->write(reinterpret_cast<const uint8_t*>(cmd),
+                             static_cast<int32_t>(std::strlen(cmd)), false));
+
+    // ① 等 80 行全部打出且 >50 行滚入历史（末行 + done 标记双条件，不空等）。
+    const bool settled = pollUntil(
+        [&] {
+            if (s->scrollbackCount() <= 50) return false;
+            const std::vector<std::string> lines = readLines(*s, true);
+            return hasLine(lines, "LINE-79") && hasLine(lines, "__LINES_DONE__");
+        },
+        kTerminalPollBudgetMs);
+    DOCTEST_REQUIRE_MESSAGE(settled, "① 80 行输出未就绪（回滚 " +
+                                         std::to_string(s->scrollbackCount()) + " 行）");
+    {
+        std::vector<int> sbNums = numbersIn(readLines(*s, false));
+        const std::string sbProblem = sequenceProblem(sbNums, -1);
+        DOCTEST_CHECK_MESSAGE(sbProblem.empty(), "① 回滚行号异常：" + sbProblem);
+        const std::vector<std::string> all = readLines(*s, true);
+        DOCTEST_CHECK_MESSAGE(hasLine(all, "LINE-0"),
+                              "① LINE-0 不在回滚/frame 中（顶部已丢段）");
+        const std::string tailProblem = lastFiveProblem(all);
+        DOCTEST_CHECK_MESSAGE(tailProblem.empty(), "① 末 5 行不可见：" + tailProblem);
+    }
+
+    // ② 缩高到 10 行（分屏）：已滚入历史的内容与行号序列必须原样保留。
+    s->resize(10, 80);
+    DOCTEST_REQUIRE_MESSAGE(pollUntil([&] { return frameRows(*s) == 10; },
+                                     kTerminalPollBudgetMs),
+                            "② resize 到 10x80 未生效（frame rows=" +
+                                std::to_string(frameRows(*s)) + "）");
+    // 重排可能懒执行（等下一次输出才 fold）：以完整序列为静止判据，有损则等满预算后报证据。
+    pollUntil(
+        [&] {
+            return sequenceProblem(numbersIn(readLines(*s, true)), 79).empty();
+        },
+        kTerminalPollBudgetMs);
+    {
+        const std::vector<std::string> all = readLines(*s, true);
+        const std::vector<int> nums = numbersIn(all);
+        const std::string problem = sequenceProblem(nums, 79);
+        DOCTEST_CHECK_MESSAGE(problem.empty(),
+                              "② 缩高 10 行后内容不完整（回滚 " +
+                                  std::to_string(s->scrollbackCount()) + " 行, frame 10 行）：" +
+                                  problem);
+        for (int key : {0, 40, 79}) {
+            const std::string needle = "LINE-" + std::to_string(key);
+            DOCTEST_CHECK_MESSAGE(hasLine(all, needle),
+                                  "② 关键行 " + needle + " 在回滚/frame 中均丢失");
+        }
+    }
+
+    // ③ 长回 20 行：再次校验同一完整性（reflow 往返不产生缺口/重复）。
+    s->resize(20, 80);
+    DOCTEST_REQUIRE_MESSAGE(pollUntil([&] { return frameRows(*s) == 20; },
+                                     kTerminalPollBudgetMs),
+                            "③ resize 回 20x80 未生效（frame rows=" +
+                                std::to_string(frameRows(*s)) + "）");
+    pollUntil(
+        [&] {
+            return sequenceProblem(numbersIn(readLines(*s, true)), 79).empty();
+        },
+        kTerminalPollBudgetMs);
+    {
+        const std::vector<std::string> all = readLines(*s, true);
+        const std::vector<int> nums = numbersIn(all);
+        const std::string problem = sequenceProblem(nums, 79);
+        DOCTEST_CHECK_MESSAGE(problem.empty(),
+                              "③ 长回 20 行后内容不完整（回滚 " +
+                                  std::to_string(s->scrollbackCount()) + " 行, frame 20 行）：" +
+                                  problem);
+        const std::string tailProblem = lastFiveProblem(all);
+        DOCTEST_CHECK_MESSAGE(tailProblem.empty(), "③ 末 5 行不可见：" + tailProblem);
+    }
+    s->stop();
+    return true;
+})
+
+// 光标下方内容场景：清屏 → 第 6 行 MARKER-TOP → 第 15 行 FOOTER-1..3 →
+// 光标搬到第 8 行（屏中）。缩高/缩宽后 FOOTER（及 MARKER）必须仍能按序找到、不重。
+// 缩宽档在第 10 行插 60 字符长行：40 列下必折成两行，强制走折行重排。
+namespace {
+
+// 末尾 exec cat：不让 zsh 回到提示符——ZLE 刷新提示符时会清掉光标下方内容（shell 行为，
+// 会掩盖终端引擎的 reflow 判定）。cat 阻塞后光标停在原处，屏下内容才是引擎要保的东西。
+constexpr const char* kSceneBelowCursor =
+    "printf '\\033[2J\\033[6;1HMARKER-TOP\\n\\033[15;1HFOOTER-1\\nFOOTER-2\\nFOOTER-3\\n\\033[8;1H'; "
+    "exec cat\n";
+constexpr const char* kSceneBelowCursorWrapped =
+    "printf '\\033[2J\\033[6;1HMARKER-TOP\\n\\033[10;1H'; printf 'W%.0s' {1..60}; "
+    "printf '\\n\\033[15;1HFOOTER-1\\nFOOTER-2\\nFOOTER-3\\n\\033[8;1H'; exec cat\n";
+
+int32_t frameCols(platform::SwiftBridgeSession& s) {
+    int32_t rows = 0, cols = 0, cursorRow = 0, cursorCol = 0;
+    std::vector<platform::TerminalCell> cells;
+    return s.snapshotCells(&rows, &cols, &cursorRow, &cursorCol, cells) ? cols : 0;
+}
+
+// 阅读顺序中的出现次数与相对顺序判定（空 = 每段各出现一次且按传入顺序）。
+// 缺/重复/顺序错逐条写出具体文本——红即取证。
+std::string sequenceOfTextsProblem(const std::vector<std::string>& lines,
+                                   const std::vector<std::string>& needles) {
+    std::string err;
+    size_t cursor = 0;
+    for (const std::string& needle : needles) {
+        int count = 0;
+        size_t first = lines.size();
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (lines[i] != needle) continue;
+            ++count;
+            if (first == lines.size()) first = i;
+        }
+        if (count == 0) {
+            err += " 缺 " + needle;
+            continue;
+        }
+        if (count > 1) err += " 重复 " + needle + "×" + std::to_string(count);
+        if (first < cursor) {
+            err += " 顺序错 " + needle;
+        } else {
+            cursor = first + 1;
+        }
+    }
+    return err;
+}
+
+// 发场景指令并等到全部文本在 frame+scrollback 中出现（稳定态才做 resize）。
+bool drawMarkerScene(platform::SwiftBridgeSession& s, const char* cmd,
+                     const std::vector<std::string>& needles) {
+    if (!s.write(reinterpret_cast<const uint8_t*>(cmd),
+                 static_cast<int32_t>(std::strlen(cmd)), false)) {
+        return false;
+    }
+    return pollUntil(
+        [&] {
+            const std::vector<std::string> lines = readLines(s, true);
+            for (const std::string& needle : needles)
+                if (!hasLine(lines, needle)) return false;
+            return true;
+        },
+        kTerminalPollBudgetMs);
+}
+
+} // namespace
+
+REGISTER_TEST(terminal_reflow_below_cursor_shrink_rows,
+              "terminal_reflow: 光标屏中+下方有内容，缩高 10 行——FOOTER 不丢不重（真会话）", {
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 20, 80, "");
+    DOCTEST_REQUIRE(s != nullptr);
+    const std::vector<std::string> sceneTexts = {"MARKER-TOP", "FOOTER-1", "FOOTER-2",
+                                                 "FOOTER-3"};
+    DOCTEST_REQUIRE_MESSAGE(drawMarkerScene(*s, kSceneBelowCursor, sceneTexts),
+                            "场景未画出（第 6 行标记 / 第 15-17 行 FOOTER 缺失）");
+    // 前置自检：缩前四段各一次且顺序正确，否则后续红与 reflow 无关。
+    DOCTEST_REQUIRE_MESSAGE(sequenceOfTextsProblem(readLines(*s, true), sceneTexts).empty(),
+                            "缩前场景异常：" + sequenceOfTextsProblem(readLines(*s, true), sceneTexts));
+
+    s->resize(10, 80);
+    DOCTEST_REQUIRE_MESSAGE(pollUntil([&] { return frameRows(*s) == 10; },
+                                     kTerminalPollBudgetMs),
+                            "resize 到 10x80 未生效（rows=" +
+                                std::to_string(frameRows(*s)) + "）");
+    // 内容若真被丢不会自愈：等满预算只为给懒 reflow 留余量，再落证据。
+    const std::vector<std::string> footers = {"FOOTER-1", "FOOTER-2", "FOOTER-3"};
+    pollUntil([&] { return sequenceOfTextsProblem(readLines(*s, true), footers).empty(); },
+              kTerminalPollBudgetMs);
+    const std::vector<std::string> lines = readLines(*s, true);
+    const std::string problem = sequenceOfTextsProblem(lines, footers);
+    DOCTEST_CHECK_MESSAGE(problem.empty(),
+                          "缩高 10 行后光标下方 FOOTER 异常（回滚 " +
+                              std::to_string(s->scrollbackCount()) + " 行）：" + problem);
+    s->stop();
+    return true;
+})
+
+REGISTER_TEST(terminal_reflow_below_cursor_shrink_cols,
+              "terminal_reflow: 光标屏中+下方内容，缩宽 40 列折行再恢复——内容不丢不乱序（真会话）", {
+    auto s = platform::SwiftBridgeSession::spawn("/bin/zsh", 20, 80, "");
+    DOCTEST_REQUIRE(s != nullptr);
+    const std::vector<std::string> sceneTexts = {"MARKER-TOP", "FOOTER-1", "FOOTER-2",
+                                                 "FOOTER-3"};
+    DOCTEST_REQUIRE_MESSAGE(drawMarkerScene(*s, kSceneBelowCursorWrapped, sceneTexts),
+                            "场景未画出（第 6 行标记 / 第 15-17 行 FOOTER 缺失）");
+    DOCTEST_REQUIRE_MESSAGE(sequenceOfTextsProblem(readLines(*s, true), sceneTexts).empty(),
+                            "缩前场景异常：" + sequenceOfTextsProblem(readLines(*s, true), sceneTexts));
+
+    s->resize(20, 40);
+    DOCTEST_REQUIRE_MESSAGE(pollUntil([&] { return frameCols(*s) == 40; },
+                                     kTerminalPollBudgetMs),
+                            "resize 到 40 列未生效（cols=" +
+                                std::to_string(frameCols(*s)) + "）");
+    pollUntil([&] { return sequenceOfTextsProblem(readLines(*s, true), sceneTexts).empty(); },
+              kTerminalPollBudgetMs);
+    {
+        const std::vector<std::string> lines = readLines(*s, true);
+        const std::string problem = sequenceOfTextsProblem(lines, sceneTexts);
+        DOCTEST_CHECK_MESSAGE(problem.empty(),
+                              "缩宽 40 列折行后内容异常（回滚 " +
+                                  std::to_string(s->scrollbackCount()) + " 行）：" + problem);
+    }
+
+    // 恢复 80 列：折行必须回卷，同一批内容仍各一次且顺序不变。
+    s->resize(20, 80);
+    DOCTEST_REQUIRE_MESSAGE(pollUntil([&] { return frameCols(*s) == 80; },
+                                     kTerminalPollBudgetMs),
+                            "resize 回 80 列未生效（cols=" +
+                                std::to_string(frameCols(*s)) + "）");
+    pollUntil([&] { return sequenceOfTextsProblem(readLines(*s, true), sceneTexts).empty(); },
+              kTerminalPollBudgetMs);
+    {
+        const std::vector<std::string> lines = readLines(*s, true);
+        const std::string problem = sequenceOfTextsProblem(lines, sceneTexts);
+        DOCTEST_CHECK_MESSAGE(problem.empty(),
+                              "恢复 80 列后内容异常（回滚 " +
+                                  std::to_string(s->scrollbackCount()) + " 行）：" + problem);
+    }
+    s->stop();
+    return true;
+})
+
 #endif // __APPLE__
