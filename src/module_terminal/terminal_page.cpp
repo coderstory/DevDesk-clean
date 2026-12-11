@@ -638,6 +638,9 @@ GridLayout TerminalPage::compose(
                         [&controller](int idx, std::string& out) {
                             return controller.activeScrollbackLine(idx, out);
                         },
+                        [&controller](int idx, std::vector<platform::TerminalCell>& out) {
+                            return controller.activeScrollbackCells(idx, out);
+                        },
                         layout);
                 });
             // resize 量化：激活会话与视口行列不一致时回填（切换会话也自动补 resize）；

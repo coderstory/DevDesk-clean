@@ -299,3 +299,39 @@ REGISTER_TEST(rowRunsReverseSplitsOnBg,
     DOCTEST_CHECK(colorNear(p1.fg, wantGreen.r, wantGreen.g, wantGreen.b));
     return true;
 })
+
+REGISTER_TEST(historyRunPaintDimAndReverse,
+              "terminal history run: 默认前景历史行走 dim，反显默认配对仍用正常 defaultFg", {
+    const core::Color defaultFg{0.9f, 0.9f, 0.9f, 1.0f};
+    const core::Color dim{0.5f, 0.5f, 0.5f, 1.0f};
+    const core::Color canvas{0.1f, 0.1f, 0.1f, 1.0f};
+
+    // 默认前景 + 默认背景：历史行字色 = dim（不是主题默认前景），不画底
+    platform::TerminalCell plain;
+    plain.cp = 'a';
+    auto p = terminal::historyRunPaint(plain, true, defaultFg, dim, canvas);
+    DOCTEST_CHECK(colorNear(p.fg, dim.r, dim.g, dim.b));
+    DOCTEST_CHECK(!p.drawBg && p.drawGlyph);
+
+    // 默认前景 + 默认背景 + 反显：底色 = 正常 defaultFg（不能被 dim 染灰），字形 = 画布底
+    platform::TerminalCell rev;
+    rev.cp = 'b';
+    rev.attrs = terminal::kAttrReverse;
+    p = terminal::historyRunPaint(rev, true, defaultFg, dim, canvas);
+    DOCTEST_CHECK(p.drawBg);
+    DOCTEST_CHECK(colorNear(p.bg, defaultFg.r, defaultFg.g, defaultFg.b));
+    DOCTEST_CHECK(colorNear(p.fg, canvas.r, canvas.g, canvas.b));
+
+    // 显式背景：底色 run 独立于字色解算（历史行同样画底色）
+    platform::TerminalCell withBg;
+    withBg.cp = 'c';
+    withBg.bg = (1u << 24) | 4u; // indexed 蓝
+    p = terminal::historyRunPaint(withBg, true, defaultFg, dim, canvas);
+    DOCTEST_CHECK(colorNear(p.fg, dim.r, dim.g, dim.b));
+    DOCTEST_CHECK(!p.drawBg);
+    std::vector<platform::TerminalCell> row(4, withBg);
+    auto bgs = terminal::bgRuns(row.data(), 4, true);
+    DOCTEST_CHECK(bgs.size() == 1);
+    DOCTEST_CHECK(bgs[0].colBegin == 0 && bgs[0].colEnd == 4);
+    return true;
+})

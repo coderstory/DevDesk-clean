@@ -318,6 +318,13 @@ RunPaint runPaint(const platform::TerminalCell& cell, bool darkTheme,
     return p;
 }
 
+RunPaint historyRunPaint(const platform::TerminalCell& cell, bool darkTheme,
+                         const core::Color& defaultFg, const core::Color& dimFg,
+                         const core::Color& canvasBg) {
+    const bool reverse = (cell.attrs & kAttrReverse) != 0;
+    return runPaint(cell, darkTheme, reverse ? defaultFg : dimFg, canvasBg);
+}
+
 std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool darkTheme) {
     std::vector<BgRun> runs;
     if (row == nullptr) return runs;
@@ -535,6 +542,9 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                                  const core::Color& dimFg, const core::Color& canvasBg,
                                  const TerminalCellMetrics& metrics,
                                  const std::function<bool(int, std::string&)>& scrollbackLine,
+                                 const std::function<bool(int,
+                                                          std::vector<platform::TerminalCell>&)>&
+                                     scrollbackCells,
                                  GridLayout& out) {
     // 真实度量（need241）；查询失败 metrics 内含估算回落值，布局恒可用
     const float cellH = metrics.cellH;
@@ -557,18 +567,26 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
     //（bug#598 的省建目标不丢）。尾部连续空行无内容跟随、绝对定位覆盖层也不依赖其
     // 后的流位置，不补。
     int blankRun = 0;
+    std::vector<platform::TerminalCell> sbCells;  // 逐行复用，避免每行分配
     for (int v = 0; v < viewRows; v++) {
         const int lineIdx = start + v;
         const int frameRow = lineIdx - scrollbackCount;
+        const bool historyRow = frameRow < 0;
         // bug#598：帧行先定位 cell 指针；全空行 / 越界行不建容器（空提示符屏的大片空白
         // 每帧白建 viewRows 个 stack）。行容器只是内容载体——光标、选区、搜索带由页另画。
         const platform::TerminalCell* cells = nullptr;
-        bool hasContent = frameRow < 0;  // 回滚行恒建容器（原逻辑）
-        if (frameRow >= 0) {
-            if (frameRow < frame.rows && !frame.cells.empty()) {
-                cells = &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
-                hasContent = !rowAllBlank(cells, std::min(viewCols, frame.cols));
+        int drawCols = 0;
+        bool hasContent = historyRow;  // 回滚行恒建容器（原逻辑）
+        if (historyRow) {
+            sbCells.clear();
+            if (scrollbackCells && scrollbackCells(lineIdx, sbCells) && !sbCells.empty()) {
+                cells = sbCells.data();
+                drawCols = std::min(viewCols, static_cast<int>(sbCells.size()));
             }
+        } else if (frameRow < frame.rows && !frame.cells.empty()) {
+            cells = &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
+            drawCols = std::min(viewCols, frame.cols);
+            hasContent = !rowAllBlank(cells, drawCols);
         }
         if (!hasContent) {
             ++blankRun;
@@ -586,8 +604,8 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
         ui.stack(id)
             .size(availW, cellH)
             .content([&] {
-                if (lineIdx < scrollbackCount) {
-                    // 回滚行：纯文本整行（核心 Line 无 cell 级导出面，v1 同口径）
+                if (historyRow && cells == nullptr) {
+                    // 回滚行无 cell 导出面：纯文本整行（v1 观感回退）
                     std::string text;
                     if (!scrollbackLine(lineIdx, text) || text.empty()) text = " ";
                     ui.text(id + ".sb")
@@ -599,7 +617,6 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         .build();
                     return;
                 }
-                const int drawCols = std::min(viewCols, frame.cols);
                 // 层：格子背景（须在文字之前 build，文字在上层）。默认底色不画；BCE 空格
                 // （cp=0 带底）照画——TUI/背景块靠它。
                 for (const BgRun& b : bgRuns(cells, drawCols, darkTheme)) {
@@ -642,7 +659,10 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                 for (const RowRun& r : rowRuns(cells, drawCols, darkTheme)) {
                     // attrs 已进切分键：整段样式一致，取段首格解算。
                     const RunPaint paint =
-                        runPaint(cells[r.colBegin], darkTheme, defaultFg, canvasBg);
+                        historyRow
+                            ? historyRunPaint(cells[r.colBegin], darkTheme, defaultFg, dimFg,
+                                              canvasBg)
+                            : runPaint(cells[r.colBegin], darkTheme, defaultFg, canvasBg);
                     if (paint.drawBg) {
                         // 反显底色（其余底色由 bgRuns 承担）。默认前景反显也要画，
                         // 故不能只靠 bgRuns（它把默认底当透明跳过）。

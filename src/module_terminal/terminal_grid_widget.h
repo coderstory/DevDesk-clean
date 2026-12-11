@@ -44,6 +44,11 @@ struct RunPaint {
 };
 RunPaint runPaint(const platform::TerminalCell& cell, bool darkTheme,
                   const core::Color& defaultFg, const core::Color& canvasBg);
+// 回滚历史行解算：默认前景非反显 → dimFg（回看观感）；反显的默认色配对保持正常
+// defaultFg（反显底不能被染成 dim）。
+RunPaint historyRunPaint(const platform::TerminalCell& cell, bool darkTheme,
+                         const core::Color& defaultFg, const core::Color& dimFg,
+                         const core::Color& canvasBg);
 std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool darkTheme);
 
 // 可复用纯函数（doctest 直测，bug#603）：行是否「真空白」——全部格无字符（cp=0）且无
@@ -124,11 +129,14 @@ public:
     // metrics=真实 cell 度量（terminalCellMetrics(fs) 传入）；out 回填量化行列数与 cell 尺寸。
     // defaultFg=核心默认前景色（FollowApp=主题 textPrimary / 独立=色板 fg）；
     // dimFg=回滚历史行字色；canvasBg=网格可视图层实际底色（反显字形的「背景」侧）。
+    // scrollbackCells=false/空 → 回退 scrollbackLine 纯文本（dimFg 整行）。
     void compose(eui::Ui& ui, const platform::TerminalFrame& frame, int scrollbackCount,
                  int scrollOffset, float availW, float availH, bool darkTheme,
                  const core::Color& defaultFg, const core::Color& dimFg,
                  const core::Color& canvasBg, const TerminalCellMetrics& metrics,
                  const std::function<bool(int, std::string&)>& scrollbackLine,
+                 const std::function<bool(int, std::vector<platform::TerminalCell>&)>&
+                     scrollbackCells,
                  GridLayout& out);
 
     // need250：排版设置（面板即时生效）。family 空 = 内置等宽（"monospace" token）。

@@ -68,10 +68,26 @@ public:
         out = sbLineText(index);
         return true;
     }
+    bool scrollbackCells(int index, std::vector<platform::TerminalCell>& out) override {
+        if (index != styledIndex) return false;
+        out.assign(8, platform::TerminalCell{});
+        static const char kText[] = "STYLED";
+        for (int i = 0; i < 8; i++) {
+            out[static_cast<size_t>(i)].cp =
+                i < 6 ? static_cast<uint32_t>(kText[i]) : static_cast<uint32_t>(' ');
+            out[static_cast<size_t>(i)].fg = kStyledFg;
+            out[static_cast<size_t>(i)].bg = kStyledBg;
+            out[static_cast<size_t>(i)].width = 1;
+        }
+        return true;
+    }
     bool selectionText(int, int, int, int, std::string&) override { return false; }
 
     platform::TerminalFrame frame;
     int scrollbackN = 600;
+    int styledIndex = -1;  // 该回滚行导出带样式 cells，其余走纯文本回退
+    static constexpr uint32_t kStyledFg = (2u << 24) | (0x12u << 16) | (0x34u << 8) | 0x56u;
+    static constexpr uint32_t kStyledBg = (2u << 24) | (0x20u << 16) | (0x30u << 8) | 0x40u;
 };
 
 class ScrollFakeBackend : public platform::TerminalBackend {
@@ -150,6 +166,38 @@ int main(int argc, char* argv[]) {
         check(row0 != nullptr && row0->text == sbLineText(baseStart),
               "S2 贴底基线：视口顶行 = 回滚行 " + sbLineText(baseStart) +
                   "（实测=" + (row0 != nullptr ? row0->text : std::string("<无>")) + "）");
+    }
+
+    // ── S3 历史行带样式：cells 路径复用屏幕管线（显式色/底色，非纯文本 dim） ──
+    {
+        const int styledIdx = baseStart < sb ? baseStart : sb - 1;
+        const int styledV = styledIdx - baseStart;
+        if (styledV >= 0 && styledV < viewRows) {
+            if (backend.last != nullptr) backend.last->styledIndex = styledIdx;
+            composeFrame();
+            const std::string rowId = "term.grid.row." + std::to_string(styledV);
+            const core::dsl::Element* run = uiPtr->find(rowId + ".run.0");
+            check(run != nullptr && run->text.find("STYLED") != std::string::npos,
+                  "S3 历史行 cells 走文本 run（非 .sb 整行）");
+            if (run != nullptr) {
+                const bool fgOk = approxEq(run->textColor.r, 0x12 / 255.0f, 0.002f) &&
+                                  approxEq(run->textColor.g, 0x34 / 255.0f, 0.002f) &&
+                                  approxEq(run->textColor.b, 0x56 / 255.0f, 0.002f);
+                check(fgOk, "S4 历史行文本色 = 显式 ANSI RGB（不是 dim）");
+            }
+            const core::dsl::Element* bgElem = uiPtr->find(rowId + ".bg.0");
+            const bool bgOk = bgElem != nullptr &&
+                              approxEq(bgElem->color.r, 0x20 / 255.0f, 0.002f) &&
+                              approxEq(bgElem->color.g, 0x30 / 255.0f, 0.002f) &&
+                              approxEq(bgElem->color.b, 0x40 / 255.0f, 0.002f);
+            check(bgOk, "S5 历史行显式底色元素存在（*.bg.*）");
+            check(uiPtr->find(rowId + ".sb") == nullptr,
+                  "S6 有 cells 时不走纯文本回退（无 .sb 节点）");
+            if (backend.last != nullptr) backend.last->styledIndex = -1;
+            composeFrame();
+        } else {
+            check(false, "S3 历史行可见（styledV=" + std::to_string(styledV) + "）");
+        }
     }
 
     // 悬停网格中心（滚轮 hitTest 需要指针位置）
