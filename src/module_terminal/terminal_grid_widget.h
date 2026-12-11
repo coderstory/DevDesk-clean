@@ -4,6 +4,7 @@
 // 纯视图逻辑不持会话；滚动偏移与 resize 量化由 page/module 编排。
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -17,12 +18,23 @@ namespace terminal {
 
 // Corta CellAttributes.rawValue 视觉位（与 platform/terminal/terminal_vterm_core.cpp 同拍）。
 constexpr uint16_t kAttrBold = 1u << 0;
+constexpr uint16_t kAttrItalic = 1u << 2;
 constexpr uint16_t kAttrUnderline = 1u << 3;
 constexpr uint16_t kAttrReverse = 1u << 5;
 constexpr uint16_t kAttrInvisible = 1u << 6;
+constexpr uint16_t kAttrStrikethrough = 1u << 7;
+constexpr uint16_t kAttrDoubleUnderline = 1u << 10;
+constexpr uint16_t kAttrCurlyUnderline = 1u << 11;
+
+enum UnderlineStyle : uint8_t {
+    kUnderlineNone = 0,
+    kUnderlineSingle = 1,
+    kUnderlineDouble = 2,
+    kUnderlineCurly = 3,
+};
 
 // 可复用纯函数（doctest 直测）：cell 行 → 颜色 run 列表（列区间半开）。
-// attrs 是切分键：粗体/下划线/反显/不可见不同不能并段。
+// attrs 是切分键：粗体/斜体/下划线族/删除线/反显/不可见不同不能并段。
 struct RowRun {
     int colBegin = 0;
     int colEnd = 0;
@@ -41,6 +53,9 @@ struct RunPaint {
     bool drawGlyph = true;
     bool bold = false;
     bool underline = false;
+    bool italic = false;
+    bool strikethrough = false;
+    uint8_t underlineStyle = kUnderlineNone;
 };
 RunPaint runPaint(const platform::TerminalCell& cell, bool darkTheme,
                   const core::Color& defaultFg, const core::Color& canvasBg);
@@ -50,6 +65,9 @@ RunPaint historyRunPaint(const platform::TerminalCell& cell, bool darkTheme,
                          const core::Color& defaultFg, const core::Color& dimFg,
                          const core::Color& canvasBg);
 std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool darkTheme);
+// 同一逻辑的追加版：out 清空后填充（compose 每帧复用缓冲，避免逐行 vector 分配）。
+void rowRunsInto(const platform::TerminalCell* row, int cols, bool darkTheme,
+                 std::vector<RowRun>& out);
 
 // 可复用纯函数（doctest 直测，bug#603）：行是否「真空白」——全部格无字符（cp=0）且无
 // 可见底色（bg=默认）。libvterm 的 BCE 擦除格 cp=0 但保留 SGR 背景色（erase_internal
@@ -68,9 +86,15 @@ struct TextSegment {
     int colEnd = 0;
 };
 std::vector<TextSegment> textSegments(const platform::TerminalCell* row, int colBegin, int colEnd);
+void textSegmentsInto(const platform::TerminalCell* row, int colBegin, int colEnd,
+                      std::vector<TextSegment>& out);
 
 // 可复用纯函数（doctest 直测）：列 → 像素 x（前缀宽和；宽字 ×2cellW）；越界行按半角折算。
 float cellXOf(const platform::TerminalCell* row, int cols, int col, float cellW);
+// 行内列前缀宽预计算：prefix[0]=0，prefix[c+1]=prefix[c]+width(c)*cellW，c∈[0,cols)。
+// compose 每行建一次后按列 O(1) 取 x/span，取代逐段 cellXOf/cellSpanOf 的 O(col) 扫描。
+void columnPrefix(const platform::TerminalCell* row, int cols, float cellW,
+                  std::vector<float>& out);
 // cell 区间 [colBegin, colEnd) 的像素宽（同上口径）。
 float cellSpanOf(const platform::TerminalCell* row, int cols, int colBegin, int colEnd, float cellW);
 
@@ -100,6 +124,8 @@ struct BgRun {
     uint32_t rgba = 0;
 };
 std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool darkTheme);
+void bgRunsInto(const platform::TerminalCell* row, int cols, bool darkTheme,
+                std::vector<BgRun>& out);
 
 // cell fg/bg rawValue（kind 高 8 位 + payload）→ 0xRRGGBBAA。桌面渲染与网页帧编码
 // 必须共用本函数，复制即漂移。默认背景 rgba=0（alpha 0 = 网页透出页底色）。
@@ -148,6 +174,12 @@ public:
 private:
     float fontSize_ = 13.0f;
     std::string fontFamily_ = "monospace";
+    // compose 每帧复用（纯视图，单 UI 线程）：避免逐行 vector / id 字符串分配。
+    std::vector<RowRun> runsBuf_;
+    std::vector<BgRun> bgBuf_;
+    std::vector<TextSegment> segBuf_;
+    std::vector<float> prefixBuf_;
+    std::string idScratch_;
 };
 
 } // namespace terminal

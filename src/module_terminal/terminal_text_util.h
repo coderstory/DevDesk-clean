@@ -9,9 +9,10 @@
 
 namespace terminal {
 
-// 码点显示列宽：ASCII / 2 字节族 1 列；框线 U+2500–257F、块元素 U+2580–259F
-// 确定单宽（终端与网格同为一格）；其余 3/4 字节族（CJK/emoji）2 列。
-// 保守集合——只收确定单宽的框线系，不动 CJK/emoji/箭头等宽度模糊区。
+// 码点显示列宽：ASCII / 2 字节族 1 列；框线 U+2500–259F（框线 + 块元素）、
+// 盲文 U+2800–28FF（TUI spinner/logo）、箭头 U+2190–21FF、私用区（Powerline/Nerd Font）
+// 确定单宽；变体选择符 U+FE00–FE0F 与零宽格式符 U+200B–200F 为 0 列；
+// 其余 3/4 字节族（CJK/emoji）2 列。保守集合——只收确定项，不动 CJK/emoji 宽度模糊区。
 int cellWidthOfCodepoint(uint32_t cp);
 
 // text[i] 起一个字符的字节长度与显示列宽（非法/截断首字节按剩余字节、宽度按解码结果）。

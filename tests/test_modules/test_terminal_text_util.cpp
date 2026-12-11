@@ -38,3 +38,26 @@ REGISTER_TEST(terminalTextWidthWordBoundsBoxDrawing,
     DOCTEST_CHECK_EQ(box.second, 1);
     return true;
 })
+
+REGISTER_TEST(terminalTextWidthTuiSingles,
+              "terminal text util: 盲文/箭头/私用区单宽，变体选择符与零宽格式符 0 列", {
+    // 盲文 U+2800–28FF：Claude/opencode spinner 与 logo，终端恒一格
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x2800) == 1);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x28BF) == 1);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x28FF) == 1);
+    // 箭头 / Powerline(Nerd Font) 私用区：TUI 提示符常见，单宽
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x2192) == 1);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x21FF) == 1);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0xE0B0) == 1);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0xF8FF) == 1);
+    // 零宽：变体选择符 / 零宽连接与方向格式符
+    DOCTEST_CHECK(cellWidthOfCodepoint(0xFE0F) == 0);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x200B) == 0);
+    DOCTEST_CHECK(cellWidthOfCodepoint(0x200F) == 0);
+
+    // spinner + CJK 的组合显示列：盲文 1 + 空格 1 + 中 2 + x 1 = 5（旧盲文=2 会计成 6）
+    DOCTEST_CHECK_EQ(textDisplayColumns("⢿ 中x"), 5);
+    DOCTEST_CHECK_EQ(textDisplayColumns("→中"), 3);
+    DOCTEST_CHECK_EQ(textDisplayColumns("a\u200Bb"), 2); // ZWSP 不占列
+    return true;
+})

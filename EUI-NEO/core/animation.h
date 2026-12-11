@@ -221,6 +221,7 @@ inline bool closeEnough(const Transform& left, const Transform& right, float eps
            closeEnough(left.rotate, right.rotate, epsilon) &&
            closeEnough(left.rotateX, right.rotateX, epsilon) &&
            closeEnough(left.rotateY, right.rotateY, epsilon) &&
+           closeEnough(left.skewX, right.skewX, epsilon) &&
            closeEnough(left.origin, right.origin, epsilon) &&
            closeEnough(left.perspective, right.perspective, epsilon);
 }
@@ -304,6 +305,7 @@ inline Transform lerpValue(const Transform& from, const Transform& to, float amo
         lerpValue(from.rotate, to.rotate, amount),
         lerpValue(from.rotateX, to.rotateX, amount),
         lerpValue(from.rotateY, to.rotateY, amount),
+        lerpValue(from.skewX, to.skewX, amount),
         lerpValue(from.origin, to.origin, amount),
         lerpValue(from.perspective, to.perspective, amount)
     };

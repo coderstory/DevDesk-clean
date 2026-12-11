@@ -172,6 +172,8 @@ struct Transform {
     float rotateX = 0.0f;
     /** @brief 绕 Y 轴旋转弧度。 */
     float rotateY = 0.0f;
+    /** @brief 水平斜切弧度（合成斜体）；仅视觉，不改布局占位。 */
+    float skewX = 0.0f;
     /** @brief 变换原点的相对比例坐标。 */
     Vec2 origin = {0.5f, 0.5f};
     /** @brief 透视距离；0 不启用透视。 */

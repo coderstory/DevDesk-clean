@@ -1,6 +1,11 @@
 // TerminalFrame→run 合并纯逻辑 + ANSI→eui::Color 映射表断言（技术卡 §9，设计 §3.3 两套表）。
 #include "doctest.h"
 #include "module_terminal/terminal_grid_widget.h"
+#include "module_terminal/terminal_text_util.h"
+
+#include "core/runtime/runtime_geometry.h"
+
+#include <algorithm>
 
 
 namespace {
@@ -333,5 +338,169 @@ REGISTER_TEST(historyRunPaintDimAndReverse,
     auto bgs = terminal::bgRuns(row.data(), 4, true);
     DOCTEST_CHECK(bgs.size() == 1);
     DOCTEST_CHECK(bgs[0].colBegin == 0 && bgs[0].colEnd == 4);
+    return true;
+})
+
+REGISTER_TEST(runPaintExtraAttrs,
+              "terminal runPaint: 斜体/删除线/双线/波浪下划线位透出（bit2/7/10/11）", {
+    const core::Color defaultFg{0.9f, 0.9f, 0.9f, 1.0f};
+    const core::Color canvas{0.1f, 0.1f, 0.1f, 1.0f};
+    platform::TerminalCell c;
+    c.cp = 'x';
+
+    c.attrs = terminal::kAttrItalic | terminal::kAttrStrikethrough | terminal::kAttrUnderline;
+    auto p = terminal::runPaint(c, true, defaultFg, canvas);
+    DOCTEST_CHECK(p.italic);
+    DOCTEST_CHECK(p.strikethrough);
+    DOCTEST_CHECK(p.underline);
+    DOCTEST_CHECK(p.underlineStyle == terminal::kUnderlineSingle);
+
+    c.attrs = terminal::kAttrDoubleUnderline;
+    p = terminal::runPaint(c, true, defaultFg, canvas);
+    DOCTEST_CHECK(p.underlineStyle == terminal::kUnderlineDouble);
+
+    c.attrs = terminal::kAttrCurlyUnderline;
+    p = terminal::runPaint(c, true, defaultFg, canvas);
+    DOCTEST_CHECK(p.underlineStyle == terminal::kUnderlineCurly);
+
+    c.attrs = 0;
+    p = terminal::runPaint(c, true, defaultFg, canvas);
+    DOCTEST_CHECK(!p.italic && !p.strikethrough);
+    DOCTEST_CHECK(p.underlineStyle == terminal::kUnderlineNone);
+    return true;
+})
+
+REGISTER_TEST(rowRunsExtraAttrsSplit,
+              "terminal frame: 删除线/双线/波浪下划线各自切段（attrs 进切分键）", {
+    uint32_t red = (1u << 24) | 1u;
+    std::vector<platform::TerminalCell> row = {
+        cell('a', red), cell('b', red), cell('c', red), cell('d', red)};
+    row[1].attrs = terminal::kAttrStrikethrough;
+    row[2].attrs = terminal::kAttrDoubleUnderline;
+    row[3].attrs = terminal::kAttrCurlyUnderline;
+    auto runs = terminal::rowRuns(row.data(), 4, true);
+    DOCTEST_CHECK(runs.size() == 4);
+    DOCTEST_CHECK(runs[1].attrs == terminal::kAttrStrikethrough);
+    DOCTEST_CHECK(runs[2].attrs == terminal::kAttrDoubleUnderline);
+    DOCTEST_CHECK(runs[3].attrs == terminal::kAttrCurlyUnderline);
+    return true;
+})
+
+REGISTER_TEST(columnPrefixMatchesCellX,
+              "terminal metrics: 行内前缀宽 O(1) 表与 cellXOf 同口径（宽字×2/spacer 0）", {
+    namespace pt = platform;
+    constexpr float kCellW = 8.0f;
+    // [A][中][spacer][B][braille][x]：宽度 1,2,0,1,1,1
+    pt::TerminalCell row[6];
+    row[0].cp = 'A';      row[0].width = 1;
+    row[1].cp = 0x4E2D;   row[1].width = 2;
+    row[2].width = 0;
+    row[3].cp = 'B';      row[3].width = 1;
+    row[4].cp = 0x28BF;   row[4].width = 1;
+    row[5].cp = 'x';      row[5].width = 1;
+    std::vector<float> prefix;
+    terminal::columnPrefix(row, 6, kCellW, prefix);
+    DOCTEST_CHECK(prefix.size() == 7);
+    DOCTEST_CHECK(prefix[0] == 0.0f);
+    for (int c = 0; c <= 6; ++c)
+        DOCTEST_CHECK(prefix[static_cast<size_t>(c)] ==
+                      terminal::cellXOf(row, 6, c, kCellW));
+    DOCTEST_CHECK(prefix[2] == 3.0f * kCellW);   // A + 宽字(×2)
+    DOCTEST_CHECK(prefix[4] == 4.0f * kCellW);   // spacer 零宽不计列
+    DOCTEST_CHECK(prefix[6] == 6.0f * kCellW);
+
+    // 末列是宽字 lead（spacer 被视口截断）：字形仍要 2 格，绘制按可视图宽裁到 1 格。
+    pt::TerminalCell edge[3];
+    edge[0].cp = 'a'; edge[0].width = 1;
+    edge[1].cp = 'b'; edge[1].width = 1;
+    edge[2].cp = 0x4E2D; edge[2].width = 2;
+    terminal::columnPrefix(edge, 3, kCellW, prefix);
+    const float availW = 3.0f * kCellW;
+    const float glyphSpan = prefix[3] - prefix[2];
+    DOCTEST_CHECK(glyphSpan == 2.0f * kCellW);
+    DOCTEST_CHECK(std::min(glyphSpan, availW - prefix[2]) == kCellW);
+    return true;
+})
+
+REGISTER_TEST(tuiSceneProgressLogoTableSpinner,
+              "terminal TUI scene: 进度条背景块/真彩 logo/表格框线/braille spinner 无错列", {
+    namespace pt = platform;
+    constexpr float kCellW = 8.0f;
+
+    // 1) 进度条：左段文字 + 右段 BCE 背景块（cp=0 带色），底色 run 精确覆盖 [20,40)
+    constexpr int kCols = 40;
+    std::vector<pt::TerminalCell> progress(kCols);
+    for (int c = 0; c < kCols; ++c) {
+        progress[c].width = 1;
+        if (c >= 20) progress[c].bg = (1u << 24) | 4u;
+        else progress[c].cp = static_cast<uint32_t>('a' + c % 26);
+    }
+    auto bgs = terminal::bgRuns(progress.data(), kCols, true);
+    DOCTEST_CHECK(bgs.size() == 1);
+    DOCTEST_CHECK(bgs[0].colBegin == 20 && bgs[0].colEnd == 40);
+
+    // 2) braille spinner（单列）紧跟 CJK：宽字仍占 2 格，后续列不右漂
+    std::vector<pt::TerminalCell> spinner(5);
+    spinner[0].cp = 0x28BF; spinner[0].width = 1; // ⢿
+    spinner[1].cp = ' ';     spinner[1].width = 1; // 占位式间隔
+    spinner[2].cp = 0x4E2D;  spinner[2].width = 2; // 中
+    spinner[3].width = 0;                          // 宽字 spacer
+    spinner[4].cp = 'x';     spinner[4].width = 1;
+    std::vector<float> prefix;
+    terminal::columnPrefix(spinner.data(), 5, kCellW, prefix);
+    DOCTEST_CHECK(prefix[1] == 1.0f * kCellW);  // braille 单列
+    DOCTEST_CHECK(prefix[3] == 4.0f * kCellW);  // braille+空格+宽字
+    DOCTEST_CHECK(prefix[5] == 5.0f * kCellW);
+    DOCTEST_CHECK(terminal::textDisplayColumns("⢿ 中x") == 5);
+
+    // 3) 真彩 logo：RGB kind 直通、同色并段、异色断开；█ 走矢量自绘不进文本段
+    std::vector<pt::TerminalCell> logo(3);
+    logo[0].cp = 0x2588; logo[0].width = 1; logo[0].fg = (2u << 24) | 0xFF8800u;
+    logo[1].cp = 0x2588; logo[1].width = 1; logo[1].fg = (2u << 24) | 0xFF8800u;
+    logo[2].cp = 'X';    logo[2].width = 1; logo[2].fg = (2u << 24) | 0x00FF00u;
+    auto runs = terminal::rowRuns(logo.data(), 3, true);
+    DOCTEST_CHECK(runs.size() == 2);
+    DOCTEST_CHECK(runs[0].colBegin == 0 && runs[0].colEnd == 2);
+    DOCTEST_CHECK(colorNear(runs[0].color, 0xFF / 255.0f, 0x88 / 255.0f, 0x00 / 255.0f));
+    DOCTEST_CHECK(colorNear(runs[1].color, 0.0f, 1.0f, 0.0f));
+    auto segs = terminal::textSegments(logo.data(), 0, 3);
+    DOCTEST_CHECK(segs.size() == 1 && segs[0].colBegin == 2 && segs[0].colEnd == 3);
+
+    // 4) 表格行：┌─┬─┐ 全为矢量框线（不进文本段），单元格文字落在正确列前缀
+    std::vector<pt::TerminalCell> table(7);
+    const uint32_t frameCp[7] = {0x250C, 0x2500, 0x252C, 0x2500, 0x2500, 0x2500, 0x2510};
+    for (int c = 0; c < 7; ++c) {
+        table[c].cp = frameCp[c];
+        table[c].width = 1;
+    }
+    table[2].cp = 'A'; // 把第 2 列换成单元格文字，验证文本段与框线段互不串列
+    auto tableSegs = terminal::textSegments(table.data(), 0, 7);
+    DOCTEST_CHECK(tableSegs.size() == 1);
+    DOCTEST_CHECK(tableSegs[0].colBegin == 2 && tableSegs[0].colEnd == 3);
+    for (int c : {0, 1, 3, 4, 5, 6})
+        DOCTEST_CHECK(terminal::isVectorGlyphCp(frameCp[c]));
+    terminal::columnPrefix(table.data(), 7, kCellW, prefix);
+    DOCTEST_CHECK(prefix[7] == 7.0f * kCellW); // 表格行右缘贴格，无差一像素列漂移
+    return true;
+})
+
+REGISTER_TEST(terminalItalicSkewMatrix,
+              "terminal italic: skewX 合成斜切——顶部右倾、基线不动、不改 y", {
+    core::Rect frame{0.0f, 0.0f, 100.0f, 20.0f};
+    core::Transform t;
+    t.skewX = -0.175f;       // 合成斜体角
+    t.origin = {0.5f, 0.9f}; // 贴基线
+    const auto m = core::dsl::matrixForTransform(frame, t);
+    const auto top = core::transformPoint(m, 10.0f, 2.0f);
+    const auto mid = core::transformPoint(m, 10.0f, 10.0f);
+    const auto base = core::transformPoint(m, 10.0f, 18.0f);
+    DOCTEST_CHECK(top.x > mid.x);            // 顶部右倾
+    DOCTEST_CHECK(mid.x > base.x);
+    DOCTEST_CHECK(std::fabs(base.x - 10.0f) < 0.5f); // 基线近乎不动
+    DOCTEST_CHECK(std::fabs(top.y - 2.0f) < 0.001f); // 斜切不改 y
+    // 无 skew 时矩阵恒等（既有布局/动画路径不受影响）
+    core::Transform none;
+    const auto id = core::dsl::matrixForTransform(frame, none);
+    DOCTEST_CHECK(core::dsl::isIdentityMatrix(id));
     return true;
 })

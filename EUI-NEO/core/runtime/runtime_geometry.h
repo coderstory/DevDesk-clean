@@ -92,6 +92,7 @@ inline bool isIdentityTransform(const Transform& transform) {
            closeEnough(transform.rotate, 0.0f) &&
            closeEnough(transform.rotateX, 0.0f) &&
            closeEnough(transform.rotateY, 0.0f) &&
+           closeEnough(transform.skewX, 0.0f) &&
            closeEnough(transform.perspective, 0.0f);
 }
 
@@ -150,6 +151,24 @@ inline bool inverseMatrix(const TransformMatrix& matrix, TransformMatrix& invers
     return true;
 }
 
+// 合成斜体：右乘「绕 originY 的水平斜切」S = [1 t −t·oy; 0 1 0; 0 0 1]（源坐标）。
+inline TransformMatrix applySkewX(const TransformMatrix& m, float skewX, float originY) {
+    if (std::fabs(skewX) <= 0.0001f) return m;
+    const float t = std::tan(skewX);
+    const float d = -t * originY;
+    return {
+        m.m00,
+        m.m01 + m.m00 * t,
+        m.tx + m.m00 * d,
+        m.m10,
+        m.m11 + m.m10 * t,
+        m.ty + m.m10 * d,
+        m.px,
+        m.py + m.px * t,
+        m.pw + m.px * d
+    };
+}
+
 inline TransformMatrix matrixForTransform(const Rect& frame, const Transform& transform) {
     const Vec2 origin = {
         frame.x + frame.width * transform.origin.x,
@@ -178,17 +197,19 @@ inline TransformMatrix matrixForTransform(const Rect& frame, const Transform& tr
     const float bz = zFromY;
 
     if (transform.perspective <= 0.0001f) {
-        return {
-            ax,
-            bx,
-            origin.x + transform.translate.x - ax * origin.x - bx * origin.y,
-            ay,
-            by,
-            origin.y + transform.translate.y - ay * origin.x - by * origin.y,
-            0.0f,
-            0.0f,
-            1.0f
-        };
+        return applySkewX(
+            {
+                ax,
+                bx,
+                origin.x + transform.translate.x - ax * origin.x - bx * origin.y,
+                ay,
+                by,
+                origin.y + transform.translate.y - ay * origin.x - by * origin.y,
+                0.0f,
+                0.0f,
+                1.0f
+            },
+            transform.skewX, origin.y);
     }
 
     const float perspective = std::max(1.0f, transform.perspective);
@@ -199,17 +220,19 @@ inline TransformMatrix matrixForTransform(const Rect& frame, const Transform& tr
     const float nyDy = perspective * by - origin.y * bz;
     const float denominator = perspective - tz + az * origin.x + bz * origin.y;
 
-    return {
-        nxDx + transform.translate.x * -az,
-        nxDy + transform.translate.x * -bz,
-        perspective * origin.x - origin.x * tz - nxDx * origin.x - nxDy * origin.y + transform.translate.x * denominator,
-        nyDx + transform.translate.y * -az,
-        nyDy + transform.translate.y * -bz,
-        perspective * origin.y - origin.y * tz - nyDx * origin.x - nyDy * origin.y + transform.translate.y * denominator,
-        -az,
-        -bz,
-        denominator
-    };
+    return applySkewX(
+        {
+            nxDx + transform.translate.x * -az,
+            nxDy + transform.translate.x * -bz,
+            perspective * origin.x - origin.x * tz - nxDx * origin.x - nxDy * origin.y + transform.translate.x * denominator,
+            nyDx + transform.translate.y * -az,
+            nyDy + transform.translate.y * -bz,
+            perspective * origin.y - origin.y * tz - nyDx * origin.x - nyDy * origin.y + transform.translate.y * denominator,
+            -az,
+            -bz,
+            denominator
+        },
+        transform.skewX, origin.y);
 }
 
 inline TransformMatrix matrixForScaleAround(const Rect& frame, float scale) {

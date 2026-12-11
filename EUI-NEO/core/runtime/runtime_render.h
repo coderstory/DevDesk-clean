@@ -741,6 +741,7 @@ inline std::uint64_t RuntimeRenderer::retainedElementPaintSignature(const Elemen
         seed = mix(seed, quant(value.rotate));
         seed = mix(seed, quant(value.rotateX));
         seed = mix(seed, quant(value.rotateY));
+        seed = mix(seed, quant(value.skewX));
         seed = mix(seed, quant(value.origin.x));
         seed = mix(seed, quant(value.origin.y));
         seed = mix(seed, quant(value.perspective));

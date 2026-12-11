@@ -442,6 +442,12 @@ public:
         return self();
     }
 
+    /** @brief 水平斜切（弧度）：合成斜体用；仅视觉，不改布局占位与字距。 */
+    Derived& skewX(float radians) {
+        element_->transform.skewX = radians;
+        return self();
+    }
+
     /** @brief 设置绕 Z 轴的视觉旋转，使用弧度。 */
     Derived& rotateZ(float radians) {
         element_->transform.rotate = radians;

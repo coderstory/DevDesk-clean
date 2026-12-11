@@ -21,6 +21,11 @@ int utf8LeadLen(unsigned char lead) {
 int cellWidthOfCodepoint(uint32_t cp) {
     if (cp < 0x80) return 1;
     if (cp >= 0x2500 && cp <= 0x259F) return 1; // 框线 / 块元素
+    if (cp >= 0x2800 && cp <= 0x28FF) return 1; // 盲文（Claude/opencode spinner、logo）
+    if (cp >= 0x2190 && cp <= 0x21FF) return 1; // 箭头（TUI 提示符/流程）
+    if (cp >= 0xE000 && cp <= 0xF8FF) return 1; // 私用区（Powerline / Nerd Font 图标）
+    if (cp >= 0xFE00 && cp <= 0xFE0F) return 0; // 变体选择符：零宽
+    if (cp >= 0x200B && cp <= 0x200F) return 0; // 零宽/方向格式符：零宽
     if (cp < 0x800) return 1;                   // 2 字节族
     return 2;                                   // CJK / emoji 等宽字
 }

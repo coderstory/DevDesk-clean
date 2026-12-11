@@ -4,6 +4,7 @@
 #include <eui/dsl_text.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -42,6 +43,12 @@ void appendScalar(std::string& out, uint32_t cp) {
         out += static_cast<char>(0x80 | ((cp >> 6) & 0x3f));
         out += static_cast<char>(0x80 | (cp & 0x3f));
     }
+}
+
+void appendInt(std::string& out, int value) {
+    char buf[16];
+    const auto r = std::to_chars(buf, buf + sizeof(buf), value);
+    out.append(buf, r.ptr);
 }
 
 // ── 框线/块字符程序矢量自绘（bug244，clue103 行业口径）───────────────────────
@@ -211,6 +218,40 @@ void drawVectorGlyph(eui::Ui& ui, const std::string& id, float x, float y, float
     }
 }
 
+// 合成斜体：字体无 italic face，用斜切矩阵（约 10°，原点贴基线）。只改视觉——
+// 字距/列宽仍由网格决定，不影响光标与选区换算。负角 = 顶部右倾。
+constexpr float kSyntheticItalicSkew = -0.175f;
+
+// 下划线样式：单线沿旧观感（y=cellH-2）；双线两条 1px；波浪用 2px 短划在两条 y 上
+// 交替近似（终端只需「波浪下划线」信号，不做曲线路径）。w 由调用方按可视图宽裁好。
+void drawUnderline(eui::Ui& ui, const std::string& id, float x, float w, float cellH,
+                   uint8_t style, const Color& color) {
+    const auto line = [&](const std::string& lid, float y) {
+        ui.rect(lid).position(x, y).size(w, 1.0f).color(color).build();
+    };
+    if (style == kUnderlineDouble) {
+        line(id + ".u1", cellH - 4.0f);
+        line(id + ".u2", cellH - 2.0f);
+        return;
+    }
+    if (style == kUnderlineCurly) {
+        std::string dashId;
+        int i = 0;
+        for (float dx = 0.0f; dx < w; dx += 3.0f, ++i) {
+            dashId.assign(id);
+            dashId.append(".uw");
+            appendInt(dashId, i);
+            ui.rect(dashId)
+                .position(x + dx, cellH - ((i & 1) ? 2.0f : 4.0f))
+                .size(std::min(3.0f, w - dx), 1.0f)
+                .color(color)
+                .build();
+        }
+        return;
+    }
+    line(id + ".ul", cellH - 2.0f);
+}
+
 } // namespace
 
 // 导出分类器（terminal_grid_widget.h 声明；doctest 直测）——单一真相在 decodeVectorGlyph
@@ -315,6 +356,14 @@ RunPaint runPaint(const platform::TerminalCell& cell, bool darkTheme,
     }
     p.bold = (cell.attrs & kAttrBold) != 0;
     p.underline = (cell.attrs & kAttrUnderline) != 0;
+    p.italic = (cell.attrs & kAttrItalic) != 0;
+    p.strikethrough = (cell.attrs & kAttrStrikethrough) != 0;
+    if (cell.attrs & kAttrDoubleUnderline)
+        p.underlineStyle = kUnderlineDouble;
+    else if (cell.attrs & kAttrCurlyUnderline)
+        p.underlineStyle = kUnderlineCurly;
+    else if (p.underline)
+        p.underlineStyle = kUnderlineSingle;
     p.drawGlyph = (cell.attrs & kAttrInvisible) == 0;
     return p;
 }
@@ -328,7 +377,14 @@ RunPaint historyRunPaint(const platform::TerminalCell& cell, bool darkTheme,
 
 std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool darkTheme) {
     std::vector<BgRun> runs;
-    if (row == nullptr) return runs;
+    bgRunsInto(row, cols, darkTheme, runs);
+    return runs;
+}
+
+void bgRunsInto(const platform::TerminalCell* row, int cols, bool darkTheme,
+                std::vector<BgRun>& runs) {
+    runs.clear();
+    if (row == nullptr) return;
     int i = 0;
     while (i < cols) {
         if (row[i].width == 0) { i++; continue; }  // 宽字占位格：零宽，跳过不切断
@@ -345,7 +401,6 @@ std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool dark
         }
         runs.push_back({start, i, rgba});
     }
-    return runs;
 }
 
 bool rowAllBlank(const platform::TerminalCell* row, int cols) {
@@ -360,6 +415,13 @@ bool rowAllBlank(const platform::TerminalCell* row, int cols) {
 
 std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool darkTheme) {
     std::vector<RowRun> runs;
+    rowRunsInto(row, cols, darkTheme, runs);
+    return runs;
+}
+
+void rowRunsInto(const platform::TerminalCell* row, int cols, bool darkTheme,
+                 std::vector<RowRun>& runs) {
+    runs.clear();
     constexpr uint32_t kKindShift = 24;
     int i = 0;
     while (i < cols) {
@@ -411,7 +473,6 @@ std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool da
         runs.push_back(r);
         i = j;
     }
-    return runs;
 }
 
 std::string rowSliceText(const platform::TerminalCell* row, int cols, int colBegin, int colEnd) {
@@ -432,6 +493,13 @@ std::string rowSliceText(const platform::TerminalCell* row, int cols, int colBeg
 
 std::vector<TextSegment> textSegments(const platform::TerminalCell* row, int colBegin, int colEnd) {
     std::vector<TextSegment> out;
+    textSegmentsInto(row, colBegin, colEnd, out);
+    return out;
+}
+
+void textSegmentsInto(const platform::TerminalCell* row, int colBegin, int colEnd,
+                      std::vector<TextSegment>& out) {
+    out.clear();
     int start = -1;
     for (int c = colBegin; c < colEnd; c++) {
         const platform::TerminalCell& cell = row[c];
@@ -444,7 +512,6 @@ std::vector<TextSegment> textSegments(const platform::TerminalCell* row, int col
         if (start < 0 && !vector) start = c;
     }
     if (start >= 0) out.push_back(TextSegment{start, colEnd});
-    return out;
 }
 
 namespace { // bug#598：文本段测宽缓存（两代替换、容量封顶）。屏上没变的行逐帧原样重排，同一文本段
@@ -522,6 +589,16 @@ float cellXOf(const platform::TerminalCell* row, int cols, int col, float cellW)
     return x;
 }
 
+void columnPrefix(const platform::TerminalCell* row, int cols, float cellW,
+                  std::vector<float>& out) {
+    out.resize(static_cast<size_t>(std::max(cols, 0)) + 1);
+    out[0] = 0.0f;
+    for (int c = 0; c < cols; c++) {
+        const int w = row == nullptr ? 1 : std::max(0, static_cast<int>(row[c].width));
+        out[static_cast<size_t>(c) + 1] = out[static_cast<size_t>(c)] + static_cast<float>(w) * cellW;
+    }
+}
+
 float cellSpanOf(const platform::TerminalCell* row, int cols, int colBegin, int colEnd,
                  float cellW) {
     if (colEnd <= colBegin) return 0.0f;
@@ -569,6 +646,7 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
     // 后的流位置，不补。
     int blankRun = 0;
     std::vector<platform::TerminalCell> sbCells;  // 逐行复用，避免每行分配
+    std::string childId;                          // 行内元素 id 拼装缓冲（每帧复用）
     for (int v = 0; v < viewRows; v++) {
         const int lineIdx = start + v;
         const int frameRow = lineIdx - scrollbackCount;
@@ -594,22 +672,38 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
             continue;
         }
         if (blankRun > 0) {
-            ui.stack("term.grid.gap." + std::to_string(v - blankRun))
+            idScratch_.assign("term.grid.gap.");
+            appendInt(idScratch_, v - blankRun);
+            ui.stack(idScratch_)
                 .size(availW, static_cast<float>(blankRun) * cellH)
                 .content([] {})
                 .build();
             blankRun = 0;
         }
-        const std::string id = "term.grid.row." + std::to_string(v);
-        // 行容器：固定高 stack，run 元素按列前缀宽绝对定位（列漂移根除）
+        idScratch_.assign("term.grid.row.");
+        appendInt(idScratch_, v);
+        const std::string& id = idScratch_;
+        // 行内子元素 id = row id + 类别 + 列号；复用缓冲（build 时即拷贝进 element）。
+        const auto childIdOf = [&](const char* kind, int col) -> const std::string& {
+            childId.assign(id);
+            childId.append(kind);
+            appendInt(childId, col);
+            return childId;
+        };
+        // 行容器：固定高 stack，run 元素按列前缀宽绝对定位（列漂移根除）。
+        // 末列是宽字 lead 时字形会越过可视图宽 → 该行开 clip（仅稀有条带付 scissor）。
+        const bool rowClip = cells != nullptr && drawCols > 0 && cells[drawCols - 1].width >= 2;
         ui.stack(id)
             .size(availW, cellH)
+            .clip(rowClip)
             .content([&] {
                 if (historyRow && cells == nullptr) {
                     // 回滚行无 cell 导出面：纯文本整行（v1 观感回退）
                     std::string text;
                     if (!scrollbackLine(lineIdx, text) || text.empty()) text = " ";
-                    ui.text(id + ".sb")
+                    childId.assign(id);
+                    childId.append(".sb");
+                    ui.text(childId)
                         .size(availW, cellH)
                         .text(text)
                         .fontFamily(fontFamily_)
@@ -618,46 +712,60 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         .build();
                     return;
                 }
+                // 行内列前缀宽和建一次：之后所有 x/span O(1)，不再逐段 O(col) 扫描。
+                columnPrefix(cells, drawCols, cellW, prefixBuf_);
+                const auto xOf = [&](int col) { return prefixBuf_[static_cast<size_t>(col)]; };
+                const auto spanOf = [&](int a, int b) {
+                    return prefixBuf_[static_cast<size_t>(b)] - prefixBuf_[static_cast<size_t>(a)];
+                };
                 // 层：格子背景（须在文字之前 build，文字在上层）。默认底色不画；BCE 空格
                 // （cp=0 带底）照画——TUI/背景块靠它。
-                for (const BgRun& b : bgRuns(cells, drawCols, darkTheme)) {
-                    ui.rect(id + ".bg." + std::to_string(b.colBegin))
-                        .position(cellXOf(cells, drawCols, b.colBegin, cellW), 0.0f)
-                        .size(std::max(cellSpanOf(cells, drawCols, b.colBegin, b.colEnd, cellW),
-                                       1.0f),
+                bgRunsInto(cells, drawCols, darkTheme, bgBuf_);
+                for (const BgRun& b : bgBuf_) {
+                    const float bx = xOf(b.colBegin);
+                    if (bx >= availW) break;
+                    ui.rect(childIdOf(".bg.", b.colBegin))
+                        .position(bx, 0.0f)
+                        .size(std::max(std::min(spanOf(b.colBegin, b.colEnd), availW - bx), 1.0f),
                               cellH)
                         .color(colorFromRgba(b.rgba))
                         .build();
                 }
-                // 绝对网格定位（clue103，bug244 ②）：段 x/宽一律由 cellXOf/cellSpanOf
-                // 从列 0 前缀宽和直算（=列号×cellW 乘法口径；宽字 ×2cellW、spacer 零宽
-                // 不计）——run 之间不再接力累加 runX，取整/浮点残差不跨 run 累积；
-                // fallback 字形 advance 不参与布局（列宽恒 cellW / CJK=2×cellW，
-                // 设计 §4.3，cellXOf 口径见下）。
+                // 绝对网格定位（clue103，bug244 ②）：段 x/宽取自行前缀宽和——run 之间
+                // 不再接力累加 runX，取整/浮点残差不跨 run 累积；fallback 字形 advance
+                // 不参与布局（列宽恒 cellW / CJK=2×cellW）。贴右缘的宽字按该行 clip 栽掉。
                 const auto emitTextSegment = [&](int colBegin, int colEnd,
-                                                 const core::Color& segColor, int weight) {
+                                                 const core::Color& segColor, int weight,
+                                                 bool italic) {
                     if (colEnd <= colBegin) return;
-                    const float x = cellXOf(cells, drawCols, colBegin, cellW);
-                    const float span = cellSpanOf(cells, drawCols, colBegin, colEnd, cellW);
-                    const float w = std::max(span, 1.0f);
+                    const float x = xOf(colBegin);
+                    if (x >= availW) return;
+                    const float span = spanOf(colBegin, colEnd);
+                    const float w = std::max(std::min(span, availW - x), 1.0f);
                     std::string text = rowSliceText(cells, drawCols, colBegin, colEnd);
                     if (text.empty()) return;
                     // bug516 ②：段内字形按字体真实 advance 流排 ≠ 网格列宽 → 段右缘与
-                    // cellXOf(colEnd) 错位、光标前留缝。用字距把差值均摊到每个字形（可负）。
+                    // xOf(colEnd) 错位、光标前留缝。用字距把差值均摊到每个字形（可负）。
                     const float letterSpacing =
                         segmentLetterSpacing(text, span, fontFamily_, fontSize_, weight);
-                    ui.text(id + ".run." + std::to_string(colBegin))
-                        .position(x, 0.0f)
-                        .size(w, cellH)
-                        .text(text)
-                        .fontFamily(fontFamily_)
-                        .fontSize(fontSize_)
-                        .fontWeight(weight)
-                        .color(segColor)
-                        .letterSpacing(letterSpacing)
-                        .build();
+                    auto tb = ui.text(childIdOf(".run.", colBegin))
+                                  .position(x, 0.0f)
+                                  .size(w, cellH)
+                                  .text(text)
+                                  .fontFamily(fontFamily_)
+                                  .fontSize(fontSize_)
+                                  .fontWeight(weight)
+                                  .color(segColor)
+                                  .letterSpacing(letterSpacing);
+                    if (italic) tb.skewX(kSyntheticItalicSkew).transformOrigin(0.5f, 0.9f);
+                    tb.build();
                 };
-                for (const RowRun& r : rowRuns(cells, drawCols, darkTheme)) {
+                rowRunsInto(cells, drawCols, darkTheme, runsBuf_);
+                for (const RowRun& r : runsBuf_) {
+                    const float rx = xOf(r.colBegin);
+                    if (rx >= availW) break;
+                    const float rw =
+                        std::max(std::min(spanOf(r.colBegin, r.colEnd), availW - rx), 1.0f);
                     // attrs 已进切分键：整段样式一致，取段首格解算。
                     const RunPaint paint =
                         historyRow
@@ -667,40 +775,37 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                     if (paint.drawBg) {
                         // 反显底色（其余底色由 bgRuns 承担）。默认前景反显也要画，
                         // 故不能只靠 bgRuns（它把默认底当透明跳过）。
-                        ui.rect(id + ".rv." + std::to_string(r.colBegin))
-                            .position(cellXOf(cells, drawCols, r.colBegin, cellW), 0.0f)
-                            .size(std::max(cellSpanOf(cells, drawCols, r.colBegin, r.colEnd,
-                                                      cellW),
-                                           1.0f),
-                                  cellH)
+                        ui.rect(childIdOf(".rv.", r.colBegin))
+                            .position(rx, 0.0f)
+                            .size(rw, cellH)
                             .color(paint.bg)
                             .build();
                     }
                     const int weight = paint.bold ? 700 : 400;
                     if (paint.drawGlyph) {
                         // 框线/块字符段拆分（bug244 ①）：矢量自绘码点从文本 run 中切出，
-                        // 逐格矩形精确填充（宽度精确=cellW/2cellW，不走字体字形）
-                        for (const TextSegment& seg :
-                             textSegments(cells, r.colBegin, r.colEnd)) {
-                            emitTextSegment(seg.colBegin, seg.colEnd, paint.fg, weight);
+                        // 逐格矩形精确填充（宽度精确=cellW，不走字体字形）
+                        textSegmentsInto(cells, r.colBegin, r.colEnd, segBuf_);
+                        for (const TextSegment& seg : segBuf_) {
+                            emitTextSegment(seg.colBegin, seg.colEnd, paint.fg, weight,
+                                            paint.italic);
                         }
                         for (int c = r.colBegin; c < r.colEnd; c++) {
                             if (!isVectorGlyphCp(cells[c].cp)) continue;
-                            drawVectorGlyph(ui, id + ".bx." + std::to_string(c),
-                                            cellXOf(cells, drawCols, c, cellW), 0.0f, cellW,
+                            drawVectorGlyph(ui, childIdOf(".bx.", c), xOf(c), 0.0f, cellW,
                                             cellH, cells[c].cp, paint.fg);
                         }
+                        if (paint.strikethrough) {
+                            ui.rect(childIdOf(".st.", r.colBegin))
+                                .position(rx, fontSize_ * 0.55f)
+                                .size(rw, 1.0f)
+                                .color(paint.fg)
+                                .build();
+                        }
                     }
-                    if (paint.underline && paint.drawGlyph) {
-                        ui.rect(id + ".ul." + std::to_string(r.colBegin))
-                            .position(cellXOf(cells, drawCols, r.colBegin, cellW),
-                                      cellH - 2.0f)
-                            .size(std::max(cellSpanOf(cells, drawCols, r.colBegin, r.colEnd,
-                                                      cellW),
-                                           1.0f),
-                                  1.0f)
-                            .color(paint.fg)
-                            .build();
+                    if (paint.underlineStyle != kUnderlineNone && paint.drawGlyph) {
+                        drawUnderline(ui, childIdOf(".ul.", r.colBegin), rx, rw, cellH,
+                                      paint.underlineStyle, paint.fg);
                     }
                 }
             })
