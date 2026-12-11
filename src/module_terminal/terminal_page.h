@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -28,6 +29,11 @@ namespace terminal {
 
 // 视口顶行（全局行号）唯一公式：totalLines - viewRows - scrollOffset（scrollOffset=距底行数）。
 int viewportStartLine(int totalLines, int viewRows, int scrollOffset);
+
+// 视口顶的文档绝对行：base + 视口顶全局行；base = totalPushed - scrollbackCount。
+// 后端未接 totalPushed（默认恒 0）或值 < count 时 base=0（历史裁旧不可感知）。
+int64_t documentTopLine(uint64_t totalPushed, int scrollbackCount, int totalLines,
+                        int viewRows, int scrollOffset);
 
 // 可视行区间 → 全局历史行段 [historyBegin, historyEnd) + 屏幕帧行段 [screenBegin, screenEnd)。
 // 截到 [0, scrollbackCount+frameRows) 内；整段越界 → valid=false（不产出半截文本）。
@@ -169,6 +175,12 @@ private:
     int lastSearchSb_ = -1;          // 上次扫描时的 scrollback 行数（命中行增长重基准锚）
     // 拖选/滚轮输入路由（M2 Task 1：从 compose 抽出的纯状态机）
     TerminalInputRouter input_;
+    // 文档锚定：上帧视口顶文档行 + 会话身份（titleNumber 进程内唯一不复用，pushed 单调性
+    // 判重启；仅用于检出切会话/重启，判别后不再参与平移，切会话与重启都重建基线）
+    int64_t lastDocTop_ = 0;
+    bool hasDocTop_ = false;
+    int lastDocTitleNumber_ = -1;
+    uint64_t lastDocTotalPushed_ = 0;
     int lastViewRows_ = 0;  // 上帧可视行数（选区两段映射换算；module Cmd+C 复用）
     int lastViewCols_ = 0;  // 上帧可视列数（同上）
     // M2 Task 8：链接悬停 + 鼠标上报路由态

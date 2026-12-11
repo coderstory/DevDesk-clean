@@ -88,3 +88,47 @@ REGISTER_TEST(terminalPageSliceTextColumns,
     DOCTEST_CHECK_EQ(sliceTextColumns("abc", 2, 1), "");
     return true;
 })
+
+REGISTER_TEST(terminalPageDocTopAnchorsSelection,
+              "terminal page: docTop 输出增长/回滚/裁旧三类 + 选区反向平移并裁到现存区间", {
+    using terminal::TerminalInputRouter;
+    using terminal::documentTopLine;
+
+    // 输出增长（贴底 offset=0）：pushed/sb 同步 +5，视口顶文档行 +5 → 选区行 -5（内容不动）
+    const int64_t grownBefore = documentTopLine(10, 10, 34, 24, 0);
+    const int64_t grownAfter = documentTopLine(15, 15, 39, 24, 0);
+    DOCTEST_CHECK_EQ(grownBefore, 10);
+    DOCTEST_CHECK_EQ(grownAfter, 15);
+    TerminalInputRouter r;
+    r.selectRange({2, 0}, {4, 80});
+    r.shiftRows(static_cast<int>(grownBefore - grownAfter));
+    DOCTEST_CHECK_EQ(r.anchor().row, -3);
+    DOCTEST_CHECK_EQ(r.head().row, -1);
+    DOCTEST_CHECK_EQ(r.anchor().col, 0);
+    DOCTEST_CHECK_EQ(r.head().col, 80);
+
+    // 回滚（offset=5）：视口上移 → 文档行 -5 → 选区行 +5，选中内容仍锚在原位置
+    const int64_t scrolled = documentTopLine(15, 15, 39, 24, 5);
+    DOCTEST_CHECK_EQ(scrolled, 10);
+    r.shiftRows(static_cast<int>(grownAfter - scrolled));
+    DOCTEST_CHECK_EQ(r.anchor().row, 2);
+    DOCTEST_CHECK_EQ(r.head().row, 4);
+
+    // 裁旧：回滚封顶 1000 行、pushed 1005（base=5），贴底视口顶文档行 +5 → 选区行 -5
+    DOCTEST_CHECK_EQ(documentTopLine(1000, 1000, 1024, 24, 0), 1000);
+    DOCTEST_CHECK_EQ(documentTopLine(1005, 1000, 1024, 24, 0), 1005);
+    // 后端未接 totalPushed（恒 0）→ base 取 0，不得产出 -sb 的伪文档行
+    DOCTEST_CHECK_EQ(documentTopLine(0, 1000, 1024, 24, 0), 1000);
+
+    // 裁旧后有效行区间 = [-startLine, total-1-startLine]：整段被裁掉 → 清空；尚存 → 保留
+    const int startLine = terminal::viewportStartLine(1024, 24, 0);  // 1000
+    TerminalInputRouter gone;
+    gone.selectRange({-startLine - 5, 0}, {-startLine - 1, 0});
+    gone.clipRows(-startLine, 1024 - 1 - startLine);
+    DOCTEST_CHECK_FALSE(gone.hasSelection());
+    TerminalInputRouter kept;
+    kept.selectRange({-startLine, 0}, {-startLine + 4, 0});
+    kept.clipRows(-startLine, 1024 - 1 - startLine);
+    DOCTEST_CHECK(kept.hasSelection());
+    return true;
+})

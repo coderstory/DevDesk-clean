@@ -123,8 +123,13 @@ public:
     bool exited(int32_t*) override { return false; }
     platform::TerminalFrame poll() override { return frame; }
     int pendingGeneration() override { return 1; }
-    int scrollbackCount() override { return 0; }
-    bool scrollbackLine(int, std::string&) override { return false; }
+    int scrollbackCount() override { return static_cast<int>(scrollback.size()); }
+    bool scrollbackLine(int index, std::string& out) override {
+        if (index < 0 || index >= static_cast<int>(scrollback.size())) return false;
+        out = scrollback[static_cast<size_t>(index)];
+        return true;
+    }
+    std::uint64_t scrollbackTotalPushed() const override { return totalPushed; }
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                        std::string& out) override {
         if (frame.cols <= 0 || frame.rows <= 0 || frame.cells.empty()) return false;
@@ -147,6 +152,8 @@ public:
     }
 
     platform::TerminalFrame frame;
+    std::vector<std::string> scrollback;
+    std::uint64_t totalPushed = 0;
 };
 
 class PointerFakeBackend : public platform::TerminalBackend {
@@ -167,6 +174,7 @@ public:
             }
         }
         ++spawnCount;
+        handles.push_back(handle.get());
         return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(
             std::move(handle));
     }
@@ -174,6 +182,7 @@ public:
     const char* unavailableReason() const override { return nullptr; }
 
     int spawnCount = 0;
+    std::vector<PointerFakeHandle*> handles;
 };
 
 // 单帧内完成一次「移动→按下→松开」（每步一帧：与真机事件节奏一致；同帧压栈也能
@@ -425,6 +434,75 @@ int main(int argc, char* argv[]) {
         if (!rightCopied && !menuShown) {
             std::cout << "  诊断 右键后无复制无菜单：ctxMenuOpen_ 只置位、页面无元素消费"
                          "（terminal_page.cpp onContextMenu 分支）\n";
+        }
+    }
+
+    // ── D. 全选（mac Cmd+A / win Ctrl+Shift+A）且不劫持 Ctrl+A ──
+    controller.setActive(0);
+    composeFrame();
+    {
+        pureClick(window, runtime, kW * 0.5, kH * 0.5);  // 清旧选区并落键盘焦点
+        composeFrame();
+        const bool winConv = platform::terminalKeyConventions().ctrlCIsCopy;
+        const int selectAllMods =
+            winConv ? (GLFW_MOD_CONTROL | GLFW_MOD_SHIFT) : GLFW_MOD_SUPER;
+        probe::queueKey(window, runtime, GLFW_KEY_A, core::KeyAction::Press, selectAllMods);
+        probe::queueKey(window, runtime, GLFW_KEY_A, core::KeyAction::Release, selectAllMods);
+        composeFrame();
+        const std::size_t selCount = matchingElements(*uiPtr, {"term.sel."}).size();
+        const int expectRows =
+            std::min(controller.active()->frame.rows, layout.rows);
+        check(static_cast<int>(selCount) == expectRows,
+              "D1 全选覆盖整个可见屏幕（期望 " + std::to_string(expectRows) +
+                  " 行 term.sel；实际 " + std::to_string(selCount) + "）");
+        const core::dsl::Element* first = uiPtr->find("term.sel.0");
+        check(first != nullptr && first->frame.width > layout.cellW,
+              "D2 全选首行高亮宽度 > 1 格（实际=" + rectText(first) + "）");
+        // Ctrl+A 是 readline 行首：不得被全选劫持（选区保持原样，键流照发）
+        const std::size_t before = selCount;
+        probe::queueKey(window, runtime, GLFW_KEY_A, core::KeyAction::Press,
+                        GLFW_MOD_CONTROL);
+        probe::queueKey(window, runtime, GLFW_KEY_A, core::KeyAction::Release,
+                        GLFW_MOD_CONTROL);
+        composeFrame();
+        const std::size_t after = matchingElements(*uiPtr, {"term.sel."}).size();
+        check(after == before,
+              "D3 Ctrl+A 不劫持（选区行数不变：期望 " + std::to_string(before) +
+                  "；实际 " + std::to_string(after) + "）");
+    }
+
+    // ── E. 输出增长 → 选区随内容平移（文档锚定，非视口行号）──
+    {
+        controller.setActive(0);
+        composeFrame();
+        PointerFakeHandle* h = backend.handles.empty() ? nullptr : backend.handles[0];
+        const double padL = static_cast<double>(terminal::kTerminalGridPadLeft);
+        if (h != nullptr && layout.rows > 4 && layout.cellW > 0.0f && layout.cellH > 0.0f) {
+            // 预置 80 行历史令视口顶 startLine>0：内容增长才会推动视口（不足一屏不滚动）
+            for (int i = 0; i < 80; ++i) h->scrollback.push_back(std::string(80, 'h'));
+            h->totalPushed += 80;
+            composeFrame();
+            const int selRow = layout.rows - 3;  // 可见行 → 全局 total-3（屏幕帧内）
+            const double sx0 = padL + layout.cellW * 0.5;
+            const double sx1 = padL + layout.cellW * 5.5;
+            const double sy = gridTop + (static_cast<double>(selRow) + 0.5) * layout.cellH;
+            dragSelect(window, runtime, sx0, sy, sx1, sy, 4);
+            composeFrame();
+            const std::string beforeId = "term.sel." + std::to_string(selRow);
+            check(uiPtr->find(beforeId) != nullptr,
+                  "E1 增长前选区落在可见行 " + std::to_string(selRow) + "（实际=" +
+                      rectText(uiPtr->find(beforeId)) + "）");
+            // 模拟输出增长 2 行（scrollback+2、totalPushed+2）→ 视口顶文档行 +2 → 选区行 -2
+            for (int i = 0; i < 2; ++i) h->scrollback.push_back(std::string(80, 'g'));
+            h->totalPushed += 2;
+            composeFrame();
+            const std::string afterId = "term.sel." + std::to_string(selRow - 2);
+            check(uiPtr->find(afterId) != nullptr && uiPtr->find(beforeId) == nullptr,
+                  "E2 增长 2 行后选区行 -2（期望 " + afterId + " 在、" + beforeId +
+                      " 不在；实际 after=" + rectText(uiPtr->find(afterId)) +
+                      " old=" + rectText(uiPtr->find(beforeId)) + "）");
+        } else {
+            check(false, "E0 假后端/度量不可用，无法驱动输出增长锚定");
         }
     }
 

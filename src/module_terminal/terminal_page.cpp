@@ -53,6 +53,17 @@ int viewportStartLine(int totalLines, int viewRows, int scrollOffset) {
     return std::max(0, totalLines - viewRows - scrollOffset);
 }
 
+int64_t documentTopLine(uint64_t totalPushed, int scrollbackCount, int totalLines,
+                        int viewRows, int scrollOffset) {
+    const int64_t sb = std::max(0, scrollbackCount);
+    // shortcut: 后端未接 totalPushed（默认 0，值 < count）时 base 取 0——历史裁旧不可感知，
+    // 待后端全面接入后自然生效，无需改调用方。
+    const int64_t base = static_cast<int64_t>(totalPushed) >= sb
+                             ? static_cast<int64_t>(totalPushed) - sb
+                             : 0;
+    return base + viewportStartLine(totalLines, viewRows, scrollOffset);
+}
+
 SelectionLineMap mapSelectionLines(int topRow, int bottomRow, int startLine,
                                    int scrollbackCount, int frameRows) {
     SelectionLineMap m;
@@ -417,6 +428,10 @@ GridLayout TerminalPage::compose(
         // tabScroll_ 不清（P3-3）：TAB 栏横滚是栏视口态非会话态，切会话保位
         lastActiveIndex_ = controller.activeIndex();
         input_.reset();
+        // 文档锚定基线随会话作废：新会话的 docTop 与旧会话不可比（不遗留旧 shift）
+        hasDocTop_ = false;
+        lastDocTitleNumber_ = -1;
+        lastDocTotalPushed_ = 0;
         // 池#365：搜索命中行号锚在旧会话行号空间，切会话作废（查询保留续搜）
         search_.matchLine = -1;
         search_.matchOrdinal = 0;
@@ -657,6 +672,33 @@ GridLayout TerminalPage::compose(
                 pendingRows_ = 0;
                 pendingCols_ = 0;
                 pendingTimer_ = false;
+            }
+
+            // 选区文档锚定：视口顶的文档绝对行跨帧变化时反向平移选区行，选中内容不随
+            // 输出增长 / 回滚 / 裁旧漂移。会话身份变（handle 换、pushed 回退=重启）→ 重建基线。
+            if (act != nullptr && layout.rows > 0) {
+                const uint64_t pushed = controller.activeScrollbackTotalPushed();
+                const int64_t docTop =
+                    documentTopLine(pushed, sb, totalLines, layout.rows, act->scrollOffset);
+                // 身份用 titleNumber（进程内唯一不复用）；重启 = 同 titleNumber 但 pushed 回退
+                const bool sameSession =
+                    hasDocTop_ && act->titleNumber == lastDocTitleNumber_ &&
+                    pushed >= lastDocTotalPushed_;
+                if (!sameSession) {
+                    input_.clear();  // 旧会话/旧内容的选区跨身份无意义
+                } else if (docTop != lastDocTop_ && input_.hasSelection()) {
+                    input_.shiftRows(static_cast<int>(lastDocTop_ - docTop));
+                }
+                if (totalLines > 0 && input_.hasSelection()) {
+                    // 裁旧：选区行必须落在现存文档内（不存在的内容不画/不复制）
+                    const int startLine =
+                        viewportStartLine(totalLines, layout.rows, act->scrollOffset);
+                    input_.clipRows(-startLine, totalLines - 1 - startLine);
+                }
+                lastDocTop_ = docTop;
+                lastDocTitleNumber_ = act->titleNumber;
+                lastDocTotalPushed_ = pushed;
+                hasDocTop_ = true;
             }
 
             // 行/列 → 逻辑像素（选区/IME/光标共用；真实 cell 度量——bug243/245 错位根因）。
@@ -986,6 +1028,27 @@ GridLayout TerminalPage::compose(
                         if (e.key == eui::InputKey::Digit0 ||
                             e.key == eui::InputKey::Numpad0) {
                             if (onFontSize_) onFontSize_(0);
+                            return true;
+                        }
+                    }
+                    // 全选：mac Cmd+A；Windows Ctrl+Shift+A（Ctrl+A 是 readline 行首，不劫持）。
+                    // 覆盖历史+屏幕：行号相对视口顶故可为负，绘制/复制已按 total 截断。
+                    {
+                        const bool macConv = !platform::terminalKeyConventions().ctrlCIsCopy;
+                        const bool selectAllKey =
+                            macConv ? (e.modifiers.super && !e.modifiers.control &&
+                                       !e.modifiers.alt && e.key == eui::InputKey::A)
+                                    : (e.modifiers.control && e.modifiers.shift &&
+                                       !e.modifiers.alt && e.key == eui::InputKey::A);
+                        if (selectAllKey) {
+                            Session* s = ctrl->active();
+                            const int sbNow = ctrl->activeScrollbackCount();
+                            const int total = s != nullptr ? sbNow + s->frame.rows : 0;
+                            const int startLine =
+                                s != nullptr
+                                    ? viewportStartLine(total, layout.rows, s->scrollOffset)
+                                    : 0;
+                            input_.selectAll(startLine, total, layout.cols);
                             return true;
                         }
                     }
