@@ -127,8 +127,8 @@ std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool dark
 void bgRunsInto(const platform::TerminalCell* row, int cols, bool darkTheme,
                 std::vector<BgRun>& out);
 
-// cell fg/bg rawValue（kind 高 8 位 + payload）→ 0xRRGGBBAA。桌面渲染与网页帧编码
-// 必须共用本函数，复制即漂移。默认背景 rgba=0（alpha 0 = 网页透出页底色）。
+// cell fg/bg rawValue（kind 高 8 位 + payload）→ 0xRRGGBBAA。网格渲染与帧编码
+// 必须共用本函数，复制即漂移。默认背景 rgba=0（alpha 0 = 页面透出底色）。
 struct CellColor {
     uint32_t rgba;
     bool isDefault;

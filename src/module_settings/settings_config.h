@@ -166,11 +166,6 @@ struct SettingsConfig {
     // 是否曾开启过（状态字四态判据：关+曾开过=「已停止自动维护」/关+从未开过=
     // 无状态字）。只置位不翻转：开路径置 true，关路径不动。
     bool notepadAssocEverEnabled = false;
-    // need#583 绑定面板收起标志（S4 落点）：true = 未绑定态收起显示（暂不绑定/
-    // 解绑后落点），false = 展开绑定面板。跨重启保留「收起」用户意图；「展开」
-    // 依赖服务层绑定令牌（不跨会话留存），重启后由面板状态机按本标志 + 令牌
-    // 现值重新推导。
-    bool webBindDismissed = false;
     // 窗体记忆（UAT6）：上次退出时的还原态客户区尺寸（逻辑单位）+ 最大化标志；0 = 无记录
     //（首次启动 / 异常退出未落盘），启动回退默认尺寸。恢复钳制链见
     // core/window_layout::restoreInitialWindow；sanitized 负值/越上限归 0

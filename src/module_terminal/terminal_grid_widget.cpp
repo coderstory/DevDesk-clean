@@ -289,7 +289,7 @@ core::Color ansiIndexedColor(int index, bool darkTheme) {
     return hexRGB((gray << 16) | (gray << 8) | gray);
 }
 
-// 独立色板默认色（与网页 render.js PALETTES 对齐）。
+// 独立色板默认色。
 core::Color paletteDefaultBg(bool darkTheme) {
     return darkTheme ? hexRGB(0x1A1816) : hexRGB(0xFAFCFB);
 }
@@ -322,7 +322,7 @@ Color colorFromRgba(uint32_t rgba) {
 CellColor decodeCellColor(uint32_t raw, bool darkTheme, bool isForeground) {
     const uint32_t kind = raw >> 24;
     if (kind == 0) {
-        // 默认前景 = 主题默认字色（index 7）；默认背景 = 透明（网页透出页底色）。
+        // 默认前景 = 主题默认字色（index 7）；默认背景 = 透明（页面透出底色）。
         if (!isForeground) return {0u, true};
         return {rgbaOf(ansiIndexedColor(7, darkTheme)), true};
     }

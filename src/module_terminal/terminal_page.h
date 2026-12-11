@@ -145,7 +145,7 @@ public:
     // 关标签请求转交模块裁定（Running 才弹确认）
     void setCloseTabHandler(std::function<void(int)> h) { onCloseTab_ = std::move(h); }
 
-    // M2 Task 2：字号快捷缩放通道（delta = +1/-1；0 = 恢复默认）。模块侧落库+下发网页。
+    // M2 Task 2：字号快捷缩放通道（delta = +1/-1；0 = 恢复默认）。模块侧落库。
     void setFontSizeHandler(std::function<void(int)> h) { onFontSize_ = std::move(h); }
 
     // bug248：量化 resize 去抖 100ms——拖拽窗口时 layout 每帧变化，原实现每帧直接

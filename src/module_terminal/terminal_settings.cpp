@@ -22,12 +22,9 @@ constexpr const char* kKeyShell = "shell";
 constexpr const char* kKeyStartupDir = "startupDir";
 // need#452：常用目录列表键；startupDir 复用为默认镜像（旧读取方零改动）。
 constexpr const char* kKeyStartupDirs = "startupDirs";
-constexpr const char* kKeyWebPort = "webPort";
 constexpr const char* kKeyCursorStyle = "cursorStyle";
 constexpr const char* kKeyBellMode = "bellMode";
 constexpr const char* kKeyBackgroundNotify = "backgroundNotify";
-constexpr int kWebPortMin = 1024;
-constexpr int kWebPortMax = 65535;
 
 constexpr const char* kColorModeFollow = "followApp";
 constexpr const char* kColorModeIndependent = "independent";
@@ -121,7 +118,7 @@ TerminalSettings sanitizedTerminalSettings(const TerminalSettings& settings) {
         contains(terminalShellOptionValues(), settings.shell) ? settings.shell : "";
     out.fontFamily = font;
     out.shell = shell;
-    // need#452：目录列表与默认镜像同一收敛点（迁移/旧值并入/网页设默认都走这里）
+    // need#452：目录列表与默认镜像同一收敛点（迁移/旧值并入/设置页设默认都走这里）
     const StartupDirConvergence conv =
         convergeStartupDirs(settings.startupDirs, settings.startupDir);
     out.startupDirs = conv.dirs;
@@ -129,9 +126,6 @@ TerminalSettings sanitizedTerminalSettings(const TerminalSettings& settings) {
     out.fontSize = clampedFontSize(settings.fontSize);
     out.colorMode = settings.colorMode;
     out.colorPalette = settings.colorPalette;
-    out.webPort = (settings.webPort >= kWebPortMin && settings.webPort <= kWebPortMax)
-                      ? settings.webPort
-                      : 0;
     switch (settings.cursorStyle) {
         case TerminalCursorStyle::Block:
         case TerminalCursorStyle::Bar:
@@ -186,8 +180,6 @@ TerminalSettings loadTerminalSettings(core::data::SqliteDb* db) {
             }
         }
     }
-    if (auto v = platform::json::getIfInt(obj, kKeyWebPort))
-        s.webPort = static_cast<int>(*v);
     if (auto v = platform::json::getIfString(obj, kKeyCursorStyle)) {
         if (*v == kCursorBar) s.cursorStyle = TerminalCursorStyle::Bar;
         else if (*v == kCursorUnderline) s.cursorStyle = TerminalCursorStyle::Underline;
@@ -237,7 +229,6 @@ core::Result<void> saveTerminalSettings(core::data::SqliteDb* db,
                                   : s.bellMode == TerminalBellMode::Muted ? kBellMuted
                                                                           : kBellVisual));
     obj.set(kKeyBackgroundNotify, platform::json::makeBool(s.backgroundNotify));
-    if (s.webPort > 0) obj.set(kKeyWebPort, platform::json::makeInt(s.webPort));
     auto text = platform::json::stringify(platform::json::JsonValue(obj), /*pretty=*/false);
     if (text.isFail()) {
         return core::Result<void>::fail(core::ErrorCode::Internal,

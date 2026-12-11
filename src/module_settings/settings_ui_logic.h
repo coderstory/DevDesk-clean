@@ -94,18 +94,14 @@ inline constexpr const char* kLogLevelPresetLabels[] = {
 // bug189（2026-11-04 老板拍板移除）：原第 5 个 tab「项目卡」= 需-11 内部测试功能
 //（存测试库地址，GitHub 同步整表跳过），老板不认识=无用候选。UI 入口移除；
 // project_card_store/表保留（MCP project_info 工具仍在用，删除数据另行拍板）。
-inline constexpr const char* kSettingTabLabels[] = {"通用", "模块", "日志", "同步",
-                                                    "网页终端"};
-inline constexpr int kSettingTabCount = 5;
+inline constexpr const char* kSettingTabLabels[] = {"通用", "模块", "日志", "同步"};
+inline constexpr int kSettingTabCount = 4;
 inline constexpr int kTabGeneral = 0;
 inline constexpr int kTabModules = 1;
 inline constexpr int kTabLog = 2;
 inline constexpr int kTabSync = 3;
-// need#490 W6：网页访问独立专区 tab（并入通用 tab 会破最小窗零滚动预算）。
-inline constexpr int kTabWebAccess = 4;
-// tab 的模块门控（nullptr = 恒显示）：网页终端 ← 终端开关，同步 ← Markdown 开关。
+// tab 的模块门控（nullptr = 恒显示）：同步 ← Markdown 开关。
 inline const char* settingTabGate(int tab) {
-    if (tab == kTabWebAccess) return kModuleIdTerminal;
     if (tab == kTabSync) return kModuleIdMarkdown;
     return nullptr;
 }

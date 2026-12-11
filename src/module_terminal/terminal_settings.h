@@ -42,10 +42,8 @@ struct TerminalSettings {
     TerminalColorMode colorMode = TerminalColorMode::FollowApp;
     TerminalColorPalette colorPalette = TerminalColorPalette::Light;
     std::string shell = "";       // "" = 平台默认（win=pwsh 链 / mac=zsh 链）
-    // 网页服务监听端口（P2-8 持久化）：0 = 未设置（默认 7878）；1024-65535 有效。
-    int webPort = 0;
     // 新会话启动目录 = 常用目录的**默认镜像**（need#452 契约）：恒 ∈ startupDirs，
-    // 列表空时 ""。旧读取方/网页端零改动。spawn 时非空不可用 → 启动失败（不静默回退）；
+    // 列表空时 ""。旧读取方零改动。spawn 时非空不可用 → 启动失败（不静默回退）；
     // 保存不校验（快捷方式契约，设计 §9）。
     std::string startupDir = "";
     // 常用目录（0–12，按添加顺序；trim 后非空、平台规则去重）。管理入口 = 设置面板。

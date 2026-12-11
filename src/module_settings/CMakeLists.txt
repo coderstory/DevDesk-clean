@@ -9,7 +9,6 @@ add_library(devdesk_module_settings STATIC
     github_sync_card.cpp
     notepad_assoc_logic.cpp
     notepad_assoc_card.cpp
-    web_access_card.cpp
     hotkey_card.cpp    # need556 快捷键卡（录制六态 + 双域冲突提示）
     github_sync_logic.cpp
     git_error_dialog.cpp

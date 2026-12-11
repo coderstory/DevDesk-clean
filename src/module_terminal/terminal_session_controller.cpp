@@ -43,7 +43,7 @@ core::Result<std::unique_ptr<platform::TerminalSessionHandle>> SessionController
                                       : "终端不可用");
     }
     // shell/workDir 空 = 后端默认（mac：决策 6 四段链；win：pwsh→powershell→COMSPEC）；
-    // 非空 = 设置面板/网页选值。PRD P-14：非空不可用目录 → 启动失败（不再静默回退
+    // 非空 = 设置面板选值。PRD P-14：非空不可用目录 → 启动失败（不再静默回退
     // 主目录，用户须能看见「启动目录无效」而不是悄悄跑在别处）。
     const std::string& workDir = workDirIn;
     if (!workDir.empty() && !workDirUsableForSpawn(workDir)) {

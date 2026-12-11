@@ -416,10 +416,10 @@ REGISTER_TEST(settings_fluid_intensity_roundtrip,
         R"({"fluidBackgroundIntensityPercent": 999})"));
     DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 170);
 
-    // 顶层键数（need#578 +1 → 34；need#583 webBindDismissed +1 → 35；与 save rows
+    // 顶层键数（need#578 +1 → 34；与 save rows
     // static_assert 编译期互锁互补，运行期拦 kTopLevelKeys 手滑删行）
     DOCTEST_CHECK_EQ(ms::SettingsStore::topLevelKeyCount(),
-                     std::size_t{35});
+                     std::size_t{34});
     removeQuietly(path);
     return true;
 })
@@ -5271,10 +5271,10 @@ REGISTER_TEST(settings_min_window_tabs_zero_scroll,
     return true;
 })
 
-// 网页终端 tab 跟随终端开关、同步 tab 跟随 Markdown 开关：关 → tab 不建（无 hit 区），
-// 开 → 恢复。全程走真实开关点击（applyModuleEnabled → cfg_ 落库），不手改配置。
+// 同步 tab 跟随 Markdown 开关：关 → tab 不建（无 hit 区），开 → 恢复。全程走真实
+// 开关点击（applyModuleEnabled → cfg_ 落库），不手改配置。
 REGISTER_TEST(settings_tabs_follow_module_switch,
-              "settings: 网页终端/同步 tab 跟随所属模块开关（关→不建 hit，开→恢复）", {
+              "settings: 同步 tab 跟随 Markdown 开关（关→不建 hit，开→恢复）", {
     namespace ms = module::settings;
     test_support::TestEnv env(kCfgPrefix, "tabgate", true);
     test_support::ScopedConfigPath cfgEnv(
@@ -5291,37 +5291,25 @@ REGISTER_TEST(settings_tabs_follow_module_switch,
             *mod, screen, "settings.tabs." + std::to_string(tab) + ".hit");
     };
 
-    // 默认配置终端 / Markdown 均启用 → 五枚 tab 全建（钉前提，否则下面的「恢复」是空话）
-    DOCTEST_REQUIRE(hasTab(ms::kTabWebAccess));
+    // 默认 Markdown 启用 → 四枚 tab 全建（钉前提，否则下面的「恢复」是空话）
+    DOCTEST_REQUIRE(hasTab(ms::kTabGeneral));
+    DOCTEST_REQUIRE(hasTab(ms::kTabModules));
+    DOCTEST_REQUIRE(hasTab(ms::kTabLog));
     DOCTEST_REQUIRE(hasTab(ms::kTabSync));
     DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
-
-    // 终端关 → 网页终端 tab 消失，同步 tab 不受牵连
-    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdTerminal));
-    DOCTEST_CHECK_FALSE(hasTab(ms::kTabWebAccess));
-    DOCTEST_REQUIRE(hasTab(ms::kTabSync));
 
     // Markdown 关 → 同步 tab 消失；恒显示的三枚仍在
     DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdMarkdown));
     DOCTEST_CHECK_FALSE(hasTab(ms::kTabSync));
-    DOCTEST_CHECK_FALSE(hasTab(ms::kTabWebAccess));
     DOCTEST_REQUIRE(hasTab(ms::kTabGeneral));
     DOCTEST_REQUIRE(hasTab(ms::kTabModules));
     DOCTEST_REQUIRE(hasTab(ms::kTabLog));
 
-    // 终端开 → 网页终端 tab 恢复；同步仍随 Markdown 关着
-    DOCTEST_REQUIRE(clickModuleSwitch(*mod, screen, ms::kModuleIdTerminal));
-    DOCTEST_CHECK(hasTab(ms::kTabWebAccess));
-    DOCTEST_CHECK_FALSE(hasTab(ms::kTabSync));
-
-    // 选中页回落（纯函数）：此刻库内 = 终端开 / Markdown 关
+    // 选中页回落（纯函数）：此刻库内 Markdown 关
     const ms::SettingsConfig now =
         ms::SettingsStore(::core::appDatabase()).load();
-    DOCTEST_REQUIRE(ms::moduleEnabled(now, ms::kModuleIdTerminal));
     DOCTEST_CHECK_FALSE(ms::moduleEnabled(now, ms::kModuleIdMarkdown));
     DOCTEST_CHECK(ms::resolveSettingTab(ms::kTabSync, now) == ms::kTabGeneral);
-    DOCTEST_CHECK(ms::resolveSettingTab(ms::kTabWebAccess, now) ==
-                  ms::kTabWebAccess);
     DOCTEST_CHECK(ms::resolveSettingTab(ms::kTabLog, now) == ms::kTabLog);
 
     // Markdown 开回 → 同步 tab 恢复

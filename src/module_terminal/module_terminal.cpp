@@ -7,7 +7,6 @@
 #include "core/database.h"
 #include "core/logging.h"
 #include "core/router.h"
-#include "core/service_locator.h"
 #include "core/theme.h"
 #include "platform/terminal/terminal_backend.h"
 #include "terminal_fullscreen_bridge.h"
@@ -22,14 +21,7 @@ namespace {
 TerminalModule* g_terminalModule = nullptr;
 } // namespace
 
-TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend)
-    // 设置单一真源经桥收口：网页与桌面「完成」都走 bridge_.writeSettings；重绘用
-    // requestUiUpdate 与 bug249 同一出口。
-    : bridge_(controller_, &settings_,
-              [](const TerminalSettings& s) {
-                  return saveTerminalSettings(::core::appDatabase(), s);
-              },
-              [] { core::platform::requestUiUpdate(); }) {
+TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend) {
     backend_ = injectedBackend != nullptr ? injectedBackend : platform::terminalBackendMac();
     controller_.setBackend(backend_);
     // bug249：reader 线程产出新输出/子进程退出 → 请求一帧（非 UI 线程安全路径；
@@ -41,7 +33,7 @@ TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend)
     controller_.setNewSessionOptions(settings_.shell, settings_.startupDir, kScrollbackDefault);
     // bug278④：面板结果通道装配（完成/× 由页面转发到 finishSettingsPanel）
     page_.setPanelResultHandler([this](bool commit) { finishSettingsPanel(commit); });
-    // M2：Cmd/Ctrl + = / - / 0 字号快捷缩放——delta=0 回默认；改值即持久化并下发网页
+    // M2：Cmd/Ctrl + = / - / 0 字号快捷缩放——delta=0 回默认；改值即持久化
     g_terminalModule = this;
     // M2 Task 3 / bug512：关标签走模块裁定——shell 之下有程序在跑才弹确认（空提示符
     // 会话直关）；判据见 terminal_quit_guard.h 的边界口径。
@@ -71,7 +63,6 @@ TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend)
 }
 
 TerminalModule::~TerminalModule() {
-    stopWebService();
     if (g_terminalModule == this) g_terminalModule = nullptr;
 }
 
@@ -103,97 +94,8 @@ void TerminalModule::ensureBackend() {
     controller_.setBackend(backend_);
 }
 
-// need#490 W6/W3 接线：服务实例由模块独占（设置页经 ServiceLocator 消费同一实例），
-// UI 主线程每帧 tick 才能排空网页命令队列（input/resize/tab 操作）+ 推网格帧。
-void TerminalModule::startWebService() {
-    if (!webService_)
-        webService_ = std::make_unique<::module::terminal::web::WebTerminalService>();
-    // P1-F：服务 settings_ 的唯一初始来源 = 当前会话设置（否则网页配置页回显默认值）。
-    webService_->seedSettings(
-        settings_.fontFamily, settings_.fontSize,
-        settings_.colorMode == TerminalColorMode::Independent ? "independent" : "followApp",
-        settings_.colorPalette == TerminalColorPalette::Dark ? "dark" : "light", settings_.shell,
-        settings_.startupDir);
-    if (settings_.webPort >= 1024) webService_->setConfiguredPort(settings_.webPort);  // P2-8
-    webService_->setSessionContext(&controller_, &bridge_);
-    webService_->setSettingsPersist(
-        [this](const core::TerminalSettingsPatch& patch) {
-            return persistWebSettings(patch);
-        });
-    webService_->setActiveSessionCount(controller_.count());
-    ::core::ServiceLocator::set<::core::IWebTerminalService>(webService_.get());
-    // P1-3：桌面启动无任何会话 → 标记「桌面端已重启」，网页重连读空态文案。
-    if (controller_.count() == 0) webService_->markDesktopRestart();
-    if (webTickerHandle_ == 0) {
-        webTickerHandle_ = ::core::ticker::subscribe(
-            {.name = "terminal.web.tick",
-             .fn =
-                 [](::core::ticker::Now, void* user) {
-                     static_cast<TerminalModule*>(user)->tickWeb();
-                 },
-             .user = this,
-             .firstAt = 0,
-             .intervalSec = 0,  // 每次 pump（主循环每帧）
-             .expireAt = 0});
-    }
-}
-
-void TerminalModule::tickWeb() {
-    if (!webService_) return;
-    // 会话帧与后台建会话结果只由 pollAll 收割；终端页不可见时 compose 不跑，网页端
-    // 会一直拿到 0x0 空帧（W7 E2E 实测）。这里补一次幂等 pollAll（按 generation 去重），
-    // 页面可见时重复调用无副作用。
-    controller_.pollAll();
-    webService_->setActiveSessionCount(controller_.count());
-    webService_->tick();
-}
-
-void TerminalModule::stopWebService() {
-    // 顺序不可换：先摘 ticker（此后不再被 pump），再停服务并注销，最后析构。
-    ::core::ticker::unsubscribe(webTickerHandle_);
-    webTickerHandle_ = 0;
-    ::core::ServiceLocator::set<::core::IWebTerminalService>(nullptr);
-    if (webService_) {
-        (void)webService_->stop();
-        webService_.reset();
-    }
-}
-
-core::Result<void> TerminalModule::persistWebSettings(
-    const core::TerminalSettingsPatch& patch) {
-    // 网页 settings.set 与桌面面板「完成」落到同一 store：以库内已存值为基底打补丁，
-    // 避免把打开中的桌面草稿写进库。端口为服务级配置（不进 terminal_settings）。
-    TerminalSettings next = loadTerminalSettings(::core::appDatabase());
-    if (patch.fontFamily) next.fontFamily = *patch.fontFamily;
-    if (patch.fontSize) next.fontSize = *patch.fontSize;
-    if (patch.colorMode) {
-        next.colorMode = *patch.colorMode == "independent"
-                             ? TerminalColorMode::Independent
-                             : TerminalColorMode::FollowApp;
-    }
-    if (patch.palette) {
-        next.colorPalette = *patch.palette == "dark"
-                                ? TerminalColorPalette::Dark
-                                : TerminalColorPalette::Light;
-    }
-    if (patch.shell) next.shell = *patch.shell;
-    if (patch.startupDir) next.startupDir = *patch.startupDir;
-    if (patch.webPort) {
-        next.webPort = *patch.webPort;
-        settings_.webPort = *patch.webPort;
-        if (webService_) webService_->setConfiguredPort(*patch.webPort);
-    }
-    return writeSettings(next);
-}
-
 void TerminalModule::onPageEnter() { ensureBackend(); }
-// bug247：开机不建会话——onStart 不 ensureBackend（应用启动不占 ConPTY 进程/
-// 不出「终端 1」）；need#511 起进页也不建，首个会话只由用户显式动作产生。
-void TerminalModule::onStart() { startWebService(); }
 void TerminalModule::onStop() {
-    // 先停网页服务（摘 ticker → 服务 stop → 注销 ServiceLocator），避免 tick 打在
-    // 随后被销毁的会话/桥对象上。
-    stopWebService();
     // 全会话终止（模块停用=会话生命周期终点）；v2 多会话无单例句柄语义
     while (!controller_.empty()) {
         controller_.closeSession(0);
@@ -306,7 +208,6 @@ void TerminalModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     // widget 量化 → resize 激活会话（先 reflow 后 TIOCSWINSZ，核心语义）；
     // 切换会话后尺寸不一致时 page 会重新挂 pending（自动补 resize）
     if (available && page_.wantsResize()) {
-        bridge_.observeDesktopResize(page_.pendingRows(), page_.pendingCols());
         controller_.resizeActive(page_.pendingRows(), page_.pendingCols());
         page_.clearPendingResize();
     }
@@ -318,7 +219,7 @@ void TerminalModule::compose(eui::Ui& ui, const eui::Screen& screen) {
 // 快照（草稿丢弃，live preview 的改动下一帧随 settings_ 还原）。
 void TerminalModule::finishSettingsPanel(bool commit) {
     if (commit) {
-        // 单一入口：与网页 settings.set 同一条路径（目录校验/回灌/持久化/新会话参数）。
+        // 单一入口：目录校验/回灌/持久化/新会话参数。
         auto r = writeSettings(settings_);
         if (r.isFail()) LOG_WARN("Terminal: 设置保存失败: " + r.errorMessage());
     } else {
@@ -328,7 +229,19 @@ void TerminalModule::finishSettingsPanel(bool commit) {
 }
 
 core::Result<void> TerminalModule::writeSettings(const TerminalSettings& next) {
-    return bridge_.writeSettings(next);
+    // need#452 契约：保存不校验目录（快捷方式非承诺，离线盘不阻塞保存）。
+    const TerminalSettings previous = settings_;
+    const TerminalSettings sanitized = sanitizedTerminalSettings(next);
+    settings_ = sanitized;  // 内存先回灌，面板下一帧读同一值
+    auto saved = saveTerminalSettings(::core::appDatabase(), sanitized);
+    if (saved.isFail()) {
+        settings_ = previous;  // 持久化失败回滚
+        return saved;
+    }
+    controller_.setNewSessionOptions(sanitized.shell, sanitized.startupDir,
+                                     kScrollbackDefault);
+    core::platform::requestUiUpdate();
+    return core::Result<void>::ok();
 }
 
 } // namespace terminal

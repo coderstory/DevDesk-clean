@@ -74,7 +74,7 @@ struct Session {
     uint64_t lastScrollbackPushed = 0; // 最近一次 bundle 的累计推入行数（满上限后 count 不变，锚定以此为准）
     float scrollRemainder = 0.0f;
     int titleNumber = 0;       // 「终端 N」，进程内递增不复用
-    std::string title;         // 用户/网页改名（优先展示）；空 = 回落到 oscTitle / 「终端 N」
+    std::string title;         // 用户改名（优先展示）；空 = 回落到 oscTitle / 「终端 N」
     std::string oscTitle;      // OSC 0/2 上报的窗口标题（TUI/shell 自行设置；不覆盖用户改名）
     std::string startWorkDir;  // 会话启动目录（空 = 用户主目录）
     std::string workDir;       // 当前目录：后端 OSC 7 / 内核查询上报优先，空 = 回落 startWorkDir
@@ -117,7 +117,7 @@ public:
     // M2 Task 4：标签拖拽排序（from→to，to 按移除前的目标位；activeIndex 跟随移动）
     void moveSession(int from, int to);
     void setActive(int index);
-    // 网页 tab 改名（P1-4）：写入会话展示名，桌面 tab 与网页显示同一名字。
+    // 桌面 tab 改名：写入会话展示名，终端页标题缓存经 titleRevision 重建。
     void setSessionTitle(int index, const std::string& title);
     // 标题代数：终端页缓存据此判断是否需要重建（改名不改变会话数）。
     int titleRevision() const { return titleRevision_; }

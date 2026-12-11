@@ -17,7 +17,6 @@
 #include <components/theme.h>
 #include <core/claude_proxy_service.h>
 #include <core/theme.h>
-#include <core/web_terminal_service.h>
 #include <eui/dsl_base.h>
 
 #include <functional>
@@ -86,16 +85,6 @@ struct SettingsCardsIn {
     std::vector<platform::file_association::AssocState> notepadExtStates;
     std::string notepadGuideText;              // 未生效摘要（空 = 无摘要兜底文案）
 
-    // 网页访问卡（need#490 W6）：服务指针（null = 未装配，卡显示故障占位）
-    // + compose 每帧取的只读快照（need#583 起含面板状态机三槽，模块覆写）+
-    // 端口/六位码输入草稿/反馈。解绑确认弹窗为模块级 overlay，不经卡内字段。
-    ::core::IWebTerminalService* webService = nullptr;
-    ::core::WebAccessSnapshot webAccess;
-    std::string webPortDraft;                 // 端口输入草稿（空 = 未编辑）
-    std::string webPortFeedback;              // 非空 = 端口行反馈文案
-    bool webPortFeedbackError = false;        // true = 红字
-    std::string webBindCode;                  // need#583 六位码草稿（空 = 未输入）
-    bool webStarting = false;                 // 开关进行中（≤2s 文案）
     // 快捷键卡快照（need556）：动作行状态 + 录制现场，模块 compose 逐帧装配；
     // 置于结构尾避免破坏既有聚合初始化序（fixtures 按 cfg/proxyPortDraft/logTail…）
     ::module::settings::HotkeyCardSnapshot hotkey;
@@ -147,22 +136,6 @@ struct SettingsCardActions {
     std::function<void()> discardMcpPortDraft;                 // Esc 丢弃
 
     // 需-11 项目卡回调
-
-    // 网页访问（need#490 W6 + need#583 绑定面板）：新回调一律追加末尾。
-    // need#583：旧「刷新令牌」按钮退役（设计 §4.3 无刷新钮）——密钥生成折进
-    // startWebBinding 与模块采样沿，卡内不再消费 refreshWebToken。
-    std::function<void(bool)> applyWebAccessEnabled;  // 开关（start/stop）
-    std::function<void(const std::string&)> setWebPortDraft;  // 端口输入草稿
-    std::function<void()> applyWebPort;               // 端口提交（1024-65535）
-    std::function<void()> discardWebPortDraft;        // Esc 丢弃端口草稿
-    std::function<void()> requestRevokeBinding;       // 解绑 → D1 弹窗
-    std::function<void()> confirmRevokeBinding;       // 确认解绑（revokeBinding）
-    std::function<void()> cancelRevokeBinding;        // 关闭 D1 弹窗（三路径同效）
-    std::function<void(const std::string&)> setWebBindCode;  // 六位码草稿
-    std::function<void()> discardWebBindCode;          // Esc 清空六位码
-    std::function<void()> confirmWebBinding;           // 确认绑定（confirmBinding）
-    std::function<void()> skipWebBinding;              // 暂不绑定 → S4 收起
-    std::function<void()> startWebBinding;             // 开始绑定 → S1（密钥就绪或即时生成）
 
     // 快捷键卡回调（need556）：录制六态 + 冲突裁决 + 恢复默认 + F8 禁用联动
     std::function<void(int)> hotkeyToggleRecord;      // 进入/退出录制（行下标）

@@ -1,5 +1,3 @@
-include(${CMAKE_CURRENT_SOURCE_DIR}/web_terminal_tests.cmake)
-
 add_executable(devdesk_tests
     test_main.cpp
     ${CMAKE_SOURCE_DIR}/src/app_sidebar.cpp
@@ -28,8 +26,6 @@ add_executable(devdesk_tests
     ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/os_notification.cpp
     ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/silent_channel.cpp
     ${CMAKE_SOURCE_DIR}/src/module_schedule/channels/alarm_channel.cpp
-    # need#490 网页终端支撑源（二维码编码器 / 加密原语）随测试二进制直编
-    ${DEVDESK_WEB_TERMINAL_TEST_SUPPORT_SOURCES}
     test_core/test_result.cpp
     test_core/test_paths.cpp
     test_core/test_logging.cpp
@@ -245,9 +241,6 @@ add_executable(devdesk_tests
     test_modules/test_terminal_links.cpp
     test_modules/test_terminal_settings.cpp
     test_modules/test_terminal_frame.cpp
-    # need#490 网页终端（服务/网格/协议/加密/鉴权/二维码）用例清单
-    ${DEVDESK_WEB_TERMINAL_TEST_SOURCES}
-    # need#490 W4 网页网格编解码 + 会话桥（纯逻辑）
     test_modules/test_module_icons.cpp
     test_modules/test_font_em_layout.cpp
     test_modules/test_module_gating.cpp
@@ -682,12 +675,6 @@ foreach(_probe_source ${_devdesk_probe_sources})
             "${CMAKE_SOURCE_DIR}/src/module_toggle_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/mcp_service_bridge.cpp"
             "${CMAKE_SOURCE_DIR}/src/toast_notice_bridge.cpp")
-    endif()
-    # web_access_probe（need#490 W6）：二维码矩阵用真实编码器造样；qr_encode.cpp
-    # 只编进 devdesk_tests，不在任何库，须随本探针直编。
-    if(_probe_name STREQUAL "web_access_probe")
-        target_sources(${_probe_name} PRIVATE
-            "${CMAKE_SOURCE_DIR}/src/module_terminal/web/qr/qr_encode.cpp")
     endif()
     target_include_directories(${_probe_name} PRIVATE
         ${CMAKE_SOURCE_DIR}/src

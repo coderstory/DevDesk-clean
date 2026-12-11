@@ -67,8 +67,6 @@ constexpr const char* kKeySidebarCollapsed = "sidebarCollapsed";
 // 字面量保存量兼容）：bool 直存；键缺失（存量库/旧版本升级）→ 默认关
 constexpr const char* kKeyNotepadAssocEnabled = "mdAssocEnabled";
 constexpr const char* kKeyNotepadAssocEverEnabled = "mdAssocEverEnabled";
-// need#583：绑定面板 S4 收起标志（暂不绑定/解绑后落点，跨重启保留用户意图）
-constexpr const char* kKeyWebBindDismissed = "webBindDismissed";
 constexpr const char* kKeyAccentTheme = "accentTheme";
 // 窗体记忆（UAT6）：还原态尺寸 0 = 无记录；sanitized 负值/越此上限归 0
 //（巨值/微值的可用性由恢复侧钳制链兜底，这里只防脏数据落账）
@@ -247,7 +245,6 @@ constexpr const char* kTopLevelKeys[] = {
     kKeySidebarCollapsed,
     kKeyNotepadAssocEnabled,
     kKeyNotepadAssocEverEnabled,
-    kKeyWebBindDismissed,
     kKeyAccentTheme,
     kKeyWindowRestoreWidth,
     kKeyWindowRestoreHeight,
@@ -710,10 +707,6 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
     if (auto r = readBool(all, kKeyNotepadAssocEverEnabled, cfg.notepadAssocEverEnabled); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    // need#583：键缺失（存量库/旧版本升级）→ 默认收起前的展开态按 false 处理
-    if (auto r = readBool(all, kKeyWebBindDismissed, cfg.webBindDismissed); r.isFail()) {
-        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
-    }
     // MCP 页「破坏性工具」开关：缺键 = 存量库 → 默认关；坏值原样 fail，不静默当 false
     if (auto r = readBool(all, kKeyMcpAllowDestructive, cfg.mcpAllowDestructive); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
@@ -878,7 +871,6 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeySidebarCollapsed, platform::json::makeBool(cfg.sidebarCollapsed)},
         {kKeyNotepadAssocEnabled, platform::json::makeBool(cfg.notepadAssocEnabled)},
         {kKeyNotepadAssocEverEnabled, platform::json::makeBool(cfg.notepadAssocEverEnabled)},
-        {kKeyWebBindDismissed, platform::json::makeBool(cfg.webBindDismissed)},
         {kKeyAccentTheme, platform::json::makeString(cfg.accentTheme)},
         {kKeyWindowRestoreWidth, platform::json::makeInt(cfg.windowRestoreWidth)},
         {kKeyWindowRestoreHeight, platform::json::makeInt(cfg.windowRestoreHeight)},
