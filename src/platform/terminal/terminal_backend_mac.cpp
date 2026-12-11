@@ -95,6 +95,8 @@ public:
     }
 
     int pendingGeneration() override { return s_->pendingGeneration(); }
+    // 一致性读取：桥内同一 snapshotForRead() 世代填 frame/回滚数/累计推入
+    bool readSnapshot(TerminalReadSnapshot& out) override { return s_->readSnapshot(out); }
     int scrollbackCount() override { return s_->scrollbackCount(); }
     bool scrollbackLine(int index, std::string& out) override {
         return s_->scrollbackLineText(index, out);
@@ -120,6 +122,13 @@ public:
     bool mouseReporting() const override { return s_->mouseReporting(); }
     // 备屏：Corta 公开 isAlternateScreenActive（桥读取），真机未验证（见汇报）
     bool altscreen() const override { return s_->altscreen(); }
+    bool focusReporting() const override { return s_->focusReporting(); }
+    int keyboardProtocolFlags() const override { return s_->keyboardProtocolFlags(); }
+    int cursorShape() const override { return s_->cursorShape(); }
+    bool syncedOutputActive() const override { return s_->syncedOutputActive(); }
+    // M2 Task 6：OSC 0/2 标题（Corta windowTitle）
+    std::string title() const override { return s_->title(); }
+    // 回滚上限：Corta Scrollback.limit 为 let，会话内不可改 → 基类默认空实现（不改）。
 
 private:
     std::unique_ptr<SwiftBridgeSession> s_;

@@ -103,6 +103,46 @@ final class BridgeFeedTests: XCTestCase {
         s.stop()
     }
 
+    func testTitleCursorShapeAndProtocolFlags() {
+        // 一次输出三态：OSC 2 标题、DECSCUSR 下划线、kitty disambiguate 压栈
+        let s = make("printf '\\033]2;devdesk-title\\007\\033[4 q\\033[>1u'")
+        waitExit(s)
+        var title = [UInt8](repeating: 0, count: 128)
+        XCTAssertTrue(s.title(&title, capacity: 128), "OSC 2 标题应可读")
+        XCTAssertEqual(String(bytes: title.prefix(while: { $0 != 0 }), encoding: .utf8),
+                       "devdesk-title")
+        XCTAssertEqual(s.cursorShape(), 4, "DECSCUSR 4 = 静止下划线")
+        XCTAssertEqual(s.keyboardProtocolFlags(), 1, "CSI > 1 u → disambiguate")
+        s.stop()
+    }
+
+    func testCursorShapeUnspecifiedAndFocusSyncModes() {
+        let s = make("printf '\\033[?1004h\\033[?2026h'")
+        waitExit(s)
+        XCTAssertEqual(s.cursorShape(), -1, "未发 DECSCUSR 时为 -1")
+        XCTAssertTrue(s.focusReporting(), "DECSET 1004 应开启焦点上报")
+        XCTAssertTrue(s.syncedOutputActive(), "DECSET 2026 应报同步输出")
+        s.stop()
+    }
+
+    func testReadSnapshotIsGenerationConsistent() {
+        // frame + scrollback.count + totalPushed 必须同一 snapshotForRead() 世代
+        let s = make("seq 1 60", rows: 10, cols: 40)
+        waitExit(s)
+        var meta = BridgeCellMeta()
+        var cells = [BridgeCell](repeating: BridgeCell(), count: BridgeLimits.cellCapacity)
+        var count: Int32 = -1
+        var pushed: Int64 = -1
+        XCTAssertTrue(s.readSnapshot(
+            meta: &meta, cells: &cells, capacity: Int32(BridgeLimits.cellCapacity),
+            scrollbackCount: &count, totalPushed: &pushed))
+        XCTAssertEqual(count, s.scrollbackCount(), "bundle count 与分离读一致")
+        XCTAssertEqual(pushed, s.scrollbackTotalPushed(), "bundle pushed 与分离读一致")
+        XCTAssertGreaterThanOrEqual(count, 50)
+        XCTAssertGreaterThanOrEqual(pushed, Int64(count))
+        s.stop()
+    }
+
     func testScrollbackOrderAndContent() {
         let s = make("seq 1 60", rows: 10, cols: 40)
         waitExit(s)

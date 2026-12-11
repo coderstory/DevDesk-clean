@@ -184,3 +184,76 @@ REGISTER_TEST(keyencoderAltMeta,
     DOCTEST_CHECK(out.empty());
     return true;
 })
+
+REGISTER_TEST(keyencoderKittyFunctionalKeys,
+              "terminal keyencoder: kitty disambiguate 功能键 → CSI u（含修饰与跨套对照）", {
+    const int kitty = terminal::kKeyboardProtocolDisambiguate;
+    std::string out;
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Enter, mods(), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[13u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Tab, mods(), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[9u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Tab, mods(false, false, true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[9;2u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Escape, mods(), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[27u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Backspace, mods(), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[127u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Up, mods(), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[57352u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Left, mods(false, false, false), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[57350u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Right, mods(true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[57351;5u"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Home, mods(), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[57356u"));
+    out.clear();
+    // 未置 disambiguate（仅 reportEventTypes=2）→ 维持传统序列
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Enter, mods(), out, 2));
+    DOCTEST_CHECK_EQ(out, std::string("\r"));
+    out.clear();
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Up, mods(), out, 2));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[A"));
+    return true;
+})
+
+REGISTER_TEST(keyencoderKittyPrintableWithModifiers,
+              "terminal keyencoder: kitty disambiguate 可打印+修饰 → CSI u（纯文本仍走 IME）", {
+    const int kitty = terminal::kKeyboardProtocolDisambiguate;
+    std::string out;
+    // Ctrl+A：传统 \x01；kitty 下 base codepoint 97 + ctrl(5)
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::A, mods(true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[97;5u"));
+    out.clear();
+    // Ctrl+Shift+A → 97 + mods 6
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::A, mods(true, false, true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[97;6u"));
+    out.clear();
+    // Alt+P → 112 + alt(3)
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::P, mods(false, true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[112;3u"));
+    out.clear();
+    // Alt+Enter → 13 + alt(3)
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Enter, mods(false, true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[13;3u"));
+    out.clear();
+    // Ctrl+Space → 32 + ctrl(5)（传统是 NUL）
+    DOCTEST_CHECK(terminal::encodeKey(eui::InputKey::Space, mods(true), out, kitty));
+    DOCTEST_CHECK_EQ(out, std::string("\x1b[32;5u"));
+    out.clear();
+    // 无修饰可打印键不编码（走 TextInputEvent），与是否 kitty 无关
+    DOCTEST_CHECK_FALSE(terminal::encodeKey(eui::InputKey::A, mods(), out, kitty));
+    DOCTEST_CHECK(out.empty());
+    // Shift-only 可打印键同走 TextInputEvent
+    DOCTEST_CHECK_FALSE(terminal::encodeKey(eui::InputKey::A, mods(false, false, true), out, kitty));
+    DOCTEST_CHECK(out.empty());
+    return true;
+})

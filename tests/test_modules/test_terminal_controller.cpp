@@ -32,6 +32,22 @@ public:
     platform::TerminalFrame frame_;
     int scrollbackN = 0;
     uint64_t scrollbackPushed = 0;
+    // bundle 覆写：分离接口（scrollbackCount/totalPushed/poll）故意与 readSnapshot
+    // 不一致，用来断言 controller 采信一致性 bundle 而不是分开读。
+    int readSnapshotCalls = 0;
+    bool overrideBundle = false;
+    int bundleCount = 0;
+    uint64_t bundlePushed = 0;
+    bool overrideBundleFrame = false;
+    platform::TerminalFrame bundleFrame;
+
+    bool readSnapshot(platform::TerminalReadSnapshot& out) override {
+        ++readSnapshotCalls;
+        out.frame = overrideBundleFrame ? bundleFrame : nextFrame;
+        out.scrollbackCount = overrideBundle ? bundleCount : scrollbackN;
+        out.totalPushed = overrideBundle ? bundlePushed : scrollbackPushed;
+        return true;
+    }
 
     core::Result<void> write(const uint8_t*, int32_t, bool) override {
         writeCount++;
@@ -965,14 +981,16 @@ REGISTER_TEST(controllerScrollAnchorAtScrollbackCap,
     c.pollAll(); // 基线
     c.at(0)->scrollOffset = 40;
 
-    // 新推入 5 行、同帧裁掉 5 行 → count 仍是 10000
+    // 新推入 5 行、同帧裁掉 5 行 → count 仍是 10000（真实后端 push 必伴 generation 递增）
     h->scrollbackPushed = 10005;
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 45); // 视口随内容上移 5 行
 
     // 贴底跟随新输出，不加偏移
     c.at(0)->scrollOffset = 0;
     h->scrollbackPushed = 10020;
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 0);
 
@@ -980,15 +998,18 @@ REGISTER_TEST(controllerScrollAnchorAtScrollbackCap,
     c.at(0)->scrollOffset = 90;
     h->scrollbackN = 100;
     h->scrollbackPushed = 10100;
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 100);
 
     // 后端未接 totalPushed（恒 0）回落 count 增量
     h->scrollbackPushed = 0;
     h->scrollbackN = 100;
+    ++h->generation;
     c.pollAll(); // 基线重定（pushed 0）
     c.at(0)->scrollOffset = 10;
     h->scrollbackN = 115;
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 25);
     return true;
@@ -1007,17 +1028,105 @@ REGISTER_TEST(controllerScrollAnchorOnScrollbackGrowth,
     c.pollAll(); // 基线
     c.at(0)->scrollOffset = 5;
     h->scrollbackN = 23; // 增长 3
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 8); // 5 + 3：原视口那几行仍在原处
 
     c.at(0)->scrollOffset = 0; // 贴底
     h->scrollbackN = 30;
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 0); // 跟随新输出
 
     c.at(0)->scrollOffset = 999; // 越界
+    ++h->generation;
     c.pollAll();
     DOCTEST_CHECK(c.at(0)->scrollOffset == 30); // clamp 到当前 scrollback 行数
+    return true;
+})
+
+// 接缝 bug：frame 与回滚计数/累计推入分开读会跨 generation 混源。readSnapshot 须
+// 一次取齐；controller 只许采信 bundle，不得回头读分离接口。
+REGISTER_TEST(controllerUsesReadSnapshotBundle,
+              "terminal controller: readSnapshot bundle 优先于分离接口（锚定/缓存同源）", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    DOCTEST_REQUIRE(c.startSession() == 0);
+    FakeHandle* h = backend.last;
+
+    h->scrollbackN = 5;
+    h->scrollbackPushed = 5;
+    h->generation = 1;
+    c.pollAll(); // 基线 bundle 5/5
+    c.at(0)->scrollOffset = 10; // 非法偏移，等下帧 clamp
+
+    // 分离接口故意给出不同的旧/新值：若 controller 分开读，就会用 9999/9999
+    h->scrollbackN = 9999;
+    h->scrollbackPushed = 9999;
+    h->overrideBundle = true;
+    h->bundleCount = 100;
+    h->bundlePushed = 200;
+    const int callsBefore = h->readSnapshotCalls;
+    h->generation = 2;
+    c.pollAll();
+
+    DOCTEST_CHECK(h->readSnapshotCalls == callsBefore + 1); // 每代只读一次 bundle
+    DOCTEST_CHECK(c.activeScrollbackCountCached() == 100);  // 采信 bundle
+    DOCTEST_CHECK(c.activeScrollbackTotalPushedCached() == 200);
+    // 偏移按 bundle 增量 5→200 (+195) 平移后 clamp 到 bundle count 100
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 100);
+    // 旧 live 接口保留（页面未改造前仍可用），值来自分离接口
+    DOCTEST_CHECK(c.activeScrollbackCount() == 9999);
+    DOCTEST_CHECK(c.activeScrollbackTotalPushed() == 9999);
+    // generation 未变 → 不再读 bundle（避免空闲帧重拷网格）
+    const int callsStable = h->readSnapshotCalls;
+    c.pollAll();
+    DOCTEST_CHECK(h->readSnapshotCalls == callsStable);
+    return true;
+})
+
+// reflow / 尺寸变化：本帧 rows/cols 与上帧不同时，累计推入增量不得平移回看偏移
+//（reflow 只重排不推入新行），否则正常 resize 会把历史整块跳走。
+REGISTER_TEST(controllerReflowSizeChangeKeepsScrollOffset,
+              "terminal controller: 尺寸变化不按 pushed 增量平移，只 clamp；同尺寸正常锚定", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    DOCTEST_REQUIRE(c.startSession() == 0);
+    FakeHandle* h = backend.last;
+
+    h->nextFrame.rows = 10;
+    h->nextFrame.cols = 40;
+    h->scrollbackN = 100;
+    h->scrollbackPushed = 100;
+    h->generation = 1;
+    c.pollAll(); // 基线 10x40
+    DOCTEST_CHECK(c.at(0)->lastFrameRows == 10);
+    DOCTEST_CHECK(c.at(0)->lastFrameCols == 40);
+
+    // 同尺寸正常增长：40 + 5
+    c.at(0)->scrollOffset = 40;
+    h->scrollbackPushed = 105;
+    h->scrollbackN = 105;
+    h->generation = 2;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 45);
+
+    // 尺寸变化（20x40）且 pushed 涨 5：不追加偏移，只 clamp
+    h->nextFrame.rows = 20;
+    h->scrollbackPushed = 110;
+    h->scrollbackN = 110;
+    h->generation = 3;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 45);
+
+    // 尺寸稳定后恢复增量锚定：45 + 3
+    h->scrollbackPushed = 113;
+    h->scrollbackN = 113;
+    h->generation = 4;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 48);
     return true;
 })
 
@@ -1094,5 +1203,109 @@ REGISTER_TEST(terminalSearchMatchColumnsNonOverlapping,
     DOCTEST_REQUIRE(box.size() == 1u);
     DOCTEST_CHECK_EQ(box[0].colBegin, 1);
     DOCTEST_CHECK_EQ(box[0].colEnd, 4);
+    return true;
+})
+
+REGISTER_TEST(terminalSearchCaseInsensitiveOnly,
+              "terminal search: 现接口只有大小写不敏感匹配（无敏感开关），非 ASCII 按字节比较", {
+    using terminal::collectMatchLines;
+    using terminal::findMatchColumns;
+
+    // 查询小写命中大写与混合大小写原文；列区间取原文
+    const auto spans = findMatchColumns("AbC abc", "abc");
+    DOCTEST_REQUIRE(spans.size() == 2u);
+    DOCTEST_CHECK_EQ(spans[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(spans[0].colEnd, 3);
+    DOCTEST_CHECK_EQ(spans[1].colBegin, 4);
+    DOCTEST_CHECK_EQ(spans[1].colEnd, 7);
+    DOCTEST_CHECK(findMatchColumns("ABC", "abc").size() == 1u);
+    DOCTEST_CHECK(findMatchColumns("abc", "ABC").size() == 1u);
+
+    // collectMatchLines 同一折算口径（行号扫描不区分大小写）
+    const std::vector<std::string> sb = {"HELLO world", "nothing here"};
+    auto scrollbackLine = [&sb](int idx, std::string& out) {
+        if (idx < 0 || idx >= static_cast<int>(sb.size())) return false;
+        out = sb[static_cast<size_t>(idx)];
+        return true;
+    };
+    const auto lines = collectMatchLines("hello", 2, 2, scrollbackLine,
+                                         platform::TerminalFrame{});
+    DOCTEST_REQUIRE(lines.size() == 1u);
+    DOCTEST_CHECK_EQ(lines[0], 0);
+
+    // 非 ASCII 不做大小写折叠（ASCII-only 折算）→ 字节不同即不命中
+    DOCTEST_CHECK(findMatchColumns("\xC3\x84", "\xC3\xA4").empty()); // Ä vs ä
+    return true;
+})
+
+REGISTER_TEST(controllerSearchRebaseOnScrollbackGrowth,
+              "terminal search: scrollback 增长后按 controller scrollOffset 重基准命中行", {
+    using terminal::rebaseSearchMatchLine;
+
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    DOCTEST_REQUIRE(c.startSession() == 0);
+    FakeHandle* h = backend.last;
+
+    h->scrollbackN = 100;
+    const int sb0 = c.activeScrollbackCount();
+    h->scrollbackN = 103;
+    const int growth = c.activeScrollbackCount() - sb0; // 控制器读到的真实增长
+    DOCTEST_CHECK_EQ(growth, 3);
+
+    // 贴底（offset=0）：新输出把视口推走，命中行同量下移保持相对位置
+    c.at(0)->scrollOffset = 0;
+    DOCTEST_CHECK_EQ(
+        rebaseSearchMatchLine(40, growth, c.at(0)->scrollOffset), 43);
+
+    // 回看中（offset>0）：pollAll 已按增量补 offset、视口顶不动，命中行不动
+    c.at(0)->scrollOffset = 5;
+    DOCTEST_CHECK_EQ(
+        rebaseSearchMatchLine(40, growth, c.at(0)->scrollOffset), 40);
+
+    // 无增长 / 无命中 → 原值
+    DOCTEST_CHECK_EQ(rebaseSearchMatchLine(40, 0, 0), 40);
+    DOCTEST_CHECK_EQ(rebaseSearchMatchLine(-1, growth, 0), -1);
+    return true;
+})
+
+REGISTER_TEST(terminalSearchEmptyQueryAndWrapEndpoints,
+              "terminal search: 空查询/无命中为空；首尾环绕端点=升序首末且居中跳转钳制", {
+    using terminal::collectMatchLines;
+    using terminal::findMatchColumns;
+    using terminal::scrollOffsetToCenter;
+
+    // 98 历史行 + 2 屏上行，命中分布 0 / 50 / 99（首/中/末）
+    const int sbCount = 98;
+    std::vector<std::string> sb(static_cast<size_t>(sbCount), "filler");
+    sb[0] = "hit first";
+    sb[50] = "hit mid";
+    auto scrollbackLine = [&sb](int idx, std::string& out) {
+        if (idx < 0 || idx >= static_cast<int>(sb.size())) return false;
+        out = sb[static_cast<size_t>(idx)];
+        return true;
+    };
+    const platform::TerminalFrame frame = frameFromLines({"plain", "hit last"});
+    const int total = sbCount + 2;
+
+    const auto matches = collectMatchLines("hit", total, sbCount, scrollbackLine, frame);
+    DOCTEST_REQUIRE(matches.size() == 3u);
+    DOCTEST_CHECK_EQ(matches[0], 0);
+    DOCTEST_CHECK_EQ(matches[1], 50);
+    DOCTEST_CHECK_EQ(matches[2], 99);
+    DOCTEST_CHECK(matches[0] < matches[1] && matches[1] < matches[2]); // 升序→环绕有定义
+
+    // 首处居中 → 贴顶（offset=maxOffset）；末处 → 贴底（offset=0）
+    DOCTEST_CHECK_EQ(scrollOffsetToCenter(matches.front(), total, 10, 90), 90);
+    DOCTEST_CHECK_EQ(scrollOffsetToCenter(matches.back(), total, 10, 90), 0);
+
+    // 空查询：两个入口都空（不产生「全行命中」）
+    DOCTEST_CHECK(findMatchColumns("abc", "").empty());
+    DOCTEST_CHECK(collectMatchLines("", total, sbCount, scrollbackLine, frame).empty());
+    // 无命中 / 查询长于行
+    DOCTEST_CHECK(collectMatchLines("nope", total, sbCount, scrollbackLine, frame).empty());
+    DOCTEST_CHECK(findMatchColumns("abc", "zzz").empty());
+    DOCTEST_CHECK(findMatchColumns("ab", "abc").empty());
     return true;
 })

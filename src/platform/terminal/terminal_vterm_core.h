@@ -39,6 +39,8 @@ public:
 
     // UI 线程：锁内拷自有缓冲（零 libvterm 调用）。
     TerminalFrame snapshot() const;
+    // 同一把锁内一次取 frame + 回滚行数 + 累计推入（接缝一致性，见 TerminalReadSnapshot）
+    bool snapshotAll(TerminalReadSnapshot& out) const;
     int pendingGeneration() const;
 
     // 回滚 ring（0=最旧；差一语义对齐 corta #22 实测口径：尾部空行推送差一非缺陷）。
@@ -90,6 +92,15 @@ public:
     bool mouseReporting() const;
     // 当前是否备屏（VTERM_PROP_ALTSCREEN 镜像）
     bool altscreen() const;
+    // DECSET 1004 焦点事件上报（与鼠标模式同一字节级跟踪通道）
+    bool focusReporting() const;
+    // kitty 键盘协议栈顶 flags（CSI > / < / = … u 的字节级跟踪，栈深封顶 32）。
+    // 0=传统编码；只保留 disambiguate(1) / reportEventTypes(2)，与 Corta 一致。
+    int keyboardProtocolFlags() const;
+    // DECSCUSR 光标形状（CSI Ps SP q）：0/1 块、3/4 下划线、5/6 竖线；-1=未指定
+    int cursorShape() const;
+    // DECSET 2026 同步输出（只报状态）
+    bool syncedOutputActive() const;
 
     // pimpl 状态体（定义收在 .cpp；public 嵌套因 C 回调桥需 cast 访问）
     struct Impl;

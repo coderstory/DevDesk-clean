@@ -65,9 +65,13 @@ struct Session {
     int lastGeneration = -1;
     int rows = 0;
     int cols = 0;
+    // 上一帧 bundle 的网格尺寸（readSnapshot 记录）：与下一帧不同 = reflow/尺寸变化，
+    // 此时不能按累计推入增量平移 scrollOffset（reflow 不推入新行，平移会跳历史）。
+    int lastFrameRows = 0;
+    int lastFrameCols = 0;
     int scrollOffset = 0;      // scrollback 回滚偏移（每会话记忆，0=贴底）
-    int lastScrollbackCount = 0; // 上帧 scrollback 行数（pollAll 增量锚定回看视口；伪后端回落用）
-    uint64_t lastScrollbackPushed = 0; // 上帧累计推入行数（满上限后 count 不变，锚定以此为准）
+    int lastScrollbackCount = 0; // 最近一次 bundle 的 scrollback 行数（锚定增量 + cached 读）
+    uint64_t lastScrollbackPushed = 0; // 最近一次 bundle 的累计推入行数（满上限后 count 不变，锚定以此为准）
     float scrollRemainder = 0.0f;
     int titleNumber = 0;       // 「终端 N」，进程内递增不复用
     std::string title;         // 用户/网页改名（优先展示）；空 = 回落到 oscTitle / 「终端 N」
@@ -142,6 +146,10 @@ public:
     bool activeScrollbackCells(int index, std::vector<platform::TerminalCell>& out) const;
     // 累计推入行数（历史选区文档坐标锚点 base = totalPushed - count）
     uint64_t activeScrollbackTotalPushed() const;
+    // pollAll 最近一次 bundle 的缓存值（与本帧 frame 同一 generation）。渲染/文档坐标
+    // 计算应优先用它们，避免 frame 与 live 计数跨代混源（大输出接缝处跳行/重复）。
+    int activeScrollbackCountCached() const;
+    uint64_t activeScrollbackTotalPushedCached() const;
     bool activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                              std::string& out) const;
     // 激活会话当前工作目录：实时后端查询（OSC 7 / 内核 cwd）→ 缓存 workDir → 启动目录 → 用户主目录。

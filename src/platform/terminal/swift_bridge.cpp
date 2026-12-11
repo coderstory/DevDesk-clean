@@ -271,35 +271,43 @@ void SwiftBridgeSession::resize(int32_t rows, int32_t cols) {
     impl_->session.getSome().resize(grid.rows, grid.cols);
 }
 
-bool SwiftBridgeSession::snapshotCells(int32_t* rows, int32_t* cols, int32_t* cursorRow,
-                                       int32_t* cursorCol, std::vector<TerminalCell>& out) {
+bool SwiftBridgeSession::readSnapshot(TerminalReadSnapshot& out) {
     if (impl_->session.isNone()) return false;
-    if (!impl_->session.getSome().snapshotCells(&impl_->meta, impl_->cells.data(), kCellCapacity)) {
+    int32_t sbCount = 0;
+    int64_t pushed = 0;
+    if (!impl_->session.getSome().readSnapshot(&impl_->meta, impl_->cells.data(), kCellCapacity,
+                                               &sbCount, &pushed)) {
         LOG_WARN("Terminal bridge: 快照超出镜像容量（rows*cols > 153600），帧跳过");
         return false;
     }
-    *rows = impl_->meta.getRows();
-    *cols = impl_->meta.getCols();
-    *cursorRow = impl_->meta.getCursorRow();
-    *cursorCol = impl_->meta.getCursorCol();
-    out.resize(static_cast<size_t>(*rows) * static_cast<size_t>(*cols));
-    for (size_t i = 0; i < out.size(); i++) {
+    out.frame.rows = impl_->meta.getRows();
+    out.frame.cols = impl_->meta.getCols();
+    out.frame.cursorRow = impl_->meta.getCursorRow();
+    out.frame.cursorCol = impl_->meta.getCursorCol();
+    out.frame.cells.resize(static_cast<size_t>(out.frame.rows) *
+                           static_cast<size_t>(out.frame.cols));
+    for (size_t i = 0; i < out.frame.cells.size(); i++) {
         const CortaBridge::BridgeCell& c = impl_->cells[i];
-        // 池 bug248：宽字右侧占位格归一成 cp=0 spacer，与 libvterm 后端
-        // （terminal_vterm_core.cpp:171 translateCell）保持同一契约。
-        // Corta 侧 Swift 用「CJK 占两格」模型（CortaBridge.swift:188
-        // bc.width = grapheme.isNone ? 1 : 2），宽字右侧那格不是 0xFFFFFFFF，
-        // 而是真实空格 scalar(0x20)，于是两条后端产出的 cell 流不一致：
-        //   libvterm：杭 / cp=0   / 州 / cp=0    → rowSliceText 拼出 "杭州"
-        //   Corta   ：杭 / cp=0x20 / 州 / cp=0x20 → rowSliceText 拼出 "杭 州"
-        // 下游 rowSliceText（terminal_grid_widget.cpp）按契约跳过 cp==0 的占位格，
-        // 于是 Corta 机器（macOS 主力路径）上中文永远无法连续匹配。此处只对
-        // width==0 的占位格置 0，不动真实半角空格。
+        // 宽字右侧占位格归一成 cp=0 spacer（与 snapshotCells/libvterm 同契约）
         uint32_t cp = c.getCp();
         const uint8_t w = c.getWidth();
         if (w == 0 && cp != 0) cp = 0;
-        out[i] = TerminalCell{cp, c.getFg(), c.getBg(), c.getAttrs(), w};
+        out.frame.cells[i] = TerminalCell{cp, c.getFg(), c.getBg(), c.getAttrs(), w};
     }
+    out.scrollbackCount = sbCount;
+    out.totalPushed = static_cast<uint64_t>(pushed);
+    return true;
+}
+
+bool SwiftBridgeSession::snapshotCells(int32_t* rows, int32_t* cols, int32_t* cursorRow,
+                                       int32_t* cursorCol, std::vector<TerminalCell>& out) {
+    TerminalReadSnapshot snap;
+    if (!readSnapshot(snap)) return false;
+    *rows = snap.frame.rows;
+    *cols = snap.frame.cols;
+    *cursorRow = snap.frame.cursorRow;
+    *cursorCol = snap.frame.cursorCol;
+    out = std::move(snap.frame.cells);
     return true;
 }
 
@@ -431,6 +439,33 @@ bool SwiftBridgeSession::mouseReporting() { return mouseTrackingMode() != 0; }
 bool SwiftBridgeSession::altscreen() {
     if (impl_->session.isNone()) return false;
     return impl_->session.getSome().altscreenActive();
+}
+
+bool SwiftBridgeSession::focusReporting() const {
+    if (impl_->session.isNone()) return false;
+    return impl_->session.getSome().focusReporting();
+}
+
+int32_t SwiftBridgeSession::keyboardProtocolFlags() const {
+    if (impl_->session.isNone()) return 0;
+    return impl_->session.getSome().keyboardProtocolFlags();
+}
+
+int32_t SwiftBridgeSession::cursorShape() const {
+    if (impl_->session.isNone()) return -1;
+    return impl_->session.getSome().cursorShape();
+}
+
+bool SwiftBridgeSession::syncedOutputActive() const {
+    if (impl_->session.isNone()) return false;
+    return impl_->session.getSome().syncedOutputActive();
+}
+
+std::string SwiftBridgeSession::title() const {
+    if (impl_->session.isNone()) return {};
+    char buf[4096];
+    if (!impl_->session.getSome().title(reinterpret_cast<uint8_t*>(buf), sizeof buf)) return {};
+    return std::string(buf, ::strlen(buf));
 }
 
 void SwiftBridgeSession::mouseMove(int row, int col, bool buttonDown) {

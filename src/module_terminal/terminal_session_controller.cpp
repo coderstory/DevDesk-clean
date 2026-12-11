@@ -67,6 +67,8 @@ void SessionController::installHandle_(Session& s,
     if (outputWake_) s.handle->setOutputNotify(outputWake_);
     s.state = SessionState::Running;
     s.lastGeneration = -1;
+    s.lastFrameRows = 0;   // 新会话首帧不按旧尺寸判 reflow
+    s.lastFrameCols = 0;
     s.lastScrollbackCount = s.handle->scrollbackCount(); // 锚定基线：接入前的输出不算增长
     s.lastScrollbackPushed = s.handle->scrollbackTotalPushed();
     s.pendingSpawnId = -1;
@@ -303,7 +305,12 @@ void SessionController::setNewSessionOptions(const std::string& shell,
     newSessionWorkDir_ = workDir;
     newSessionScrollback_ = scrollbackLimit > 0 ? scrollbackLimit : 1000;
     for (Session& s : sessions_) {
-        if (s.handle) s.handle->setScrollbackLimit(newSessionScrollback_);
+        if (s.handle) {
+            s.handle->setScrollbackLimit(newSessionScrollback_);
+            // 上限收窄会裁旧行但 generation 不变：强制下一帧重读 bundle，
+            // 否则 cached count/pushed 与 frame 停在上限变更前（视口 clamp 失效）。
+            s.lastGeneration = -1;
+        }
     }
 }
 
@@ -330,25 +337,6 @@ void SessionController::pollAll() {
     for (size_t si = 0; si < sessions_.size(); ++si) {
         Session& s = sessions_[si];
         if (s.state != SessionState::Running || !s.handle) continue;
-        // P1 回看锚定：回滚增长时把回看视口一起上移（scrollOffset=距底行数），
-        // 否则贴着旧行看时新输出会把内容整体顶走；贴底(0)保持跟随。每帧 clamp 到
-        // 当前回滚范围（用户/搜索写入的偏移也在这里收口）。
-        //
-        // 增量必须取**累计推入行数**：回滚满上限后 push 与 trim 同帧发生，count 不变，
-        // 按 count 增量锚定会失效（用户实测历史内容在视口里下漂）。后端未接
-        // totalPushed（恒 0）时回落到 count 增量。
-        const int sbNow = s.handle->scrollbackCount();
-        const uint64_t pushedNow = s.handle->scrollbackTotalPushed();
-        if (pushedNow > s.lastScrollbackPushed) {
-            const uint64_t grown = pushedNow - s.lastScrollbackPushed;
-            if (s.scrollOffset > 0)
-                s.scrollOffset += static_cast<int>(std::min<uint64_t>(grown, 0x7fffffff));
-        } else if (sbNow > s.lastScrollbackCount && s.scrollOffset > 0) {
-            s.scrollOffset += sbNow - s.lastScrollbackCount;
-        }
-        s.lastScrollbackCount = sbNow;
-        s.lastScrollbackPushed = pushedNow;
-        s.scrollOffset = std::clamp(s.scrollOffset, 0, sbNow);
         // bell 是边沿量：每次巡检都取，不受「本帧有无新输出」影响
         s.bells += s.handle->takeBells();
         if (static_cast<int>(si) == activeIndex_) s.bells = 0; // 正在看的会话不提示
@@ -361,39 +349,71 @@ void SessionController::pollAll() {
                                         static_cast<int32_t>(copied.size()));
         }
         const int gen = s.handle->pendingGeneration();
-        if (gen == s.lastGeneration) {
-            // 已退出但帧未收割的面（generate 不再变的退出）也要补收割
-            int32_t code = 0;
-            if (s.handle->exited(&code)) {
-                s.exitCode = code;
-                s.state = SessionState::Exited;
-                LOG_INFO("Terminal: 终端 " + std::to_string(s.titleNumber) +
-                         " 退出，exitCode=" + std::to_string(code));
+        if (gen != s.lastGeneration) {
+            // 一致性 bundle（接缝 bug 根修）：frame 与回滚行数/累计推入必须同一
+            // generation / 同一把锁，分次调用会在两次读之间跨 generation 混源，
+            // 大输出时上滚视口出现整块跳行/重复。generation 未变则不重拷网格。
+            platform::TerminalReadSnapshot snap;
+            if (!s.handle->readSnapshot(snap)) {
+                // 后端拒绝（容量溢出/已终止）→ 旧语义：本帧为空帧
+                snap.frame = s.handle->poll();
+                snap.scrollbackCount = s.handle->scrollbackCount();
+                snap.totalPushed = s.handle->scrollbackTotalPushed();
             }
-            continue;
+            // P1 回看锚定：回滚增长时把回看视口一起上移（scrollOffset=距底行数），
+            // 否则贴着旧行看时新输出会把内容整体顶走；贴底(0)保持跟随。
+            // 增量取**累计推入行数**：回滚满上限后 push 与 trim 同帧发生，count 不变，
+            // 按 count 增量锚定会失效（用户实测历史内容在视口里下漂）。后端未接
+            // totalPushed（恒 0）时回落到 count 增量。
+            // reflow/尺寸变化（本帧 rows/cols 与上帧不同）不推入新行，不得平移偏移，
+            // 只 clamp——否则「正常 resize」会把历史整块跳走。
+            const bool sizeChanged =
+                s.lastFrameRows > 0 && s.lastFrameCols > 0 &&
+                (snap.frame.rows != s.lastFrameRows || snap.frame.cols != s.lastFrameCols);
+            if (!sizeChanged) {
+                if (snap.totalPushed > s.lastScrollbackPushed) {
+                    const uint64_t grown = snap.totalPushed - s.lastScrollbackPushed;
+                    if (s.scrollOffset > 0)
+                        s.scrollOffset +=
+                            static_cast<int>(std::min<uint64_t>(grown, 0x7fffffff));
+                } else if (snap.scrollbackCount > s.lastScrollbackCount && s.scrollOffset > 0) {
+                    s.scrollOffset += snap.scrollbackCount - s.lastScrollbackCount;
+                }
+            }
+            s.lastFrameRows = snap.frame.rows;
+            s.lastFrameCols = snap.frame.cols;
+            s.lastScrollbackCount = snap.scrollbackCount;
+            s.lastScrollbackPushed = snap.totalPushed;
+            s.scrollOffset = std::clamp(
+                s.scrollOffset, 0, std::max(0, snap.scrollbackCount + snap.frame.rows));
+            s.lastGeneration = gen;
+            s.frame = std::move(snap.frame);
+            // P1-1 (#534)：仅在有新输出帧且超过节流间隔时刷新 cwd 缓存，空闲帧零系统调用；
+            // 右键菜单等用户显式动作经 activeWorkingDirectory() 按需直读最新值。
+            const auto now = std::chrono::steady_clock::now();
+            if (s.lastCwdPollAt == std::chrono::steady_clock::time_point{} ||
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - s.lastCwdPollAt)
+                        .count() >= kCwdPollIntervalMs) {
+                s.lastCwdPollAt = now;
+                const std::string liveDir = s.handle->workingDirectory();
+                if (!liveDir.empty()) s.workDir = liveDir;
+            }
+            // M2 Task 6：OSC 0/2 标题 → 标签名（空值/未接后端保持原名；改名代数触发页缓存重建）
+            // OSC 标题只写 oscTitle：用户改名（title）优先，不能被每帧 OSC 覆盖
+            // bug#599：纯状态符轮换（emoji/符号变、文字不变）不采纳——否则 tab 文本闪、
+            // 测宽随字形回退漂移、整栏 tab 平移
+            const std::string handleTitle = s.handle->title();
+            if (!handleTitle.empty() && handleTitle != s.oscTitle &&
+                (s.oscTitle.empty() || !titleTextEqual(s.oscTitle, handleTitle))) {
+                s.oscTitle = handleTitle;
+                if (s.title.empty()) ++titleRevision_; // 展示名实际变化才刷新缓存
+            }
+        } else {
+            // 无新输出：cached bundle 不变，仅收口用户/搜索写入的越界偏移
+            s.scrollOffset = std::clamp(
+                s.scrollOffset, 0, std::max(0, s.lastScrollbackCount + s.lastFrameRows));
         }
-        s.lastGeneration = gen;
-        s.frame = s.handle->poll();
-        // P1-1 (#534)：仅在有新输出帧且超过节流间隔时刷新 cwd 缓存，空闲帧零系统调用；
-        // 右键菜单等用户显式动作经 activeWorkingDirectory() 按需直读最新值。
-        const auto now = std::chrono::steady_clock::now();
-        if (s.lastCwdPollAt == std::chrono::steady_clock::time_point{} ||
-            std::chrono::duration_cast<std::chrono::milliseconds>(now - s.lastCwdPollAt)
-                    .count() >= kCwdPollIntervalMs) {
-            s.lastCwdPollAt = now;
-            const std::string liveDir = s.handle->workingDirectory();
-            if (!liveDir.empty()) s.workDir = liveDir;
-        }
-        // M2 Task 6：OSC 0/2 标题 → 标签名（空值/未接后端保持原名；改名代数触发页缓存重建）
-        // OSC 标题只写 oscTitle：用户改名（title）优先，不能被每帧 OSC 覆盖
-        // bug#599：纯状态符轮换（emoji/符号变、文字不变）不采纳——否则 tab 文本闪、
-        // 测宽随字形回退漂移、整栏 tab 平移
-        const std::string handleTitle = s.handle->title();
-        if (!handleTitle.empty() && handleTitle != s.oscTitle &&
-            (s.oscTitle.empty() || !titleTextEqual(s.oscTitle, handleTitle))) {
-            s.oscTitle = handleTitle;
-            if (s.title.empty()) ++titleRevision_; // 展示名实际变化才刷新缓存
-        }
+        // 已退出但帧未收割的面（generate 不再变的退出）每帧补收割
         int32_t code = 0;
         if (s.handle->exited(&code)) {
             s.exitCode = code;
@@ -442,6 +462,16 @@ bool SessionController::activeScrollbackCells(int index,
 uint64_t SessionController::activeScrollbackTotalPushed() const {
     const Session* s = active();
     return s && s->handle ? s->handle->scrollbackTotalPushed() : 0;
+}
+
+int SessionController::activeScrollbackCountCached() const {
+    const Session* s = active();
+    return s && s->handle ? s->lastScrollbackCount : 0;
+}
+
+uint64_t SessionController::activeScrollbackTotalPushedCached() const {
+    const Session* s = active();
+    return s && s->handle ? s->lastScrollbackPushed : 0;
 }
 
 bool SessionController::activeSelectionText(int rowStart, int colStart, int rowEnd, int colEnd,

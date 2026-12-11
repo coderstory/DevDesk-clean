@@ -11,9 +11,15 @@
 
 namespace terminal {
 
+// kitty 键盘协议 disambiguate 位（CSI ? u 查询值 bit0）。置位时 encodeKey 对可歧义
+// 按键输出 CSI u（Enter/Tab/Esc/Backspace/方向/导航/可打印+修饰），否则传统序列。
+constexpr int kKeyboardProtocolDisambiguate = 1;
+
 // 编码一个按键事件；返回 false = 不产生字节（可打印键、修饰键单独按下、Cmd 系统快捷键）。
-// bytes 追加编码结果。
-bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& bytes);
+// bytes 追加编码结果。keyboardProtocolFlags=0（默认）= 传统 xterm 序列；bit0 置位时
+// 按 kitty 协议输出 CSI u（见 terminal_backend.h keyboardProtocolFlags()）。
+bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& bytes,
+               int keyboardProtocolFlags = 0);
 
 // Ctrl+C 二象性分派（技术卡 v2 决策 4/§5，纯函数可单测）：
 // win 惯例（conv.ctrlCIsCopy）且选区非空 → 返回 true、bytes 不写（宿主走复制；

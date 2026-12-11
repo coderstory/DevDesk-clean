@@ -789,6 +789,14 @@ public:
     }
     bool mouseReporting() const override { return vterm_ && vterm_->mouseReporting(); }
     bool altscreen() const override { return vterm_ && vterm_->altscreen(); }
+    bool focusReporting() const override { return vterm_ && vterm_->focusReporting(); }
+    int keyboardProtocolFlags() const override {
+        return vterm_ ? vterm_->keyboardProtocolFlags() : 0;
+    }
+    int cursorShape() const override { return vterm_ ? vterm_->cursorShape() : -1; }
+    bool syncedOutputActive() const override {
+        return vterm_ && vterm_->syncedOutputActive();
+    }
 
     // bug305 根因：ConPTY 在子进程退出时**不保证**输出管道断裂（实测 pwsh `exit` 后
     // 25s+ 无 EOF，reader 永远阻塞在 ReadFile → exited 标志永不置真 → 会话卡 Running、
@@ -812,6 +820,11 @@ public:
     }
 
     TerminalFrame poll() override { return vterm_ ? vterm_->snapshot() : TerminalFrame{}; }
+
+    // 一致性读取（接缝 bug 根修）：frame/回滚行数/累计推入在 VtermCore 同一把锁内取齐。
+    bool readSnapshot(TerminalReadSnapshot& out) override {
+        return vterm_ ? vterm_->snapshotAll(out) : false;
+    }
 
     // OSC 52 写方向（need#490）：程序发起的剪贴板写入由转译层排队，UI 线程逐条取出
     // 落系统剪贴板（与 mac 后端同口径）。一次取一条，false=队列空。

@@ -209,6 +209,44 @@ public final class CortaBridgeSession: @unchecked Sendable {
         session.isAlternateScreenActive
     }
 
+    /// DECSET 1004 焦点事件上报已开启。
+    public func focusReporting() -> Bool {
+        session.isFocusReportingEnabled
+    }
+
+    /// kitty 键盘协议栈顶 flags（CSI ? u 查询同值；只含 disambiguate/reportEventTypes）。
+    public func keyboardProtocolFlags() -> Int32 {
+        Int32(session.keyboardEnhancements.rawValue)
+    }
+
+    /// DECSCUSR 光标形状。Corta 的 `cursorStyleIsExplicit=false`（程序发 0 或从未设置）
+    /// 映射为 -1=未指定；否则返回 xterm 参数值（1/2 块、3/4 下划线、5/6 竖线）。
+    public func cursorShape() -> Int32 {
+        let grid = snapshotForRead()
+        guard grid.cursorStyleIsExplicit else { return -1 }
+        switch grid.cursorStyle {
+        case .blinkingBlock: return 1
+        case .block: return 2
+        case .blinkingUnderline: return 3
+        case .underline: return 4
+        case .blinkingBar: return 5
+        case .bar: return 6
+        }
+    }
+
+    /// DECSET 2026 同步输出（只报状态，渲染层不改）。
+    public func syncedOutputActive() -> Bool {
+        session.isSynchronizedOutputEnabled
+    }
+
+    /// OSC 0/2 窗口标题（Corta windowTitle；空 = 未设置/不可用）。
+    public func title(
+        _ out: UnsafeMutablePointer<UInt8>, capacity: Int32
+    ) -> Bool {
+        guard let title = session.windowTitle, !title.isEmpty else { return false }
+        return Self.copyUTF8(title, to: out, capacity: capacity)
+    }
+
     /// bell 边沿（Corta 的 takeBell 一次一真；无响铃返回 false）
     public func takeBell() -> Bool {
         session.takeBell()
@@ -254,14 +292,38 @@ public final class CortaBridgeSession: @unchecked Sendable {
     }
 
     /// 拉取平铺缓冲。返回 false = 网格超 capacity（溢出契约，不部分拷贝）。
+    /// 与 readSnapshot 共用 snapshotForRead()：frame 与回滚计数/累计推入必须同一
+    /// generation，否则大输出接缝处上滚视口会整块跳行/重复。
     /// 边界用 UnsafeMutableRawPointer（void*）：typed `UnsafeMutablePointer<Struct>`
     /// 参数会被 C++ interop 丢弃（实测）；Swift 侧 rebind 回类型指针。
     public func snapshotCells(
         meta: UnsafeMutableRawPointer, cells: UnsafeMutableRawPointer, capacity: Int32
     ) -> Bool {
+        fillCells(snapshotForRead(), meta: meta, cells: cells, capacity: capacity)
+    }
+
+    /// 一帧一致性读取：可视网格 + 回滚行数 + 累计推入都取自同一个 snapshotForRead()
+    /// 快照（同一 generation / 同一把锁），杜绝分次调用跨代混源。
+    public func readSnapshot(
+        meta: UnsafeMutableRawPointer, cells: UnsafeMutableRawPointer, capacity: Int32,
+        scrollbackCount: UnsafeMutablePointer<Int32>,
+        totalPushed: UnsafeMutablePointer<Int64>
+    ) -> Bool {
+        let grid = snapshotForRead()
+        guard fillCells(grid, meta: meta, cells: cells, capacity: capacity) else {
+            return false
+        }
+        scrollbackCount.pointee = Int32(grid.scrollback.count)
+        totalPushed.pointee = Int64(grid.scrollback.totalPushed)
+        return true
+    }
+
+    private func fillCells(
+        _ grid: Grid, meta: UnsafeMutableRawPointer, cells: UnsafeMutableRawPointer,
+        capacity: Int32
+    ) -> Bool {
         let metaOut = meta.assumingMemoryBound(to: BridgeCellMeta.self)
         let cellsOut = cells.assumingMemoryBound(to: BridgeCell.self)
-        let grid = session.snapshot()  // 锁下值拷贝
         let rows = grid.rows, cols = grid.columns
         if rows * cols > Int(capacity) { return false }
         metaOut.pointee.rows = Int32(rows)
@@ -316,7 +378,10 @@ public final class CortaBridgeSession: @unchecked Sendable {
         let sb = grid.scrollback
         guard Int(index) < sb.count else { return false }
         var text = ""
-        for cell in sb[Int(index)].cells where cell.scalar != 0 {
+        // 宽字右侧占位格（.wideSpacer）的 scalar 是真实空格，直接 append 会让历史文本
+        // 每遇一个 CJK 多一个空格；与 bridgeCell 的 width=0 契约同口径跳过。
+        for cell in sb[Int(index)].cells
+        where cell.scalar != 0 && !cell.attributes.contains(.wideSpacer) {
             if let scalar = Unicode.Scalar(cell.scalar) { text.unicodeScalars.append(scalar) }
         }
         return Self.copyUTF8(text, to: out, capacity: capacity)
@@ -338,8 +403,9 @@ public final class CortaBridgeSession: @unchecked Sendable {
     }
 
     /// 累计推入回滚的行数（Corta Scrollback.totalPushed；裁旧/reflow 不回退）。
+    /// 与 readSnapshot 同源：取 snapshotForRead() 缓存快照的同一 generation 值。
     public func scrollbackTotalPushed() -> Int64 {
-        Int64(session.scrollbackTotalPushed)
+        Int64(snapshotForRead().scrollback.totalPushed)
     }
 
     /// 选区矩形→文本提取（所见即所得走核心 Selection.text；Phase 2 接 UI，本签名即 POC-3 API 存在性验证）。

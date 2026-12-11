@@ -76,6 +76,9 @@ public:
     // 快照平铺缓冲。返回 false=网格超容量（不部分拷贝）。out 按 rows*cols 重排。
     bool snapshotCells(int32_t* rows, int32_t* cols, int32_t* cursorRow,
                        int32_t* cursorCol, std::vector<TerminalCell>& out);
+    // 一帧一致性读取：frame cells + 回滚行数 + 累计推入全取自桥内同一个
+    // snapshotForRead()（同一 generation），禁止与 live 快照混用。
+    bool readSnapshot(TerminalReadSnapshot& out);
     // exited=true 时 exitCode 有效
     bool exited(int32_t* exitCode) const;
     // shell 自身 pid（bug512：关闭确认查「shell 之下有无后代进程」）；stop 后返回 -1
@@ -105,6 +108,13 @@ public:
     bool sgrMouseEncodingEnabled();
     bool mouseReporting();
     bool altscreen();
+    // DECSET 1004 / 2026 与 kitty 键盘协议栈顶 flags / DECSCUSR 形状（Corta 状态镜像）
+    bool focusReporting() const;
+    int32_t keyboardProtocolFlags() const;
+    int32_t cursorShape() const;
+    bool syncedOutputActive() const;
+    // OSC 0/2 标题（Corta windowTitle；空 = 未设置/不可用）
+    std::string title() const;
     // button：0=左 1=中 2=右 4=上滚 5=下滚；pressed 按下/松开各一次
     //（滚轮只发按下形态，松开被吞——见实现注释）。
     void mouseMove(int row, int col, bool buttonDown);

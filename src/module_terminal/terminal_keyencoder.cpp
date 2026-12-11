@@ -65,12 +65,90 @@ char altPunctChar(eui::InputKey key) {
     }
 }
 
+// kitty 键盘协议的功能键码点（kitty keyboard-protocol 规范表）。
+int kittyFunctionalCodepoint(eui::InputKey key) {
+    using IK = eui::InputKey;
+    switch (key) {
+        case IK::Enter:
+        case IK::NumpadEnter: return 13;
+        case IK::Tab: return 9;
+        case IK::Backspace: return 127;
+        case IK::Escape: return 27;
+        case IK::Insert: return 57348;
+        case IK::Delete: return 57349;
+        case IK::Left: return 57350;
+        case IK::Right: return 57351;
+        case IK::Up: return 57352;
+        case IK::Down: return 57353;
+        case IK::PageUp: return 57354;
+        case IK::PageDown: return 57355;
+        case IK::Home: return 57356;
+        case IK::End: return 57357;
+        default: return 0;
+    }
+}
+
+// 可打印键的基码点（kitty 用「未加修饰的键位码点」，shift 只进修饰位）。
+int printableCodepoint(eui::InputKey key) {
+    using IK = eui::InputKey;
+    if (key >= IK::A && key <= IK::Z)
+        return 'a' + static_cast<int>(key) - static_cast<int>(IK::A);
+    if (key >= IK::Digit0 && key <= IK::Digit9)
+        return '0' + static_cast<int>(key) - static_cast<int>(IK::Digit0);
+    switch (key) {
+        case IK::Space: return 32;
+        case IK::Apostrophe: return '\'';
+        case IK::Comma: return ',';
+        case IK::Minus: return '-';
+        case IK::Period: return '.';
+        case IK::Slash: return '/';
+        case IK::Semicolon: return ';';
+        case IK::Equal: return '=';
+        case IK::LeftBracket: return '[';
+        case IK::Backslash: return '\\';
+        case IK::RightBracket: return ']';
+        case IK::GraveAccent: return '`';
+        default: return 0;
+    }
+}
+
+// CSI u：`ESC [ <码点> [; <mods>] u`，mods==1 省略（kitty 默认值）。
+void csiU(int code, const eui::KeyModifiers& mods, std::string& out) {
+    const int m = modifierParam(mods);
+    out += "\x1b[";
+    out += std::to_string(code);
+    if (m != 1) out += ";" + std::to_string(m);
+    out += 'u';
+}
+
+// disambiguate 置位时的编码面：功能键恒 CSI u；可打印键仅在带 ctrl/alt 时（纯文本
+// 走 TextInputEvent 通道，不经本表）。
+bool encodeKittyKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& out) {
+    const int fn = kittyFunctionalCodepoint(key);
+    if (fn != 0) {
+        csiU(fn, mods, out);
+        return true;
+    }
+    if (!mods.control && !mods.alt) return false;
+    const int cp = printableCodepoint(key);
+    if (cp == 0) return false;
+    csiU(cp, mods, out);
+    return true;
+}
+
 } // namespace
 
-bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& bytes) {
+bool encodeKey(eui::InputKey key, const eui::KeyModifiers& mods, std::string& bytes,
+               int keyboardProtocolFlags) {
     using IK = eui::InputKey;
     // Cmd 系统快捷键（复制/粘贴/切换）不进终端
     if (mods.super) return false;
+
+    // kitty 键盘协议（应用经 CSI > u 开启）：可歧义按键改 CSI u，其余回传统序列
+    if ((keyboardProtocolFlags & kKeyboardProtocolDisambiguate) != 0 &&
+        encodeKittyKey(key, mods, bytes)) {
+        return true;
+    }
 
     switch (key) {
         case IK::Enter:

@@ -125,3 +125,122 @@ REGISTER_TEST(vtermMouseModeTracking,
     DOCTEST_CHECK_FALSE(core.altscreen());
     return true;
 })
+
+REGISTER_TEST(vtermFocusReporting1004, "vterm core: DECSET/DECRST 1004 焦点上报跟踪（含合并形）", {
+    platform::VtermCore core(10, 20);
+    DOCTEST_CHECK_FALSE(core.focusReporting());
+    feed(core, "\x1b[?1004h");
+    DOCTEST_CHECK(core.focusReporting());
+    // 1004 不冒充鼠标上报（页面门控仍按 1000/1002/1003）
+    DOCTEST_CHECK_FALSE(core.mouseReporting());
+    feed(core, "\x1b[?1004l");
+    DOCTEST_CHECK_FALSE(core.focusReporting());
+    // 多参合并形：焦点与 SGR 鼠标同批下发
+    feed(core, "\x1b[?1004;1006h");
+    DOCTEST_CHECK(core.focusReporting());
+    feed(core, "\x1b[?1004;1006l");
+    DOCTEST_CHECK_FALSE(core.focusReporting());
+    return true;
+})
+
+REGISTER_TEST(vtermSyncedOutput2026, "vterm core: DECSET/DECRST 2026 同步输出跟踪", {
+    platform::VtermCore core(10, 20);
+    DOCTEST_CHECK_FALSE(core.syncedOutputActive());
+    feed(core, "\x1b[?2026h");
+    DOCTEST_CHECK(core.syncedOutputActive());
+    feed(core, "\x1b[?2026l");
+    DOCTEST_CHECK_FALSE(core.syncedOutputActive());
+    return true;
+})
+
+REGISTER_TEST(vtermCursorShapeDecscusr, "vterm core: DECSCUSR 光标形状跟踪（CSI Ps SP q）", {
+    platform::VtermCore core(10, 20);
+    DOCTEST_CHECK(core.cursorShape() == -1);
+    feed(core, "\x1b[4 q");  // 静止下划线
+    DOCTEST_CHECK(core.cursorShape() == 4);
+    feed(core, "\x1b[6 q");  // 静止竖线
+    DOCTEST_CHECK(core.cursorShape() == 6);
+    feed(core, "\x1b[ q");   // 无参 = 0（默认块）
+    DOCTEST_CHECK(core.cursorShape() == 0);
+    feed(core, "\x1b[9 q");  // 未知参数忽略
+    DOCTEST_CHECK(core.cursorShape() == 0);
+    // 跨 chunk：参数与终结符分批到达
+    feed(core, "\x1b[3");
+    feed(core, " q");
+    DOCTEST_CHECK(core.cursorShape() == 3);
+    return true;
+})
+
+REGISTER_TEST(vtermKeyboardProtocolFlags,
+             "vterm core: kitty 键盘协议 CSI > / < / = u 栈跟踪（跨 chunk）", {
+    platform::VtermCore core(10, 20);
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 0);
+    feed(core, "\x1b[>1u");  // push disambiguate
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 1);
+    feed(core, "\x1b[>3u");  // push disambiguate|reportEventTypes
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 3);
+    feed(core, "\x1b[<u");   // pop 1 → 回 1
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 1);
+    // set：mode 1 替换（unsupported 位被 intersect）
+    feed(core, "\x1b[=4;1u");
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 0);
+    // mode 2 加、mode 3 减
+    feed(core, "\x1b[=2;2u");
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 2);
+    feed(core, "\x1b[=2;3u");  // mode 3 移除 reportEventTypes
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 0);
+    // 跨 chunk + pop 0（按 1 处理）不掏空栈底
+    feed(core, "\x1b[>");
+    feed(core, "1u");
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 1);
+    feed(core, "\x1b[<0u");
+    DOCTEST_CHECK(core.keyboardProtocolFlags() == 0);
+    return true;
+})
+
+REGISTER_TEST(vtermMouseCjkColumnAndAltscreen,
+             "vterm core: CJK 宽字/占位格后点击列号不偏移 + 备屏内鼠标照常上报", {
+    platform::VtermCore core(10, 20);
+    feed(core, "\x1b[?1000h\x1b[?1006h");
+    // 中（width=2，占 col0/1）后 A 在 col2：点击 col2 → SGR 1 基列 3
+    feed(core, "\xe4\xb8\xad" "A");
+    platform::TerminalFrame f = core.snapshot();
+    DOCTEST_REQUIRE(f.cells.size() >= 4);
+    DOCTEST_CHECK(f.cells[0].width == 2);
+    DOCTEST_CHECK(f.cells[1].width == 0);  // spacer 列
+    DOCTEST_CHECK(f.cells[2].cp == 'A');
+    std::string reply;
+    core.mouseButton(0, 2, 0, true, &reply);
+    DOCTEST_CHECK(has(reply, "\x1b[<0;3;1M"));
+    reply.clear();
+    core.mouseButton(0, 2, 0, false, &reply);
+    DOCTEST_CHECK(has(reply, "\x1b[<0;3;1m"));
+
+    // 备屏（全屏 TUI）：同一会话的鼠标上报坐标不变
+    feed(core, "\x1b[?1049h");
+    DOCTEST_CHECK(core.altscreen());
+    reply.clear();
+    core.mouseButton(3, 5, 4, true, &reply);  // 上滚 @ row=3 col=5
+    DOCTEST_CHECK(has(reply, "\x1b[<64;6;4M"));
+    return true;
+})
+
+REGISTER_TEST(vtermSnapshotAllConsistency,
+             "vterm core: snapshotAll frame/count/pushed 同锁一致（接缝修复锚）", {
+    platform::VtermCore core(4, 20);
+    for (int i = 1; i <= 10; ++i) feed(core, std::to_string(i) + "\r\n");
+    platform::TerminalReadSnapshot bundle;
+    DOCTEST_CHECK(core.snapshotAll(bundle));
+    DOCTEST_CHECK_EQ(bundle.frame.rows, 4);
+    DOCTEST_CHECK_EQ(bundle.frame.cols, 20);
+    DOCTEST_CHECK(bundle.scrollbackCount > 0);
+    DOCTEST_CHECK(bundle.totalPushed >= static_cast<uint64_t>(bundle.scrollbackCount));
+    // 与两条分离读接口逐值一致（同一状态）
+    DOCTEST_CHECK(bundle.scrollbackCount == core.scrollbackCount());
+    DOCTEST_CHECK(bundle.totalPushed == core.scrollbackTotalPushed());
+    const platform::TerminalFrame live = core.snapshot();
+    DOCTEST_CHECK(bundle.frame.cursorRow == live.cursorRow);
+    DOCTEST_CHECK(bundle.frame.cursorCol == live.cursorCol);
+    DOCTEST_CHECK_EQ(bundle.frame.cells.size(), live.cells.size());
+    return true;
+})

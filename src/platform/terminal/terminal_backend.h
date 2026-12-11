@@ -54,6 +54,14 @@ struct TerminalFrame {
     std::vector<TerminalCell> cells;
 };
 
+// 一帧的一致性读取包（bug：frame 与回滚计数分两次取，接缝处会跨 generation 混源——
+// 大输出时上滚视口整块跳行/重复）。同一后端锁/同一快照内一次取齐。
+struct TerminalReadSnapshot {
+    TerminalFrame frame;
+    int scrollbackCount = 0;
+    uint64_t totalPushed = 0;
+};
+
 class TerminalSessionHandle {
 public:
     virtual ~TerminalSessionHandle() = default;
@@ -66,6 +74,15 @@ public:
     // read 第一形态：非阻塞拉当前可视网格快照（主线程调）；exited 后仍返回末帧
     //（win=转译层网格保留、mac=核心快照保留——「会话已结束」态展示依赖此契约）
     virtual TerminalFrame poll() = 0;
+    // 一致性读取：frame + 回滚行数 + 累计推入必须来自同一 generation / 同一把锁。
+    // 默认实现 = 三次分离调用（旧后端兜底；无法保证跨调用一致，controller 只在
+    // 后端未覆写时走此路）。两端真后端均覆写为原子读。
+    virtual bool readSnapshot(TerminalReadSnapshot& out) {
+        out.frame = poll();
+        out.scrollbackCount = scrollbackCount();
+        out.totalPushed = scrollbackTotalPushed();
+        return true;
+    }
     // 输出批次单调计数（渲染循环保养判断；macOS=子进程输出即增，Windows=libvterm
     // damage 聚合计数）
     virtual int pendingGeneration() = 0;
@@ -87,7 +104,8 @@ public:
     // base = scrollbackTotalPushed() - scrollbackCount()。默认 0 = 后端未接。
     virtual std::uint64_t scrollbackTotalPushed() const { return 0; }
     // 回滚上限（need250 设置面板）：改上限即裁掉最旧行。默认空实现 = 后端维持自身
-    // 固定上限（mac 桥本批不动，终端设置回滚项 mac 侧暂不生效）。
+    // 固定上限（mac 侧 Corta Scrollback.limit 是 let，会话内不可改——终端设置回滚项
+    // mac 侧不生效，改上限须会话重建）。
     virtual void setScrollbackLimit(int lines) { (void)lines; }
     // 选区矩形→文本（所见即所得，核心 Selection.text；行列=当前视口系）
     virtual bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
@@ -124,10 +142,19 @@ public:
         (void)button;
         (void)pressed;
     }
-    // 应用已请求鼠标上报（DECSET 1000/1002/1003 任一）
+    // 应用已请求鼠标上报（DECSET 1000/1002/1003 任一；SGR 1006 编码由两端内核处理）
     virtual bool mouseReporting() const { return false; }
     // 备屏（全屏 TUI）中——页面据此决定滚轮走应用还是走本地回滚
     virtual bool altscreen() const { return false; }
+    // DECSET 1004 焦点事件上报（应用收 CSI I / CSI O）
+    virtual bool focusReporting() const { return false; }
+    // kitty 键盘协议栈顶 flags（CSI ? u 查询值）；0=传统编码。两端只实现
+    // disambiguate(1) / reportEventTypes(2) 两位，其余位在推进时被 intersect 掉。
+    virtual int keyboardProtocolFlags() const { return 0; }
+    // DECSCUSR 光标形状：0/1=块、3/4=下划线、5/6=竖线（奇偶=闪烁/静止）；-1=未指定
+    virtual int cursorShape() const { return -1; }
+    // DECSET 2026 同步输出（只报状态，渲染层不改）
+    virtual bool syncedOutputActive() const { return false; }
 };
 
 // 平台后端。macOS=Swift/Corta 桥；Windows=ConPTY 桥（available() 动态探测 1809+，

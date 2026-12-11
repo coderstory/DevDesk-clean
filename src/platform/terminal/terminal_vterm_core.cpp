@@ -145,6 +145,11 @@ struct VtermCore::Impl {
     static constexpr unsigned kMouseDrag = 1u << 1;   // 1002
     static constexpr unsigned kMouseMove = 1u << 2;   // 1003
     unsigned mouseModes = 0;
+    bool focusMode = false;    // DECSET 1004 焦点事件上报
+    bool syncOutput = false;   // DECSET 2026 同步输出
+    int cursorShapeValue = -1; // DECSCUSR（-1=未指定）
+    // kitty 键盘协议栈（CSI > u 压栈 / < 弹栈 / = 设值）；只存 supported 两位
+    std::vector<unsigned char> keyboardStack{0};
     std::string* currentReply = nullptr;  // feed 期间非空（单 writer 线程内）
     // damage 合并矩形（end 端排他；dirty 才有效）
     bool dirty = false;
@@ -156,8 +161,11 @@ struct VtermCore::Impl {
     uint64_t totalPushed = 0;
     // bracketed paste 字节级跟踪残留（≤7 字节候选前缀）
     std::string bpTail;
-    // 鼠标模式字节级跟踪残留（未走完的 `ESC [ ? …` 候选序列，上限 64 字节）
+    // 鼠标/私有模式字节级跟踪残留（未走完的 `ESC [ ? …` 候选序列，上限 64 字节）
     std::string mouseTail;
+    // kitty 协议序列（`ESC [ > / < / = … u`）与 DECSCUSR（`ESC [ … SP q`）残留
+    std::string keyTail;
+    std::string cursorTail;
     // ---- OSC 52 写方向（need#490）----
     // libvterm 自行 base64 解码后按片回调 selectionSetImpl；这里累积分片、超限整条丢弃，
     // 末端 sanitize 后入队（UI 线程 takeClipboardWrite 取走落系统剪贴板）。
@@ -342,7 +350,7 @@ struct VtermCore::Impl {
             if (p >= size) break;  // 终结符未到齐：整个候选留 tail
             const char fin = mouseTail[p];
             if (fin == 'h' || fin == 'l') {
-                applyMouseParams(pos + 3, p, fin == 'h');
+                applyPrivateModeParams(pos + 3, p, fin == 'h');
                 pos = p + 1;
                 continue;
             }
@@ -352,8 +360,9 @@ struct VtermCore::Impl {
         if (mouseTail.size() > 64) mouseTail.erase(0, mouseTail.size() - 64);
     }
 
-    // 参数段 [begin,end) 逐个数字判 1000/1002/1003（数字长度封顶防溢出）
-    void applyMouseParams(size_t begin, size_t end, bool on) {
+    // 参数段 [begin,end) 逐个数字判 1000/1002/1003（鼠标）/1004（焦点）/2026（同步输出）。
+    // 数字长度封顶防溢出。
+    void applyPrivateModeParams(size_t begin, size_t end, bool on) {
         int num = 0;
         int digits = 0;
         for (size_t i = begin; i <= end; ++i) {
@@ -372,10 +381,107 @@ struct VtermCore::Impl {
                     mouseModes |= bit;
                 else
                     mouseModes &= ~bit;
+            } else if (num == 1004) {
+                focusMode = on;
+            } else if (num == 2026) {
+                syncOutput = on;
             }
             num = 0;
             digits = 0;
         }
+    }
+
+    // ---- feed 侧私有 CSI 非 '?' 序列跟踪（kitty 键盘协议 / DECSCUSR）----
+    // shortcut: libvterm 0.3.3 不解析这两族（kitty `CSI >…u` 无 getter，DECSCUSR 无
+    // 状态导出），只能字节级平行扫描；升级触发 = libvterm 暴露对应 getter 时整体删除。
+    void trackKeyboardProtocol(const uint8_t* b, int32_t n) {
+        keyTail.append(reinterpret_cast<const char*>(b), size_t(n));
+        const size_t size = keyTail.size();
+        size_t pos = 0;
+        while (pos + 3 <= size) {
+            const char mid = keyTail[pos + 2];
+            if (keyTail.compare(pos, 2, "\x1b[") != 0 ||
+                (mid != '>' && mid != '<' && mid != '=')) {
+                ++pos;
+                continue;
+            }
+            size_t p = pos + 3;
+            while (p < size && ((keyTail[p] >= '0' && keyTail[p] <= '9') || keyTail[p] == ';'))
+                ++p;
+            if (p >= size) break;  // 终结符未到齐：整个候选留 tail
+            if (keyTail[p] != 'u') {
+                ++pos;  // 其它序列：跳过前缀逐字节继续
+                continue;
+            }
+            int v[2] = {0, 0};
+            int idx = 0;
+            int digits = 0;
+            for (size_t i = pos + 3; i <= p; ++i) {
+                const char ch = i < p ? keyTail[i] : ';';
+                if (ch >= '0' && ch <= '9') {
+                    if (idx < 2 && digits < 5) v[idx] = v[idx] * 10 + (ch - '0');
+                    ++digits;
+                    continue;
+                }
+                if (idx < 2) ++idx;
+                digits = 0;
+            }
+            // supported 位与 Corta KeyboardEnhancementFlags.supported 同值
+            const unsigned char flags = static_cast<unsigned char>(v[0] & 0x3);
+            if (mid == '>') {
+                keyboardStack.push_back(flags);
+                if (keyboardStack.size() > 32) keyboardStack.erase(keyboardStack.begin());
+            } else if (mid == '<') {
+                const int count = v[0] > 0 ? v[0] : 1;
+                const int pop = std::min(count, int(keyboardStack.size()) - 1);
+                keyboardStack.resize(keyboardStack.size() - static_cast<size_t>(pop));
+            } else {
+                const int mode = v[1] == 0 ? 1 : v[1];
+                unsigned char& top = keyboardStack.back();
+                if (mode == 2) top = static_cast<unsigned char>(top | flags);
+                else if (mode == 3) top = static_cast<unsigned char>(top & ~flags);
+                else top = flags;
+            }
+            pos = p + 1;
+        }
+        if (pos > 0) keyTail.erase(0, pos);
+        if (keyTail.size() > 64) keyTail.erase(0, keyTail.size() - 64);
+    }
+
+    // DECSCUSR：`CSI Ps SP q`（无参=0）。只认 0..6，其它值忽略。
+    void trackCursorShape(const uint8_t* b, int32_t n) {
+        cursorTail.append(reinterpret_cast<const char*>(b), size_t(n));
+        const size_t size = cursorTail.size();
+        size_t pos = 0;
+        while (pos + 2 <= size) {
+            if (cursorTail.compare(pos, 2, "\x1b[") != 0) {
+                ++pos;
+                continue;
+            }
+            size_t p = pos + 2;
+            while (p < size && cursorTail[p] >= '0' && cursorTail[p] <= '9') ++p;
+            if (p >= size) break;  // 等参数/终结符
+            if (cursorTail[p] != ' ') {
+                ++pos;
+                continue;
+            }
+            if (p + 1 >= size) break;  // 空格到了、q 未到
+            if (cursorTail[p + 1] != 'q') {
+                ++pos;
+                continue;
+            }
+            int value = 0;
+            int digits = 0;
+            for (size_t i = pos + 2; i < p; ++i) {
+                if (digits < 2) value = value * 10 + (cursorTail[i] - '0');
+                ++digits;
+            }
+            if (digits == 0) value = 0;
+            if (value >= 0 && value <= 6) cursorShapeValue = value;
+            pos = p + 2;
+        }
+        if (pos > 0) cursorTail.erase(0, pos);
+        if (cursorTail.size() > 32) cursorTail.erase(0, cursorTail.size() - 32);
     }
 
     // ---- libvterm 回调（静态自由函数见文件尾桥接块）----
@@ -570,6 +676,8 @@ void VtermCore::feed(const uint8_t* bytes, int32_t count, std::string* replyOut)
     impl_->flushDamageLocked();
     impl_->trackBracketed(bytes, count);
     impl_->trackMouse(bytes, count);
+    impl_->trackKeyboardProtocol(bytes, count);
+    impl_->trackCursorShape(bytes, count);
     impl_->currentReply = nullptr;
 }
 
@@ -582,15 +690,22 @@ void VtermCore::resize(int rows, int cols) {
     if (impl_->dirty || impl_->rows != rows || impl_->cols != cols) impl_->syncFullLocked();
 }
 
-TerminalFrame VtermCore::snapshot() const {
+bool VtermCore::snapshotAll(TerminalReadSnapshot& out) const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    TerminalFrame f;
-    f.rows = impl_->rows;
-    f.cols = impl_->cols;
-    f.cursorRow = impl_->cursorRow;
-    f.cursorCol = impl_->cursorCol;
-    f.cells = impl_->cells;
-    return f;
+    out.frame.rows = impl_->rows;
+    out.frame.cols = impl_->cols;
+    out.frame.cursorRow = impl_->cursorRow;
+    out.frame.cursorCol = impl_->cursorCol;
+    out.frame.cells = impl_->cells;
+    out.scrollbackCount = int(impl_->scrollback.size());
+    out.totalPushed = impl_->totalPushed;
+    return true;
+}
+
+TerminalFrame VtermCore::snapshot() const {
+    TerminalReadSnapshot snap;
+    snapshotAll(snap);
+    return std::move(snap.frame);
 }
 
 int VtermCore::pendingGeneration() const {
@@ -842,6 +957,26 @@ bool VtermCore::mouseReporting() const {
 bool VtermCore::altscreen() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     return impl_->altscreen;
+}
+
+bool VtermCore::focusReporting() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->focusMode;
+}
+
+int VtermCore::keyboardProtocolFlags() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return int(impl_->keyboardStack.back());
+}
+
+int VtermCore::cursorShape() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->cursorShapeValue;
+}
+
+bool VtermCore::syncedOutputActive() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->syncOutput;
 }
 
 } // namespace platform
