@@ -50,3 +50,12 @@
 - 正则不支持跨行；单行 8KB / 模式 128B 上限；有界但仍非线性引擎。
 - web 终端已删除（ADR 0011），设置页 tab 固定 4 个。
 - `docs/pool/pool.db` 为本地任务台账，按仓库约定不提交。
+
+## 状态更新（2026-12-11 收口）
+
+- **W1 稳定性包：完成**（`c1fb3146`，BUG-590）：正则回溯护栏、wregex 编译缓存、零长命中口径、mac 回滚默认 1000、Corta 分叉文档。
+- **W2 OSC133：完成**（`e00a47a9`，BUG-591）：命令记录导出、Cmd+Shift+↑/↓ 跳转、右键复制上一条命令输出、滚动条失败标记；`endRow` 按上游排他语义收口。
+- **全量门禁：完成**：doctest 2570（2561 passed / 0 failed / 9 skipped）；Windows 交叉编译守卫 483/483（补 `99502ae7`，BUG-594）；全量探针 67/67（含跳过登记）。
+- **W3 OSC8：本批不做**（BUG-592 留池），避免把唯一一次全量拖成两次。
+- **打包 / 真机 UAT：仍阻塞**：`platform/macos/build-app.sh` 与 `platform/macos/Info.plist` 从未进 git（全历史零记录），本 checkout 缺失；可按 `docs/MACOS-APP-BUNDLE.md` + `/Applications/DevDesk.app`（12-10 旧包）重建，待授权。
+- **上游 PR #656**：OPEN/MERGEABLE，等待 review；合入后删本地 reflow 分叉。
