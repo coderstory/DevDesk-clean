@@ -105,6 +105,12 @@ public:
         return s_->scrollbackRowCells(index, out);
     }
     uint64_t scrollbackTotalPushed() const override { return s_->scrollbackTotalPushed(); }
+    void imagePlacements(std::vector<TerminalImagePlacement>& out) override {
+        s_->imagePlacements(out);
+    }
+    bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out) override {
+        return s_->imageBytes(imageID, out);
+    }
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                        std::string& out) override {
         return s_->selectionText(rowStart, colStart, rowEnd, colEnd, out);

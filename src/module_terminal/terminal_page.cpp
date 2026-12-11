@@ -8,12 +8,15 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <unordered_map> // bug248：textWidth 缓存
 #include <utility>
 #include <vector>
 #include "core/logging.h"
+#include "core/paths.h"
 #include "core/platform_info.h"  // need#511：空态页脚快捷键文案（⌘/Ctrl 唯一来源）
 #include "core/router.h"  // bug245：指针窗口坐标→页面坐标经 Router 页面原点换算
 #include "core/platform/ime_bridge.h" // eui_ime_trace_log（ImeTrace 段1 与 EUI/win 段2/3 同落 ime-trace.log）
@@ -142,6 +145,128 @@ int dragEdgeDirection(int row, int viewRows) {
 int maxScrollOffsetFor(int scrollbackCount, int frameRows, int viewRows) {
     return std::max(0, std::max(0, scrollbackCount) + std::max(0, frameRows) -
                            std::max(1, viewRows));
+}
+
+ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
+                                      int64_t documentTop, int viewRows, int viewCols,
+                                      float cellW, float cellH) {
+    ImagePlacementRect r;
+    if (viewRows <= 0 || viewCols <= 0 || cellW <= 0.0f || cellH <= 0.0f) return r;
+    const double docRow =
+        static_cast<double>(p.baseScrollbackTotal) + static_cast<double>(p.row);
+    const double screenRow = docRow - static_cast<double>(documentTop);
+    r.x = static_cast<float>(p.column) * cellW;
+    r.y = static_cast<float>(screenRow) * cellH;
+    // shortcut: 像素宽高按逻辑像素直接用（pixel ÷ cell × cell 恒等于 pixel）；PTY 侧
+    // cell 物理像素与 widget 逻辑 cell 的 DPI 比未导出，Retina 下非 columns/rows 图
+    // 可能偏小一半，真机反馈后再接 backing scale。
+    r.w = p.columns > 0 ? static_cast<float>(p.columns) * cellW
+                        : static_cast<float>(std::max(0, p.pixelWidth));
+    r.h = p.rows > 0 ? static_cast<float>(p.rows) * cellH
+                     : static_cast<float>(std::max(0, p.pixelHeight));
+    if (!(r.w > 0.0f) || !(r.h > 0.0f) || !std::isfinite(r.x) || !std::isfinite(r.y)) {
+        return r;
+    }
+    const float gridW = static_cast<float>(viewCols) * cellW;
+    const float gridH = static_cast<float>(viewRows) * cellH;
+    const float left = std::max(r.x, 0.0f);
+    const float top = std::max(r.y, 0.0f);
+    const float right = std::min(r.x + r.w, gridW);
+    const float bottom = std::min(r.y + r.h, gridH);
+    if (!(right > left) || !(bottom > top)) return r;  // 完全在视口外/反向矩形
+    r.visible = true;
+    r.clipX = left;
+    r.clipY = top;
+    r.clipW = right - left;
+    r.clipH = bottom - top;
+    return r;
+}
+
+namespace {
+
+// 内联图片缓存：<data_root>/cache/terminal-images/，按 (会话号,imageID,store 代际)
+// 命名。EUI 图片源按路径异步解码，文件在即复用。
+constexpr std::uintmax_t kImageCacheMaxBytes = 64ull * 1024 * 1024;
+
+std::filesystem::path imageCacheDir() {
+    return core::paths::appDataDir() / "cache" / "terminal-images";
+}
+
+// 只缓存 EUI 可解码的静态格式：PNG / JPEG（iTerm2 只发 PNG）。
+// shortcut: raw RGB/RGBA 与 GIF 动图不缓存不显示；要支持时在此扩魔数并让页面
+// 按像素流（ImageStream）而不是文件源喂图元。
+const char* imageExtensionForMagic(const std::vector<uint8_t>& bytes) {
+    static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (bytes.size() >= sizeof(kPng) &&
+        std::equal(std::begin(kPng), std::end(kPng), bytes.begin())) {
+        return ".png";
+    }
+    if (bytes.size() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+        return ".jpg";
+    }
+    return nullptr;
+}
+
+// 超 64MB 按最旧写入时间删，直到回到上限内（含刚写入的文件）。
+void pruneImageCache() {
+    std::error_code ec;
+    const std::filesystem::path dir = imageCacheDir();
+    std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> files;
+    std::uintmax_t total = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) return;
+        if (!entry.is_regular_file(ec)) continue;
+        const auto size = entry.file_size(ec);
+        if (ec) continue;
+        files.emplace_back(entry.last_write_time(ec), entry.path());
+        total += size;
+    }
+    if (total <= kImageCacheMaxBytes) return;
+    std::sort(files.begin(), files.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& f : files) {
+        if (total <= kImageCacheMaxBytes) break;
+        const auto size = std::filesystem::file_size(f.second, ec);
+        if (std::filesystem::remove(f.second, ec) && !ec) total -= size;
+        ec.clear();
+    }
+}
+
+// 文件存在即复用（同一代际不重写）；返回 UTF-8 路径，失败空串。
+std::string writeImageCacheFile(const std::string& key, const std::vector<uint8_t>& bytes,
+                                const char* extension) {
+    std::error_code ec;
+    const std::filesystem::path dir = imageCacheDir();
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return {};
+    const std::filesystem::path path = dir / (key + extension);
+    if (!std::filesystem::exists(path, ec)) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) return {};
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        if (!out) return {};
+        pruneImageCache();
+    }
+    return core::paths::toUtf8(path);
+}
+
+}  // namespace
+
+void TerminalPage::clearImageCacheExcept(int keepTitle) {
+    imageCachePaths_.clear();
+    std::error_code ec;
+    const std::filesystem::path dir = imageCacheDir();
+    if (!std::filesystem::exists(dir, ec)) return;
+    const std::string keep =
+        keepTitle >= 0 ? "s" + std::to_string(keepTitle) + "_" : std::string();
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec) return;
+        const std::string name = entry.path().filename().string();
+        if (!keep.empty() && name.rfind(keep, 0) == 0) continue;
+        std::filesystem::remove(entry.path(), ec);
+        ec.clear();
+    }
 }
 
 int edgeScrollOffset(int scrollOffset, int maxOffset, int edgeDir) {
@@ -536,6 +661,14 @@ GridLayout TerminalPage::compose(
         // 切换会话：选区行列锚在旧会话可视网格上，跨会话无效；滚动余量同理。
         // tabScroll_ 不清（P3-3）：TAB 栏横滚是栏视口态非会话态，切会话保位
         lastActiveIndex_ = controller.activeIndex();
+        {
+            const Session* nextActive = controller.active();
+            const int keepTitle = imageCacheSwept_ && nextActive != nullptr
+                                      ? nextActive->titleNumber
+                                      : -1;
+            clearImageCacheExcept(keepTitle);
+            imageCacheSwept_ = true;
+        }
         input_.reset();
         hasSelSig_ = false;
         linkHover_ = false;
@@ -565,6 +698,11 @@ GridLayout TerminalPage::compose(
     const int sb = controller.activeScrollbackCountCached();
     if (sessionCount < lastTabCount_) {
         // 关 TAB 后索引左移/越界，hover 记忆指向错 TAB（P3-6）：瞬态直接清除
+        // 关掉的可能就是激活会话（索引原地顶移）：旧会话的内联图片缓存文件一并清掉。
+        {
+            const Session* nextActive = controller.active();
+            clearImageCacheExcept(nextActive != nullptr ? nextActive->titleNumber : -1);
+        }
         hoveredTabIndex_ = -1;
         hoveredCloseIndex_ = -1;
         newOutputPending_ = false;
@@ -897,6 +1035,69 @@ GridLayout TerminalPage::compose(
                 pendingRows_ = 0;
                 pendingCols_ = 0;
                 pendingTimer_ = false;
+            }
+
+            // 层 1.5：内联图片（Kitty graphics / iTerm2 OSC 1337 静态 PNG/JPEG）。
+            // zIndex 升序；只画与视口相交的，超出网格部分由容器 scissor 裁掉。
+            // Windows 后端默认空实现 → 无图。
+            if (act != nullptr && act->handle && layout.rows > 0 && layout.cols > 0) {
+                std::vector<platform::TerminalImagePlacement> placements;
+                act->handle->imagePlacements(placements);
+                if (!placements.empty()) {
+                    const int64_t docTop = documentTopLine(
+                        controller.activeScrollbackTotalPushedCached(), sb, totalLines,
+                        layout.rows, act->scrollOffset);
+                    const auto imagePathFor = [this, act](
+                                                  const platform::TerminalImagePlacement& p)
+                        -> std::string {
+                        const std::string key =
+                            "s" + std::to_string(act->titleNumber) + "_i" +
+                            std::to_string(p.imageID) + "_g" +
+                            std::to_string(p.generation);
+                        const auto known = imageCachePaths_.find(key);
+                        if (known != imageCachePaths_.end()) {
+                            if (known->second.empty()) return std::string();  // 不支持的格式
+                            std::error_code existsEc;
+                            if (std::filesystem::exists(known->second, existsEc)) {
+                                return known->second;
+                            }
+                            imageCachePaths_.erase(known);  // 被 64MB 上限剪掉 → 重写
+                        }
+                        std::vector<uint8_t> bytes;
+                        if (!act->handle->imageBytes(p.imageID, bytes) || bytes.empty()) {
+                            imageCachePaths_[key] = std::string();
+                            return {};
+                        }
+                        const char* ext = imageExtensionForMagic(bytes);
+                        if (ext == nullptr) {  // raw RGB/RGBA 与 GIF：见 helper 的 shortcut
+                            imageCachePaths_[key] = std::string();
+                            return {};
+                        }
+                        const std::string path = writeImageCacheFile(key, bytes, ext);
+                        imageCachePaths_[key] = path;
+                        return path;
+                    };
+                    ui.stack("term.img.layer")
+                        .position(static_cast<float>(kTerminalGridPadLeft), gridTop)
+                        .size(gridAvailW, bodyH)
+                        .clip(true)
+                        .content([&] {
+                            for (const auto& p : placements) {
+                                const ImagePlacementRect rect = imagePlacementRect(
+                                    p, docTop, layout.rows, layout.cols, cellW, cellH);
+                                if (!rect.visible) continue;
+                                const std::string path = imagePathFor(p);
+                                if (path.empty()) continue;
+                                ui.image("term.img." + std::to_string(act->titleNumber) +
+                                         "." + std::to_string(p.imageID) + "." +
+                                         std::to_string(p.placementID))
+                                    .position(rect.x, rect.y)
+                                    .size(rect.w, rect.h)
+                                    .source(path)
+                                    .build();
+                            }
+                        });
+                }
             }
 
             // 选区文档锚定：视口顶的文档绝对行跨帧变化时反向平移选区行，选中内容不随

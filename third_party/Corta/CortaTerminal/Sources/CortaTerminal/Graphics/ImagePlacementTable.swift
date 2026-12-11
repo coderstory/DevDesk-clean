@@ -226,6 +226,24 @@ public struct ImagePlacementTable: Sendable {
         placementOrder.compactMap { placements[$0] }
     }
 
+    /// The app renderer's read: z-index ascending, equal z in transmission
+    /// order. `orderedPlacements()` is transmission order only.
+    public func placementList() -> [KittyGraphics.Placement] {
+        placementOrder.enumerated().compactMap { index, key in
+            placements[key].map { (index, $0) }
+        }
+        .sorted { a, b in
+            a.1.zIndex != b.1.zIndex ? a.1.zIndex < b.1.zIndex : a.0 < b.0
+        }
+        .map(\.1)
+    }
+
+    /// Stored encoded bytes (PNG, JPEG from iTerm2, raw RGB/RGBA), for the
+    /// app's cache and decoder. The core never decodes.
+    public func imageBytes(for id: KittyGraphics.ImageID) -> [UInt8]? {
+        images[id]?.bytes
+    }
+
     /// `ED 2`: deletes every placement that reaches the visible screen —
     /// kitty's `grman_clear` rule, `start_row + rows > 0` — and keeps the
     /// ones wholly in scrollback. Then, as kitty's `filter_refs` does with

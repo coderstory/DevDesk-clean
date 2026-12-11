@@ -98,6 +98,11 @@ public:
     bool scrollbackRowCells(int32_t index, std::vector<TerminalCell>& out);
     // 会话生命周期内累计推入回滚的行数（单调，Corta grid.scrollback.totalPushed）
     uint64_t scrollbackTotalPushed();
+    // 当前屏内联图片放置表（只读；与 readSnapshot 同一 snapshotForRead() 代际，
+    // zIndex 升序、同 z 传输序）。桥不可用/无图填空。
+    void imagePlacements(std::vector<TerminalImagePlacement>& out);
+    // 图片原始编码字节（PNG/JPEG/raw）。false = 无此图/桥不可用。
+    bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out);
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd, std::string& out);
 
     // 鼠标上报（0 基行列，页面契约见 terminal_backend.h:74-92）。

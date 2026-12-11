@@ -34,6 +34,24 @@ public struct BridgeStatus {
     public init() {}
 }
 
+/// 内联图片放置 POD（C++ 侧 platform::TerminalImagePlacement 同布局）。
+/// row 相对 baseScrollbackTotal；columns/rows=0 = 缺省（按像素尺寸换算）；
+/// generation = 该 imageID 的 store 代际（缓存键的一部分）。
+public struct BridgeImagePlacement {
+    public var imageID: UInt32 = 0
+    public var placementID: UInt32 = 0
+    public var row: Int32 = 0
+    public var column: Int32 = 0
+    public var columns: Int32 = 0
+    public var rows: Int32 = 0
+    public var baseScrollbackTotal: Int64 = 0
+    public var zIndex: Int32 = 0
+    public var pixelWidth: Int32 = 0
+    public var pixelHeight: Int32 = 0
+    public var generation: Int64 = 0
+    public init() {}
+}
+
 /// 可视网格容量上限 640 列 × 240 行 = 153600 cell。
 /// bug508 起因：旧上限 200×60=12000 在 4K 外接屏或 12px 小字号下（列数 ≈550）整帧丢弃 → 白屏；
 /// 新上限按 640×240 覆盖 6K 屏 + 小字号余量，镜像缓冲常驻增量 ≈3MB（五维预算内）。
@@ -316,6 +334,66 @@ public final class CortaBridgeSession: @unchecked Sendable {
         scrollbackCount.pointee = Int32(grid.scrollback.count)
         totalPushed.pointee = Int64(grid.scrollback.totalPushed)
         return true
+    }
+
+    /// 当前屏（主/备屏由核心按 ?1049 切换）内联图片放置表，只读。返回条数（zIndex
+    /// 升序，同 z 按传输序）；capacity 不足返回 -1（不部分拷贝）。与 readSnapshot
+    /// 共用 snapshotForRead() 快照：placement/像素尺寸/store 代际同代际。
+    public func imagePlacements(_ out: UnsafeMutableRawPointer, capacity: Int32) -> Int32 {
+        let table = snapshotForRead().imagePlacements
+        let placements = table.placementList()
+        guard placements.count <= Int(capacity) else { return -1 }
+        let outPtr = out.assumingMemoryBound(to: BridgeImagePlacement.self)
+        for (i, p) in placements.enumerated() {
+            var row = BridgeImagePlacement()
+            row.imageID = p.imageID.rawValue
+            row.placementID = p.id.rawValue
+            row.row = Int32(clamping: p.row)
+            row.column = Int32(clamping: p.column)
+            row.columns = Int32(clamping: p.columns ?? 0)
+            row.rows = Int32(clamping: p.rows ?? 0)
+            row.baseScrollbackTotal = Int64(clamping: p.baseScrollbackTotal)
+            row.zIndex = Int32(clamping: p.zIndex)
+            let image = table.image(p.imageID)
+            var pixelWidth = p.displayPixelWidth ?? 0
+            var pixelHeight = p.displayPixelHeight ?? 0
+            if (pixelWidth <= 0 || pixelHeight <= 0), let image {
+                if let dims = KittyGraphics.encodedDimensions(image.bytes) {
+                    if pixelWidth <= 0 { pixelWidth = dims.width }
+                    if pixelHeight <= 0 { pixelHeight = dims.height }
+                } else {
+                    if pixelWidth <= 0 { pixelWidth = image.width }
+                    if pixelHeight <= 0 { pixelHeight = image.height }
+                }
+            }
+            row.pixelWidth = Int32(clamping: pixelWidth)
+            row.pixelHeight = Int32(clamping: pixelHeight)
+            row.generation = Int64(clamping: table.storeGeneration(for: p.imageID) ?? 0)
+            outPtr[i] = row
+        }
+        return Int32(placements.count)
+    }
+
+    /// 图片原始编码字节数（PNG/JPEG/RGB...）；0 = 无此图。
+    public func imageByteCount(_ imageID: UInt32) -> Int32 {
+        let id = KittyGraphics.ImageID(rawValue: imageID)
+        guard let bytes = snapshotForRead().imagePlacements.image(id)?.bytes else { return 0 }
+        return Int32(clamping: bytes.count)
+    }
+
+    /// 拷贝图片原始编码字节；返回字节数，-1 = 无此图，-2 = 容量不足。
+    public func imageBytes(
+        _ imageID: UInt32, _ out: UnsafeMutableRawPointer, capacity: Int32
+    ) -> Int32 {
+        let id = KittyGraphics.ImageID(rawValue: imageID)
+        guard let bytes = snapshotForRead().imagePlacements.image(id)?.bytes else { return -1 }
+        guard bytes.count <= Int(capacity) else { return -2 }
+        if !bytes.isEmpty {
+            bytes.withUnsafeBytes { src in
+                if let base = src.baseAddress { out.copyMemory(from: base, byteCount: bytes.count) }
+            }
+        }
+        return Int32(bytes.count)
     }
 
     private func fillCells(

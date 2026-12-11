@@ -74,6 +74,26 @@ int edgeScrollOffset(int scrollOffset, int maxOffset, int edgeDir);
 // 不得再用 sb（否则回看可越过最后一行/空屏）。
 int maxScrollOffsetFor(int scrollbackCount, int frameRows, int viewRows);
 
+// 内联图片放置 → 网格视口矩形（网格局部逻辑像素）。文档行 = base + row；屏上行 =
+// 文档行 − documentTop（documentTop=documentTopLine()）。尺寸优先 columns/rows，
+// 缺省用像素宽高（pixel ÷ cell × cell 等价于像素数，见实现里的 shortcut）。visible=false
+// = 完全在视口外或尺寸不可知；clip* 为与 [0,viewCols*cellW]×[0,viewRows*cellH] 的交集，
+// 绘制用整图矩形 x/y/w/h（可为负/超出）套容器 scissor。
+struct ImagePlacementRect {
+    bool visible = false;
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+    float clipX = 0.0f;
+    float clipY = 0.0f;
+    float clipW = 0.0f;
+    float clipH = 0.0f;
+};
+ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
+                                      int64_t documentTop, int viewRows, int viewCols,
+                                      float cellW, float cellH);
+
 // 危险多行粘贴判定：≥3 行（含换行计数）需确认。
 bool pasteNeedsConfirm(const std::string& text);
 
@@ -200,6 +220,14 @@ private:
     // 池#365：终端历史搜索态（成员级存活——搜索条闭包跨帧引用）
     TerminalSearchState search_;
     int lastSearchSb_ = -1;          // 上次扫描时的 scrollback 行数（命中行增长重基准锚）
+    // 内联图片缓存：key = s<会话号>_i<imageID>_g<store 代际>，值 = 缓存文件路径；
+    // 空字符串 = 该 key 的格式不支持（raw RGB/GIF），跳过不再反复取字节。
+    std::unordered_map<std::string, std::string> imageCachePaths_;
+    // 首次构图整目录清一次：标题号与 store 代际每次进程启动都从头计，上次运行的
+    // 同名文件会被「已存在不重写」复用成旧图（首帧全清）。
+    bool imageCacheSwept_ = false;
+    // 会话关闭/切换清旧文件：保留 keepTitle（-1 = 全清）的文件，其余删掉。
+    void clearImageCacheExcept(int keepTitle);
     // 拖选/滚轮输入路由（M2 Task 1：从 compose 抽出的纯状态机）
     TerminalInputRouter input_;
     // 文档锚定：上帧视口顶文档行 + 会话身份（titleNumber 进程内唯一不复用，pushed 单调性

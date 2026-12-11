@@ -349,3 +349,120 @@ REGISTER_TEST(terminalPageSelectionRewriteClears,
     DOCTEST_CHECK_FALSE(page.hasSelection());
     return true;
 })
+
+REGISTER_TEST(terminalPageImagePlacementRect,
+              "terminal page: 内联图片 placement→屏上矩形（文档行/回滚/四向裁剪/垃圾输入不崩）", {
+    using terminal::ImagePlacementRect;
+    using terminal::imagePlacementRect;
+    using platform::TerminalImagePlacement;
+
+    constexpr float kCellW = 10.0f;
+    constexpr float kCellH = 20.0f;
+
+    // 基础：base 0/row 0，列 3 起，columns/rows 定尺寸 → 网格局部 rect
+    {
+        TerminalImagePlacement p;
+        p.column = 3;
+        p.columns = 2;
+        p.rows = 1;
+        const ImagePlacementRect r =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH);
+        DOCTEST_CHECK(r.visible);
+        DOCTEST_CHECK_EQ(r.x, 30.0f);
+        DOCTEST_CHECK_EQ(r.y, 0.0f);
+        DOCTEST_CHECK_EQ(r.w, 20.0f);
+        DOCTEST_CHECK_EQ(r.h, 20.0f);
+        DOCTEST_CHECK_EQ(r.clipX, 30.0f);
+        DOCTEST_CHECK_EQ(r.clipW, 20.0f);
+        DOCTEST_CHECK_EQ(r.clipH, 20.0f);
+    }
+
+    // 回滚增长：文档行 = base + row；屏上行 = 文档行 − documentTop
+    {
+        TerminalImagePlacement p;
+        p.baseScrollbackTotal = 103;
+        p.row = 0;
+        p.columns = 1;
+        p.rows = 1;
+        const ImagePlacementRect r =
+            imagePlacementRect(p, 100, 5, 10, kCellW, kCellH);
+        DOCTEST_CHECK(r.visible);
+        DOCTEST_CHECK_EQ(r.y, 60.0f);  // (103-100)*20
+        // 整图已在视口上方（历史行）：不可见，不崩
+        const ImagePlacementRect above =
+            imagePlacementRect(p, 110, 5, 10, kCellW, kCellH);
+        DOCTEST_CHECK_FALSE(above.visible);
+    }
+
+    // 上缘裁剪：跨视口顶边只画可见段（整图 y 保留负值，clip 收进网格）
+    {
+        TerminalImagePlacement p;
+        p.row = -1;
+        p.rows = 3;
+        p.columns = 2;
+        const ImagePlacementRect r =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH);
+        DOCTEST_CHECK(r.visible);
+        DOCTEST_CHECK_EQ(r.y, -20.0f);
+        DOCTEST_CHECK_EQ(r.h, 60.0f);
+        DOCTEST_CHECK_EQ(r.clipY, 0.0f);
+        DOCTEST_CHECK_EQ(r.clipH, 40.0f);
+    }
+
+    // 下缘 + 右缘裁剪：超出网格的部分只留交集
+    {
+        TerminalImagePlacement p;
+        p.row = 4;
+        p.rows = 3;
+        p.column = 9;
+        p.columns = 2;
+        const ImagePlacementRect r =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH);
+        DOCTEST_CHECK(r.visible);
+        DOCTEST_CHECK_EQ(r.x, 90.0f);
+        DOCTEST_CHECK_EQ(r.clipX, 90.0f);
+        DOCTEST_CHECK_EQ(r.clipW, 10.0f);  // 网格宽 100，只留 1 列
+        DOCTEST_CHECK_EQ(r.clipY, 80.0f);
+        DOCTEST_CHECK_EQ(r.clipH, 20.0f);  // 网格高 100，只留 1 行
+    }
+
+    // 缺省 columns/rows → 像素宽高兜底；两者皆无/越界 → 不可见
+    {
+        TerminalImagePlacement p;
+        p.pixelWidth = 25;
+        p.pixelHeight = 15;
+        const ImagePlacementRect r =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH);
+        DOCTEST_CHECK(r.visible);
+        DOCTEST_CHECK_EQ(r.w, 25.0f);
+        DOCTEST_CHECK_EQ(r.h, 15.0f);
+
+        p.pixelWidth = 0;
+        p.pixelHeight = 0;
+        DOCTEST_CHECK_FALSE(imagePlacementRect(p, 0, 5, 10, kCellW, kCellH).visible);
+    }
+
+    // 垃圾/越界：极大列、负尺寸、零度量、越界行 —— 只返回不可见，不产生 NaN/崩溃
+    {
+        TerminalImagePlacement p;
+        p.column = 1 << 30;
+        p.columns = 2;
+        p.rows = 1;
+        DOCTEST_CHECK_FALSE(
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH).visible);
+        p.column = 0;
+        p.columns = -3;
+        p.rows = -1;
+        DOCTEST_CHECK_FALSE(
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH).visible);
+        p.columns = 1;
+        p.rows = 1;
+        DOCTEST_CHECK_FALSE(imagePlacementRect(p, 0, 0, 10, kCellW, kCellH).visible);
+        DOCTEST_CHECK_FALSE(imagePlacementRect(p, 0, 5, 0, kCellW, kCellH).visible);
+        DOCTEST_CHECK_FALSE(imagePlacementRect(p, 0, 5, 10, 0.0f, kCellH).visible);
+        p.row = 1 << 30;
+        DOCTEST_CHECK_FALSE(
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH).visible);
+    }
+    return true;
+})

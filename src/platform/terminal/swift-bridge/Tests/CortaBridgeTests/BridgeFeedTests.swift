@@ -153,4 +153,37 @@ final class BridgeFeedTests: XCTestCase {
         XCTAssertEqual(String(bytes: text.prefix(while: { $0 != 0 }), encoding: .utf8), "1")
         s.stop()
     }
+
+    func testImagePlacementAndBytesExport() {
+        // 2x2 RGBA（16 字节零）= 22 个 A + ==；a=T 在光标处放置 i=1。
+        let s = make("printf '\\033_Ga=T,i=1,f=32,s=2,v=2;AAAAAAAAAAAAAAAAAAAAAA==\\033\\\\'")
+        waitExit(s)
+        var placements = [BridgeImagePlacement](repeating: BridgeImagePlacement(), count: 8)
+        let count = placements.withUnsafeMutableBytes { raw in
+            s.imagePlacements(raw.baseAddress!, capacity: 8)
+        }
+        XCTAssertEqual(count, 1, "应导出一张内联图片")
+        if count == 1 {
+            XCTAssertEqual(placements[0].imageID, 1)
+            XCTAssertEqual(placements[0].row, 0)
+            XCTAssertEqual(placements[0].column, 0)
+            XCTAssertEqual(placements[0].columns, 0, "未给 c= → 0（由像素尺寸换算）")
+            XCTAssertEqual(placements[0].rows, 0)
+            XCTAssertEqual(placements[0].pixelWidth, 2)
+            XCTAssertEqual(placements[0].pixelHeight, 2)
+            XCTAssertGreaterThan(placements[0].generation, 0, "store 代际应导出")
+        }
+        XCTAssertEqual(s.imageByteCount(1), 16)
+        var bytes = [UInt8](repeating: 0, count: 16)
+        let got = bytes.withUnsafeMutableBytes { raw in
+            s.imageBytes(1, raw.baseAddress!, capacity: 16)
+        }
+        XCTAssertEqual(got, 16)
+        XCTAssertEqual(s.imageByteCount(99), 0, "未知图片 0 字节")
+        let unknownBytes = bytes.withUnsafeMutableBytes { raw in
+            s.imageBytes(99, raw.baseAddress!, capacity: 16)
+        }
+        XCTAssertEqual(unknownBytes, -1)
+        s.stop()
+    }
 }

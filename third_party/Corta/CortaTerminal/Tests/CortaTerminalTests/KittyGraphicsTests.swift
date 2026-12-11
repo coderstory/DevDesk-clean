@@ -544,4 +544,28 @@ extension KittyGraphicsTests {
         #expect(terminal.grid.imagePlacements.imageCount == 1)
         #expect(terminal.grid.imagePlacements.orderedPlacements().count == 2)
     }
+
+    @Test("placementList orders z-index ascending, equal z in transmission order")
+    func placementListSortsByZThenTransmission() {
+        var terminal = Terminal(rows: 10, columns: 40)
+        let payload = Self.rgba(1).base64EncodedString()
+        terminal.feed(Self.apc("a=t,i=1,f=32,s=1,v=1,q=2", payload: payload))
+        terminal.feed(Self.apc("a=t,i=2,f=32,s=1,v=1,q=2", payload: payload))
+        // Transmission order: (i=1,p=1,z=5), (i=2,p=1,z=0), (i=1,p=2,z=0).
+        terminal.feed(Self.apc("a=p,i=1,p=1,z=5,q=2"))
+        terminal.feed(Self.apc("a=p,i=2,p=1,z=0,q=2"))
+        terminal.feed(Self.apc("a=p,i=1,p=2,z=0,q=2"))
+
+        let ordered = terminal.grid.imagePlacements.placementList()
+        #expect(ordered.map(\.imageID.rawValue) == [2, 1, 1])
+        #expect(ordered.map(\.id.rawValue) == [1, 2, 1])
+        #expect(ordered.map(\.zIndex) == [0, 0, 5])
+
+        // The app's byte export: encoded bytes and the store generation survive.
+        let bytes = terminal.grid.imagePlacements.imageBytes(
+            for: KittyGraphics.ImageID(rawValue: 1))
+        #expect(bytes?.count == 4)
+        #expect(terminal.grid.imagePlacements.storeGeneration(
+            for: KittyGraphics.ImageID(rawValue: 2)) != nil)
+    }
 }

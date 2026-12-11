@@ -62,6 +62,24 @@ struct TerminalReadSnapshot {
     uint64_t totalPushed = 0;
 };
 
+// 当前屏一张内联图片（Kitty graphics / iTerm2 OSC 1337）的放置。row 相对
+// baseScrollbackTotal（文档行 = base + row）；columns/rows=0 = 缺省，用像素尺寸
+// 按 cell 换算。generation = 该 imageID 的 store 代际（缓存键一部分，避免重传同 id
+// 复用旧文件）。只读导出，不改解析/像素语义。
+struct TerminalImagePlacement {
+    uint32_t imageID = 0;
+    uint32_t placementID = 0;
+    int32_t row = 0;
+    int32_t column = 0;
+    int32_t columns = 0;
+    int32_t rows = 0;
+    uint64_t baseScrollbackTotal = 0;
+    int32_t zIndex = 0;
+    int32_t pixelWidth = 0;
+    int32_t pixelHeight = 0;
+    uint64_t generation = 0;
+};
+
 class TerminalSessionHandle {
 public:
     virtual ~TerminalSessionHandle() = default;
@@ -103,6 +121,15 @@ public:
     // 会话生命周期内累计推入回滚的总行数（单调；上限裁旧不回退）。历史选区文档锚点
     // base = scrollbackTotalPushed() - scrollbackCount()。默认 0 = 后端未接。
     virtual std::uint64_t scrollbackTotalPushed() const { return 0; }
+    // 当前屏内联图片放置表（只读）。mac 桥与 readSnapshot 从同一代际快照导出；
+    // 默认空 = 该后端无内联图片能力（Windows libvterm 没有图片通道）。
+    virtual void imagePlacements(std::vector<TerminalImagePlacement>& out) { out.clear(); }
+    // 图片原始编码字节（PNG/JPEG/raw RGB）。false = 无此图/该后端无图片能力。
+    virtual bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out) {
+        (void)imageID;
+        out.clear();
+        return false;
+    }
     // 回滚上限（need250 设置面板）：改上限即裁掉最旧行。默认空实现 = 后端维持自身
     // 固定上限（mac 侧 Corta Scrollback.limit 是 let，会话内不可改——终端设置回滚项
     // mac 侧不生效，改上限须会话重建）。
