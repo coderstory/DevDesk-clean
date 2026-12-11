@@ -290,6 +290,9 @@ GridLayout TerminalPage::compose(
     const float cellH = metrics_.cellH;
     // ANSI 色板取哪套（跟随应用/独立锁定，§4.2③）：渲染面零新增，仅选表
     const bool gridDark = gridPaletteDark(t.isDark, settings.colorMode, settings.colorPalette);
+    // 独立色板：默认字色/画布底随色板走（FollowApp 仍用主题 textPrimary + 透出卡面）
+    const bool indep = settings.colorMode == TerminalColorMode::Independent;
+    const core::Color gridFg = indep ? paletteDefaultFg(gridDark) : t.colors.textPrimary;
 
     const auto pollT0 = std::chrono::steady_clock::now();
     controller.pollAll();
@@ -484,18 +487,14 @@ GridLayout TerminalPage::compose(
                 .size(screen.width, screen.height)
                 .color(ui_kit::glassFill(t));
 
-            // 层 0.5：网格底（bug354：need219 C 段卡片统一半透，2026-11-20 老板验收
-            // 否决原「文字区实色可读性优先 §3 层2b」）。term.bg 的 glassFill 是卡面唯一
-            // 半透来源且全页铺满，这里任何 α>0 的叠底都把净透过率压到单卡口径之下
-            // （dark 0.98⊕0.98≈0.9996、light 0.94⊕0.94≈0.9964——读感退回实心板，且与
-            // TAB 栏带出现材质断层），故整层透明，网格区直接承接 term.bg 半透卡面＝与
-            // home/git 等模块卡片同材质。文字可读性由 glassFill 近实体 alpha 承担（dark
-            // 0.98 透出残差 ≤2/255，markdown 编辑区同判据）。节点保留＝不动布局/层级
-            // （#352 同文件棒域），仅颜色退役。
+            // 层 0.5：网格底。FollowApp 保持透明——网格区直接承接 term.bg 半透卡面（与
+            // home/git 等模块卡片同材质，文字可读性由 glassFill 近实体 alpha 承担）。
+            // 独立色板：画布走色板实底（ANSI 明暗与卡面解耦，否则浅底灰白字不可读）。
             ui.rect("term.gridbg")
                 .position(0.0f, gridTop)
                 .size(screen.width, bodyH)
-                .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f});
+                .color(indep ? paletteDefaultBg(gridDark)
+                             : eui::Color{0.0f, 0.0f, 0.0f, 0.0f});
 
             // 层 0.6：TAB 栏带/网格区分割线
             ui.rect("term.divider")
@@ -512,7 +511,7 @@ GridLayout TerminalPage::compose(
                 .content([&] {
                     grid_.compose(
                         ui, frame, sb, act ? act->scrollOffset : 0, gridAvailW, bodyH, gridDark,
-                        metrics_,
+                        gridFg, metrics_,
                         [&controller](int idx, std::string& out) {
                             return controller.activeScrollbackLine(idx, out);
                         },
@@ -1001,12 +1000,16 @@ GridLayout TerminalPage::compose(
                     if (blinkOn) {
                         // C-4（need380）：光标样式/闪烁 UI 已砍，恒块形+恒闪烁
                         const float curW = cellW;
+                        // 独立色板用色板字色（实色）；FollowApp 保持主题字色 α0.85
+                        const Color curColor =
+                            indep ? gridFg
+                                  : Color{t.colors.textPrimary.r, t.colors.textPrimary.g,
+                                          t.colors.textPrimary.b, 0.85f};
                         ui.rect("term.cursor")
                             .position(gridCellX(cellXOf(crow, frame.cols, frame.cursorCol, cellW)),
                                       gridTop + static_cast<float>(visRow) * cellH)
                             .size(curW, cellH)
-                            .color(Color{t.colors.textPrimary.r, t.colors.textPrimary.g,
-                                         t.colors.textPrimary.b, 0.85f});
+                            .color(curColor);
                     }
                 }
             }

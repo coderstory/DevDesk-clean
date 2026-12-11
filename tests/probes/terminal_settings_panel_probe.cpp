@@ -16,6 +16,7 @@
 #include "test_support.h"
 
 #include "module_terminal/terminal_page.h"
+#include "module_terminal/terminal_grid_widget.h"
 #include "module_terminal/terminal_session_controller.h"
 #include "module_terminal/terminal_settings.h"
 
@@ -237,6 +238,36 @@ int main(int argc, char* argv[]) {
     const terminal::TerminalSettings savedAfterCancel = terminal::loadTerminalSettings(&db);
     check(savedAfterCancel.colorMode == terminal::TerminalColorMode::FollowApp,
           "④ 取消不改库（库值保持上次完成值）");
+
+    // ── E. 独立色板 = 网格实底；跟随应用 = 透出卡面（UI 级几何/颜色断言） ──
+    const auto composeGridFrame = [&] {
+        probe::composeModuleFrame(runtime, window, "probe", kW, kH,
+                                  [&](eui::Ui& ui, const eui::Screen& screen) {
+                                      uiPtr = &ui;
+                                      page.compose(ui, screen, controller,
+                                                   [](const uint8_t*, int32_t) {},
+                                                   [](const std::string&, bool) {},
+                                                   [](const std::string&) {}, settings);
+                                  });
+        return uiPtr->find("term.gridbg");
+    };
+    settings.colorMode = terminal::TerminalColorMode::Independent;
+    settings.colorPalette = terminal::TerminalColorPalette::Dark;
+    const core::dsl::Element* gridbg = composeGridFrame();
+    check(gridbg != nullptr, "gridbg: 独立色板帧存在 term.gridbg");
+    if (gridbg != nullptr) {
+        const core::Color wantBg = terminal::paletteDefaultBg(true);
+        check(approxEq(gridbg->color.r, wantBg.r, 0.002f) &&
+                  approxEq(gridbg->color.g, wantBg.g, 0.002f) &&
+                  approxEq(gridbg->color.b, wantBg.b, 0.002f),
+              "gridbg: 独立暗色 → 色板实底 #1A1816");
+        check(approxEq(gridbg->color.a, 1.0f, 0.002f),
+              "gridbg: 独立色板 alpha==1（实色底）");
+    }
+    settings.colorMode = terminal::TerminalColorMode::FollowApp;
+    const core::dsl::Element* gridbgFollow = composeGridFrame();
+    check(gridbgFollow != nullptr && approxEq(gridbgFollow->color.a, 0.0f, 0.002f),
+          "gridbg: 跟随应用 alpha==0（透出卡面）");
 
     probe::terminateWindowBackend();
     std::cout << (g_failures == 0 ? "terminal_settings_panel_probe: PASS\n"

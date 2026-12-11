@@ -55,6 +55,20 @@ float segmentLetterSpacing(const std::string& text, float span, const std::strin
 // ANSI indexed 0-15 → 设计 §3.3 主题色（darkTheme 选套）；非 indexed/rawValue 透传不在此表。
 core::Color ansiIndexedColor(int index, bool darkTheme);
 
+// 独立色板（Independent 模式）的默认画布/字色；FollowApp 仍走主题 textPrimary。
+core::Color paletteDefaultBg(bool darkTheme);
+core::Color paletteDefaultFg(bool darkTheme);
+
+// 可复用纯函数（doctest 直测）：一行 cell 的背景色 run（列区间半开，0xRRGGBBAA）。
+// 默认底色不画；隐含背景色（BCE：cp==0 但 width>=1）必须参与——TUI/背景块全靠它。
+// width==0 的宽字占位格跳过且不切断 run。
+struct BgRun {
+    int colBegin = 0;
+    int colEnd = 0;
+    uint32_t rgba = 0;
+};
+std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool darkTheme);
+
 // cell fg/bg rawValue（kind 高 8 位 + payload）→ 0xRRGGBBAA。桌面渲染与网页帧编码
 // 必须共用本函数，复制即漂移。默认背景 rgba=0（alpha 0 = 网页透出页底色）。
 struct CellColor {
@@ -81,9 +95,10 @@ class TerminalGridWidget {
 public:
     // 装配可视网格：total = scrollbackCount + frame.rows；scrollOffset=N = 向上回滚 N 行（0=贴底）。
     // metrics=真实 cell 度量（terminalCellMetrics(fs) 传入）；out 回填量化行列数与 cell 尺寸。
+    // defaultFg=核心默认前景色（由页按色板模式选定：FollowApp=主题 textPrimary / 独立=色板 fg）。
     void compose(eui::Ui& ui, const platform::TerminalFrame& frame, int scrollbackCount,
                  int scrollOffset, float availW, float availH, bool darkTheme,
-                 const TerminalCellMetrics& metrics,
+                 const core::Color& defaultFg, const TerminalCellMetrics& metrics,
                  const std::function<bool(int, std::string&)>& scrollbackLine,
                  GridLayout& out);
 

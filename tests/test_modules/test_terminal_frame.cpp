@@ -118,3 +118,80 @@ REGISTER_TEST(rowBlankBceBgIsContent,
     DOCTEST_CHECK(!terminal::rowAllBlank(text.data(), 6));
     return true;
 })
+
+REGISTER_TEST(bgRunsBasics,
+              "terminal bgRuns: 全默认底色 → 空；同色合并、异色分段；空格(tUI BCE)参与", {
+    // 全默认（含空白格）→ 不画任何底
+    std::vector<platform::TerminalCell> allDefault(6);
+    DOCTEST_CHECK(terminal::bgRuns(allDefault.data(), 6, true).empty());
+    DOCTEST_CHECK(terminal::bgRuns(nullptr, 6, true).empty());
+
+    // BCE：整行 cp=0 + indexed 23 底色 → 一段覆盖整行（TUI 背景块靠它）
+    std::vector<platform::TerminalCell> bce(10);
+    for (auto& c : bce) c.bg = (1u << 24) | 23u;
+    auto runs = terminal::bgRuns(bce.data(), 10, true);
+    DOCTEST_CHECK(runs.size() == 1);
+    DOCTEST_CHECK(runs[0].colBegin == 0);
+    DOCTEST_CHECK(runs[0].colEnd == 10);
+
+    // 同色跨「有字/无字」cell 连续合并；异色在边界切段
+    std::vector<platform::TerminalCell> mixed(6);
+    mixed[0].bg = (1u << 24) | 1u;
+    mixed[1].cp = 'x'; mixed[1].bg = (1u << 24) | 1u;   // 默认底里的空格不切 run
+    mixed[2].bg = (1u << 24) | 1u;
+    mixed[3].bg = (1u << 24) | 4u;                       // 换色：切段
+    mixed[4].bg = (1u << 24) | 4u;
+    runs = terminal::bgRuns(mixed.data(), 5, true);
+    DOCTEST_CHECK(runs.size() == 2);
+    DOCTEST_CHECK(runs[0].colBegin == 0 && runs[0].colEnd == 3);
+    DOCTEST_CHECK(runs[1].colBegin == 3 && runs[1].colEnd == 5);
+
+    // 默认底色的空白格不并入色块（透明 gap 必须留白）
+    std::vector<platform::TerminalCell> gap(3);
+    gap[0].bg = (1u << 24) | 1u;
+    gap[1].bg = 0; // 默认透明
+    gap[2].bg = (1u << 24) | 1u;
+    runs = terminal::bgRuns(gap.data(), 3, true);
+    DOCTEST_CHECK(runs.size() == 2);
+    DOCTEST_CHECK(runs[0].colBegin == 0 && runs[0].colEnd == 1);
+    DOCTEST_CHECK(runs[1].colBegin == 2 && runs[1].colEnd == 3);
+    return true;
+})
+
+REGISTER_TEST(bgRunsWideSpacerAndRgb,
+              "terminal bgRuns: 宽字占位格不切断 run；RGB 底色 rgba 正确", {
+    // 宽字布局：lead(bg red) / spacer(width=0, 默认底) / lead(bg red) → 一段覆盖 [0,3)
+    std::vector<platform::TerminalCell> wide(3);
+    wide[0].cp = 0x4E2D;   // 中
+    wide[0].width = 2;
+    wide[0].bg = (1u << 24) | 1u;
+    wide[1].width = 0;     // 占位格：零宽，跳过且不切断
+    wide[2].cp = 0x6587;   // 文
+    wide[2].width = 2;
+    wide[2].bg = (1u << 24) | 1u;
+    auto runs = terminal::bgRuns(wide.data(), 3, true);
+    DOCTEST_CHECK(runs.size() == 1);
+    DOCTEST_CHECK(runs[0].colBegin == 0);
+    DOCTEST_CHECK(runs[0].colEnd == 3);
+
+    // RGB kind → 0xRRGGBBAA 直通
+    std::vector<platform::TerminalCell> rgb(1);
+    rgb[0].bg = (2u << 24) | (0x12u << 16) | (0x34u << 8) | 0x56u;
+    runs = terminal::bgRuns(rgb.data(), 1, false);
+    DOCTEST_CHECK(runs.size() == 1);
+    DOCTEST_CHECK(runs[0].rgba == 0x123456FFu);
+    return true;
+})
+
+REGISTER_TEST(paletteDefaultColors,
+              "terminal palette: 独立色板默认底/字两套取值（与网页对齐）", {
+    auto darkBg = terminal::paletteDefaultBg(true);
+    DOCTEST_CHECK(colorNear(darkBg, 0x1A / 255.0f, 0x18 / 255.0f, 0x16 / 255.0f));
+    auto lightBg = terminal::paletteDefaultBg(false);
+    DOCTEST_CHECK(colorNear(lightBg, 0xFA / 255.0f, 0xFC / 255.0f, 0xFB / 255.0f));
+    auto darkFg = terminal::paletteDefaultFg(true);
+    DOCTEST_CHECK(colorNear(darkFg, 0xFA / 255.0f, 0xF9 / 255.0f, 0xF5 / 255.0f));
+    auto lightFg = terminal::paletteDefaultFg(false);
+    DOCTEST_CHECK(colorNear(lightFg, 0x1F / 255.0f, 0x29 / 255.0f, 0x37 / 255.0f));
+    return true;
+})

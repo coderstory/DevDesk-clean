@@ -250,6 +250,14 @@ core::Color ansiIndexedColor(int index, bool darkTheme) {
     return hexRGB((gray << 16) | (gray << 8) | gray);
 }
 
+// 独立色板默认色（与网页 render.js PALETTES 对齐）。
+core::Color paletteDefaultBg(bool darkTheme) {
+    return darkTheme ? hexRGB(0x1A1816) : hexRGB(0xFAFCFB);
+}
+core::Color paletteDefaultFg(bool darkTheme) {
+    return darkTheme ? hexRGB(0xFAF9F5) : hexRGB(0x1F2937);
+}
+
 namespace {
 uint32_t rgbaOf(const Color& c) {
     auto q = [](float v) {
@@ -257,6 +265,12 @@ uint32_t rgbaOf(const Color& c) {
         return static_cast<uint32_t>(std::clamp(n, 0, 255));
     };
     return (q(c.r) << 24) | (q(c.g) << 16) | (q(c.b) << 8) | 0xffu;
+}
+Color colorFromRgba(uint32_t rgba) {
+    return Color{static_cast<float>((rgba >> 24) & 0xff) / 255.0f,
+                 static_cast<float>((rgba >> 16) & 0xff) / 255.0f,
+                 static_cast<float>((rgba >> 8) & 0xff) / 255.0f,
+                 static_cast<float>(rgba & 0xff) / 255.0f};
 }
 } // namespace
 
@@ -279,6 +293,28 @@ CellColor decodeCellColor(uint32_t raw, bool darkTheme, bool isForeground) {
     // 未知 kind：按默认色降级，不引入越界读。
     if (!isForeground) return {0u, true};
     return {rgbaOf(ansiIndexedColor(7, darkTheme)), true};
+}
+
+std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool darkTheme) {
+    std::vector<BgRun> runs;
+    if (row == nullptr) return runs;
+    int i = 0;
+    while (i < cols) {
+        if (row[i].width == 0) { i++; continue; }  // 宽字占位格：零宽，跳过不切断
+        const CellColor cc = decodeCellColor(row[i].bg, darkTheme, false);
+        if (cc.isDefault) { i++; continue; }        // 默认底色透明，不画
+        const int start = i;
+        const uint32_t rgba = cc.rgba;
+        i++;
+        while (i < cols) {
+            if (row[i].width == 0) { i++; continue; }
+            const CellColor n = decodeCellColor(row[i].bg, darkTheme, false);
+            if (n.isDefault || n.rgba != rgba) break;
+            i++;
+        }
+        runs.push_back({start, i, rgba});
+    }
+    return runs;
 }
 
 bool rowAllBlank(const platform::TerminalCell* row, int cols) {
@@ -470,7 +506,7 @@ float cellSpanOf(const platform::TerminalCell* row, int cols, int colBegin, int 
 
 void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& frame,
                                  int scrollbackCount, int scrollOffset, float availW,
-                                 float availH, bool darkTheme,
+                                 float availH, bool darkTheme, const core::Color& defaultFg,
                                  const TerminalCellMetrics& metrics,
                                  const std::function<bool(int, std::string&)>& scrollbackLine,
                                  GridLayout& out) {
@@ -539,6 +575,17 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                     return;
                 }
                 const int drawCols = std::min(viewCols, frame.cols);
+                // 层：格子背景（须在文字之前 build，文字在上层）。默认底色不画；BCE 空格
+                // （cp=0 带底）照画——TUI/背景块靠它。
+                for (const BgRun& b : bgRuns(cells, drawCols, darkTheme)) {
+                    ui.rect(id + ".bg." + std::to_string(b.colBegin))
+                        .position(cellXOf(cells, drawCols, b.colBegin, cellW), 0.0f)
+                        .size(std::max(cellSpanOf(cells, drawCols, b.colBegin, b.colEnd, cellW),
+                                       1.0f),
+                              cellH)
+                        .color(colorFromRgba(b.rgba))
+                        .build();
+                }
                 // 绝对网格定位（clue103，bug244 ②）：段 x/宽一律由 cellXOf/cellSpanOf
                 // 从列 0 前缀宽和直算（=列号×cellW 乘法口径；宽字 ×2cellW、spacer 零宽
                 // 不计）——run 之间不再接力累加 runX，取整/浮点残差不跨 run 累积；
@@ -586,8 +633,7 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         .build();
                 };
                 for (const RowRun& r : rowRuns(cells, drawCols, darkTheme)) {
-                    const core::Color segColor =
-                        r.defaultColor ? t.colors.textPrimary : r.color;
+                    const core::Color segColor = r.defaultColor ? defaultFg : r.color;
                     // 框线/块字符段拆分（bug244 ①）：矢量自绘码点从文本 run 中切出，
                     // 逐格矩形精确填充（宽度精确=cellW/2cellW，不走字体字形）
                     for (const TextSegment& seg : textSegments(cells, r.colBegin, r.colEnd)) {
