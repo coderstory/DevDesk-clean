@@ -122,7 +122,7 @@ public:
     void terminate() override {}
     bool exited(int32_t*) override { return false; }
     platform::TerminalFrame poll() override { return frame; }
-    int pendingGeneration() override { return 1; }
+    int pendingGeneration() override { return generation; }
     int scrollbackCount() override { return static_cast<int>(scrollback.size()); }
     bool scrollbackLine(int index, std::string& out) override {
         if (index < 0 || index >= static_cast<int>(scrollback.size())) return false;
@@ -152,6 +152,7 @@ public:
     }
 
     platform::TerminalFrame frame;
+    int generation = 1;  // 回滚/内容变化必须递增，缓存 bundle 才刷新
     std::vector<std::string> scrollback;
     std::uint64_t totalPushed = 0;
 };
@@ -481,6 +482,7 @@ int main(int argc, char* argv[]) {
             // 预置 80 行历史令视口顶 startLine>0：内容增长才会推动视口（不足一屏不滚动）
             for (int i = 0; i < 80; ++i) h->scrollback.push_back(std::string(80, 'h'));
             h->totalPushed += 80;
+            ++h->generation;
             composeFrame();
             const int selRow = layout.rows - 3;  // 可见行 → 全局 total-3（屏幕帧内）
             const double sx0 = padL + layout.cellW * 0.5;
@@ -495,6 +497,7 @@ int main(int argc, char* argv[]) {
             // 模拟输出增长 2 行（scrollback+2、totalPushed+2）→ 视口顶文档行 +2 → 选区行 -2
             for (int i = 0; i < 2; ++i) h->scrollback.push_back(std::string(80, 'g'));
             h->totalPushed += 2;
+            ++h->generation;
             composeFrame();
             const std::string afterId = "term.sel." + std::to_string(selRow - 2);
             check(uiPtr->find(afterId) != nullptr && uiPtr->find(beforeId) == nullptr,

@@ -68,6 +68,16 @@ REGISTER_TEST(terminalSettingsSanitize,
     DOCTEST_CHECK(out.fontFamily.empty());
     DOCTEST_CHECK(out.shell.empty());
     DOCTEST_CHECK_EQ(out.fontSize, kFontSizeMax);
+    // 枚举外光标/铃形态回默认（块/视觉），开关透传
+    DOCTEST_CHECK(out.cursorStyle == TerminalCursorStyle::Block);
+    DOCTEST_CHECK(out.bellMode == TerminalBellMode::Visual);
+    DOCTEST_CHECK(out.backgroundNotify);
+    TerminalSettings badEnum;
+    badEnum.cursorStyle = static_cast<TerminalCursorStyle>(99);
+    badEnum.bellMode = static_cast<TerminalBellMode>(99);
+    const TerminalSettings outBad = sanitizedTerminalSettings(badEnum);
+    DOCTEST_CHECK(outBad.cursorStyle == TerminalCursorStyle::Block);
+    DOCTEST_CHECK(outBad.bellMode == TerminalBellMode::Visual);
 
     TerminalSettings ok;
     ok.fontFamily = terminalFontOptionValues().back(); // 表内合法值
@@ -139,6 +149,9 @@ REGISTER_TEST(terminalSettingsRoundtrip,
     s.colorMode = TerminalColorMode::Independent;
     s.colorPalette = TerminalColorPalette::Dark;
     s.shell = terminalShellOptionValues()[1];
+    s.cursorStyle = TerminalCursorStyle::Bar;
+    s.bellMode = TerminalBellMode::Muted;
+    s.backgroundNotify = false;
     DOCTEST_CHECK(saveTerminalSettings(&db, s).isOk());
 
     // 重新 load = 模拟重启
@@ -148,6 +161,9 @@ REGISTER_TEST(terminalSettingsRoundtrip,
     DOCTEST_CHECK(loaded.colorMode == TerminalColorMode::Independent);
     DOCTEST_CHECK(loaded.colorPalette == TerminalColorPalette::Dark);
     DOCTEST_CHECK_EQ(loaded.shell, s.shell);
+    DOCTEST_CHECK(loaded.cursorStyle == TerminalCursorStyle::Bar);
+    DOCTEST_CHECK(loaded.bellMode == TerminalBellMode::Muted);
+    DOCTEST_CHECK_FALSE(loaded.backgroundNotify);
     return true;
 })
 
@@ -319,17 +335,17 @@ REGISTER_TEST(terminalSettingsPanelCanvasHeight,
               "terminal settings: 画布高=内容y累加底缘（每行后8px间隙，防添加钮底部裁剪）", {
     using namespace terminal;
     const float head = 12.0f + 20.0f + 8.0f;  // 分组头块：12 空白 + 20 头高 + 8 间隙
-    // 横排行高 44 + 3 条目录：外观三行（每行后 8 间隙，含配色末行）+ 会话头 +
-    // shell 行（后带间隙）+ 目录头 + 目录块（块底 = 添加钮底）
-    const float expect44 = head + 3.0f * (44.0f + 8.0f) + head + (44.0f + 8.0f) +
+    // 横排行高 44 + 3 条目录：外观五行（每行后 8 间隙，含铃末行）+ 会话头 +
+    // 两行（shell + 后台通知，后带间隙）+ 目录头 + 目录块（块底 = 添加钮底）
+    const float expect44 = head + 5.0f * (44.0f + 8.0f) + head + 2.0f * (44.0f + 8.0f) +
                            head + startupDirsBlockHeight(3);
     DOCTEST_CHECK_EQ(settingsPanelCanvasHeight(44.0f, 3), expect44);
     // 窄面板堆叠行高 68 + 空态目录（空块 86 含就近添加钮 32）
-    const float expect68 = head + 3.0f * (68.0f + 8.0f) + head + (68.0f + 8.0f) +
+    const float expect68 = head + 5.0f * (68.0f + 8.0f) + head + 2.0f * (68.0f + 8.0f) +
                            head + startupDirsBlockHeight(0);
     DOCTEST_CHECK_EQ(settingsPanelCanvasHeight(68.0f, 0), expect68);
     // 达上限 12 条（添加钮禁用态）：目录块 44×12+8×11 仍须整段落在画布内
-    const float expectMax = head + 3.0f * (44.0f + 8.0f) + head + (44.0f + 8.0f) +
+    const float expectMax = head + 5.0f * (44.0f + 8.0f) + head + 2.0f * (44.0f + 8.0f) +
                             head + startupDirsBlockHeight(12);
     DOCTEST_CHECK_EQ(settingsPanelCanvasHeight(44.0f, 12), expectMax);
     return true;

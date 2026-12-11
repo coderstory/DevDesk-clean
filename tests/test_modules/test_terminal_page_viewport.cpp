@@ -132,3 +132,94 @@ REGISTER_TEST(terminalPageDocTopAnchorsSelection,
     DOCTEST_CHECK(kept.hasSelection());
     return true;
 })
+
+// ---- 2026-12 终端体验批：光标/鼠标/粘贴/边缘滚动纯函数 ----
+
+REGISTER_TEST(terminalPageCursorBlinkPause,
+              "terminal page: 输出活跃窗口内光标恒亮（暂停闪烁），窗口外按相位", {
+    using namespace terminal;
+    // 最近 100ms 有输出 → 相位关也恒亮
+    DOCTEST_CHECK(cursorBlinkVisible(false, 1000, 900));
+    // 同帧输出（时间戳相等）也算活跃——否则闪烁相位决定当帧光标显隐 = 抖动
+    DOCTEST_CHECK(cursorBlinkVisible(false, 1000, 1000));
+    DOCTEST_CHECK(cursorBlinkVisible(true, 1000, 900));
+    // 输出静默超过暂停窗口 → 跟随相位
+    DOCTEST_CHECK_FALSE(cursorBlinkVisible(false, 1000, 100));
+    DOCTEST_CHECK(cursorBlinkVisible(true, 1000, 100));
+    // 无输出基线（0）→ 跟随相位
+    DOCTEST_CHECK_FALSE(cursorBlinkVisible(false, 1000, 0));
+    DOCTEST_CHECK(cursorBlinkVisible(true, 1000, 0));
+    return true;
+})
+
+REGISTER_TEST(terminalPageMouseReportColumn,
+              "terminal page: 鼠标上报列归一（宽字尾随格回退 lead/越界钳制/无行数据透传）", {
+    using namespace terminal;
+    // 杭(2) spacer(0) 州(2) spacer(0) A(1)
+    platform::TerminalCell row[5]{};
+    row[0].cp = 0x676D; row[0].width = 2;
+    row[1].width = 0;
+    row[2].cp = 0x5DDE; row[2].width = 2;
+    row[3].width = 0;
+    row[4].cp = 'A'; row[4].width = 1;
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, 0), 0);
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, 1), 0);  // 宽字右半
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, 2), 2);
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, 3), 2);  // 宽字右半
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, 4), 4);
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, 99), 4); // 越界钳最后一格
+    DOCTEST_CHECK_EQ(mouseReportColumn(row, 5, -3), 0);
+    DOCTEST_CHECK_EQ(mouseReportColumn(nullptr, 80, 17), 17); // 无行数据透传
+    return true;
+})
+
+REGISTER_TEST(terminalPageLogicalLine,
+              "terminal page: 三击整行用终端列宽（窄窗只选半行 → 回归钉）", {
+    using namespace terminal;
+    DOCTEST_CHECK_EQ(logicalLineLastColumn(80, 120), 79);
+    DOCTEST_CHECK_EQ(logicalLineLastColumn(120, 80), 119);
+    DOCTEST_CHECK_EQ(logicalLineLastColumn(0, 80), 79);
+    DOCTEST_CHECK_EQ(logicalLineLastColumn(0, 0), 0);
+    return true;
+})
+
+REGISTER_TEST(terminalPageDragEdgeScroll,
+              "terminal page: 拖选越界方向与边缘自动滚动一步（上下钳制）", {
+    using namespace terminal;
+    DOCTEST_CHECK_EQ(dragEdgeDirection(-1, 24), -1);
+    DOCTEST_CHECK_EQ(dragEdgeDirection(0, 24), 0);
+    DOCTEST_CHECK_EQ(dragEdgeDirection(23, 24), 0);
+    DOCTEST_CHECK_EQ(dragEdgeDirection(24, 24), 1);
+    DOCTEST_CHECK_EQ(edgeScrollOffset(5, 10, -1), 6);
+    DOCTEST_CHECK_EQ(edgeScrollOffset(10, 10, -1), 10);
+    DOCTEST_CHECK_EQ(edgeScrollOffset(5, 10, 1), 4);
+    DOCTEST_CHECK_EQ(edgeScrollOffset(0, 10, 1), 0);
+    DOCTEST_CHECK_EQ(edgeScrollOffset(5, 10, 0), 5);
+    return true;
+})
+
+REGISTER_TEST(terminalPagePasteThreshold,
+              "terminal page: 多行粘贴确认阈值 ≥3 行（1/2 行直通）", {
+    using namespace terminal;
+    DOCTEST_CHECK_FALSE(pasteNeedsConfirm(""));
+    DOCTEST_CHECK_FALSE(pasteNeedsConfirm("ls -la"));
+    DOCTEST_CHECK_FALSE(pasteNeedsConfirm("echo a\necho b"));
+    DOCTEST_CHECK(pasteNeedsConfirm("echo a\necho b\necho c"));
+    DOCTEST_CHECK(pasteNeedsConfirm("a\r\nb\r\nc\r\n"));
+    return true;
+})
+
+REGISTER_TEST(terminalPageMaxScrollOffset,
+              "terminal page: 回滚上界 = sb+frame.rows-viewRows（不可为负；高窗不越最后一行）", {
+    using namespace terminal;
+    // 帧 24 行、视口 50 行（内容不足一屏）→ 不可滚（旧 sb 公式会误放行）
+    DOCTEST_CHECK_EQ(maxScrollOffsetFor(10, 24, 50), 0);
+    DOCTEST_CHECK_EQ(maxScrollOffsetFor(0, 24, 50), 0);
+    // 帧 24、视口 10、sb 30 → 正好滚到最后一行
+    DOCTEST_CHECK_EQ(maxScrollOffsetFor(30, 24, 10), 44);
+    // 帧 80、视口 59、sb 10 → 31（内容溢出的精确上界）
+    DOCTEST_CHECK_EQ(maxScrollOffsetFor(10, 80, 59), 31);
+    // 视口 0 按 1 处理；负 sb 钳 0
+    DOCTEST_CHECK_EQ(maxScrollOffsetFor(-5, 24, 0), 23);
+    return true;
+})

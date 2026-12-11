@@ -211,6 +211,11 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
         finishSettingsPanel(false);  // bug278④：Esc=取消（丢弃草稿）
         return true;
     }
+    // 确认卡（退出/关标签/多行粘贴）Esc = 取消，且不得把 \x1b 漏进 PTY。
+    if (event.isDown() && event.key == eui::InputKey::Escape && page_.confirmOpen()) {
+        page_.cancelConfirm();
+        return true;
+    }
     // P1-2 (#534)：右键菜单开着时 Esc 优先关闭，禁止透传 \x1b 给终端
     if (event.isDown() && event.key == eui::InputKey::Escape && page_.ctxMenuOpen()) {
         page_.closeCtxMenu();
@@ -253,9 +258,12 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
         if (controller_.active() != nullptr) {
             const std::string clip = core::window::clipboardText(nullptr);
             if (!clip.empty()) {
-                controller_.writeToActive(
-                    reinterpret_cast<const uint8_t*>(clip.data()),
-                    static_cast<int32_t>(clip.size()), true);
+                // 多行粘贴确认在页面侧（≥3 行）；页面文本通道未装配时回落直写。
+                if (!page_.requestPaste(clip)) {
+                    controller_.writeToActive(
+                        reinterpret_cast<const uint8_t*>(clip.data()),
+                        static_cast<int32_t>(clip.size()), true);
+                }
             }
         }
         return true;

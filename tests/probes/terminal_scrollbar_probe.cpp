@@ -61,7 +61,7 @@ public:
     void terminate() override {}
     bool exited(int32_t*) override { return false; }
     platform::TerminalFrame poll() override { return frame; }
-    int pendingGeneration() override { return 1; }
+    int pendingGeneration() override { return generation; }
     int scrollbackCount() override { return scrollbackN; }
     bool scrollbackLine(int index, std::string& out) override {
         if (index < 0 || index >= scrollbackN) return false;
@@ -84,6 +84,7 @@ public:
     bool selectionText(int, int, int, int, std::string&) override { return false; }
 
     platform::TerminalFrame frame;
+    int generation = 1;  // 回滚计数变化必须同时递增，缓存 bundle 才刷新
     int scrollbackN = 600;
     int styledIndex = -1;  // 该回滚行导出带样式 cells，其余走纯文本回退
     static constexpr uint32_t kStyledFg = (2u << 24) | (0x12u << 16) | (0x34u << 8) | 0x56u;
@@ -285,12 +286,18 @@ int main(int argc, char* argv[]) {
     }
 
     // ── E. 守卫：无回滚史且内容不溢出时不建条（其他区域不受影响） ──
-    if (backend.last != nullptr) backend.last->scrollbackN = 0;
+    if (backend.last != nullptr) {
+        backend.last->scrollbackN = 0;
+        ++backend.last->generation;
+    }
     if (act != nullptr) act->scrollOffset = 0;
     composeFrame();
     check(uiPtr->find("term.grid.scroll.thumb") == nullptr,
           "E1 无回滚史（sb=0、帧 24 行 < 视口）不建滚动条");
-    if (backend.last != nullptr) backend.last->scrollbackN = sb;
+    if (backend.last != nullptr) {
+        backend.last->scrollbackN = sb;
+        ++backend.last->generation;
+    }
     composeFrame();
 
     bool passed = g_failures == 0;

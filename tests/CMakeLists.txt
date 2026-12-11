@@ -76,6 +76,7 @@ add_executable(devdesk_tests
     # debt246：ConPTY v2 redist 三级查找顺序判定（terminal_conpty_lookup.h 纯函数，全平台编译）
     test_platform/test_terminal_conpty_lookup.cpp
     test_platform/test_terminal_vterm_core.cpp
+    test_platform/test_terminal_vterm_golden.cpp
     test_platform/test_terminal_vterm_mouse.cpp
     # need328：mac 终端 spawn 目录传参链（非 Apple 平台编空 TU，守卫先例同
     # test_file_watcher.cpp；符号解析靠下方 devdesk_terminal_bridge 链接）
@@ -1120,3 +1121,6 @@ if(DEVDESK_BUILD_LIVE_TOOLS)
     # LABELS 只有 live、没有 probe：默认门禁跑 `ctest -L probe`，看不到它。
     set_tests_properties(mcp_live_check PROPERTIES LABELS "live")
 endif()
+
+# terminal_grid_geometry_probe.cpp：元素级几何断言（块/半块/框线/宽字/底色）。
+# 上方 probes/*.cpp GLOB 已自动注册为 ctest 用例，不另加 add_test（避免重名）。

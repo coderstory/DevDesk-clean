@@ -20,6 +20,12 @@ enum class TerminalColorMode {
 
 enum class TerminalColorPalette { Light, Dark };
 
+// 光标形态（自有设置，不依赖引擎）：块 / 竖线 / 下划线。
+enum class TerminalCursorStyle { Block, Bar, Underline };
+
+// 铃模式：视觉闪烁 / 系统声音 / 静音。
+enum class TerminalBellMode { Visual, Sound, Muted };
+
 // 设计契约值（§4.2/§4.3）
 constexpr int kFontSizeMin = 10;
 constexpr int kFontSizeMax = 24;
@@ -44,6 +50,10 @@ struct TerminalSettings {
     std::string startupDir = "";
     // 常用目录（0–12，按添加顺序；trim 后非空、平台规则去重）。管理入口 = 设置面板。
     std::vector<std::string> startupDirs;
+    TerminalCursorStyle cursorStyle = TerminalCursorStyle::Block;
+    TerminalBellMode bellMode = TerminalBellMode::Visual;
+    // 后台会话完成（进程自然退出）时发系统通知。
+    bool backgroundNotify = true;
 };
 
 // ---- 纯函数（doctest 直测） ----

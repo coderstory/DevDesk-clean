@@ -241,3 +241,22 @@ REGISTER_TEST(terminalContextMenuAnchorConversion,
     DOCTEST_CHECK_EQ(degenerate.y, 140.0f);
     return true;
 })
+
+REGISTER_TEST(terminalInputRouterMoveHead,
+              "terminal input router: 边缘自动滚屏时头部钉在边缘行（锚点不动）", {
+    terminal::TerminalInputRouter r;
+    r.press({3, 2});
+    DOCTEST_CHECK_FALSE(r.hasSelection());
+    r.dragTo({5, 6});
+    DOCTEST_CHECK(r.hasSelection());
+    r.moveHead(0, 6);
+    DOCTEST_CHECK_EQ(r.anchor().row, 3);
+    DOCTEST_CHECK_EQ(r.head().row, 0);
+    DOCTEST_CHECK_EQ(r.head().col, 6);
+    DOCTEST_CHECK(r.pressing());
+    // 未按住时 no-op（不凭空改选区）
+    r.release({5, 6});
+    r.moveHead(9, 9);
+    DOCTEST_CHECK_EQ(r.head().row, 5);
+    return true;
+})

@@ -41,6 +41,11 @@ void TerminalInputRouter::reset() {
     scrollRemainder_ = 0.0f;
 }
 
+void TerminalInputRouter::moveHead(int row, int col) {
+    if (!pressing_) return;
+    head_ = {row, col};
+}
+
 void TerminalInputRouter::shiftRows(int delta) {
     if (!hasSelection_) return;
     anchor_.row += delta;

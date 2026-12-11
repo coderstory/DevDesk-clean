@@ -24,6 +24,7 @@
 #include "core/theme.h"
 #include "git_open_bridge.h"
 #include "platform/folder_picker.h"
+#include "platform/notification.h"
 #include "platform/terminal_launch.h"
 #include "terminal_context_menu.h"
 #include "terminal_keyencoder.h"
@@ -111,6 +112,54 @@ std::string sliceTextColumns(const std::string& text, int colBegin, int colEnd) 
     return out;
 }
 
+bool cursorBlinkVisible(bool phaseOn, uint64_t nowMs, uint64_t lastOutputMs) {
+    if (lastOutputMs != 0 && nowMs >= lastOutputMs &&
+        nowMs - lastOutputMs < static_cast<uint64_t>(kCursorOutputPauseMs)) {
+        return true; // 输出活跃：恒亮，不闪
+    }
+    return phaseOn;
+}
+
+int mouseReportColumn(const platform::TerminalCell* row, int cols, int col) {
+    if (col < 0) return 0;
+    if (row == nullptr || cols <= 0) return col;
+    if (col >= cols) col = cols - 1;
+    while (col > 0 && row[col].width == 0) col--; // 宽字尾随格回退到 lead
+    return col;
+}
+
+int logicalLineLastColumn(int frameCols, int visibleCols) {
+    const int cols = frameCols > 0 ? frameCols : visibleCols;
+    return std::max(1, cols) - 1;
+}
+
+int dragEdgeDirection(int row, int viewRows) {
+    if (row < 0) return -1;
+    if (viewRows > 0 && row >= viewRows) return 1;
+    return 0;
+}
+
+int maxScrollOffsetFor(int scrollbackCount, int frameRows, int viewRows) {
+    return std::max(0, std::max(0, scrollbackCount) + std::max(0, frameRows) -
+                           std::max(1, viewRows));
+}
+
+int edgeScrollOffset(int scrollOffset, int maxOffset, int edgeDir) {
+    const int maxOff = std::max(0, maxOffset);
+    const int off = std::clamp(scrollOffset, 0, maxOff);
+    if (edgeDir < 0) return std::min(maxOff, off + 1);
+    if (edgeDir > 0) return std::max(0, off - 1);
+    return off;
+}
+
+bool pasteNeedsConfirm(const std::string& text) {
+    int lines = 1;
+    for (char c : text) {
+        if (c == '\n') ++lines;
+    }
+    return lines >= 3;
+}
+
 namespace {
 
 // 选区文本提取：可视行 → 历史/屏幕两段同一映射；历史走 scrollbackLine，屏幕走后端
@@ -120,7 +169,7 @@ bool buildSelectionText(const SessionController& controller, const TerminalInput
                         int viewRows, int viewCols, std::string& out) {
     const Session* s = controller.active();
     if (!input.hasSelection() || s == nullptr) return false;
-    const int sbNow = controller.activeScrollbackCount();
+    const int sbNow = controller.activeScrollbackCountCached();
     const int totalNow = sbNow + s->frame.rows;
     const int startLine = viewportStartLine(totalNow, viewRows, s->scrollOffset);
     const int topRow = std::min(input.anchor().row, input.head().row);
@@ -360,12 +409,39 @@ bool TerminalPage::startNewSession(SessionController& controller,
     return true;
 }
 
-// 设置面板滚动画布高——必须与 compose 内容 lambda 的 y 累加同式：三行外观/一行
-// shell 每行后都有 8px 间隙（含配色末行），目录块底缘即「+ 添加目录」钮底缘。
-// 少算一个间隙 = 画布低于内容底缘，滚动区永远裁掉末尾元素底部、无法滚入。
+bool TerminalPage::requestPaste(const std::string& text) {
+    if (text.empty()) return true;
+    if (!textSink_) return false;  // 页面未装配文本通道：调用方回落直写 PTY
+    if (pasteNeedsConfirm(text) && confirmKind_ == ConfirmKind::None) {
+        int lines = 1;
+        for (char c : text) {
+            if (c == '\n') ++lines;
+        }
+        pendingPaste_ = text;
+        pendingPasteLines_ = lines;
+        confirmKind_ = ConfirmKind::PasteText;
+        confirmIndex_ = -1;
+        return true;
+    }
+    textSink_(text, true);
+    return true;
+}
+
+void TerminalPage::cancelConfirm() {
+    if (confirmKind_ == ConfirmKind::None) return;
+    confirmKind_ = ConfirmKind::None;
+    confirmIndex_ = -1;
+    pendingPaste_.clear();
+    pendingPasteLines_ = 0;
+    if (onConfirm_) onConfirm_(ConfirmKind::None, -1, false);
+}
+
+// 设置面板滚动画布高——必须与 compose 内容 lambda 的 y 累加同式：五行外观/两行
+// 会话（shell + 后台通知）每行后都有 8px 间隙（含末行），目录块底缘即「+ 添加目录」
+// 钮底缘。少算一个间隙 = 画布低于内容底缘，滚动区永远裁掉末尾元素底部、无法滚入。
 float settingsPanelCanvasHeight(float rowH, int dirCount) {
     const float groupHead = 12.0f + kGroupHeadH + 8.0f;
-    return groupHead + 3.0f * (rowH + 8.0f) + groupHead + (rowH + 8.0f) +
+    return groupHead + 5.0f * (rowH + 8.0f) + groupHead + 2.0f * (rowH + 8.0f) +
            groupHead + startupDirsBlockHeight(dirCount);
 }
 
@@ -375,6 +451,7 @@ GridLayout TerminalPage::compose(
     const std::function<void(const std::string&, bool paste)>& onTextInput,
     const std::function<void(const std::string&)>& onCopyText,
     TerminalSettings& settings) {
+    textSink_ = onTextInput;  // module Ctrl+V 兜底/多行粘贴确认共用同一送达通道
     // TermPerf（bug248）：compose 入口时间戳 + 与上次 compose 的帧间隔
     const auto composeT0 = std::chrono::steady_clock::now();
     TermPerfUi& pf = termPerfUi();
@@ -428,6 +505,11 @@ GridLayout TerminalPage::compose(
         // tabScroll_ 不清（P3-3）：TAB 栏横滚是栏视口态非会话态，切会话保位
         lastActiveIndex_ = controller.activeIndex();
         input_.reset();
+        newOutputPending_ = false;
+        dragEdgeDir_ = 0;
+        lastOutputAtMs_ = 0;
+        lastFrameRowsSeen_ = 0;
+        lastFrameColsSeen_ = 0;
         // 文档锚定基线随会话作废：新会话的 docTop 与旧会话不可比（不遗留旧 shift）
         hasDocTop_ = false;
         lastDocTitleNumber_ = -1;
@@ -445,11 +527,16 @@ GridLayout TerminalPage::compose(
     }
     Session* act = controller.active();
     const int sessionCount = controller.count();
-    const int sb = controller.activeScrollbackCount();
+    const int sb = controller.activeScrollbackCountCached();
     if (sessionCount < lastTabCount_) {
         // 关 TAB 后索引左移/越界，hover 记忆指向错 TAB（P3-6）：瞬态直接清除
         hoveredTabIndex_ = -1;
         hoveredCloseIndex_ = -1;
+        newOutputPending_ = false;
+        dragEdgeDir_ = 0;
+        lastOutputAtMs_ = 0;
+        lastFrameRowsSeen_ = 0;
+        lastFrameColsSeen_ = 0;
         // 池#365：关的可能就是激活 TAB（activeIndex 原地顶移、上块不触发）——
         // 会话已换，搜索命中态同口径作废
         search_.matchLine = -1;
@@ -539,6 +626,105 @@ GridLayout TerminalPage::compose(
     const platform::TerminalFrame emptyFrame;
     const platform::TerminalFrame& frame = act ? act->frame : emptyFrame;
     const int totalLines = sb + frame.rows;
+    // 回滚上界按「内容总行 − 可视行」精确取（不能用 sb：窗口高于内容时 sb 仍会
+    // 让视口滚过最后一行/空屏）。viewRows 预算与 grid_.compose 同式。
+    const int viewRowsBudget = std::max(1, static_cast<int>(bodyH / cellH));
+    const int maxScrollOffset = maxScrollOffsetFor(sb, frame.rows, viewRowsBudget);
+    // reflow（帧行列变化）：不做选区 docTop 平移、不按 pushed 增量挪 offset（controller
+    // 已处理），只 clip；尺寸稳定后自动恢复。
+    const bool frameReflow =
+        lastFrameRowsSeen_ > 0 && lastFrameColsSeen_ > 0 &&
+        (frame.rows != lastFrameRowsSeen_ || frame.cols != lastFrameColsSeen_);
+    if (act != nullptr) {
+        act->scrollOffset = std::clamp(act->scrollOffset, 0, maxScrollOffset);
+    }
+    const auto nowT = std::chrono::steady_clock::now();
+    const uint64_t nowMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(nowT.time_since_epoch())
+            .count());
+
+    // 输出活跃检测（光标暂停闪烁 + 回看中新输出角标）：帧内容/回滚累计签名变化即视为
+    // 有新输出。后端无 generation 访问器，按 cell 内容取签名（每帧 ≤ 一次屏容量）。
+    if (act != nullptr && act->state == SessionState::Running) {
+        uint64_t sig = 1469598103934665603ull;
+        const auto mix = [&sig](uint64_t v) {
+            sig ^= v;
+            sig *= 1099511628211ull;
+        };
+        mix(controller.activeScrollbackTotalPushedCached());
+        mix(static_cast<uint64_t>(sb));
+        mix((static_cast<uint64_t>(frame.cursorRow) << 32) |
+            static_cast<uint32_t>(frame.cursorCol));
+        mix((static_cast<uint64_t>(frame.rows) << 32) | static_cast<uint32_t>(frame.cols));
+        for (const platform::TerminalCell& c : frame.cells) {
+            mix(c.cp);
+            mix((static_cast<uint64_t>(c.fg) << 32) | c.bg);
+            mix((static_cast<uint64_t>(c.attrs) << 8) | c.width);
+        }
+        if (lastOutputTitle_ == act->titleNumber && lastOutputSig_ != sig &&
+            !frameReflow) {
+            lastOutputAtMs_ = nowMs;
+            if (act->scrollOffset > 0) newOutputPending_ = true;
+        }
+        lastOutputSig_ = sig;
+        lastOutputTitle_ = act->titleNumber;
+    } else {
+        lastOutputTitle_ = -1;
+        newOutputPending_ = false;
+    }
+    if (act != nullptr && act->scrollOffset == 0) newOutputPending_ = false;
+
+    // 后台会话监视：响铃（视觉/声音/静音）+ 进程自然退出的系统通知。首见只建基线。
+    for (int i = 0; i < sessionCount; ++i) {
+        const Session* ws = controller.at(i);
+        if (ws == nullptr) continue;
+        SessionWatch& w = watched_[ws->titleNumber];
+        if (!w.seen) {
+            w.seen = true;
+        } else {
+            if (w.state == static_cast<int>(SessionState::Running) &&
+                ws->state == SessionState::Exited && i != controller.activeIndex() &&
+                settings.backgroundNotify) {
+                platform::notify::Notification n;
+                n.id = "terminal-exit-" + std::to_string(ws->titleNumber);
+                n.title = "终端会话已完成";
+                n.body = "「" + tabTitles_[static_cast<size_t>(i)] + "」已退出（code " +
+                         std::to_string(ws->exitCode) + "）";
+                n.level = ws->exitCode == 0 ? platform::notify::Level::Success
+                                            : platform::notify::Level::Warning;
+                (void)platform::notify::send(n);
+            }
+            if (ws->bells > w.bells) {
+                if (settings.bellMode == TerminalBellMode::Visual) {
+                    bellFlashUntilMs_ = nowMs + 550; // 低频唤醒一拍内熄灭
+                    ::core::platform::requestUiUpdate();
+                } else if (settings.bellMode == TerminalBellMode::Sound) {
+                    platform::notify::Notification n;
+                    n.id = "terminal-bell-" + std::to_string(ws->titleNumber);
+                    n.title = "终端响铃";
+                    n.body = "「" + tabTitles_[static_cast<size_t>(i)] + "」";
+                    (void)platform::notify::send(n);
+                }
+            }
+        }
+        w.state = static_cast<int>(ws->state);
+        w.bells = ws->bells;
+    }
+
+    // 拖选到上下边缘：按住期间按 40ms 一步自动滚屏（拖出视口仍在选）。
+    if (act != nullptr && input_.pressing() && dragEdgeDir_ != 0) {
+        const auto elapsed = nowT - lastEdgeScrollAt_;
+        if (lastEdgeScrollAt_ == std::chrono::steady_clock::time_point{} ||
+            elapsed >= std::chrono::milliseconds(40)) {
+            lastEdgeScrollAt_ = nowT;
+            const int next =
+                edgeScrollOffset(act->scrollOffset, maxScrollOffset, dragEdgeDir_);
+            if (next != act->scrollOffset) {
+                act->scrollOffset = next;
+                ::core::platform::requestUiUpdate();
+            }
+        }
+    }
 
     // 池#365/P1：命中行锚定——与 pollAll 的 scrollOffset 锚定同口径重基准，持续输出时
     // Enter 从「当前视口相对位置」继续而不是旧行号（贴底时视口下移，命中同量下移）。
@@ -611,7 +797,7 @@ GridLayout TerminalPage::compose(
                 search_.matchOrdinal = chosenIdx + 1;
                 if (act != nullptr) {
                     act->scrollOffset = scrollOffsetToCenter(
-                        chosen, totalLines, viewRows, sb);
+                        chosen, totalLines, viewRows, maxScrollOffset);
                 }
             }
         }
@@ -677,7 +863,7 @@ GridLayout TerminalPage::compose(
             // 选区文档锚定：视口顶的文档绝对行跨帧变化时反向平移选区行，选中内容不随
             // 输出增长 / 回滚 / 裁旧漂移。会话身份变（handle 换、pushed 回退=重启）→ 重建基线。
             if (act != nullptr && layout.rows > 0) {
-                const uint64_t pushed = controller.activeScrollbackTotalPushed();
+                const uint64_t pushed = controller.activeScrollbackTotalPushedCached();
                 const int64_t docTop =
                     documentTopLine(pushed, sb, totalLines, layout.rows, act->scrollOffset);
                 // 身份用 titleNumber（进程内唯一不复用）；重启 = 同 titleNumber 但 pushed 回退
@@ -686,7 +872,7 @@ GridLayout TerminalPage::compose(
                     pushed >= lastDocTotalPushed_;
                 if (!sameSession) {
                     input_.clear();  // 旧会话/旧内容的选区跨身份无意义
-                } else if (docTop != lastDocTop_ && input_.hasSelection()) {
+                } else if (!frameReflow && docTop != lastDocTop_ && input_.hasSelection()) {
                     input_.shiftRows(static_cast<int>(lastDocTop_ - docTop));
                 }
                 if (totalLines > 0 && input_.hasSelection()) {
@@ -699,6 +885,10 @@ GridLayout TerminalPage::compose(
                 lastDocTitleNumber_ = act->titleNumber;
                 lastDocTotalPushed_ = pushed;
                 hasDocTop_ = true;
+            }
+            // 边缘自动滚屏后文档锚定会整体平移选区行；拖拽端必须钉在边缘行，选区继续增长。
+            if (input_.pressing() && dragEdgeDir_ != 0 && layout.rows > 0) {
+                input_.moveHead(dragEdgeDir_ < 0 ? 0 : layout.rows - 1, input_.head().col);
             }
 
             // 行/列 → 逻辑像素（选区/IME/光标共用；真实 cell 度量——bug243/245 错位根因）。
@@ -715,13 +905,6 @@ GridLayout TerminalPage::compose(
             };
             const auto colOf = [cellW](double pageX) {
                 return gridColOf(pageX, cellW, kTerminalGridPadLeft);
-            };
-            // M2 Task 8③：鼠标上报坐标钳进可视网格（越界行/列不能把负值报给应用）
-            const auto reportRow = [layout](int r) {
-                return std::clamp(r, 0, std::max(0, layout.rows - 1));
-            };
-            const auto reportCol = [layout](int c) {
-                return std::clamp(c, 0, std::max(0, layout.cols - 1));
             };
             // Press/Release=物理（除 scale），Move=逻辑（input_types.h 契约）——统一折算
             // 到页面坐标再进 rowOf/colOf
@@ -793,7 +976,7 @@ GridLayout TerminalPage::compose(
         std::string text;
         Session* s = ctrl->active();
         if (s == nullptr) return text;
-        const int sbNow = ctrl->activeScrollbackCount();
+        const int sbNow = ctrl->activeScrollbackCountCached();
         const int totalNow = sbNow + s->frame.rows;
         const int start = viewportStartLine(totalNow, layout.rows, s->scrollOffset);
         const int line = start + r;
@@ -815,12 +998,42 @@ GridLayout TerminalPage::compose(
         return buildSelectionText(*ctrl, input, layout.rows, layout.cols, out);
     };
 
+    // 视口 cell → 应用鼠标上报 cell：回看时映射回屏幕帧行；宽字尾随格回退 lead 列。
+    auto reportCellOf = [ctrl, layout](CellPos p) -> CellPos {
+        Session* s = ctrl->active();
+        if (s == nullptr) return p;
+        const int sbn = ctrl->activeScrollbackCountCached();
+        const int total = sbn + s->frame.rows;
+        const int start = total - layout.rows - s->scrollOffset;
+        const int clampRows = std::max(1, s->frame.rows);
+        const int fr = std::clamp(start + p.row - sbn, 0, clampRows - 1);
+        int fc = std::max(0, p.col);
+        if (s->frame.cols > 0 && !s->frame.cells.empty()) {
+            fc = mouseReportColumn(
+                &s->frame.cells[static_cast<size_t>(fr) * s->frame.cols], s->frame.cols,
+                p.col);
+        }
+        return CellPos{fr, fc};
+    };
+
     // M2 Task 2：选区文本 → 剪贴板（Ctrl+C 与「选即复制」共用同一换算口径）
     auto copySelection = [this, onCopyText, extractSelection]() -> bool {
         std::string sel;
         if (!extractSelection(input_, sel)) return false;
         onCopyText(sel);
         return true;
+    };
+
+    // 清屏：向后端发 Ctrl+L（与右键菜单「清屏」同语义），并回底、清选区/角标。
+    auto clearScreen = [this, ctrl]() {
+        Session* s = ctrl->active();
+        if (s == nullptr) return;
+        const char formFeed = '\x0c';
+        ctrl->writeToActive(reinterpret_cast<const uint8_t*>(&formFeed), 1);
+        s->scrollOffset = 0;
+        input_.clear();
+        dragEdgeDir_ = 0;
+        newOutputPending_ = false;
     };
 
     // 层 2：交互层（IBeam 文本光标，bug243 现象 1；拖选/滚轮/键盘/IME）
@@ -844,7 +1057,7 @@ GridLayout TerminalPage::compose(
                         ::core::platform::requestUiUpdate();
                     }
                 })
-                .onPress([this, ctrl, toPage, rowOf, colOf, reportRow, reportCol, copySelection,
+                .onPress([this, ctrl, toPage, rowOf, colOf, reportCellOf, copySelection,
                           layout, lineTextAtVisibleRow](const eui::PointerEvent& e,
                                                         const eui::Rect&) {
                     auto [lx, ly] = toPage(e);
@@ -852,6 +1065,8 @@ GridLayout TerminalPage::compose(
                     modShift_ = e.modifiers.shift;
                     hoverRow_ = hit.row;
                     hoverCol_ = hit.col;
+                    dragEdgeDir_ = 0;
+                    lastEdgeScrollAt_ = std::chrono::steady_clock::time_point{};
                     // M2 Task 8①：Cmd/Ctrl+左键点链接 = 打开（命中即吞事件：不拖选、不报应用）
                     if (e.modifiers.shortcut() && e.button == eui::PointerButton::Left &&
                         hit.row >= 0 && hit.row < layout.rows) {
@@ -873,8 +1088,8 @@ GridLayout TerminalPage::compose(
                     const int reportButton = reportButtonOf(e.button);
                     if (reportButton >= 0 && !rightClickCopy && !e.modifiers.shift &&
                         ctrl->activeMouseReporting()) {
-                        ctrl->mouseButtonActive(reportRow(hit.row), reportCol(hit.col),
-                                                reportButton, true);
+                        const CellPos rc = reportCellOf(hit);
+                        ctrl->mouseButtonActive(rc.row, rc.col, reportButton, true);
                         reportedButton_ = reportButton;
                         return;
                     }
@@ -899,8 +1114,12 @@ GridLayout TerminalPage::compose(
                     }
                     // 三击整行 / 双击选词（选完即复制，与「选即复制」一致）
                     if (clickStreak_ >= 3) {
-                        input_.selectRange({hit.row, 0},
-                                           {hit.row, std::max(1, layout.cols) - 1});
+                        // 整行 = 终端列宽（frame.cols），不是可视列（窗口窄于 PTY 时
+                        // 只选半行）；跨换行续行合并需要后端 wrap 标志，接口未暴露。
+                        Session* s3 = ctrl->active();
+                        const int lastCol = logicalLineLastColumn(
+                            s3 != nullptr ? s3->frame.cols : 0, layout.cols);
+                        input_.selectRange({hit.row, 0}, {hit.row, lastCol});
                         (void)copySelection();
                         return;
                     }
@@ -914,7 +1133,7 @@ GridLayout TerminalPage::compose(
                     }
                     input_.press(hit);
                 })
-                .onMove([this, ctrl, toPage, rowOf, colOf, reportRow, reportCol, layout,
+                .onMove([this, ctrl, toPage, rowOf, colOf, reportCellOf, layout,
                          lineTextAtVisibleRow](const eui::PointerEvent& e, const eui::Rect&) {
                     auto [lx, ly] = toPage(e);  // Move 已是逻辑，仅补页面原点（bug245）
                     const int row = rowOf(ly);
@@ -935,15 +1154,22 @@ GridLayout TerminalPage::compose(
                     // M2 Task 8③：应用请求鼠标（未按 Shift）→ 上行移动（含左键按下态），
                     // 不做本地拖选。返回 false：上报不改本地视觉态，不必为此每帧重绘
                     if (!e.modifiers.shift && ctrl->activeMouseReporting()) {
-                        ctrl->mouseMoveActive(reportRow(row), reportCol(col),
+                        dragEdgeDir_ = 0;
+                        const CellPos rc = reportCellOf({row, col});
+                        ctrl->mouseMoveActive(rc.row, rc.col,
                                               e.buttons.contains(eui::PointerButton::Left));
                         return false;
                     }
-                    if (!input_.pressing()) return false;
-                    input_.dragTo({row, col});
+                    if (!input_.pressing()) {
+                        dragEdgeDir_ = 0;
+                        return false;
+                    }
+                    dragEdgeDir_ = dragEdgeDirection(row, layout.rows);
+                    const int clampedRow = std::clamp(row, 0, std::max(0, layout.rows - 1));
+                    input_.dragTo({clampedRow, col});
                     return true;
                 })
-                .onRelease([this, ctrl, toPage, rowOf, colOf, reportRow, reportCol, copySelection](
+                .onRelease([this, ctrl, toPage, rowOf, colOf, reportCellOf, copySelection](
                                const eui::PointerEvent& e, const eui::Rect&) {
                     auto [lx, ly] = toPage(e);
                     const int row = rowOf(ly);
@@ -955,11 +1181,15 @@ GridLayout TerminalPage::compose(
                     // Shift，否则应用会卡在按下态）；未上报过的键不凭空发 release
                     const int reportButton = reportButtonOf(e.button);
                     if (reportButton >= 0 && reportedButton_ == reportButton) {
-                        ctrl->mouseButtonActive(reportRow(row), reportCol(col), reportButton, false);
+                        const CellPos rc = reportCellOf({row, col});
+                        ctrl->mouseButtonActive(rc.row, rc.col, reportButton, false);
                         reportedButton_ = -1;
+                        dragEdgeDir_ = 0;
                         return;
                     }
                     if (e.button != eui::PointerButton::Left) return;
+                    dragEdgeDir_ = 0;
+                    lastEdgeScrollAt_ = std::chrono::steady_clock::time_point{};
                     if (!input_.pressing()) return;
                     input_.release({row, col});
                     // M2 Task 2：选即复制（默认开，不加设置项）——拖选结束即写剪贴板
@@ -982,7 +1212,7 @@ GridLayout TerminalPage::compose(
                     ctxMenuY_ = a.y;
                     ctxMenuOpen_ = true;
                 })
-                .onScroll([this, ctrl, reportRow, reportCol](const core::ScrollEvent& e) {
+                .onScroll([this, ctrl, reportCellOf, maxScrollOffset](const core::ScrollEvent& e) {
                     Session* s = ctrl->active();
                     if (s == nullptr) return;
                     // M2 Task 8③：应用请求鼠标（未按 Shift）→ 滚轮报 4(上)/5(下) 按下+抬起，
@@ -991,19 +1221,18 @@ GridLayout TerminalPage::compose(
                     if (!modShift_ && ctrl->activeMouseReporting()) {
                         const int button = e.y > 0.0 ? 4 : (e.y < 0.0 ? 5 : -1);
                         if (button < 0) return;
-                        ctrl->mouseButtonActive(reportRow(hoverRow_), reportCol(hoverCol_),
-                                                button, true);
-                        ctrl->mouseButtonActive(reportRow(hoverRow_), reportCol(hoverCol_),
-                                                button, false);
+                        const CellPos rc = reportCellOf({hoverRow_, hoverCol_});
+                        ctrl->mouseButtonActive(rc.row, rc.col, button, true);
+                        ctrl->mouseButtonActive(rc.row, rc.col, button, false);
                         return;
                     }
                     // 池#364 根因：y 是档位不是像素（滚轮换算/余数/清选区在路由组件内）
                     s->scrollOffset =
                         input_.scrollBy(static_cast<float>(e.y), s->scrollOffset,
-                                        ctrl->activeScrollbackCount());
+                                        maxScrollOffset);
                 })
-                .onKeyEvent([this, ctrl, onKeyBytes, copySelection, settingsPtr,
-                             layout](const eui::KeyEvent& e) {
+                .onKeyEvent([this, ctrl, onKeyBytes, copySelection, clearScreen, settingsPtr,
+                             layout, maxScrollOffset](const eui::KeyEvent& e) {
                     modShift_ = e.modifiers.shift;  // 滚轮路由用（ScrollEvent 不带修饰键）
                     if (!e.isDown()) return false;
                     // P1-2 (#534)：右键菜单打开且画布持焦点时，Esc 必须在此先拦截关闭，
@@ -1042,7 +1271,7 @@ GridLayout TerminalPage::compose(
                                        !e.modifiers.alt && e.key == eui::InputKey::A);
                         if (selectAllKey) {
                             Session* s = ctrl->active();
-                            const int sbNow = ctrl->activeScrollbackCount();
+                            const int sbNow = ctrl->activeScrollbackCountCached();
                             const int total = s != nullptr ? sbNow + s->frame.rows : 0;
                             const int startLine =
                                 s != nullptr
@@ -1061,9 +1290,34 @@ GridLayout TerminalPage::compose(
                         const int page = std::max(1, layout.rows > 1 ? layout.rows - 1 : layout.rows);
                         const int delta = e.key == eui::InputKey::PageUp ? page : -page;
                         s->scrollOffset = std::clamp(s->scrollOffset + delta, 0,
-                                                     ctrl->activeScrollbackCount());
+                                                     maxScrollOffset);
                         input_.clear();
                         return true;
+                    }
+                    // 清屏 / 滚到顶·底：mac Cmd+K / Cmd+Home·End；Windows Ctrl+Shift 变体
+                    //（Ctrl+K/Home/End 是 shell 编辑键，不劫持）。
+                    {
+                        const bool macConv = !platform::terminalKeyConventions().ctrlCIsCopy;
+                        const auto has = [&](eui::InputKey k) {
+                            return macConv ? (e.modifiers.super && !e.modifiers.control &&
+                                              !e.modifiers.alt && e.key == k)
+                                           : (e.modifiers.control && e.modifiers.shift &&
+                                              !e.modifiers.alt && e.key == k);
+                        };
+                        if (has(eui::InputKey::K)) {
+                            clearScreen();
+                            return true;
+                        }
+                        if (has(eui::InputKey::Home) || has(eui::InputKey::End)) {
+                            Session* s = ctrl->active();
+                            if (s == nullptr) return true;
+                            s->scrollOffset = e.key == eui::InputKey::Home
+                                                  ? maxScrollOffset
+                                                  : 0;
+                            input_.clear();
+                            newOutputPending_ = false;
+                            return true;
+                        }
                     }
                     // M2 Task 2：Cmd/Ctrl+F 开搜索条（页面在模块之前收到键；开着的面板里
                     // 不抢 F——输入框自己有文本编辑语义）
@@ -1118,9 +1372,9 @@ GridLayout TerminalPage::compose(
                     }
                     return false;
                 })
-                .onTextInput([onTextInput](const eui::TextInputEvent& e) {
+                .onTextInput([this, onTextInput](const eui::TextInputEvent& e) {
                     if (!e.text.empty()) onTextInput(e.text, false);
-                    if (!e.pasteText.empty()) onTextInput(e.pasteText, true);
+                    if (!e.pasteText.empty()) (void)requestPaste(e.pasteText);
                 })
                 // IBeam 必须在全部 on* 绑定之后设置——dsl 的交互绑定会把 cursor 置
                 // Hand（dsl.h on* 通道），后设覆盖先设（bug243 现象 1 根修）。
@@ -1174,38 +1428,73 @@ GridLayout TerminalPage::compose(
                 }
             }
 
-            // 层 3.5：光标（Running 且光标在可视区；块/线 + 闪烁 1100ms 阶跃，need250 §4.2⑦。
-            // 光标闪烁不碰 IME 锚位——锚已并入 term.input.imeRect（bug363，独立锚元素已退役））
+            // 层 3.5：光标（Running 且光标在可视区；块/竖线/下划线 + 闪烁 1100ms 阶跃。
+            // 输出活跃窗口内暂停闪烁（恒亮）；块光标下的字符用画布底反色重绘，不被盖没。
+            // 光标闪烁不碰 IME 锚位——锚已并入 term.input.imeRect（bug363））
             if (act != nullptr && act->state == SessionState::Running && !frame.cells.empty() &&
                 frame.cols > 0 && layout.rows > 0) {
                 const int visRow = (sb + frame.cursorRow) -
                                    viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 if (visRow >= 0 && visRow < layout.rows && frame.cursorCol < frame.cols) {
+                    const int frameRow = std::min(frame.cursorRow, frame.rows - 1);
                     const platform::TerminalCell* crow =
-                        &frame.cells[static_cast<size_t>(
-                                         std::min(frame.cursorRow, frame.rows - 1)) *
-                                     frame.cols];
-                    const bool blinkOn =
-                        (std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now().time_since_epoch())
-                             .count() /
-                         kCursorBlinkMs) %
-                            2 ==
-                            0;
+                        &frame.cells[static_cast<size_t>(frameRow) * frame.cols];
+                    const bool phaseOn = (nowMs / kCursorBlinkMs) % 2 == 0;
+                    const bool blinkOn = cursorBlinkVisible(phaseOn, nowMs, lastOutputAtMs_);
                     if (blinkOn) {
-                        // C-4（need380）：光标样式/闪烁 UI 已砍，恒块形+恒闪烁
-                        const float curW = cellW;
+                        const float curX = gridCellX(
+                            cellXOf(crow, frame.cols, frame.cursorCol, cellW));
+                        const float curY = gridTop + static_cast<float>(visRow) * cellH;
                         // 独立色板用色板光标实色（render.js PALETTES.cursor）；
                         // FollowApp 保持主题字色 α0.85
                         const Color curColor =
                             indep ? paletteCursor(gridDark)
                                   : Color{t.colors.textPrimary.r, t.colors.textPrimary.g,
                                           t.colors.textPrimary.b, 0.85f};
-                        ui.rect("term.cursor")
-                            .position(gridCellX(cellXOf(crow, frame.cols, frame.cursorCol, cellW)),
-                                      gridTop + static_cast<float>(visRow) * cellH)
-                            .size(curW, cellH)
-                            .color(curColor);
+                        switch (settings.cursorStyle) {
+                            case TerminalCursorStyle::Bar:
+                                ui.rect("term.cursor")
+                                    .position(curX, curY)
+                                    .size(std::max(2.0f, cellW * 0.12f), cellH)
+                                    .color(curColor);
+                                break;
+                            case TerminalCursorStyle::Underline: {
+                                const float barH = std::max(2.0f, cellH * 0.10f);
+                                ui.rect("term.cursor")
+                                    .position(curX, curY + cellH - barH)
+                                    .size(cellW, barH)
+                                    .color(curColor);
+                                break;
+                            }
+                            case TerminalCursorStyle::Block:
+                            default: {
+                                const int glyphCol = std::min(frame.cursorCol, frame.cols - 1);
+                                const int wCells =
+                                    std::max(1, std::min(2, static_cast<int>(
+                                                               crow[glyphCol].width)));
+                                const float curW = static_cast<float>(wCells) * cellW;
+                                ui.rect("term.cursor")
+                                    .position(curX, curY)
+                                    .size(curW, cellH)
+                                    .color(curColor);
+                                // 反色：块面上重绘字符（空格/空 cell 无需重绘）
+                                const std::string glyph = rowSliceText(
+                                    crow, frame.cols, glyphCol, glyphCol + 1);
+                                if (!glyph.empty() && glyph != " ") {
+                                    ui.text("term.cursor.glyph")
+                                        .position(curX, curY)
+                                        .size(curW, cellH)
+                                        .text(glyph)
+                                        .fontFamily(settings.fontFamily.empty()
+                                                        ? std::string("monospace")
+                                                        : settings.fontFamily)
+                                        .fontSize(static_cast<float>(settings.fontSize))
+                                        .color(gridCanvas)
+                                        .verticalAlign(eui::VerticalAlign::Center);
+                                }
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -1263,6 +1552,42 @@ GridLayout TerminalPage::compose(
                 }
             }
 
+            // 新输出角标（回看中输出到达）：点击回底。压在网格/选区之上、滚动条之下。
+            if (newOutputPending_ && act != nullptr && act->scrollOffset > 0) {
+                const float bw = 116.0f;
+                const float bh = 30.0f;
+                const float bx = std::max(8.0f, screen.width - bw - 24.0f);
+                const float by = gridTop + bodyH - bh - 12.0f;
+                SessionController* ctrlBadge = &controller;
+                ui.rect("term.newoutput.bg")
+                    .position(bx, by)
+                    .size(bw, bh)
+                    .radius(999.0f)
+                    .color(t.colors.primary)
+                    .onClick([this, ctrlBadge]() {
+                        if (Session* s = ctrlBadge->active()) s->scrollOffset = 0;
+                        newOutputPending_ = false;
+                        ::core::platform::requestUiUpdate();
+                    });
+                ui.text("term.newoutput.label")
+                    .position(bx, by)
+                    .size(bw, bh)
+                    .text("↓ 新输出")
+                    .fontSize(core::theme::scaled(12.0f))
+                    .color(t.colors.onPrimary)
+                    .horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center);
+            }
+
+            // 视觉铃：整网格区轻闪一拍（低频唤醒的下一帧熄灭）。
+            if (bellFlashUntilMs_ > nowMs) {
+                ui.rect("term.bell.flash")
+                    .position(0.0f, gridTop)
+                    .size(screen.width, bodyH)
+                    .color(Color{t.colors.primary.r, t.colors.primary.g, t.colors.primary.b,
+                                 0.08f});
+            }
+
             // 层 4（池#364）：终端域滚动条——回看 affordance。范围裁决：bug188
             // 「滚动条视觉全无」覆盖侧栏/设置面板等既定域，终端网格是回看操作域、
             // 滚动条保留（老板 2026-11-19 报缺）。语义换算：scrollState 偏移=距顶
@@ -1280,7 +1605,7 @@ GridLayout TerminalPage::compose(
                                    totalLines, layout.rows, act->scrollOffset)) *
                                    cellH,
                                0.0f, maxEui);
-                const int sbCount = sb;
+                const int maxOff = maxScrollOffset;
                 const float barW = core::theme::componentTokens(t).metrics.control.scrollbar;
                 SessionController* ctrlBar = &controller;
                 components::scroll(ui, "term.grid.scroll")
@@ -1291,11 +1616,11 @@ GridLayout TerminalPage::compose(
                     .offset(euiOffset)
                     .step(cellH * kWheelLinesPerNotch)
                     .theme(core::theme::componentTokens(t))
-                    .onChange([ctrlBar, maxEui, cellH, sbCount](float v) {
+                    .onChange([ctrlBar, maxEui, cellH, maxOff](float v) {
                         Session* s = ctrlBar->active();
                         if (s == nullptr) return;
                         s->scrollOffset = std::clamp(
-                            static_cast<int>((maxEui - v) / cellH + 0.5f), 0, sbCount);
+                            static_cast<int>((maxEui - v) / cellH + 0.5f), 0, maxOff);
                     })
                     .build();
             }
@@ -2192,7 +2517,7 @@ GridLayout TerminalPage::compose(
                     Color{menuStyle.border.r, menuStyle.border.g, menuStyle.border.b,
                           menuStyle.border.a * 0.75f};
 
-                auto runAction = [this, ctrl, copySelection, onTextInput,
+                auto runAction = [this, ctrl, copySelection, clearScreen,
                                   onCopyText](TerminalCtxAction action) {
                     ctxMenuOpen_ = false;
                     switch (action) {
@@ -2201,7 +2526,7 @@ GridLayout TerminalPage::compose(
                             break;
                         case TerminalCtxAction::Paste: {
                             const std::string clip = core::window::clipboardText(nullptr);
-                            if (!clip.empty()) onTextInput(clip, true);
+                            if (!clip.empty()) (void)requestPaste(clip);
                             break;
                         }
                         case TerminalCtxAction::OpenInGit: {
@@ -2230,12 +2555,9 @@ GridLayout TerminalPage::compose(
                             }
                             break;
                         }
-                        case TerminalCtxAction::Clear: {
-                            const char formFeed = '\x0c';
-                            ctrl->writeToActive(
-                                reinterpret_cast<const uint8_t*>(&formFeed), 1);
+                        case TerminalCtxAction::Clear:
+                            clearScreen();
                             break;
-                        }
                         case TerminalCtxAction::Search:
                             search_.open = true;
                             break;
@@ -2362,18 +2684,27 @@ GridLayout TerminalPage::compose(
                             .border(1.0f, t.colors.borderDefault)
                             .build();
                         const bool quitAll = confirmKind_ == ConfirmKind::QuitAll;
+                        const bool pasteConfirm =
+                            confirmKind_ == ConfirmKind::PasteText;
                         ui.text("term.confirm.title")
                             .position(16.0f, 18.0f)
                             .size(cardW - 32.0f, 28.0f)
-                            .text(quitAll ? "有终端会话正在运行" : "该标签的会话正在运行")
+                            .text(pasteConfirm
+                                      ? "粘贴多行文本？"
+                                      : (quitAll ? "有终端会话正在运行"
+                                                 : "该标签的会话正在运行"))
                             .fontSize(core::theme::scaled(15.0f))
                             .color(t.colors.textPrimary)
                             .build();
                         ui.text("term.confirm.body")
                             .position(16.0f, 50.0f)
                             .size(cardW - 32.0f, 22.0f)
-                            .text(quitAll ? "退出将终止全部会话，正在跑的命令与输出会丢失。"
-                                          : "关闭将终止该会话，正在跑的命令与输出会丢失。")
+                            .text(pasteConfirm
+                                      ? ("将粘贴 " + std::to_string(pendingPasteLines_) +
+                                         " 行文本到终端，可能直接执行命令。")
+                                      : (quitAll
+                                             ? "退出将终止全部会话，正在跑的命令与输出会丢失。"
+                                             : "关闭将终止该会话，正在跑的命令与输出会丢失。"))
                             .fontSize(core::theme::scaled(12.5f))
                             .color(t.colors.textSecondary)
                             .build();
@@ -2381,18 +2712,30 @@ GridLayout TerminalPage::compose(
                             .position(16.0f, cardH - 52.0f)
                             .size((cardW - 48.0f) * 0.5f, 36.0f)
                             .radius(8.0f)
-                            .states(t.colors.errorText, t.colors.errorText, t.colors.errorText)
+                            .states(pasteConfirm ? t.colors.primary : t.colors.errorText,
+                                    pasteConfirm ? t.colors.primaryHover : t.colors.errorText,
+                                    pasteConfirm ? t.colors.primaryPressed
+                                                 : t.colors.errorText)
                             .onClick([this]() {
                                 const int idx = confirmIndex_;
                                 const ConfirmKind kind = confirmKind_;
                                 confirmKind_ = ConfirmKind::None;
                                 confirmIndex_ = -1;
-                                if (onConfirm_) onConfirm_(kind, idx, true);
+                                if (kind == ConfirmKind::PasteText) {
+                                    std::string text = std::move(pendingPaste_);
+                                    pendingPaste_.clear();
+                                    pendingPasteLines_ = 0;
+                                    if (textSink_ && !text.empty()) textSink_(text, true);
+                                } else if (onConfirm_) {
+                                    onConfirm_(kind, idx, true);
+                                }
                             });
                         ui.text("term.confirm.ok.label")
                             .position(16.0f, cardH - 52.0f)
                             .size((cardW - 48.0f) * 0.5f, 36.0f)
-                            .text(quitAll ? "关闭全部并退出" : "关闭标签")
+                            .text(pasteConfirm
+                                      ? "粘贴"
+                                      : (quitAll ? "关闭全部并退出" : "关闭标签"))
                             .fontSize(core::theme::scaled(13.0f))
                             .horizontalAlign(eui::HorizontalAlign::Center)
                             .verticalAlign(eui::VerticalAlign::Center)
@@ -2407,6 +2750,8 @@ GridLayout TerminalPage::compose(
                             .onClick([this]() {
                                 confirmKind_ = ConfirmKind::None;
                                 confirmIndex_ = -1;
+                                pendingPaste_.clear();
+                                pendingPasteLines_ = 0;
                                 if (onConfirm_) onConfirm_(ConfirmKind::None, -1, false);
                             });
                         ui.text("term.confirm.cancel.label")
@@ -2436,8 +2781,8 @@ GridLayout TerminalPage::compose(
                     return narrowPanel ? ry + 24.0f : ry + (kRowBlockH - kControlH) * 0.5f;
                 };
 
-                // 行画布高。C-4（need380）砍掉回滚行数/光标两行；need#490 W6 恢复
-                // 启动目录行——会话组 = 默认 shell + 启动目录两行。
+                // 行画布高：外观 5 行（字体/字号/配色/光标/铃）+ 会话 2 行
+                //（默认 shell + 后台完成通知）+ 常用目录管理区。
                 const float canvasH =
                     settingsPanelCanvasHeight(rowH, static_cast<int>(
                                                           settings.startupDirs.size()));
@@ -2456,10 +2801,10 @@ GridLayout TerminalPage::compose(
                 // need#452：管理入口跳转——「常用目录」组头贴顶（y 推导与下方内容构建同式）
                 if (pendingScrollToDirs_) {
                     pendingScrollToDirs_ = false;
-                    const float shellRowTop = 12.0f + kGroupHeadH + 8.0f +
-                                              3.0f * (rowH + 8.0f) + 12.0f + kGroupHeadH +
-                                              8.0f;
-                    panelScroll_ = shellRowTop + rowH + 8.0f + 12.0f;
+                    const float sessionRowsTop = 12.0f + kGroupHeadH + 8.0f +
+                                                 5.0f * (rowH + 8.0f) + 12.0f +
+                                                 kGroupHeadH + 8.0f;
+                    panelScroll_ = sessionRowsTop + 2.0f * (rowH + 8.0f) + 12.0f;
                 }
 
                 // 事件闭包只捕稳对象（模块成员指针 / 值拷贝的 std::function）；compose
@@ -2656,6 +3001,63 @@ GridLayout TerminalPage::compose(
                                 }
                                 y += rowH + 8.0f;
 
+                                // ④ 光标形态（即时生效：块/竖线/下划线）
+                                drawRowBase(inner, "term.set.row.cursor", y, "光标样式");
+                                inner.stack("term.set.row.cursor.slot")
+                                    .position(controlX, ctlY(y))
+                                    .size(220.0f, kControlH)
+                                    .content([&] {
+                                        components::segmented(inner, "term.set.row.cursor.seg")
+                                            .size(220.0f, kControlH)
+                                            .theme(ct)
+                                            .items(std::vector<std::string>{"块", "竖线",
+                                                                            "下划线"})
+                                            .selected(settings.cursorStyle ==
+                                                              TerminalCursorStyle::Bar
+                                                          ? 1
+                                                          : settings.cursorStyle ==
+                                                                    TerminalCursorStyle::Underline
+                                                                ? 2
+                                                                : 0)
+                                            .onChange([sp](int idx) {
+                                                sp->cursorStyle =
+                                                    idx == 1 ? TerminalCursorStyle::Bar
+                                                    : idx == 2
+                                                          ? TerminalCursorStyle::Underline
+                                                          : TerminalCursorStyle::Block;
+                                            })
+                                            .build();
+                                    });
+                                y += rowH + 8.0f;
+
+                                // ⑤ 铃模式（视觉闪烁 / 系统声音 / 静音）
+                                drawRowBase(inner, "term.set.row.bell", y, "铃");
+                                inner.stack("term.set.row.bell.slot")
+                                    .position(controlX, ctlY(y))
+                                    .size(220.0f, kControlH)
+                                    .content([&] {
+                                        components::segmented(inner, "term.set.row.bell.seg")
+                                            .size(220.0f, kControlH)
+                                            .theme(ct)
+                                            .items(std::vector<std::string>{"视觉", "声音",
+                                                                            "静音"})
+                                            .selected(settings.bellMode ==
+                                                              TerminalBellMode::Sound
+                                                          ? 1
+                                                          : settings.bellMode ==
+                                                                    TerminalBellMode::Muted
+                                                                ? 2
+                                                                : 0)
+                                            .onChange([sp](int idx) {
+                                                sp->bellMode =
+                                                    idx == 1 ? TerminalBellMode::Sound
+                                                    : idx == 2 ? TerminalBellMode::Muted
+                                                               : TerminalBellMode::Visual;
+                                            })
+                                            .build();
+                                    });
+                                y += rowH + 8.0f;
+
                                 inner.text("term.set.g2")
                                     .position(0.0f, y + 12.0f)
                                     .size(innerW, kGroupHeadH)
@@ -2686,7 +3088,25 @@ GridLayout TerminalPage::compose(
                                             })
                                             .build();
                                     });
-                                // C-4（need380）：回滚行数/光标两行已砍（§4.2⑥⑦）；
+                                y += rowH + 8.0f;
+
+                                // ⑤ 后台完成通知（进程自然退出时发系统通知）
+                                drawRowBase(inner, "term.set.row.notify", y,
+                                            "后台完成通知");
+                                inner.stack("term.set.row.notify.slot")
+                                    .position(controlX, ctlY(y))
+                                    .size(140.0f, kControlH)
+                                    .content([&] {
+                                        components::toggleSwitch(
+                                            inner, "term.set.row.notify.sw")
+                                            .size(140.0f, kControlH)
+                                            .theme(ct)
+                                            .checked(settings.backgroundNotify)
+                                            .onChange([sp](bool v) {
+                                                sp->backgroundNotify = v;
+                                            })
+                                            .build();
+                                    });
                                 // need#452：启动目录输入行 → 常用目录管理区（§4.1/§4.5/§4.6）
                                 y += rowH + 8.0f;
                                 const int dirCount =
@@ -3030,6 +3450,13 @@ GridLayout TerminalPage::compose(
 
     lastViewRows_ = layout.rows;
     lastViewCols_ = layout.cols;
+    if (act != nullptr) {
+        lastFrameRowsSeen_ = frame.rows;
+        lastFrameColsSeen_ = frame.cols;
+    } else {
+        lastFrameRowsSeen_ = 0;
+        lastFrameColsSeen_ = 0;
+    }
     // Cmd+C 兜底路径：module 级 onKeyEvent 捕 super+C → TerminalPage::selectionText（见 module_terminal.cpp）
     return layout;
 }

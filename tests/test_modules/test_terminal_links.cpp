@@ -3,6 +3,7 @@
 #include "doctest.h"
 
 #include "module_terminal/terminal_links.h"
+#include "module_terminal/terminal_text_util.h"
 
 using terminal::findLinks;
 using terminal::LinkKind;
@@ -154,5 +155,82 @@ REGISTER_TEST(terminalLinksBoxDrawingColumns,
     DOCTEST_REQUIRE(links.size() == 1);
     DOCTEST_CHECK_EQ(links[0].colBegin, 2);
     DOCTEST_CHECK_EQ(links[0].colEnd, 15);
+    return true;
+})
+
+REGISTER_TEST(terminalLinksBracketBalanceSymmetric,
+              "terminal links: 括号配平——自身成对保留尾括号、句读包裹剥掉、尾点仍剥", {
+    // URL 自身成对：( 在路径里、) 收尾 → 尾括号属于实体
+    const auto own = findLinks("https://x/(a)");
+    DOCTEST_REQUIRE(own.size() == 1);
+    DOCTEST_CHECK_EQ(own[0].target, std::string("https://x/(a)"));
+    DOCTEST_CHECK_EQ(own[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(own[0].colEnd, 13);
+
+    // 句读包裹：右侧多一个 ) → 剥到配平；CJK 前缀列宽照算
+    const auto wrapped = findLinks("(见 https://x)");
+    DOCTEST_REQUIRE(wrapped.size() == 1);
+    DOCTEST_CHECK_EQ(wrapped[0].target, std::string("https://x"));
+    DOCTEST_CHECK_EQ(wrapped[0].colBegin, 4); // ( 1 + 见 2 + 空格 1
+    DOCTEST_CHECK_EQ(wrapped[0].colEnd, 13);
+
+    // 尾点先剥、再按配平剥括号：https://x/(a). → https://x/(a)
+    const auto dotThenBracket = findLinks("https://x/(a).");
+    DOCTEST_REQUIRE(dotThenBracket.size() == 1);
+    DOCTEST_CHECK_EQ(dotThenBracket[0].target, std::string("https://x/(a)"));
+
+    // 多余闭括号只剥到配平为止
+    const auto extra = findLinks("https://x/(a))");
+    DOCTEST_REQUIRE(extra.size() == 1);
+    DOCTEST_CHECK_EQ(extra[0].target, std::string("https://x/(a)"));
+
+    // URL 尾点仍按句读剥离
+    const auto dot = findLinks("https://x.");
+    DOCTEST_REQUIRE(dot.size() == 1);
+    DOCTEST_CHECK_EQ(dot[0].target, std::string("https://x"));
+    DOCTEST_CHECK_EQ(dot[0].colEnd, 9);
+    return true;
+})
+
+REGISTER_TEST(terminalLinksMultiColumnsMatchTextWidth,
+              "terminal links: 多链接升序不重叠、列区半开、每段宽度与 textDisplayColumns 同口径", {
+    const std::string line = "前缀 https://a.b/c 与 /tmp/x 尾";
+    const auto links = findLinks(line);
+    DOCTEST_REQUIRE(links.size() == 2);
+
+    // 列口径唯一权威：前缀显示宽 = 链接起始列
+    DOCTEST_CHECK_EQ(links[0].colBegin, terminal::textDisplayColumns("前缀 "));
+    DOCTEST_CHECK_EQ(links[1].colBegin,
+                     terminal::textDisplayColumns("前缀 https://a.b/c 与 "));
+
+    // 每段宽度必须等于 target 的显示列宽（CJK/框线同口径）
+    for (const auto& span : links) {
+        DOCTEST_CHECK_EQ(span.colEnd - span.colBegin,
+                         terminal::textDisplayColumns(span.target));
+    }
+
+    // 升序 + 半开区间：前段 colEnd ≤ 后段 colBegin；colEnd 本身不属于链接
+    DOCTEST_CHECK(links[0].colEnd <= links[1].colBegin);
+    DOCTEST_CHECK(terminal::linkAtColumn(links, links[0].colEnd) == nullptr);
+    DOCTEST_CHECK(terminal::linkAtColumn(links, links[1].colBegin) == &links[1]);
+    return true;
+})
+
+REGISTER_TEST(terminalLinksWideAndBoxPrefixColumns,
+              "terminal links: 框线+CJK 宽字前缀列偏移正确（colBegin/colEnd 与 textDisplayColumns 一致）", {
+    const std::string prefix = "│ 杭州 ";
+    const std::string url = "https://a.b/c";
+    const auto links = findLinks(prefix + url);
+    DOCTEST_REQUIRE(links.size() == 1);
+    DOCTEST_CHECK_EQ(links[0].target, url);
+    DOCTEST_CHECK_EQ(links[0].colBegin, terminal::textDisplayColumns(prefix));
+    DOCTEST_CHECK_EQ(links[0].colEnd,
+                     terminal::textDisplayColumns(prefix) + terminal::textDisplayColumns(url));
+
+    // 路径同一口径：│ = 1 列 + 空格 1 列
+    const auto path = findLinks("│ /tmp/x");
+    DOCTEST_REQUIRE(path.size() == 1);
+    DOCTEST_CHECK_EQ(path[0].colBegin, 2);
+    DOCTEST_CHECK_EQ(path[0].colEnd, 8);
     return true;
 })

@@ -23,6 +23,9 @@ constexpr const char* kKeyStartupDir = "startupDir";
 // need#452：常用目录列表键；startupDir 复用为默认镜像（旧读取方零改动）。
 constexpr const char* kKeyStartupDirs = "startupDirs";
 constexpr const char* kKeyWebPort = "webPort";
+constexpr const char* kKeyCursorStyle = "cursorStyle";
+constexpr const char* kKeyBellMode = "bellMode";
+constexpr const char* kKeyBackgroundNotify = "backgroundNotify";
 constexpr int kWebPortMin = 1024;
 constexpr int kWebPortMax = 65535;
 
@@ -30,6 +33,14 @@ constexpr const char* kColorModeFollow = "followApp";
 constexpr const char* kColorModeIndependent = "independent";
 constexpr const char* kPaletteLight = "light";
 constexpr const char* kPaletteDark = "dark";
+
+constexpr const char* kCursorBlock = "block";
+constexpr const char* kCursorBar = "bar";
+constexpr const char* kCursorUnderline = "underline";
+
+constexpr const char* kBellVisual = "visual";
+constexpr const char* kBellSound = "sound";
+constexpr const char* kBellMuted = "muted";
 
 bool contains(const std::vector<std::string>& values, const std::string& v) {
     return std::find(values.begin(), values.end(), v) != values.end();
@@ -121,6 +132,19 @@ TerminalSettings sanitizedTerminalSettings(const TerminalSettings& settings) {
     out.webPort = (settings.webPort >= kWebPortMin && settings.webPort <= kWebPortMax)
                       ? settings.webPort
                       : 0;
+    switch (settings.cursorStyle) {
+        case TerminalCursorStyle::Block:
+        case TerminalCursorStyle::Bar:
+        case TerminalCursorStyle::Underline: out.cursorStyle = settings.cursorStyle; break;
+        default: out.cursorStyle = TerminalCursorStyle::Block; break;
+    }
+    switch (settings.bellMode) {
+        case TerminalBellMode::Visual:
+        case TerminalBellMode::Sound:
+        case TerminalBellMode::Muted: out.bellMode = settings.bellMode; break;
+        default: out.bellMode = TerminalBellMode::Visual; break;
+    }
+    out.backgroundNotify = settings.backgroundNotify;
     return out;
 }
 
@@ -164,8 +188,19 @@ TerminalSettings loadTerminalSettings(core::data::SqliteDb* db) {
     }
     if (auto v = platform::json::getIfInt(obj, kKeyWebPort))
         s.webPort = static_cast<int>(*v);
-    // C-4（need380）：workDir/scrollback/cursorStyle/cursorBlink 旧键不再读取
-    //（行为固定默认；旧 JSON 里残留键在下次 save 整体重写时消失 = 一次性归一）。
+    if (auto v = platform::json::getIfString(obj, kKeyCursorStyle)) {
+        if (*v == kCursorBar) s.cursorStyle = TerminalCursorStyle::Bar;
+        else if (*v == kCursorUnderline) s.cursorStyle = TerminalCursorStyle::Underline;
+    }
+    if (auto v = platform::json::getIfString(obj, kKeyBellMode)) {
+        if (*v == kBellSound) s.bellMode = TerminalBellMode::Sound;
+        else if (*v == kBellMuted) s.bellMode = TerminalBellMode::Muted;
+    }
+    if (auto v = platform::json::getIfBool(obj, kKeyBackgroundNotify))
+        s.backgroundNotify = *v;
+    // C-4（need380）：workDir/scrollback/cursorBlink 旧键不再读取（行为固定默认；
+    // 旧 JSON 里残留键在下次 save 整体重写时消失 = 一次性归一）。光标形态/铃/后台
+    // 通知为 2026-12 新增键，缺省 = 块/视觉/开。
     return sanitizedTerminalSettings(s);
 }
 
@@ -190,6 +225,18 @@ core::Result<void> saveTerminalSettings(core::data::SqliteDb* db,
     obj.set(kKeyShell, platform::json::makeString(s.shell));
     obj.set(kKeyStartupDir, platform::json::makeString(s.startupDir));
     obj.set(kKeyStartupDirs, platform::json::makeStringArray(s.startupDirs));
+    obj.set(kKeyCursorStyle, platform::json::makeString(
+                                 s.cursorStyle == TerminalCursorStyle::Bar
+                                     ? kCursorBar
+                                     : s.cursorStyle == TerminalCursorStyle::Underline
+                                           ? kCursorUnderline
+                                           : kCursorBlock));
+    obj.set(kKeyBellMode, platform::json::makeString(
+                              s.bellMode == TerminalBellMode::Sound
+                                  ? kBellSound
+                                  : s.bellMode == TerminalBellMode::Muted ? kBellMuted
+                                                                          : kBellVisual));
+    obj.set(kKeyBackgroundNotify, platform::json::makeBool(s.backgroundNotify));
     if (s.webPort > 0) obj.set(kKeyWebPort, platform::json::makeInt(s.webPort));
     auto text = platform::json::stringify(platform::json::JsonValue(obj), /*pretty=*/false);
     if (text.isFail()) {

@@ -124,8 +124,13 @@ int main(int argc, char* argv[]) {
           "C-4 启动目录行应不存在");
     check(uiPtr->find("term.set.row.sb.label") == nullptr,
           "C-4 回滚行数行应不存在");
-    check(uiPtr->find("term.set.row.cursor.label") == nullptr,
-          "C-4 光标行应不存在");
+    // 2026-12 体验批：光标形态行恢复（块/竖线/下划线）
+    check(uiPtr->find("term.set.row.cursor.label") != nullptr,
+          "光标样式行存在（2026-12 体验批）");
+    check(uiPtr->find("term.set.row.bell.label") != nullptr,
+          "铃行存在（视觉/声音/静音）");
+    check(uiPtr->find("term.set.row.notify.label") != nullptr,
+          "后台完成通知行存在");
 
     // ① PRD 几何守卫：分组头 / 行 / label 定宽 / 控件对齐
     const core::dsl::Element* g1 = uiPtr->find("term.set.g1");

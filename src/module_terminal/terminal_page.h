@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,27 @@ int rebaseSearchMatchLine(int matchLine, int scrollbackGrowth, int scrollOffset)
 // UTF-8 文本按终端显示列裁 [colBegin, colEnd]（含；宽字 2 列，与 textDisplayColumns 同口径）。
 std::string sliceTextColumns(const std::string& text, int colBegin, int colEnd);
 
+// 光标闪烁：最近输出活跃窗口内恒亮（暂停闪烁），否则按相位。
+constexpr int kCursorOutputPauseMs = 500;
+bool cursorBlinkVisible(bool phaseOn, uint64_t nowMs, uint64_t lastOutputMs);
+
+// 鼠标上报列归一：点击落在宽字尾随格（width=0）时回退到 lead 列；越界钳制。
+int mouseReportColumn(const platform::TerminalCell* row, int cols, int col);
+
+// 三击整行末列：整行 = 终端列宽（frame.cols），无帧时回退可视列。
+int logicalLineLastColumn(int frameCols, int visibleCols);
+
+// 拖选越界方向：-1 上缘 / +1 下缘 / 0 界内；边缘自动滚动一步后的偏移。
+int dragEdgeDirection(int row, int viewRows);
+int edgeScrollOffset(int scrollOffset, int maxOffset, int edgeDir);
+
+// 回滚上界精确公式：sb + frame.rows - viewRows（不可为负）。窗口高于内容时为 0，
+// 不得再用 sb（否则回看可越过最后一行/空屏）。
+int maxScrollOffsetFor(int scrollbackCount, int frameRows, int viewRows);
+
+// 危险多行粘贴判定：≥3 行（含换行计数）需确认。
+bool pasteNeedsConfirm(const std::string& text);
+
 class TerminalPage {
 public:
     // 装配整页。onKeyBytes=键编码产物；onTextInput=IME 提交/粘贴；onCopyText=选区文本
@@ -88,13 +110,18 @@ public:
         onPanelResult_ = std::move(h);
     }
 
+    // 多行粘贴请求：≥3 行走确认卡；否则立即经 compose 注入的文本通道送达后端。
+    // 返回 false = 页面尚未装配文本通道（module 级 Ctrl+V 兜底直接写 PTY）。
+    bool requestPaste(const std::string& text);
+
     // M2 Task 3：会话关闭/退出确认（kind + 会话序号；ok=false 表示取消）
-    enum class ConfirmKind { None, QuitAll, CloseOne };
+    enum class ConfirmKind { None, QuitAll, CloseOne, PasteText };
     using ConfirmHandler = std::function<void(ConfirmKind, int, bool)>;
     void setConfirmHandler(ConfirmHandler h) { onConfirm_ = std::move(h); }
     void requestQuitConfirm();
     void requestCloseConfirm(int index);
     bool confirmOpen() const { return confirmKind_ != ConfirmKind::None; }
+    void cancelConfirm();
     // 关标签请求转交模块裁定（Running 才弹确认）
     void setCloseTabHandler(std::function<void(int)> h) { onCloseTab_ = std::move(h); }
 
@@ -202,6 +229,25 @@ private:
     int lastTabClickIndex_ = -1;
     int renamingTab_ = -1;
     std::string renameText_;
+    // 2026-12 终端体验批：光标/铃/粘贴/新输出
+    std::function<void(const std::string&, bool)> textSink_;  // 每帧由 compose 注入
+    std::string pendingPaste_;
+    int pendingPasteLines_ = 0;
+    uint64_t lastOutputSig_ = 0;
+    int lastOutputTitle_ = -1;
+    uint64_t lastOutputAtMs_ = 0;
+    bool newOutputPending_ = false;
+    int dragEdgeDir_ = 0;
+    std::chrono::steady_clock::time_point lastEdgeScrollAt_{};
+    uint64_t bellFlashUntilMs_ = 0;
+    int lastFrameRowsSeen_ = 0;  // reflow 侦测（与 controller 同口径：按行/列变化）
+    int lastFrameColsSeen_ = 0;
+    struct SessionWatch {
+        bool seen = false;
+        int state = 0;
+        uint32_t bells = 0;
+    };
+    std::unordered_map<int, SessionWatch> watched_;
     int ctxTab_ = -1;
     bool ctxTabMenuOpen_ = false;
     float ctxTabMenuX_ = 0.0f;
