@@ -59,3 +59,10 @@
 - **W3 OSC8：本批不做**（BUG-592 留池），避免把唯一一次全量拖成两次。
 - **打包 / 真机 UAT：仍阻塞**：`platform/macos/build-app.sh` 与 `platform/macos/Info.plist` 从未进 git（全历史零记录），本 checkout 缺失；可按 `docs/MACOS-APP-BUNDLE.md` + `/Applications/DevDesk.app`（12-10 旧包）重建，待授权。
 - **上游 PR #656**：OPEN/MERGEABLE，等待 review；合入后删本地 reflow 分叉。
+
+## 二次收口（2026-12-11 晚）
+
+- **W3 OSC8：完成**（`4d96b233`，BUG-592）：cell hyperlink id/URL 导出；悬停真实 URL + 提示卡、hover 每帧重验；点击用 OSC8 目标；无 OSC8 回落文本扫描。
+- **打包脚本：补回**（`9c797e8c`，BUG-595）：`platform/macos/{Info.plist,build-app.sh}` 从旧包与文档恢复，真实 `build/` 组装 + ad-hoc 签名验证通过；门禁内 bundle 维护链已跑通。
+- **门禁复跑：绿**（`77fdaf0f`，BUG-596）：doctest 2572（2563 passed / 0 failed / 9 skipped）；std include 927/927；Windows 交叉编译 483/483；探针 68/68。
+- **当前仅剩**：真机 UAT（打包脚本已恢复，可出包）、上游 PR #656 review、可选历史压平。真 shell 的 OSC133/OSC8 端到端与 Windows 运行期仍未验证。
