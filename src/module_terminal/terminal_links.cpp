@@ -295,4 +295,33 @@ const LinkSpan* linkAtColumn(const std::vector<LinkSpan>& links, int col) {
     return nullptr;
 }
 
+std::pair<int, int> hyperlinkRunBounds(const std::vector<uint16_t>& ids, int col) {
+    if (col < 0 || col >= static_cast<int>(ids.size()) || ids[static_cast<size_t>(col)] == 0) {
+        return {0, 0};
+    }
+    const uint16_t id = ids[static_cast<size_t>(col)];
+    int begin = col;
+    int end = col + 1;
+    while (begin > 0 && ids[static_cast<size_t>(begin - 1)] == id) --begin;
+    while (end < static_cast<int>(ids.size()) && ids[static_cast<size_t>(end)] == id) ++end;
+    return {begin, end};
+}
+
+std::string hyperlinkTooltipText(const std::string& url, std::size_t maxChars) {
+    std::size_t bytes = 0;
+    std::size_t chars = 0;
+    while (bytes < url.size() && chars < maxChars) {
+        const unsigned char c = static_cast<unsigned char>(url[bytes]);
+        std::size_t len = 1;
+        if ((c & 0xE0) == 0xC0) len = 2;
+        else if ((c & 0xF0) == 0xE0) len = 3;
+        else if ((c & 0xF8) == 0xF0) len = 4;
+        if (bytes + len > url.size()) len = 1;  // 尾部残缺字节按单字节吞掉，不越界
+        bytes += len;
+        ++chars;
+    }
+    if (bytes >= url.size()) return url;
+    return url.substr(0, bytes) + "…";
+}
+
 } // namespace terminal

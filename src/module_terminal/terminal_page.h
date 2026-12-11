@@ -275,6 +275,13 @@ private:
     bool linkHover_ = false;       // 悬停命中链接（下划线判据，跨帧）
     int hoverLinkRow_ = -1;        // 悬停命中的可视行/列（下划线绘制重算用）
     int hoverLinkCol_ = -1;
+    // 池 BUG-592：OSC 8 显式超链接悬停态（优先于文本扫描；空 url = 未命中）
+    std::string osc8HoverUrl_;
+    int osc8HoverRow_ = -1;
+    int osc8HoverCol_ = -1;
+    int osc8HoverBegin_ = 0;       // 悬停命中 run 的列区间 [begin,end)
+    int osc8HoverEnd_ = 0;
+    std::vector<uint16_t> hyperlinkIdScratch_;  // 行 id 读取复用缓冲
     // 选区文本签名：TUI 原地重绘（文档顶不动但内容变）时旧行列失效 → 清选区
     uint64_t lastSelSig_ = 0;
     bool hasSelSig_ = false;

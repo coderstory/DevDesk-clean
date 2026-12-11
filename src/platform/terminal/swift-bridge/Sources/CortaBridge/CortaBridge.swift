@@ -410,6 +410,31 @@ public final class CortaBridgeSession: @unchecked Sendable {
         return Int32(bytes.count)
     }
 
+    /// OSC 8 显式超链接：该 cell 的 URL（无链接/越界 = nil）。与快照同代际只读。
+    public func hyperlinkURL(row: Int32, column: Int32) -> String? {
+        let grid = snapshotForRead()
+        guard row >= 0, Int(row) < grid.rows, column >= 0, Int(column) < grid.columns else {
+            return nil
+        }
+        let id = grid[Int(row), Int(column)].hyperlink
+        guard !id.isNone else { return nil }
+        return grid.hyperlinks.url(for: id)
+    }
+
+    /// 屏上一行的 OSC 8 id 数组（0=无链接）：返回列数，越界/超容量 = 0。
+    public func rowHyperlinkIDs(
+        row: Int32, out: UnsafeMutablePointer<UInt16>, capacity: Int32
+    ) -> Int32 {
+        let grid = snapshotForRead()
+        guard row >= 0, Int(row) < grid.rows else { return 0 }
+        let cols = grid.columns
+        guard cols <= Int(capacity) else { return 0 }
+        for c in 0..<cols {
+            out[c] = grid[Int(row), c].hyperlink.rawValue
+        }
+        return Int32(cols)
+    }
+
     /// OSC 133 命令记录（旧→新）。capacity 不足返回 -1（不部分拷贝）。
     /// 三个可选字段用 Int32.min 哨兵；endRow 无值 = 仍在运行。
     public func commandRecords(_ out: UnsafeMutableRawPointer, capacity: Int32) -> Int32 {

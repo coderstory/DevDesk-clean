@@ -105,6 +105,10 @@ public:
     void commandRecords(std::vector<TerminalCommandRecord>& out);
     // 图片原始编码字节（PNG/JPEG/raw）。false = 无此图/桥不可用。
     bool imageBytes(uint32_t imageID, std::vector<uint8_t>& out);
+    // OSC 8 显式超链接：frameRow 屏上 0 基。url false=无链接/越界/桥不可用；
+    // rowHyperlinkIDs 恒清空 out 后填整行 id（0=无链接），false=越界/桥不可用。
+    bool hyperlinkAt(int32_t frameRow, int32_t column, std::string& url);
+    bool rowHyperlinkIDs(int32_t frameRow, std::vector<uint16_t>& out);
     bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd, std::string& out);
 
     // 鼠标上报（0 基行列，页面契约见 terminal_backend.h:74-92）。

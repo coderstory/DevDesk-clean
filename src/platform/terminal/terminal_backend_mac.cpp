@@ -118,6 +118,12 @@ public:
                        std::string& out) override {
         return s_->selectionText(rowStart, colStart, rowEnd, colEnd, out);
     }
+    bool hyperlinkAt(int frameRow, int column, std::string& url) override {
+        return s_->hyperlinkAt(frameRow, column, url);
+    }
+    bool rowHyperlinkIDs(int frameRow, std::vector<uint16_t>& out) override {
+        return s_->rowHyperlinkIDs(frameRow, out);
+    }
 
     // 鼠标上报：转发给 Swift 桥（Corta 只读状态给「是否要鼠标」，事件由桥按 SGR 编码
     // 写入 PTY）。只支持 SGR（?1006）：非 SGR 编码（X10 默认态 / UTF8 ?1005）暂不实现

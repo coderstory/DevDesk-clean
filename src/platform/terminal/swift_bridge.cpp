@@ -62,6 +62,19 @@ std::string encodeSgrMouse(int32_t code, int row, int col, bool releaseFinal) {
     return out;
 }
 
+// swift::String → std::string（C++ interop 无隐式转换：按 UTF-8 view 逐字节取）。
+std::string swiftStringToStd(const swift::String& s) {
+    const auto utf8 = s.getUtf8();
+    std::string out;
+    out.reserve(static_cast<size_t>(utf8.getCount()));
+    auto idx = utf8.getStartIndex();
+    for (swift::Int n = 0, count = utf8.getCount(); n < count; ++n) {
+        out.push_back(static_cast<char>(utf8[idx]));
+        idx = utf8.indexAfter(idx);
+    }
+    return out;
+}
+
 // 契约按钮号（terminal_backend.h:77）→ SGR Cb 低位：0/1/2 = 左/中/右；4/5 = 滚轮 64/65。
 // -1 = 未定义的按钮号（调用方丢弃）。
 int32_t sgrButtonCode(int button) {
@@ -106,6 +119,8 @@ struct SwiftBridgeSession::Impl {
     std::vector<uint8_t> imageBuf;
     // 命令记录镜像缓冲（Corta 默认容量 512，见 kMaxCommandRecords）。
     std::vector<CortaBridge::BridgeCommandRecord> commandRecordBuf;
+    // OSC 8 单行 id 镜像缓冲（固定 640 列上限，与 Swift BridgeLimits.maxCols 同值）
+    std::vector<uint16_t> linkIDBuf = std::vector<uint16_t>(kMaxCols, 0);
     bool resizeWarned = false;
     // 鼠标上报的按下配对与移动去重。SGR Cb 只有单按钮位（多键同时按下无编码），
     // 故按按钮逐个配对；release 只对「上报过的按下」发，避免应用卡在按下态。
@@ -467,6 +482,25 @@ bool SwiftBridgeSession::imageBytes(uint32_t imageID, std::vector<uint8_t>& out)
         imageID, impl_->imageBuf.data(), need);
     if (got != need) return false;
     out.assign(impl_->imageBuf.begin(), impl_->imageBuf.begin() + got);
+    return true;
+}
+
+bool SwiftBridgeSession::hyperlinkAt(int32_t frameRow, int32_t column, std::string& url) {
+    url.clear();
+    if (!impl_ || impl_->session.isNone()) return false;
+    const auto found = impl_->session.getSome().hyperlinkURL(frameRow, column);
+    if (found.isNone()) return false;
+    url = swiftStringToStd(found.getSome());
+    return !url.empty();
+}
+
+bool SwiftBridgeSession::rowHyperlinkIDs(int32_t frameRow, std::vector<uint16_t>& out) {
+    out.clear();
+    if (!impl_ || impl_->session.isNone()) return false;
+    const int32_t n = impl_->session.getSome().rowHyperlinkIDs(
+        frameRow, impl_->linkIDBuf.data(), static_cast<int32_t>(impl_->linkIDBuf.size()));
+    if (n <= 0) return false;
+    out.assign(impl_->linkIDBuf.begin(), impl_->linkIDBuf.begin() + n);
     return true;
 }
 

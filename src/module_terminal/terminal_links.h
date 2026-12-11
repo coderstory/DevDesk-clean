@@ -2,7 +2,9 @@
 // 列口径与 terminal_text_util 一致（ASCII 1 列、CJK/emoji 2 列）；目标为原文字节串。
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace terminal {
@@ -30,5 +32,12 @@ std::vector<LinkSpan> findLinks(const std::string& lineText);
 
 // 该列是否落在某个链接内（无则 nullptr）；区间为 [colBegin, colEnd)
 const LinkSpan* linkAtColumn(const std::vector<LinkSpan>& links, int col);
+
+// OSC 8 显式超链接：行内 id 数组中与 col 同一非零 id 的连续区间 [begin,end)。
+// col 越界 / ids[col]==0 → {0,0}（无链接）。跨行不合并（调用方按屏上行传入）。
+std::pair<int, int> hyperlinkRunBounds(const std::vector<uint16_t>& ids, int col);
+
+// 悬停提示文本：超 maxChars 个 UTF-8 码点即截断并追加 "…"（不切断多字节序列）。
+std::string hyperlinkTooltipText(const std::string& url, std::size_t maxChars = 60);
 
 } // namespace terminal

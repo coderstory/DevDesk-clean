@@ -780,6 +780,9 @@ GridLayout TerminalPage::compose(
         hasSelSig_ = false;
         linkHover_ = false;
         linkHoverHand_ = false;
+        osc8HoverUrl_.clear();
+        osc8HoverRow_ = -1;
+        osc8HoverCol_ = -1;
         newOutputPending_ = false;
         dragEdgeDir_ = 0;
         lastOutputAtMs_ = 0;
@@ -1370,6 +1373,40 @@ GridLayout TerminalPage::compose(
                             s->frame.cols, 0, s->frame.cols);
     };
 
+    // 可视行 → 屏幕帧行（回滚行 = -1）。OSC 8 id 只存在于当前屏，不回看。
+    auto frameRowAtVisibleRow = [ctrl, layout](int r) -> int {
+        Session* s = ctrl->active();
+        if (s == nullptr) return -1;
+        const int sbNow = ctrl->activeScrollbackCountCached();
+        const int totalNow = sbNow + s->frame.rows;
+        const int start = viewportStartLine(totalNow, layout.rows, s->scrollOffset);
+        const int fr = start + r - sbNow;
+        return fr >= 0 && fr < s->frame.rows ? fr : -1;
+    };
+
+    // OSC 8 命中：返回真实 URL（空=false）并回填 run 列区间。优先于文本扫描。
+    auto hyperlinkAtVisibleRow = [ctrl, this, frameRowAtVisibleRow](
+                                     int r, int col, std::string& url, int* runBegin,
+                                     int* runEnd) -> bool {
+        Session* s = ctrl->active();
+        if (s == nullptr || !s->handle || col < 0) return false;
+        const int fr = frameRowAtVisibleRow(r);
+        if (fr < 0) return false;
+        if (!s->handle->rowHyperlinkIDs(fr, hyperlinkIdScratch_)) return false;
+        if (col >= static_cast<int>(hyperlinkIdScratch_.size()) ||
+            hyperlinkIdScratch_[static_cast<size_t>(col)] == 0) {
+            return false;
+        }
+        std::string found;
+        if (!s->handle->hyperlinkAt(fr, col, found) || found.empty()) return false;
+        const auto run = hyperlinkRunBounds(hyperlinkIdScratch_, col);
+        if (run.second <= run.first) return false;
+        url = std::move(found);
+        if (runBegin != nullptr) *runBegin = run.first;
+        if (runEnd != nullptr) *runEnd = run.second;
+        return true;
+    };
+
     // 选区文本提取（P0）：两段映射的实现在 buildSelectionText（页面内复制与 module
     // Cmd+C 兜底同口径）；compose 期视口行列取本帧值。
     auto extractSelection = [ctrl, layout](TerminalInputRouter& input, std::string& out) -> bool {
@@ -1430,15 +1467,18 @@ GridLayout TerminalPage::compose(
                 .tabStop(false)
                 // M2 Task 8②：指针离开网格 → 撤销链接 Hand 判据（光标回 IBeam）
                 .onHover([this](bool hovered) {
-                    if (!hovered && (linkHoverHand_ || linkHover_)) {
+                    if (!hovered && (linkHoverHand_ || linkHover_ || !osc8HoverUrl_.empty())) {
                         linkHoverHand_ = false;
                         linkHover_ = false;
+                        osc8HoverUrl_.clear();
+                        osc8HoverRow_ = -1;
+                        osc8HoverCol_ = -1;
                         ::core::platform::requestUiUpdate();
                     }
                 })
                 .onPress([this, ctrl, toPage, rowOf, colOf, reportCellOf, copySelection,
-                          layout, lineTextAtVisibleRow](const eui::PointerEvent& e,
-                                                        const eui::Rect&) {
+                          layout, lineTextAtVisibleRow, hyperlinkAtVisibleRow](
+                             const eui::PointerEvent& e, const eui::Rect&) {
                     auto [lx, ly] = toPage(e);
                     const CellPos hit{rowOf(ly), colOf(lx)};
                     modShift_ = e.modifiers.shift;
@@ -1446,13 +1486,19 @@ GridLayout TerminalPage::compose(
                     hoverCol_ = hit.col;
                     dragEdgeDir_ = 0;
                     lastEdgeScrollAt_ = std::chrono::steady_clock::time_point{};
-                    // M2 Task 8①：Cmd/Ctrl+左键点链接 = 打开（命中即吞事件：不拖选、不报应用）
+                    // M2 Task 8①：Cmd/Ctrl+左键点链接 = 打开（命中即吞事件：不拖选、不报应用）。
+                    // 池 BUG-592：OSC 8 命中优先，真实 URL；无 OSC8 回落文本扫描。
                     if (e.modifiers.shortcut() && e.button == eui::PointerButton::Left &&
                         hit.row >= 0 && hit.row < layout.rows) {
-                        const std::vector<LinkSpan> links =
-                            findLinks(lineTextAtVisibleRow(hit.row));
-                        if (const LinkSpan* link = linkAtColumn(links, hit.col)) {
-                            const std::string target = link->target;
+                        std::string target;
+                        if (!hyperlinkAtVisibleRow(hit.row, hit.col, target, nullptr, nullptr)) {
+                            const std::vector<LinkSpan> links =
+                                findLinks(lineTextAtVisibleRow(hit.row));
+                            if (const LinkSpan* link = linkAtColumn(links, hit.col)) {
+                                target = link->target;
+                            }
+                        }
+                        if (!target.empty()) {
                             if (platform::file_open::openPathOrUrl(target).isFail()) {
                                 toast_.show("", "无法打开链接：" + target, true);
                             }
@@ -1513,26 +1559,45 @@ GridLayout TerminalPage::compose(
                     input_.press(hit);
                 })
                 .onMove([this, ctrl, toPage, rowOf, colOf, reportCellOf, layout,
-                         lineTextAtVisibleRow](const eui::PointerEvent& e, const eui::Rect&) {
+                         lineTextAtVisibleRow, hyperlinkAtVisibleRow](
+                            const eui::PointerEvent& e, const eui::Rect&) {
                     auto [lx, ly] = toPage(e);  // Move 已是逻辑，仅补页面原点（bug245）
                     const int row = rowOf(ly);
                     const int col = colOf(lx);
                     modShift_ = e.modifiers.shift;
                     hoverRow_ = row;
                     hoverCol_ = col;
-                    // M2 Task 8②：悬停链接 → 下划线；按住快捷修饰键 → Hand 光标
+                    // M2 Task 8②：悬停链接 → 下划线；按住快捷修饰键 → Hand 光标。
+                    // 池 BUG-592：OSC 8 命中优先（下划线盖整个 run、点击用真实 URL），
+                    // 无 OSC8 回落文本扫描（行为不变）。
                     bool hoverLink = false;
                     bool hand = false;
+                    std::string osc8Url;
+                    int osc8Begin = 0;
+                    int osc8End = 0;
                     if (row >= 0 && row < layout.rows) {
-                        const std::vector<LinkSpan> links =
-                            findLinks(lineTextAtVisibleRow(row));
-                        hoverLink = linkAtColumn(links, col) != nullptr;
-                        hand = hoverLink && e.modifiers.shortcut();
+                        bool osc8Hit = hyperlinkAtVisibleRow(row, col, osc8Url, &osc8Begin,
+                                                             &osc8End);
+                        if (!osc8Hit) {
+                            const std::vector<LinkSpan> links =
+                                findLinks(lineTextAtVisibleRow(row));
+                            hoverLink = linkAtColumn(links, col) != nullptr;
+                        }
+                        hand = (osc8Hit || hoverLink) && e.modifiers.shortcut();
                     }
-                    const bool hoverChanged = hoverLink != linkHover_;
-                    linkHover_ = hoverLink;
-                    hoverLinkRow_ = hoverLink ? row : -1;
-                    hoverLinkCol_ = hoverLink ? col : -1;
+                    const bool anyHover = hoverLink || !osc8Url.empty();
+                    const bool hoverChanged =
+                        anyHover != linkHover_ ||
+                        (anyHover && (row != hoverLinkRow_ || col != hoverLinkCol_)) ||
+                        osc8Url != osc8HoverUrl_;
+                    linkHover_ = anyHover;
+                    hoverLinkRow_ = anyHover ? row : -1;
+                    hoverLinkCol_ = anyHover ? col : -1;
+                    osc8HoverUrl_ = osc8Url;
+                    osc8HoverRow_ = osc8Url.empty() ? -1 : row;
+                    osc8HoverCol_ = osc8Url.empty() ? -1 : col;
+                    osc8HoverBegin_ = osc8Url.empty() ? 0 : osc8Begin;
+                    osc8HoverEnd_ = osc8Url.empty() ? 0 : osc8End;
                     if (hoverChanged || hand != linkHoverHand_) {
                         linkHoverHand_ = hand;
                         ::core::platform::requestUiUpdate();
@@ -1953,10 +2018,41 @@ GridLayout TerminalPage::compose(
                 }
             }
 
-            // 层 3.8：悬停链接下划线（1px，链接色）。命中区按当前帧文本重算——内容
-            // 变了就自然不画，绝不指向旧位置。
-            if (linkHover_ && hoverLinkRow_ >= 0 && hoverLinkRow_ < layout.rows &&
-                act != nullptr && layout.rows > 0) {
+            // 层 3.8：悬停链接下划线（1px，链接色）。OSC 8 命中优先，下划线盖整个 run；
+            // 无 OSC8 回落文本扫描（命中区按当前帧文本重算——内容变了就自然不画）。
+            // OSC8 命中每帧重验：滚动/原地重绘后 URL 或 run 变了立即更新或清除。
+            if (!osc8HoverUrl_.empty()) {
+                std::string liveUrl;
+                int liveBegin = 0;
+                int liveEnd = 0;
+                if (!hyperlinkAtVisibleRow(osc8HoverRow_, osc8HoverCol_, liveUrl, &liveBegin,
+                                          &liveEnd)) {
+                    osc8HoverUrl_.clear();
+                    osc8HoverRow_ = -1;
+                    osc8HoverCol_ = -1;
+                    linkHover_ = false;
+                    hoverLinkRow_ = -1;
+                    hoverLinkCol_ = -1;
+                } else {
+                    osc8HoverUrl_ = std::move(liveUrl);
+                    osc8HoverBegin_ = liveBegin;
+                    osc8HoverEnd_ = liveEnd;
+                }
+            }
+            if (!osc8HoverUrl_.empty() && osc8HoverRow_ >= 0 &&
+                osc8HoverRow_ < layout.rows && osc8HoverEnd_ > osc8HoverBegin_) {
+                const int begin = std::max(0, osc8HoverBegin_);
+                const int end = std::min(layout.cols, osc8HoverEnd_);
+                if (end > begin) {
+                    ui.rect("term.link.underline")
+                        .position(gridCellX(static_cast<float>(begin) * cellW),
+                                  gridTop + static_cast<float>(osc8HoverRow_) * cellH +
+                                      cellH - 1.0f)
+                        .size(static_cast<float>(end - begin) * cellW, 1.0f)
+                        .color(t.colors.primaryText);
+                }
+            } else if (linkHover_ && hoverLinkRow_ >= 0 && hoverLinkRow_ < layout.rows &&
+                       act != nullptr && layout.rows > 0) {
                 const int startLine =
                     viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 const int line = startLine + hoverLinkRow_;
@@ -1982,6 +2078,38 @@ GridLayout TerminalPage::compose(
                               1.0f)
                         .color(t.colors.primaryText);
                 }
+            }
+
+            // 层 3.9：OSC 8 悬停提示小卡（链接上方；越界自动翻到下方并夹在网格内）。
+            // 无事件处理器 = 不抢指针命中。
+            if (!osc8HoverUrl_.empty() && osc8HoverRow_ >= 0 &&
+                osc8HoverRow_ < layout.rows) {
+                const std::string tip = hyperlinkTooltipText(osc8HoverUrl_);
+                const float tipFont = core::theme::scaled(12.0f);
+                const float tipW =
+                    std::min(screen.width - 8.0f,
+                             ui_kit::cachedTextWidth(tip, tipFont, 400.0f) + 16.0f);
+                const float tipH = 22.0f;
+                const float rowTop = gridTop + static_cast<float>(osc8HoverRow_) * cellH;
+                float tipX = gridCellX(static_cast<float>(std::max(0, osc8HoverBegin_)) * cellW);
+                float tipY = rowTop - tipH - 4.0f;
+                if (tipY < gridTop + 2.0f) tipY = rowTop + cellH + 4.0f;
+                tipX = std::clamp(tipX, 4.0f, std::max(4.0f, screen.width - tipW - 4.0f));
+                tipY = std::clamp(tipY, gridTop + 2.0f,
+                                  std::max(gridTop + 2.0f, screen.height - tipH - 4.0f));
+                ui.rect("term.link.tip.bg")
+                    .position(tipX, tipY)
+                    .size(tipW, tipH)
+                    .radius(6.0f)
+                    .color(t.colors.surfaceElevated)
+                    .border(1.0f, t.colors.borderDefault);
+                ui.text("term.link.tip.text")
+                    .position(tipX + 8.0f, tipY)
+                    .size(std::max(0.0f, tipW - 16.0f), tipH)
+                    .text(tip)
+                    .fontSize(tipFont)
+                    .color(t.colors.textPrimary)
+                    .verticalAlign(eui::VerticalAlign::Center);
             }
 
             // 新输出角标（回看中输出到达）：点击回底。压在网格/选区之上、滚动条之下。

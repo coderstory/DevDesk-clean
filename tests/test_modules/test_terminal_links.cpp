@@ -301,3 +301,44 @@ REGISTER_TEST(terminalLinksFileLineExclusions,
     DOCTEST_CHECK_EQ(trailingColon[0].colEnd, 14);
     return true;
 })
+
+REGISTER_TEST(terminalHyperlinkRunBounds,
+              "terminal links: OSC8 run 区间（中间命中/首尾边界/全 0/越界）", {
+    const std::vector<uint16_t> ids = {0, 0, 7, 7, 7, 0, 9, 9, 0};
+    // 区间中间与两侧端点都展开到同一非零 id 的完整连续段
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 3) == std::make_pair(2, 5));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 2) == std::make_pair(2, 5));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 4) == std::make_pair(2, 5));
+    // 行首段 / 行尾段（无右侧邻居）
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds({5, 5, 0}, 0) == std::make_pair(0, 2));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 7) == std::make_pair(6, 8));
+    // 0 与非链接邻居 = 无链接；越界（负数/等于长度/空）同样无链接
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 5) == std::make_pair(0, 0));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 0) == std::make_pair(0, 0));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, -1) == std::make_pair(0, 0));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds(ids, 9) == std::make_pair(0, 0));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds({}, 0) == std::make_pair(0, 0));
+    DOCTEST_CHECK(terminal::hyperlinkRunBounds({0, 0, 0}, 1) == std::make_pair(0, 0));
+    return true;
+})
+
+REGISTER_TEST(terminalHyperlinkTooltipText,
+              "terminal links: 提示文本截断（≤60 码点 + 省略号，不切多字节）", {
+    // 超长 ASCII：恰好保留 60 个码点再追加省略号
+    const std::string longUrl = "https://example.com/" + std::string(80, 'a');
+    const std::string cut = terminal::hyperlinkTooltipText(longUrl);
+    DOCTEST_CHECK_EQ(cut.size(), static_cast<size_t>(60 + std::string("…").size()));
+    DOCTEST_CHECK_EQ(cut.substr(60), std::string("…"));
+    DOCTEST_CHECK_EQ(cut.substr(0, 60), longUrl.substr(0, 60));
+    // 恰好 60 码点 / 短文本 = 原样返回，不追加省略号
+    const std::string exact60(60, 'x');
+    DOCTEST_CHECK_EQ(terminal::hyperlinkTooltipText(exact60), exact60);
+    DOCTEST_CHECK_EQ(terminal::hyperlinkTooltipText("https://a.b/c"), std::string("https://a.b/c"));
+    // 多字节：每汉字 3 字节，截断点仍落在码点边界（60×3 字节 + "…"）
+    std::string cjk;
+    for (int i = 0; i < 70; ++i) cjk += "链";
+    const std::string cjkCut = terminal::hyperlinkTooltipText(cjk);
+    DOCTEST_CHECK_EQ(cjkCut.size(), static_cast<size_t>(60 * 3 + std::string("…").size()));
+    DOCTEST_CHECK_EQ(cjkCut.substr(0, 60 * 3), cjk.substr(0, 60 * 3));
+    return true;
+})
