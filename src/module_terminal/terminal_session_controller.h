@@ -3,6 +3,7 @@
 // 右邻优先激活（无右邻则左邻）；会话序号进程内递增不复用。
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -65,6 +66,7 @@ struct Session {
     int rows = 0;
     int cols = 0;
     int scrollOffset = 0;      // scrollback 回滚偏移（每会话记忆，0=贴底）
+    int lastScrollbackCount = 0; // 上帧 scrollback 行数（pollAll 增量锚定回看视口）
     float scrollRemainder = 0.0f;
     int titleNumber = 0;       // 「终端 N」，进程内递增不复用
     std::string title;         // 用户/网页改名（优先展示）；空 = 回落到 oscTitle / 「终端 N」
@@ -73,6 +75,10 @@ struct Session {
     std::string workDir;       // 当前目录：后端 OSC 7 / 内核查询上报优先，空 = 回落 startWorkDir
     std::chrono::steady_clock::time_point lastCwdPollAt{}; // 上次轮询 cwd 的时间戳（节流）
     uint32_t bells = 0;        // 未查看的 bell 次数（后台完成提示；切到该会话即清零）
+    // 后台建会话请求的身份与取消旗（worker 按 spawnId 只回填仍处 Starting 的会话；
+    // 关闭/重开同一序号时旧结果据此丢弃）
+    int pendingSpawnId = -1;
+    std::shared_ptr<std::atomic<bool>> spawnCancel;
 };
 
 class SessionController {
@@ -113,6 +119,8 @@ public:
     int activeIndex() const { return activeIndex_; }
     int count() const { return static_cast<int>(sessions_.size()); }
     bool empty() const { return sessions_.empty(); }
+    // TAB 拖拽稳定标识：序号进程内不复用，index 会随增删/排序漂移，拖拽起止用它查位。
+    int indexOfTitleNumber(int titleNumber) const;
 
     Session* active();
     const Session* active() const;
@@ -152,21 +160,26 @@ public:
 private:
     struct SpawnRequest {
         int titleNumber = 0;
+        int spawnId = -1;
         std::string shell;
         std::string workDir;
         int rows = 0;
         int cols = 0;
+        std::shared_ptr<std::atomic<bool>> cancel; // 关闭会话后置 true，worker 落地前丢弃
     };
     struct SpawnOutcome {
         int titleNumber = 0;
+        int spawnId = -1;
         std::unique_ptr<platform::TerminalSessionHandle> handle;
         std::string error;
     };
 
     int spawnInto_(Session& s);
-    // 慢段（可用性检查 + spawn）：不碰 Session，UI 线程与建会话 worker 都可调
+    // 慢段（可用性检查 + spawn）：不碰 Session，UI 线程与建会话 worker 都可调。
+    // cancel 非空且已置位时在真正 spawn 前返回失败（关闭会话不留下子进程）。
     core::Result<std::unique_ptr<platform::TerminalSessionHandle>> spawnHandle_(
-        const std::string& shell, const std::string& workDir, int rows, int cols);
+        const std::string& shell, const std::string& workDir, int rows, int cols,
+        const std::atomic<bool>* cancel = nullptr);
     // 快段：已 spawn 的句柄接入会话（唤醒/回滚上限/状态迁移）。仅 UI 线程调
     void installHandle_(Session& s, std::unique_ptr<platform::TerminalSessionHandle> handle,
                         int scrollback);
@@ -178,6 +191,7 @@ private:
     std::vector<Session> sessions_;
     int activeIndex_ = -1;
     int nextTitleNumber_ = 1;
+    int nextSpawnId_ = 1;
     int titleRevision_ = 0;  // 改名代数（终端页标题缓存失效信号）
     // 新会话参数（need250 面板写、spawnInto_ 消费）
     std::string newSessionShell_;

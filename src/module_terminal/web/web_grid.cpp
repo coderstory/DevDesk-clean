@@ -223,6 +223,11 @@ void WebGridEncoder::reset() {
     prevRows_ = -1;
     prevCols_ = -1;
     prevDark_ = false;
+    prevGeneration_ = -1;
+    prevScrollOffset_ = 0;
+    prevCursorRow_ = 0;
+    prevCursorCol_ = 0;
+    prevCursorVisible_ = false;
     prevHashes_.clear();
 }
 
@@ -238,6 +243,19 @@ WebFrame WebGridEncoder::encode(const platform::TerminalFrame& frame, int genera
     out.header.scrollOffset = scrollOffset;
     out.header.scrollbackCount = scrollbackCount;
     out.header.generation = static_cast<uint32_t>(std::max(generation, 0));
+
+    // 全等短路：generation 不变 = 会话内容未变，免逐行哈希与 run 编码，直接空帧。
+    // 光标/视口/主题参与比较：同一 generation 下这些头字段可能单独变化（滚动/失焦）。
+    const bool unchanged =
+        havePrev_ && generation == prevGeneration_ && scrollOffset == prevScrollOffset_ &&
+        out.header.cursorRow == prevCursorRow_ && out.header.cursorCol == prevCursorCol_ &&
+        cursorVisible == prevCursorVisible_ && frame.rows == prevRows_ &&
+        frame.cols == prevCols_ && darkTheme == prevDark_;
+    if (unchanged) {
+        out.header.full = false;
+        out.bytes = encodeWebFrame(out);
+        return out;
+    }
 
     const bool dimsChanged = !havePrev_ || frame.rows != prevRows_ || frame.cols != prevCols_;
     const bool themeChanged = havePrev_ && darkTheme != prevDark_;
@@ -260,7 +278,8 @@ WebFrame WebGridEncoder::encode(const platform::TerminalFrame& frame, int genera
     }
 
     // 超上限降级：整帧回退纯文本行（默认前景、单 run/行），记一次 WARN。
-    size_t size = encodeWebFrame(out).size();
+    out.bytes = encodeWebFrame(out);
+    size_t size = out.bytes.size();
     if (size > kGridMaxFrameBytes) {
         WebFrame plain;
         plain.header = out.header;
@@ -292,14 +311,20 @@ WebFrame WebGridEncoder::encode(const platform::TerminalFrame& frame, int genera
         }
         LOG_WARN("Terminal web: 网格帧超过 256KB，降级纯文本行（" + std::to_string(size) +
                  " bytes）");
+        plain.bytes = encodeWebFrame(plain);
+        size = plain.bytes.size();
         out = std::move(plain);
-        size = encodeWebFrame(out).size();
     }
     (void)size;
 
     prevRows_ = frame.rows;
     prevCols_ = frame.cols;
     prevDark_ = darkTheme;
+    prevGeneration_ = generation;
+    prevScrollOffset_ = scrollOffset;
+    prevCursorRow_ = out.header.cursorRow;
+    prevCursorCol_ = out.header.cursorCol;
+    prevCursorVisible_ = cursorVisible;
     prevHashes_ = std::move(hashes);
     havePrev_ = true;
     return out;

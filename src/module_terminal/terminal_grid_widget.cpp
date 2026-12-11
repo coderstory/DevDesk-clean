@@ -5,14 +5,11 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <functional>
 #include <unordered_map>
 #include <utility>
 
-#include "core/logging.h"
 #include "core/render/text.h"
-#include "core/theme.h"
 
 namespace terminal {
 
@@ -257,6 +254,12 @@ core::Color paletteDefaultBg(bool darkTheme) {
 core::Color paletteDefaultFg(bool darkTheme) {
     return darkTheme ? hexRGB(0xFAF9F5) : hexRGB(0x1F2937);
 }
+core::Color paletteDim(bool darkTheme) {
+    return darkTheme ? hexRGB(0x9A948A) : hexRGB(0x6B6D80);
+}
+core::Color paletteCursor(bool darkTheme) {
+    return darkTheme ? hexRGB(0x36D399) : hexRGB(0x157E4E);
+}
 
 namespace {
 uint32_t rgbaOf(const Color& c) {
@@ -293,6 +296,26 @@ CellColor decodeCellColor(uint32_t raw, bool darkTheme, bool isForeground) {
     // 未知 kind：按默认色降级，不引入越界读。
     if (!isForeground) return {0u, true};
     return {rgbaOf(ansiIndexedColor(7, darkTheme)), true};
+}
+
+RunPaint runPaint(const platform::TerminalCell& cell, bool darkTheme,
+                  const core::Color& defaultFg, const core::Color& canvasBg) {
+    RunPaint p;
+    const CellColor f = decodeCellColor(cell.fg, darkTheme, true);
+    const core::Color fg = f.isDefault ? defaultFg : colorFromRgba(f.rgba);
+    const CellColor b = decodeCellColor(cell.bg, darkTheme, false);
+    if (cell.attrs & kAttrReverse) {
+        // 反显：字形吃原本的背景（默认底→画布底），底色吃原本的前景。
+        p.bg = fg;
+        p.drawBg = true;
+        p.fg = b.isDefault ? canvasBg : colorFromRgba(b.rgba);
+    } else {
+        p.fg = fg;
+    }
+    p.bold = (cell.attrs & kAttrBold) != 0;
+    p.underline = (cell.attrs & kAttrUnderline) != 0;
+    p.drawGlyph = (cell.attrs & kAttrInvisible) == 0;
+    return p;
 }
 
 std::vector<BgRun> bgRuns(const platform::TerminalCell* row, int cols, bool darkTheme) {
@@ -338,6 +361,8 @@ std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool da
             continue;
         }
         const uint32_t fg = c.fg;
+        const uint32_t bg = c.bg;  // 反显格的字形色取自 bg，必须同进切分键
+        const uint16_t attrs = c.attrs;
         const int start = i;
         Color color = ansiIndexedColor(7, darkTheme);
         bool defaultColor = (fg >> kKindShift) == 0;
@@ -364,12 +389,16 @@ std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool da
             if (row[j].cp == 0 && row[j].width == 0) { j++; continue; }  // 宽字占位：跟随 lead
             if (row[j].cp == 0) break;   // 真空白 cell：切断（既有契约）
             if (row[j].fg != fg) break;  // 换色：切断
+            if (row[j].attrs != attrs) break;  // 样式位不同：不能并段（粗体/反显/不可见）
+            // 反显格的字形色 = bg（runPaint 只取首格），bg 异色必须断开。
+            if ((attrs & kAttrReverse) && row[j].bg != bg) break;
             j++;
         }
         RowRun r;
         r.colBegin = start;
         r.colEnd = j;
         r.color = color;
+        r.attrs = attrs;
         r.defaultColor = defaultColor;
         runs.push_back(r);
         i = j;
@@ -410,16 +439,7 @@ std::vector<TextSegment> textSegments(const platform::TerminalCell* row, int col
     return out;
 }
 
-// CellTrace（bug244 临时诊断）：该行是否含 CJK/框线等非 ASCII（>0x7F）
-bool rowTraceWorthy(const platform::TerminalCell* row, int cols) {
-    for (int c = 0; c < cols; c++) {
-        if (row[c].cp > 0x7F) return true;
-    }
-    return false;
-}
-
-namespace {
-// bug#598：文本段测宽缓存（两代替换、容量封顶）。屏上没变的行逐帧原样重排，同一文本段
+namespace { // bug#598：文本段测宽缓存（两代替换、容量封顶）。屏上没变的行逐帧原样重排，同一文本段
 // 每帧重测是纯浪费（一次 shaping 远贵于建一个节点）。键空间无界（滚动输出不断换行），
 // ui_kit「128 条满则整体清空」会把常驻行一起清掉，故这里分两代：当前代满 → 整体降为
 // 旧代，旧代里仍被量到的键迁回当前代，没再被量的随下一次换代出局。上限取「一屏内不同
@@ -428,19 +448,24 @@ namespace {
 constexpr std::size_t kSegmentWidthCacheCap = 4096;
 
 float cachedSegmentWidth(const std::string& text, const std::string& fontFamily,
-                         float fontSize) {
+                         float fontSize, int fontWeight) {
     struct Cache {
         std::unordered_map<std::string, float> cur;
         std::unordered_map<std::string, float> prev;
         std::string family;
         float size = 0.0f;
+        int weight = 400;
     };
-    static Cache c;
-    if (c.family != fontFamily || c.size != fontSize) { // 字体/字号变了：旧值全废
+    // 两档（常规/粗体）各自一套缓存：粗体 advance 与常规不同，并一套会串字距。
+    static Cache caches[2];
+    Cache& c = caches[fontWeight >= 600 ? 1 : 0];
+    const int weight = fontWeight >= 600 ? 700 : 400;
+    if (c.family != fontFamily || c.size != fontSize || c.weight != weight) {
         c.cur.clear();
         c.prev.clear();
         c.family = fontFamily;
         c.size = fontSize;
+        c.weight = weight;
     }
     auto it = c.cur.find(text);
     if (it != c.cur.end()) return it->second;
@@ -448,7 +473,7 @@ float cachedSegmentWidth(const std::string& text, const std::string& fontFamily,
     const bool fromPrev = it != c.prev.end();
     const float w = fromPrev
                         ? it->second
-                        : core::TextPrimitive::measureTextWidth(text, fontFamily, fontSize, 400);
+                        : core::TextPrimitive::measureTextWidth(text, fontFamily, fontSize, weight);
     if (c.cur.size() >= kSegmentWidthCacheCap) c.prev = std::move(c.cur);
     c.cur.emplace(text, w);
     return w;
@@ -456,7 +481,7 @@ float cachedSegmentWidth(const std::string& text, const std::string& fontFamily,
 } // namespace
 
 float segmentLetterSpacing(const std::string& text, float span, const std::string& fontFamily,
-                           float fontSize) {
+                           float fontSize, int fontWeight) {
     int glyphs = 0;
     bool nonAscii = false;
     for (char ch : text) {
@@ -466,7 +491,7 @@ float segmentLetterSpacing(const std::string& text, float span, const std::strin
     }
     // 纯 ASCII 段零测量：等宽字体下 advance 本就贴格，且这是绝大多数行。
     if (!nonAscii || glyphs == 0) return 0.0f;
-    const float gap = span - cachedSegmentWidth(text, fontFamily, fontSize);
+    const float gap = span - cachedSegmentWidth(text, fontFamily, fontSize, fontWeight);
     return (gap > 0.5f || gap < -0.5f) ? gap / static_cast<float>(glyphs) : 0.0f;
 }
 
@@ -507,10 +532,10 @@ float cellSpanOf(const platform::TerminalCell* row, int cols, int colBegin, int 
 void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& frame,
                                  int scrollbackCount, int scrollOffset, float availW,
                                  float availH, bool darkTheme, const core::Color& defaultFg,
+                                 const core::Color& dimFg, const core::Color& canvasBg,
                                  const TerminalCellMetrics& metrics,
                                  const std::function<bool(int, std::string&)>& scrollbackLine,
                                  GridLayout& out) {
-    const auto& t = core::theme::current();
     // 真实度量（need241）；查询失败 metrics 内含估算回落值，布局恒可用
     const float cellH = metrics.cellH;
     const float cellW = metrics.cellW;
@@ -570,7 +595,7 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                         .text(text)
                         .fontFamily(fontFamily_)
                         .fontSize(fontSize_)
-                        .color(t.colors.textSecondary)
+                        .color(dimFg)
                         .build();
                     return;
                 }
@@ -592,7 +617,7 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                 // fallback 字形 advance 不参与布局（列宽恒 cellW / CJK=2×cellW，
                 // 设计 §4.3，cellXOf 口径见下）。
                 const auto emitTextSegment = [&](int colBegin, int colEnd,
-                                                 const core::Color& segColor) {
+                                                 const core::Color& segColor, int weight) {
                     if (colEnd <= colBegin) return;
                     const float x = cellXOf(cells, drawCols, colBegin, cellW);
                     const float span = cellSpanOf(cells, drawCols, colBegin, colEnd, cellW);
@@ -601,49 +626,60 @@ void TerminalGridWidget::compose(eui::Ui& ui, const platform::TerminalFrame& fra
                     if (text.empty()) return;
                     // bug516 ②：段内字形按字体真实 advance 流排 ≠ 网格列宽 → 段右缘与
                     // cellXOf(colEnd) 错位、光标前留缝。用字距把差值均摊到每个字形（可负）。
-                    const float letterSpacing = segmentLetterSpacing(text, span, fontFamily_, fontSize_);
-                    // CellTrace（bug244 临时诊断，总量≤60 条）：含 CJK/框线行逐段
-                    // 对照——x/advance/segW/width 四值区分取整累积/非等宽回退/宽字折算
-                    static int cellTraceN = 0;
-                    if (cellTraceN < 60 && rowTraceWorthy(cells, drawCols)) {
-                        int units = 0;
-                        for (int c = colBegin; c < colEnd; c++) {
-                            units += std::max(0, static_cast<int>(cells[c].width));
-                        }
-                        const float adv = core::TextPrimitive::measureTextWidth(
-                            text, fontFamily_, fontSize_, 400);
-                        char line[224];
-                        std::snprintf(line, sizeof(line),
-                                      "CellTrace: col=%d x=%.1f cellW=%.2f advance=%.2f "
-                                      "runW=%.1f width=%d",
-                                      colBegin, static_cast<double>(x),
-                                      static_cast<double>(cellW), static_cast<double>(adv),
-                                      static_cast<double>(w), units);
-                        LOG_INFO(line);
-                        cellTraceN++;
-                    }
+                    const float letterSpacing =
+                        segmentLetterSpacing(text, span, fontFamily_, fontSize_, weight);
                     ui.text(id + ".run." + std::to_string(colBegin))
                         .position(x, 0.0f)
                         .size(w, cellH)
                         .text(text)
                         .fontFamily(fontFamily_)
                         .fontSize(fontSize_)
+                        .fontWeight(weight)
                         .color(segColor)
                         .letterSpacing(letterSpacing)
                         .build();
                 };
                 for (const RowRun& r : rowRuns(cells, drawCols, darkTheme)) {
-                    const core::Color segColor = r.defaultColor ? defaultFg : r.color;
-                    // 框线/块字符段拆分（bug244 ①）：矢量自绘码点从文本 run 中切出，
-                    // 逐格矩形精确填充（宽度精确=cellW/2cellW，不走字体字形）
-                    for (const TextSegment& seg : textSegments(cells, r.colBegin, r.colEnd)) {
-                        emitTextSegment(seg.colBegin, seg.colEnd, segColor);
+                    // attrs 已进切分键：整段样式一致，取段首格解算。
+                    const RunPaint paint =
+                        runPaint(cells[r.colBegin], darkTheme, defaultFg, canvasBg);
+                    if (paint.drawBg) {
+                        // 反显底色（其余底色由 bgRuns 承担）。默认前景反显也要画，
+                        // 故不能只靠 bgRuns（它把默认底当透明跳过）。
+                        ui.rect(id + ".rv." + std::to_string(r.colBegin))
+                            .position(cellXOf(cells, drawCols, r.colBegin, cellW), 0.0f)
+                            .size(std::max(cellSpanOf(cells, drawCols, r.colBegin, r.colEnd,
+                                                      cellW),
+                                           1.0f),
+                                  cellH)
+                            .color(paint.bg)
+                            .build();
                     }
-                    for (int c = r.colBegin; c < r.colEnd; c++) {
-                        if (!isVectorGlyphCp(cells[c].cp)) continue;
-                        drawVectorGlyph(ui, id + ".bx." + std::to_string(c),
-                                        cellXOf(cells, drawCols, c, cellW), 0.0f, cellW,
-                                        cellH, cells[c].cp, segColor);
+                    const int weight = paint.bold ? 700 : 400;
+                    if (paint.drawGlyph) {
+                        // 框线/块字符段拆分（bug244 ①）：矢量自绘码点从文本 run 中切出，
+                        // 逐格矩形精确填充（宽度精确=cellW/2cellW，不走字体字形）
+                        for (const TextSegment& seg :
+                             textSegments(cells, r.colBegin, r.colEnd)) {
+                            emitTextSegment(seg.colBegin, seg.colEnd, paint.fg, weight);
+                        }
+                        for (int c = r.colBegin; c < r.colEnd; c++) {
+                            if (!isVectorGlyphCp(cells[c].cp)) continue;
+                            drawVectorGlyph(ui, id + ".bx." + std::to_string(c),
+                                            cellXOf(cells, drawCols, c, cellW), 0.0f, cellW,
+                                            cellH, cells[c].cp, paint.fg);
+                        }
+                    }
+                    if (paint.underline && paint.drawGlyph) {
+                        ui.rect(id + ".ul." + std::to_string(r.colBegin))
+                            .position(cellXOf(cells, drawCols, r.colBegin, cellW),
+                                      cellH - 2.0f)
+                            .size(std::max(cellSpanOf(cells, drawCols, r.colBegin, r.colEnd,
+                                                      cellW),
+                                           1.0f),
+                                  1.0f)
+                            .color(paint.fg)
+                            .build();
                     }
                 }
             })

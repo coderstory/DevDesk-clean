@@ -4,6 +4,7 @@
 #include "web_session_bridge.h"
 
 #include "module_terminal/terminal_session_controller.h"
+#include "module_terminal/terminal_settings.h"
 
 #include "platform/http_server.h"
 #include "platform/json.h"
@@ -12,6 +13,7 @@
 
 #include "core/logging.h"
 #include "core/secrets_store.h"
+#include "core/theme.h"
 
 #include "web_routes.h"
 #include "qr/qr_encode.h"
@@ -129,6 +131,15 @@ bool canEnterDirectory(const std::string& dir) {
     return !ec;
 }
 
+// 服务端唯一 palette dark 判定（与桌面 terminal_page 同一函数）：前端不再自猜。
+bool resolvePaletteDark(const std::string& colorMode, const std::string& palette) {
+    const auto mode = colorMode == "independent" ? ::terminal::TerminalColorMode::Independent
+                                                 : ::terminal::TerminalColorMode::FollowApp;
+    const auto pal = palette == "dark" ? ::terminal::TerminalColorPalette::Dark
+                                       : ::terminal::TerminalColorPalette::Light;
+    return ::terminal::gridPaletteDark(core::theme::current().isDark, mode, pal);
+}
+
 // 按 UTF-8 字符数截断（tab 改名上限 32 字符，不切半字符）。
 std::string clampUtf8Chars(const std::string& in, std::size_t maxChars) {
     std::size_t chars = 0;
@@ -159,6 +170,9 @@ std::string WebTerminalService::settingsErrorReasonForTest(const std::string& di
 WebTerminalService::WebTerminalService()
     : devConfig_(readDevEntryConfig()),
       gridEncoder_(std::make_unique<::terminal::web::WebGridEncoder>()) {
+    paletteDark_ = ::terminal::gridPaletteDark(
+        core::theme::current().isDark, ::terminal::TerminalColorMode::FollowApp,
+        ::terminal::TerminalColorPalette::Light);
     // 票据落地：重启后浏览器凭本地票据免登录（P0-2 持久化）。损坏文件解析为空表。
     tickets_ = TicketStore::loadFromFile(core::paths::appDataDir() / "web_tickets.dat");
     // need#583 追加：已绑定态从 app_secrets 装载（重启后验证器条目不作废、
@@ -436,12 +450,14 @@ core::Result<void> WebTerminalService::writeSettings(const core::TerminalSetting
         if (patch.palette) settings_.palette = *patch.palette;
         if (patch.shell) settings_.shell = *patch.shell;
         if (patch.startupDir) settings_.startupDir = *patch.startupDir;
+        paletteDark_ = resolvePaletteDark(settings_.colorMode, settings_.palette);
     }
     if (settingsPersist_) {
         auto persisted = settingsPersist_(patch);
         if (!persisted.isOk()) {
             std::lock_guard<std::mutex> lock(mutex_);
             settings_ = before;  // 落库失败回滚内存值（单一真源不漂移）
+            paletteDark_ = resolvePaletteDark(settings_.colorMode, settings_.palette);
             return core::Result<void>::fail(core::ErrorCode::FileWriteFailed, "persist failed");
         }
     }
@@ -503,7 +519,7 @@ core::WebAccessSnapshot WebTerminalService::snapshotLocked() const {
     return snap;
 }
 
-std::string WebTerminalService::settingsJsonLocked() const {
+platform::json::JsonObject WebTerminalService::settingsJsonObjectLocked() const {
     JsonObject obj;
     obj.set("fontFamily", JsonValue(settings_.fontFamily));
     obj.set("fontSize", JsonValue(settings_.fontSize));
@@ -511,7 +527,12 @@ std::string WebTerminalService::settingsJsonLocked() const {
     obj.set("palette", JsonValue(settings_.palette));
     obj.set("shell", JsonValue(settings_.shell));
     obj.set("startupDir", JsonValue(settings_.startupDir));
-    return stringifyOr(JsonValue(obj), "{}");
+    obj.set("dark", JsonValue(paletteDark_));
+    return obj;
+}
+
+std::string WebTerminalService::settingsJsonLocked() const {
+    return stringifyOr(JsonValue(settingsJsonObjectLocked()), "{}");
 }
 
 void WebTerminalService::replyJson(platform::http::ResponseWriter& rw, int status,
@@ -765,14 +786,7 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
         out.set("online", JsonValue(static_cast<int>(sessions_.authenticatedCount())));
         std::lock_guard<std::mutex> lock(mutex_);
         out.set("port", JsonValue(port_));
-        JsonObject st;
-        st.set("fontFamily", JsonValue(settings_.fontFamily));
-        st.set("fontSize", JsonValue(settings_.fontSize));
-        st.set("colorMode", JsonValue(settings_.colorMode));
-        st.set("palette", JsonValue(settings_.palette));
-        st.set("shell", JsonValue(settings_.shell));
-        st.set("startupDir", JsonValue(settings_.startupDir));
-        out.set("settings", JsonValue(st));
+        out.set("settings", JsonValue(settingsJsonObjectLocked()));
         return makeInner(200, JsonValue(out));
     }
     if (message == "stream.ticket") {
@@ -869,7 +883,13 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
             return makeInnerError(503, "queue_full");
         }
         JsonObject out;
-        auto parsedTabs = platform::json::parse(tabSnapshotJson_);
+        // tabSnapshotJson_ 由 UI 线程改写：HTTP 线程必须锁内拷副本再 parse。
+        std::string snapshot;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            snapshot = tabSnapshotJson_;
+        }
+        auto parsedTabs = platform::json::parse(snapshot);
         if (parsedTabs.isOk() && parsedTabs.value().isObject()) {
             out = parsedTabs.value().asObject();
         }
@@ -886,14 +906,7 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
     if (message == "settings.get") {
         if (!requireTicket()) return makeInnerError(401, "bad_ticket");
         std::lock_guard<std::mutex> lock(mutex_);
-        JsonObject st;
-        st.set("fontFamily", JsonValue(settings_.fontFamily));
-        st.set("fontSize", JsonValue(settings_.fontSize));
-        st.set("colorMode", JsonValue(settings_.colorMode));
-        st.set("palette", JsonValue(settings_.palette));
-        st.set("shell", JsonValue(settings_.shell));
-        st.set("startupDir", JsonValue(settings_.startupDir));
-        return makeInner(200, JsonValue(st));
+        return makeInner(200, JsonValue(settingsJsonObjectLocked()));
     }
     if (message == "settings.set") {
         if (!requireTicket()) return makeInnerError(401, "bad_ticket");
@@ -949,7 +962,15 @@ std::string WebTerminalService::dispatchInner(const std::shared_ptr<CryptoSessio
                 out.set("retryAfter", JsonValue(retryAfter));
                 return stringifyOr(JsonValue(out), "{\"s\":429,\"e\":\"locked\"}");
             }
-            if (totpSecret_.empty() || !verifyTotp(totpSecret_, codeValue.asString(), now)) {
+            // totpSecret_ 由 refreshToken/revokeBinding 在锁内清空：验证码必须在锁内拷
+            // secret 再验，锁外读会与 clear 竞争（P0）。
+            std::vector<std::uint8_t> totpSecret;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                totpSecret = totpSecret_;
+            }
+            if (totpSecret.empty() ||
+                !verifyTotp(totpSecret, codeValue.asString(), now)) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 loginLockout_.recordFailure(clientAddress, now);
                 if (loginFailures_.size() > 256) {
@@ -1224,6 +1245,8 @@ void WebTerminalService::tick() {
     sessions_.prune(nowSec());
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        // 跟随应用主题切换（followApp）：暗/亮只在 UI 线程判定，随帧与设置下发。
+        paletteDark_ = resolvePaletteDark(settings_.colorMode, settings_.palette);
         if (desktopRestarted_ && controller_->count() > 0) desktopRestarted_ = false;
         if (nowSec() - lastHostRefresh_ > 30) {
             lastHostRefresh_ = nowSec();
@@ -1372,6 +1395,13 @@ void WebTerminalService::publishFrame() {
     }
     const ::terminal::Session* session = controller_->active();
     if (session == nullptr) return;
+    // 切 tab = 换会话：编码器行哈希基准必须重置，否则增量 merge 会把旧会话内容混进来。
+    const int activeIndex = controller_->activeIndex();
+    if (session->titleNumber != lastActiveTitleNumber_ || activeIndex != lastActiveIndex_) {
+        lastActiveTitleNumber_ = session->titleNumber;
+        lastActiveIndex_ = activeIndex;
+        forceFull_.store(true);
+    }
     if (forceFull_.exchange(false)) {
         gridEncoder_->reset();
         gridCursorValid_ = false;
@@ -1379,7 +1409,7 @@ void WebTerminalService::publishFrame() {
     bool dark = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        dark = settings_.palette == "dark";
+        dark = paletteDark_;
     }
     auto frame = gridEncoder_->encode(session->frame, session->lastGeneration,
                                       session->scrollOffset, controller_->activeScrollbackCount(),
@@ -1391,9 +1421,10 @@ void WebTerminalService::publishFrame() {
     gridCursorValid_ = true;
     gridLastCursorRow_ = frame.header.cursorRow;
     gridLastCursorCol_ = frame.header.cursorCol;
-    const auto bytes = ::terminal::web::encodeWebFrame(frame);
-    const std::string b64 = wc::base64UrlEncode(bytes);
-    bridge_.publish(frame.header.full ? "full" : "rows", "{\"f\":\"" + b64 + "\"}");
+    const std::string b64 = wc::base64UrlEncode(frame.bytes);
+    // d = 服务端判定 dark：前端 setPalette 跟随，不再自己按 colorMode 猜。
+    bridge_.publish(frame.header.full ? "full" : "rows",
+                    "{\"f\":\"" + b64 + "\",\"d\":" + (dark ? "1" : "0") + "}");
 }
 
 void WebTerminalService::setCommandHandler(std::function<void(const std::string&)> handler) {
@@ -1494,6 +1525,7 @@ void WebTerminalService::seedSettings(const std::string& fontFamily, int fontSiz
     settings_.palette = palette;
     settings_.shell = shell;
     settings_.startupDir = startupDir;
+    paletteDark_ = resolvePaletteDark(settings_.colorMode, settings_.palette);
     settingsSeeded_ = true;
 }
 

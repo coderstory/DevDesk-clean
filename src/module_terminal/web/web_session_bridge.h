@@ -5,6 +5,7 @@
 // 本类不碰 HTTP/加密（W3 服务直接消费事件与快照）。
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -86,10 +87,11 @@ public:
     bool webResize(int rows, int cols, int* appliedRows = nullptr, int* appliedCols = nullptr);
     // 桌面 resize 前上报（module compose 调），最后网页订阅退出时恢复到最近桌面尺寸。
     void observeDesktopResize(int rows, int cols);
-    // 网页订阅计数（W3 SSE 订阅增减调）；最后一个退出时恢复桌面尺寸。
+    // 网页订阅计数（W3 SSE 订阅增减调，HTTP 线程）；仅原子计数，不碰 UI 线程状态。
+    // 最后一个退出时只置恢复请求，尺寸恢复在 UI tick 的 pollStates 执行（P0-A）。
     void addSubscriber();
     void removeSubscriber();
-    int subscriberCount() const { return subscribers_; }
+    int subscriberCount() const { return subscribers_.load(); }
 
     // ---- 设置单一真源（网页 settings.set 与桌面面板「完成」同一入口） ----
     core::Result<void> writeSettings(const TerminalSettings& next);
@@ -105,12 +107,15 @@ private:
     Listener listener_;
 
     // 桌面尺寸记忆：网页接管前的最近桌面行列，最后一个订阅退出时恢复。
+    // 下列尺寸态全部只在 UI 线程读写。
     bool desktopSizeValid_ = false;
     int desktopRows_ = 0;
     int desktopCols_ = 0;
     bool webSizeApplied_ = false;
-    bool pendingDesktopRestore_ = false;  // 订阅清零：恢复桌面尺寸延到 UI tick（P0-A）
-    int subscribers_ = 0;
+    bool pendingDesktopRestore_ = false;  // UI tick 待执行的桌面尺寸恢复（P0-A）
+    // HTTP 线程只碰这两个原子：订阅计数 + 「订阅归零」请求；不直接读写上面的尺寸态。
+    std::atomic<int> subscribers_{0};
+    std::atomic<bool> restoreRequested_{false};
 
     // 退出/失败态变化采样：titleNumber 稳定（关闭会移 index，不用 index 当键）。
     std::map<int, SessionState> lastState_;

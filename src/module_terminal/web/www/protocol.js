@@ -267,7 +267,7 @@
     this.scrollback = [];
     this.settings = {
       font: 'builtin', fontSize: 13, colorMode: 'follow', palette: 'dark',
-      shell: DEFAULT_SHELL, startupDir: ''
+      shell: DEFAULT_SHELL, startupDir: '', dark: true
     };
     this._rcTimer = null; this._rcAttempts = 0;
   }
@@ -382,7 +382,7 @@
   /* ---------- RealClient（真实服务；与 MockClient 同契约形状） ---------- */
   var DEFAULT_SETTINGS = {
     fontFamily: 'builtin', fontSize: 13, colorMode: 'follow', palette: 'dark',
-    shell: DEFAULT_SHELL, startupDir: ''
+    shell: DEFAULT_SHELL, startupDir: '', dark: true
   };
   var BACKOFF_MS = [1000, 2000, 4000, 8000, 10000];
   var TICKET_KEY = 'devdesk.web.ticket';
@@ -849,6 +849,8 @@
               cursorRow: f.cursorRow, cursorCol: f.cursorCol, scrollOffset: f.scrollOffset,
               scrollbackCount: f.scrollbackCount, generation: f.generation, full: false });
           }
+          // d = 服务端 palette dark 判定（跟随应用主题时前端无法自算）。
+          if (d && typeof d.d === 'number') f.dark = d.d !== 0;
           this._lastFrame = f;
           if (p.ev === 'full' || f.full) {
             this._resyncing = false;

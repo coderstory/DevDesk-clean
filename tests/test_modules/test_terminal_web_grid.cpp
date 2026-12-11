@@ -170,3 +170,64 @@ REGISTER_TEST(webGridDecodeRejectsBadFrame,
     DOCTEST_CHECK(!decodeWebFrame(truncated, out));
     return true;
 })
+
+REGISTER_TEST(webGridGenerationShortCircuit,
+              "web grid: generation+光标/视口全等 → 空帧短路（不再逐行哈希）", {
+    using namespace terminal::web;
+    platform::TerminalFrame f = frameOf(2, 4, cell('a'));
+    WebGridEncoder enc;
+    const WebFrame first = enc.encode(f, 5, 0, 0, true, false);
+    DOCTEST_CHECK(first.header.full);
+    DOCTEST_CHECK_EQ(first.rows.size(), 2u);
+
+    // 同 generation / 同光标 / 同视口 → 空帧，且序列化缓存就是该空帧
+    const WebFrame same = enc.encode(f, 5, 0, 0, true, false);
+    DOCTEST_CHECK(!same.header.full);
+    DOCTEST_CHECK_EQ(same.rows.size(), 0u);
+    DOCTEST_CHECK(same.bytes == encodeWebFrame(same));
+
+    // generation 变化 → 重新走行哈希（内容未变仍 0 行，但 full=false 且不短路）
+    const WebFrame bumped = enc.encode(f, 6, 0, 0, true, false);
+    DOCTEST_CHECK(!bumped.header.full);
+    DOCTEST_CHECK_EQ(bumped.rows.size(), 0u);
+
+    // 同 generation 但滚动偏移变化 → 头必须下发新偏移
+    const WebFrame scrolled = enc.encode(f, 6, 7, 0, true, false);
+    DOCTEST_CHECK(!scrolled.header.full);
+    DOCTEST_CHECK_EQ(scrolled.header.scrollOffset, 7u);
+    DOCTEST_CHECK_EQ(scrolled.rows.size(), 0u);
+
+    // reset 后同 generation 也必须出 full（切 tab 复用编码器场景）
+    enc.reset();
+    const WebFrame afterReset = enc.encode(f, 6, 7, 0, true, false);
+    DOCTEST_CHECK(afterReset.header.full);
+    DOCTEST_CHECK_EQ(afterReset.rows.size(), 2u);
+    return true;
+})
+
+REGISTER_TEST(webGridEncoderCarriesSerializedBytes,
+              "web grid: encoder 一次编码带出 bytes；超限降级后 bytes 同步纯文本帧", {
+    using namespace terminal::web;
+    platform::TerminalFrame f = frameOf(2, 4, cell('x', kRed));
+    WebGridEncoder enc;
+    const WebFrame web = enc.encode(f, 1, 0, 0, true, true);
+    DOCTEST_CHECK(web.bytes == encodeWebFrame(web));
+
+    // 200×200 每格异色 = 40000 run（≈680KB）> 256KB，必须降级纯文本行
+    platform::TerminalFrame big;
+    big.rows = 200;
+    big.cols = 200;
+    big.cells.resize(static_cast<size_t>(big.rows) * big.cols);
+    for (size_t i = 0; i < big.cells.size(); i++) {
+        big.cells[i] = cell('a', (1u << 24) | static_cast<uint32_t>(i % 16));
+    }
+    WebGridEncoder bigEnc;
+    const WebFrame plain = bigEnc.encode(big, 1, 0, 0, false, true);
+    DOCTEST_CHECK(plain.header.full);
+    DOCTEST_CHECK_EQ(plain.rows.size(), 200u);
+    DOCTEST_CHECK_EQ(plain.rows[0].runs.size(), 1u);       // 单 run/行
+    DOCTEST_CHECK_EQ(plain.rows[0].runs[0].text.size(), 200u);
+    DOCTEST_CHECK(plain.bytes == encodeWebFrame(plain));
+    DOCTEST_CHECK(plain.bytes.size() < kGridMaxFrameBytes);
+    return true;
+})

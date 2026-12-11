@@ -28,7 +28,8 @@ bool SessionController::outputNotifyAvailable() const {
 }
 
 core::Result<std::unique_ptr<platform::TerminalSessionHandle>> SessionController::spawnHandle_(
-    const std::string& shell, const std::string& workDirIn, int rows, int cols) {
+    const std::string& shell, const std::string& workDirIn, int rows, int cols,
+    const std::atomic<bool>* cancel) {
     using HandleResult = core::Result<std::unique_ptr<platform::TerminalSessionHandle>>;
     // 可用性前置检查（need:127 技术卡 v2 决策 6）：OS<1809 无 ConPTY → 失败文案进
     // Failed 覆盖卡（复用既有 UI 形态）
@@ -49,6 +50,11 @@ core::Result<std::unique_ptr<platform::TerminalSessionHandle>> SessionController
         return HandleResult::fail(core::ErrorCode::ValidationError,
                                   "启动目录不存在、不是目录或不可进入: " + workDir);
     }
+    // 关闭竞态：可用性检查可能很慢（平台探测），落 spawn 前再确认会话未被关掉，
+    // 否则关闭个 Starting 会话仍会在后台拉起一个没人接的子进程。
+    if (cancel != nullptr && cancel->load()) {
+        return HandleResult::fail(core::ErrorCode::Internal, "会话已关闭");
+    }
     return backend_->spawn(shell, {rows > 0 ? rows : 24, cols > 0 ? cols : 80}, workDir);
 }
 
@@ -61,6 +67,9 @@ void SessionController::installHandle_(Session& s,
     if (outputWake_) s.handle->setOutputNotify(outputWake_);
     s.state = SessionState::Running;
     s.lastGeneration = -1;
+    s.lastScrollbackCount = s.handle->scrollbackCount(); // 锚定基线：接入前的输出不算增长
+    s.pendingSpawnId = -1;
+    s.spawnCancel.reset();
     s.error.clear();
     s.exitCode = 0;
     LOG_INFO("Terminal: 新会话已启动（终端 " + std::to_string(s.titleNumber) + "，" +
@@ -116,12 +125,16 @@ int SessionController::startSessionAsyncAt(const std::string& workDir) {
     s.cols = count() > 0 ? sessions_.back().cols : 0;
     s.startWorkDir = workDir;
     s.state = SessionState::Starting;
+    s.pendingSpawnId = nextSpawnId_++;
+    s.spawnCancel = std::make_shared<std::atomic<bool>>(false);
     SpawnRequest req;
     req.titleNumber = s.titleNumber;
+    req.spawnId = s.pendingSpawnId;
     req.shell = newSessionShell_;
     req.workDir = workDir;
     req.rows = s.rows;
     req.cols = s.cols;
+    req.cancel = s.spawnCancel;
     // 先占位再派活：empty() 对 Starting 成立，ensureBackend 幂等保持
     sessions_.push_back(std::move(s));
     activeIndex_ = static_cast<int>(sessions_.size()) - 1;
@@ -152,7 +165,9 @@ void SessionController::runSpawnLoop_() {
         }
         SpawnOutcome out;
         out.titleNumber = req.titleNumber;
-        auto result = spawnHandle_(req.shell, req.workDir, req.rows, req.cols);
+        out.spawnId = req.spawnId;
+        auto result = spawnHandle_(req.shell, req.workDir, req.rows, req.cols,
+                                   req.cancel.get());
         if (result.isFail()) {
             out.error = result.errorMessage();
         } else {
@@ -181,8 +196,15 @@ void SessionController::drainSpawnOutcomes_() {
                 break;
             }
         }
-        // 建会话期间已关闭：结果直接丢弃（out.handle 析构 → terminate，不留孤儿进程）
-        if (s == nullptr) continue;
+        // 建会话期间已关闭 / 已重启：结果直接丢弃（out.handle 析构 → terminate，不留
+        // 孤儿进程）。只回填仍等这条 spawnId 的 Starting 会话——否则旧结果会串到重开
+        // 的同序号会话或把重启后的 Running 打回 Failed。
+        if (s == nullptr || s->state != SessionState::Starting ||
+            s->pendingSpawnId != out.spawnId) {
+            continue;
+        }
+        s->pendingSpawnId = -1;
+        s->spawnCancel.reset();
         if (!out.handle) {
             s->state = SessionState::Failed;
             s->error = out.error.empty() ? "终端启动失败" : out.error;
@@ -203,6 +225,17 @@ void SessionController::closeSession(int index) {
     if (index < 0 || index >= static_cast<int>(sessions_.size())) return;
     const int oldActive = activeIndex_;
     Session& s = sessions_[index];
+    // 排队/在飞的建会话请求一并作废：worker 落地前看到取消旗即不再 spawn；仍在队列里
+    // 的直接摘除（不拉起子进程去陪葬已关闭的 TAB）。
+    if (s.spawnCancel) s.spawnCancel->store(true);
+    {
+        std::lock_guard<std::mutex> lock(spawnMu_);
+        spawnQueue_.erase(std::remove_if(spawnQueue_.begin(), spawnQueue_.end(),
+                                         [&s](const SpawnRequest& r) {
+                                             return r.titleNumber == s.titleNumber;
+                                         }),
+                          spawnQueue_.end());
+    }
     if (s.handle) s.handle->terminate();
     s.handle.reset();
     sessions_.erase(sessions_.begin() + index);
@@ -251,6 +284,7 @@ void SessionController::moveSession(int from, int to) {
 void SessionController::restartSession(int index) {
     if (index < 0 || index >= static_cast<int>(sessions_.size())) return;
     Session& s = sessions_[index];
+    if (s.state == SessionState::Starting) return; // 建会话排队/在飞中：让原请求落地，禁止双 spawn
     if (s.handle) s.handle->terminate();
     s.handle.reset();
     s.frame = platform::TerminalFrame{};
@@ -283,11 +317,27 @@ const Session* SessionController::at(int index) const {
     return &sessions_[index];
 }
 
+int SessionController::indexOfTitleNumber(int titleNumber) const {
+    for (size_t i = 0; i < sessions_.size(); ++i) {
+        if (sessions_[i].titleNumber == titleNumber) return static_cast<int>(i);
+    }
+    return -1;
+}
+
 void SessionController::pollAll() {
     drainSpawnOutcomes_(); // bug406：后台建会话结果先接入，本帧即可渲染新会话
     for (size_t si = 0; si < sessions_.size(); ++si) {
         Session& s = sessions_[si];
         if (s.state != SessionState::Running || !s.handle) continue;
+        // P1 回看锚定：scrollback 增长时把回看视口一起上移（scrollOffset=距底行数），
+        // 否则贴着旧行看时新输出会把内容整体顶走；贴底(0)保持跟随。每帧 clamp 到
+        // 当前回滚范围（用户/搜索写入的偏移也在这里收口）。
+        const int sbNow = s.handle->scrollbackCount();
+        if (sbNow > s.lastScrollbackCount && s.scrollOffset > 0) {
+            s.scrollOffset += sbNow - s.lastScrollbackCount;
+        }
+        s.lastScrollbackCount = sbNow;
+        s.scrollOffset = std::clamp(s.scrollOffset, 0, sbNow);
         // bell 是边沿量：每次巡检都取，不受「本帧有无新输出」影响
         s.bells += s.handle->takeBells();
         if (static_cast<int>(si) == activeIndex_) s.bells = 0; // 正在看的会话不提示

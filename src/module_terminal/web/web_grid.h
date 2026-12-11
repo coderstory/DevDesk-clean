@@ -62,6 +62,9 @@ struct WebFrame {
     WebFrameHeader header;
     std::vector<WebRow> rows;
     uint64_t seq = 0;  // SSE 事件序号，桥分配；0 = 未分配
+    // encoder 填充的明文序列化缓存（含降级后的帧）：发布方直接取用，避免同帧二次编码。
+    // decodeWebFrame 不填充（调用方仍可 encodeWebFrame 重放）。
+    std::vector<uint8_t> bytes;
 };
 
 // FNV-1a 64（行内容指纹）：cp/fg/bg/attrs/width 全参与，判增量用。
@@ -92,6 +95,12 @@ private:
     int prevRows_ = -1;
     int prevCols_ = -1;
     bool prevDark_ = false;
+    // 全等短路缓存：generation + 光标/视口 + 主题全等 → 空帧，免整帧哈希。
+    int prevGeneration_ = -1;
+    uint32_t prevScrollOffset_ = 0;
+    uint16_t prevCursorRow_ = 0;
+    uint16_t prevCursorCol_ = 0;
+    bool prevCursorVisible_ = false;
     std::vector<uint64_t> prevHashes_;
 };
 

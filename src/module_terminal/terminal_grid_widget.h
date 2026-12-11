@@ -15,13 +15,35 @@
 
 namespace terminal {
 
+// Corta CellAttributes.rawValue 视觉位（与 platform/terminal/terminal_vterm_core.cpp 同拍）。
+constexpr uint16_t kAttrBold = 1u << 0;
+constexpr uint16_t kAttrUnderline = 1u << 3;
+constexpr uint16_t kAttrReverse = 1u << 5;
+constexpr uint16_t kAttrInvisible = 1u << 6;
+
 // 可复用纯函数（doctest 直测）：cell 行 → 颜色 run 列表（列区间半开）。
+// attrs 是切分键：粗体/下划线/反显/不可见不同不能并段。
 struct RowRun {
     int colBegin = 0;
     int colEnd = 0;
     core::Color color;
+    uint16_t attrs = 0;
     bool defaultColor = false; // 核心默认色（fg kind=default）→ 用主题默认前景
 };
+
+// 可复用纯函数（doctest 直测）：单 run 的视觉解算。反显 = 前景/背景对调——字形用
+// 画布底（显式背景时用该背景）、底色用前景色（默认前景→ defaultFg）；默认底的普通
+// 格仍不画底（drawBg=false，底由 bgRuns 承担）。invisible 保留底色、隐藏字形。
+struct RunPaint {
+    core::Color fg;
+    core::Color bg;
+    bool drawBg = false;
+    bool drawGlyph = true;
+    bool bold = false;
+    bool underline = false;
+};
+RunPaint runPaint(const platform::TerminalCell& cell, bool darkTheme,
+                  const core::Color& defaultFg, const core::Color& canvasBg);
 std::vector<RowRun> rowRuns(const platform::TerminalCell* row, int cols, bool darkTheme);
 
 // 可复用纯函数（doctest 直测，bug#603）：行是否「真空白」——全部格无字符（cp=0）且无
@@ -49,8 +71,9 @@ float cellSpanOf(const platform::TerminalCell* row, int cols, int colBegin, int 
 
 // 可复用纯函数（doctest 直测，bug516 ②）：文本段右缘对齐网格所需字距——
 // (网格宽 span − 自然 advance) / 字形数，两向都摊；纯 ASCII 段不测量、恒 0。
+// weight 入测宽缓存键：粗体 advance 不同（400/700 两档）。
 float segmentLetterSpacing(const std::string& text, float span, const std::string& fontFamily,
-                           float fontSize);
+                           float fontSize, int fontWeight = 400);
 
 // ANSI indexed 0-15 → 设计 §3.3 主题色（darkTheme 选套）；非 indexed/rawValue 透传不在此表。
 core::Color ansiIndexedColor(int index, bool darkTheme);
@@ -58,6 +81,10 @@ core::Color ansiIndexedColor(int index, bool darkTheme);
 // 独立色板（Independent 模式）的默认画布/字色；FollowApp 仍走主题 textPrimary。
 core::Color paletteDefaultBg(bool darkTheme);
 core::Color paletteDefaultFg(bool darkTheme);
+// 回滚历史行字色（render.js PALETTES.dim）；FollowApp 用主题 textSecondary。
+core::Color paletteDim(bool darkTheme);
+// 光标实色（render.js PALETTES.cursor）。
+core::Color paletteCursor(bool darkTheme);
 
 // 可复用纯函数（doctest 直测）：一行 cell 的背景色 run（列区间半开，0xRRGGBBAA）。
 // 默认底色不画；隐含背景色（BCE：cp==0 但 width>=1）必须参与——TUI/背景块全靠它。
@@ -95,10 +122,12 @@ class TerminalGridWidget {
 public:
     // 装配可视网格：total = scrollbackCount + frame.rows；scrollOffset=N = 向上回滚 N 行（0=贴底）。
     // metrics=真实 cell 度量（terminalCellMetrics(fs) 传入）；out 回填量化行列数与 cell 尺寸。
-    // defaultFg=核心默认前景色（由页按色板模式选定：FollowApp=主题 textPrimary / 独立=色板 fg）。
+    // defaultFg=核心默认前景色（FollowApp=主题 textPrimary / 独立=色板 fg）；
+    // dimFg=回滚历史行字色；canvasBg=网格可视图层实际底色（反显字形的「背景」侧）。
     void compose(eui::Ui& ui, const platform::TerminalFrame& frame, int scrollbackCount,
                  int scrollOffset, float availW, float availH, bool darkTheme,
-                 const core::Color& defaultFg, const TerminalCellMetrics& metrics,
+                 const core::Color& defaultFg, const core::Color& dimFg,
+                 const core::Color& canvasBg, const TerminalCellMetrics& metrics,
                  const std::function<bool(int, std::string&)>& scrollbackLine,
                  GridLayout& out);
 

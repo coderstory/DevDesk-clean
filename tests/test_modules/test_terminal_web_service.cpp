@@ -10,12 +10,14 @@
 #include "module_terminal/web/web_bridge.h"
 #include "module_terminal/web/web_crypto_session.h"
 #include "module_terminal/web/web_dev_entry.h"
+#include "module_terminal/web/web_grid.h"
 #include "module_terminal/web/web_session_bridge.h"
 #include "module_terminal/web/web_terminal_service.h"
 #include "module_terminal/terminal_session_controller.h"
 #include "core/paths.h"
 #include "core/secrets_store.h"
 #include "module_terminal/terminal_settings.h"
+#include "core/theme.h"
 
 #include <fstream>
 
@@ -830,5 +832,114 @@ REGISTER_TEST(web_bind_totp_revoke_nonloopback_http,
     DOCTEST_CHECK_EQ(svc.snapshot().bindTime, std::int64_t{0});
     DOCTEST_CHECK(svc.snapshot().tokenRemainingSec > 0);
     (void)svc.stop();
+    return true;
+})
+
+namespace {
+
+// 切 tab 用例的最小后端：每个会话一块空白可视网格，尺寸随 resize 更新。
+class SwitchFakeHandle : public platform::TerminalSessionHandle {
+public:
+    platform::TerminalFrame frame;
+    int generation = 0;
+
+    core::Result<void> write(const uint8_t*, int32_t, bool) override {
+        return core::Result<void>::ok();
+    }
+    core::Result<void> resize(const platform::TerminalSize& size) override {
+        frame.rows = size.rows;
+        frame.cols = size.cols;
+        return core::Result<void>::ok();
+    }
+    void terminate() override {}
+    bool exited(int32_t*) override { return false; }
+    platform::TerminalFrame poll() override { return frame; }
+    int pendingGeneration() override { return generation; }
+    int scrollbackCount() override { return 0; }
+    bool scrollbackLine(int, std::string&) override { return false; }
+    bool selectionText(int, int, int, int, std::string&) override { return false; }
+};
+
+class SwitchFakeBackend : public platform::TerminalBackend {
+public:
+    core::Result<std::unique_ptr<platform::TerminalSessionHandle>> spawn(
+        const std::string&, const platform::TerminalSize& size, const std::string&) override {
+        auto handle = std::make_unique<SwitchFakeHandle>();
+        handle->frame.rows = size.rows;
+        handle->frame.cols = size.cols;
+        return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(
+            std::move(handle));
+    }
+    bool available() const override { return true; }
+    const char* unavailableReason() const override { return ""; }
+};
+
+struct FrameProbe {
+    bool hasFrame = false;
+    bool full = false;
+    bool dark = false;
+};
+
+// 排空订阅队列，取最后一个 full/rows 事件解帧（队列满 8 丢最旧，逐个看）。
+FrameProbe drainFrameEvents(const std::shared_ptr<StreamSubscriber>& sub) {
+    FrameProbe probe;
+    std::lock_guard<std::mutex> lock(sub->mutex);
+    for (const auto& event : sub->data) {
+        auto parsed = platform::json::parse(event);
+        if (!parsed.isOk() || !parsed.value().isObject()) continue;
+        const auto obj = parsed.value().asObject();
+        const auto ev = obj.get("ev");
+        if (!ev.isString() || (ev.asString() != "full" && ev.asString() != "rows")) continue;
+        const auto payload = obj.get("d");
+        if (!payload.isObject()) continue;
+        const auto frameText = payload.asObject().get("f");
+        if (!frameText.isString()) continue;
+        auto bytes = wc::base64UrlDecode(frameText.asString());
+        if (!bytes.isOk()) continue;
+        terminal::web::WebFrame frame;
+        if (!terminal::web::decodeWebFrame(bytes.value(), frame)) continue;
+        probe.hasFrame = true;
+        probe.full = frame.header.full;
+        const auto darkValue = payload.asObject().get("d");
+        if (darkValue.isNumber()) probe.dark = darkValue.asInt() != 0;
+    }
+    sub->data.clear();
+    return probe;
+}
+
+} // namespace
+
+REGISTER_TEST(web_service_tab_switch_first_frame_full,
+              "web: 切 tab 后首帧必须 full（增量编码器基准随会话重置），dark 随帧下发", {
+    clearEnv("DEVDESK_WEB_AUTOSTART");
+    clearEnv("DEVDESK_WEB_PORT");
+    WebTerminalService svc;
+    SwitchFakeBackend backend;
+    terminal::TerminalSettings settings;
+    terminal::SessionController controller;
+    controller.setBackend(&backend);
+    terminal::web::WebSessionBridge bridge(
+        controller, &settings,
+        [](const terminal::TerminalSettings&) { return core::Result<void>::ok(); });
+    svc.setSessionContext(&controller, &bridge);
+    auto sub = svc.bridgeForTest().subscribe([](const std::string& text) { return text; });
+    DOCTEST_CHECK(sub != nullptr);
+
+    bridge.createTab();
+    svc.tick();
+    const FrameProbe first = drainFrameEvents(sub);
+    DOCTEST_CHECK(first.hasFrame);
+    DOCTEST_CHECK(first.full);
+
+    // 第二个 tab 成为激活会话：同尺寸同内容，只有会话身份变了。
+    bridge.createTab();
+    svc.tick();
+    const FrameProbe switched = drainFrameEvents(sub);
+    DOCTEST_CHECK(switched.hasFrame);
+    DOCTEST_CHECK(switched.full);
+    const bool expectedDark = terminal::gridPaletteDark(
+        core::theme::current().isDark, terminal::TerminalColorMode::FollowApp,
+        terminal::TerminalColorPalette::Light);
+    DOCTEST_CHECK_EQ(switched.dark, expectedDark);
     return true;
 })

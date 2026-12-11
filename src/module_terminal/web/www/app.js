@@ -951,8 +951,8 @@
     cfgDirClear.hidden = !s.startupDir;
     cfgDirErr.hidden = true;
     cfgDir.style.borderColor = '';
-    if (s.colorMode === 'independent') renderer.setPalette(s.palette);
-    else renderer.setPalette('dark');
+    // dark 由服务端 gridPaletteDark(主题, colorMode, palette) 判定；前端不再自猜。
+    renderer.setPalette(s.dark ? 'dark' : 'light');
     renderer.setFontSize(s.fontSize || 13);
   }
   function saveSetting(patch, spin) {
@@ -1061,6 +1061,9 @@
   client.onFrame(function (frame) {
     skeleton.hidden = true;
     exitCard.hidden = true;  // 新帧 = 会话已恢复/重建，收起结束卡
+    if (frame.dark === true || frame.dark === false) {
+      renderer.setPalette(frame.dark ? 'dark' : 'light');
+    }
     renderer.setScrollback(client.scrollback || []);
     renderer.setFrame(frame);
   });

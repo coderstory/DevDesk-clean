@@ -37,6 +37,10 @@ struct RequestCtx;
 class ResponseWriter;
 } // namespace platform::http
 
+namespace platform::json {
+class JsonObject;
+} // namespace platform::json
+
 namespace module::terminal::web {
 
 class WebTerminalService : public core::IWebTerminalService {
@@ -150,6 +154,7 @@ private:
     void publishFrame();
     void publishSessionEvent(const std::string& eventName, const std::string& payloadJson,
                              bool control);
+    platform::json::JsonObject settingsJsonObjectLocked() const;
     std::string settingsJsonLocked() const;
     void broadcastSettingsLocked();
     std::string takeTabSnapshot() const;
@@ -205,6 +210,14 @@ private:
     bool gridCursorValid_ = false;
     int gridLastCursorRow_ = -1;
     int gridLastCursorCol_ = -1;
+    // 当前激活会话身份（titleNumber 进程内不复用 + index）：切 tab 必须重置编码器，
+    // 否则增量 merge 会把旧会话的行哈希当基准，混出旧内容。不存裸指针——会话
+    // vector erase/insert 会重分配，跨帧比较即悬垂。
+    int lastActiveTitleNumber_ = -1;
+    int lastActiveIndex_ = -1;
+    // 服务端唯一 palette dark 判定（gridPaletteDark），随设置 JSON 与帧下发；
+    // 只在 UI 线程刷新（tick/writeSettings），HTTP 线程经 mutex_ 读。
+    bool paletteDark_ = false;
     std::string tabSnapshotJson_ = "{\"tabs\":[],\"activeId\":null}";
     // 未绑定态 QR 缓存：键 = 编码 payload（need#583 起 = otpauth URI，含 secret；
     // 令牌刷新 → payload 变 → 重编一次）。snapshot 每帧调用，payload 不变不重编。

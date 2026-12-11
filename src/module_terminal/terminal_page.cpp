@@ -293,6 +293,10 @@ GridLayout TerminalPage::compose(
     // 独立色板：默认字色/画布底随色板走（FollowApp 仍用主题 textPrimary + 透出卡面）
     const bool indep = settings.colorMode == TerminalColorMode::Independent;
     const core::Color gridFg = indep ? paletteDefaultFg(gridDark) : t.colors.textPrimary;
+    // 回滚历史行：独立色板走色板 dim（render.js 同值），跟随应用仍用主题次要字色。
+    const core::Color gridDim = indep ? paletteDim(gridDark) : t.colors.textSecondary;
+    // 反显字形的「背景」侧 = 网格可视图层实际底色（独立=色板实底；跟随=玻璃卡面）。
+    const core::Color gridCanvas = indep ? paletteDefaultBg(gridDark) : ui_kit::glassFill(t);
 
     const auto pollT0 = std::chrono::steady_clock::now();
     controller.pollAll();
@@ -511,7 +515,7 @@ GridLayout TerminalPage::compose(
                 .content([&] {
                     grid_.compose(
                         ui, frame, sb, act ? act->scrollOffset : 0, gridAvailW, bodyH, gridDark,
-                        gridFg, metrics_,
+                        gridFg, gridDim, gridCanvas, metrics_,
                         [&controller](int idx, std::string& out) {
                             return controller.activeScrollbackLine(idx, out);
                         },
@@ -1000,9 +1004,10 @@ GridLayout TerminalPage::compose(
                     if (blinkOn) {
                         // C-4（need380）：光标样式/闪烁 UI 已砍，恒块形+恒闪烁
                         const float curW = cellW;
-                        // 独立色板用色板字色（实色）；FollowApp 保持主题字色 α0.85
+                        // 独立色板用色板光标实色（render.js PALETTES.cursor）；
+                        // FollowApp 保持主题字色 α0.85
                         const Color curColor =
-                            indep ? gridFg
+                            indep ? paletteCursor(gridDark)
                                   : Color{t.colors.textPrimary.r, t.colors.textPrimary.g,
                                           t.colors.textPrimary.b, 0.85f};
                         ui.rect("term.cursor")

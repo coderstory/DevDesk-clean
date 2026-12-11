@@ -567,17 +567,15 @@ namespace {
 // 返回（同步实现在此必挂死，即测试自身的红灯）。
 class GateBackend : public platform::TerminalBackend {
 public:
-    std::mutex mu;
-    std::condition_variable cv;
-    bool open = false;  // true=放行 spawn
+    // 闸门放在可用性检查（spawn 之前的最后可取消点）：closeSession 置取消旗后放行，
+    // worker 在 spawnHandle_ 内看到旗子就整单丢弃——才能断言「关闭后零 spawn」。
+    mutable std::mutex mu;
+    mutable std::condition_variable cv;
+    bool open = false;  // true=放行
     std::atomic<int> spawns{0};
 
     core::Result<std::unique_ptr<platform::TerminalSessionHandle>> spawn(
         const std::string&, const platform::TerminalSize&, const std::string&) override {
-        {
-            std::unique_lock<std::mutex> lock(mu);
-            cv.wait(lock, [this] { return open; });
-        }
         spawns.fetch_add(1);
         std::unique_ptr<platform::TerminalSessionHandle> h(new FakeHandle());
         return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(std::move(h));
@@ -589,7 +587,11 @@ public:
         }
         cv.notify_all();
     }
-    bool available() const override { return true; }
+    bool available() const override {
+        std::unique_lock<std::mutex> lock(mu);
+        cv.wait(lock, [this] { return open; });
+        return true;
+    }
     const char* unavailableReason() const override { return ""; }
 };
 
@@ -664,10 +666,10 @@ REGISTER_TEST(controllerAsyncCloseDropsResult,
     DOCTEST_CHECK(c.empty());
 
     backend.release();
-    for (int i = 0; i < 400 && backend.spawns.load() == 0; i++)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    DOCTEST_CHECK(backend.spawns.load() == 1);
-    c.pollAll(); // 收割：无同位会话 → 丢弃
+    // 行为契约：关闭 Starting 会话后 worker 不再 spawn——请求仍在队列则已被摘除，
+    // 已出队则在 spawn 前的取消检查处丢弃。两条路径都不会拉起子进程。
+    DOCTEST_CHECK(backend.spawns.load() == 0);
+    c.pollAll(); // 收割：无同位会话 → 丢弃（不崩）
     DOCTEST_CHECK(c.empty());
     DOCTEST_CHECK(c.activeIndex() == -1);
     return true;
@@ -900,6 +902,95 @@ REGISTER_TEST(terminalIdleFramesDoNotPollWorkingDirectory,
         c.pollAll();
     }
     DOCTEST_CHECK_EQ(backend.last->workingDirCalls, 0);
+    return true;
+})
+
+// P0：Starting 上 restart 不得再派一份 spawn（旧实现会双 spawn：原请求 + 同步重建）。
+REGISTER_TEST(controllerRestartWhileStartingNoDoubleSpawn,
+              "terminal controller: Starting 上 restartSession 被忽略，不产生第二次 spawn", {
+    GateBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    c.startSessionAsync();
+    DOCTEST_REQUIRE(c.count() == 1);
+    DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Starting);
+    const int title = c.at(0)->titleNumber;
+    c.restartSession(0); // 必须无操作：原请求尚未落地
+    DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Starting);
+    DOCTEST_CHECK(c.at(0)->titleNumber == title);
+    DOCTEST_CHECK(c.at(0)->handle == nullptr);
+
+    backend.release();
+    waitSettled(c, 0);
+    DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Running);
+    DOCTEST_CHECK(backend.spawns.load() == 1); // 单 spawn：restart 没有插队
+    return true;
+})
+
+// P0：关闭后重开同序号 → 旧后台结果按 spawnId 丢弃，不得串到新会话。
+REGISTER_TEST(controllerStaleSpawnOutcomeDropped,
+              "terminal controller: 关闭后重开的同序号会话不接收旧后台结果（spawnId 校验）", {
+    GateBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    c.startSessionAsync(); // 终端 1（旧请求）
+    c.closeSession(0);     // 取消旧请求
+    c.startSessionAsync(); // 终端 2（新请求，index 0）
+    DOCTEST_REQUIRE(c.count() == 1);
+    DOCTEST_CHECK(c.at(0)->titleNumber == 2);
+    backend.release();
+    waitSettled(c, 0);
+    DOCTEST_CHECK(c.at(0)->state == terminal::SessionState::Running);
+    DOCTEST_CHECK(c.at(0)->titleNumber == 2);
+    DOCTEST_CHECK(backend.spawns.load() == 1); // 旧请求被取消，只有新请求 spawn
+    DOCTEST_CHECK(c.count() == 1);
+    return true;
+})
+
+// P1：回看锚定——scrollback 增长时视口跟着内容走；贴底保持 0；越界每帧钳制。
+REGISTER_TEST(controllerScrollAnchorOnScrollbackGrowth,
+              "terminal controller: scrollback 增长锚定回看视口，贴底不漂，偏移钳制", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    DOCTEST_REQUIRE(c.startSession() == 0);
+    FakeHandle* h = backend.last;
+
+    h->scrollbackN = 20;
+    c.pollAll(); // 基线
+    c.at(0)->scrollOffset = 5;
+    h->scrollbackN = 23; // 增长 3
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 8); // 5 + 3：原视口那几行仍在原处
+
+    c.at(0)->scrollOffset = 0; // 贴底
+    h->scrollbackN = 30;
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 0); // 跟随新输出
+
+    c.at(0)->scrollOffset = 999; // 越界
+    c.pollAll();
+    DOCTEST_CHECK(c.at(0)->scrollOffset == 30); // clamp 到当前 scrollback 行数
+    return true;
+})
+
+// TAB 拖拽稳定标识：序号查位，序号不复用 → 中途增删不会串到别的会话。
+REGISTER_TEST(controllerIndexOfTitleNumber,
+              "terminal controller: indexOfTitleNumber 按进程内不复用序号查位", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    c.startSession();
+    c.startSession();
+    c.startSession();
+    DOCTEST_CHECK(c.indexOfTitleNumber(1) == 0);
+    DOCTEST_CHECK(c.indexOfTitleNumber(2) == 1);
+    DOCTEST_CHECK(c.indexOfTitleNumber(3) == 2);
+    c.closeSession(0); // 删最左：序号 2/3 前移到 0/1
+    DOCTEST_CHECK(c.indexOfTitleNumber(1) == -1); // 不复用
+    DOCTEST_CHECK(c.indexOfTitleNumber(2) == 0);
+    DOCTEST_CHECK(c.indexOfTitleNumber(3) == 1);
+    DOCTEST_CHECK(c.indexOfTitleNumber(99) == -1);
     return true;
 })
 

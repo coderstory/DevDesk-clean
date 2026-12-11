@@ -103,7 +103,10 @@ bool WebSessionBridge::restartTab(int index) {
 }
 
 void WebSessionBridge::pollStates() {
-    // P0-A：stream releaser 在 HTTP 线程只置位，尺寸恢复在 UI 线程执行。
+    // P0-A：stream releaser 在 HTTP 线程只置 restoreRequested_，尺寸恢复在此（UI 线程）执行。
+    if (restoreRequested_.exchange(false) && subscribers_.load() == 0) {
+        pendingDesktopRestore_ = true;
+    }
     if (pendingDesktopRestore_) {
         pendingDesktopRestore_ = false;
         if (webSizeApplied_ && desktopSizeValid_) {
@@ -185,13 +188,17 @@ void WebSessionBridge::observeDesktopResize(int rows, int cols) {
     webSizeApplied_ = false;
 }
 
-void WebSessionBridge::addSubscriber() { subscribers_++; }
+void WebSessionBridge::addSubscriber() { subscribers_.fetch_add(1); }
 
 void WebSessionBridge::removeSubscriber() {
-    if (subscribers_ > 0) subscribers_--;
-    if (subscribers_ != 0) return;
-    // 不在 HTTP 线程直接 resizeActive：置位由 UI tick 的 pollStates 执行（P0-A）。
-    if (webSizeApplied_ && desktopSizeValid_) pendingDesktopRestore_ = true;
+    // 只认 1→0 这一次归零：多余 remove（计数已 0）不得投递恢复请求。
+    if (subscribers_.fetch_sub(1) != 1) {
+        subscribers_.store(0);  // 误调纠偏，不把计数留在负数
+        return;
+    }
+    // 不在 HTTP 线程直接读写 webSizeApplied_/desktopSize*_：只投递恢复请求，
+    // 由 UI tick 的 pollStates 执行（P0-A）。
+    restoreRequested_.store(true);
 }
 
 core::Result<void> WebSessionBridge::writeSettings(const TerminalSettings& nextRaw) {

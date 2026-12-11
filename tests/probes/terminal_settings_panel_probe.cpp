@@ -244,6 +244,7 @@ int main(int argc, char* argv[]) {
         probe::composeModuleFrame(runtime, window, "probe", kW, kH,
                                   [&](eui::Ui& ui, const eui::Screen& screen) {
                                       uiPtr = &ui;
+                                      screenW = screen.width;
                                       page.compose(ui, screen, controller,
                                                    [](const uint8_t*, int32_t) {},
                                                    [](const std::string&, bool) {},
@@ -263,6 +264,10 @@ int main(int argc, char* argv[]) {
               "gridbg: 独立暗色 → 色板实底 #1A1816");
         check(approxEq(gridbg->color.a, 1.0f, 0.002f),
               "gridbg: 独立色板 alpha==1（实色底）");
+        check(approxEq(gridbg->frame.x, 0.0f, 0.5f) &&
+                  approxEq(gridbg->frame.width, screenW, 0.5f) &&
+                  gridbg->frame.height > 0.0f,
+              "gridbg: 铺满网格区（x=0 / 宽=屏宽 / 高>0）");
     }
     settings.colorMode = terminal::TerminalColorMode::FollowApp;
     const core::dsl::Element* gridbgFollow = composeGridFrame();

@@ -230,3 +230,33 @@ REGISTER_TEST(webBridgeSettingsSingleSource,
     std::filesystem::remove_all(dir, ec);
     return true;
 })
+
+REGISTER_TEST(webBridgeStrayRemoveKeepsWebSize,
+              "web bridge: 计数已 0 的多余 remove 不投递恢复；0→add→remove 才恢复一次", {
+    using namespace terminal::web;
+    Fixture f;
+    f.bridge->createTab();
+    f.bridge->observeDesktopResize(160, 50);
+    f.controller.resizeActive(160, 50);
+
+    // 网页 resize 接管（subscribers_ 仍为 0）：webSizeApplied_ = true
+    DOCTEST_CHECK(f.bridge->webResize(1000, 1000));
+    DOCTEST_CHECK_EQ(f.controller.active()->rows, 200);
+
+    // 误调 remove：计数 0 → 不得投递恢复请求
+    DOCTEST_CHECK_EQ(f.bridge->subscriberCount(), 0);
+    f.bridge->removeSubscriber();
+    DOCTEST_CHECK_EQ(f.bridge->subscriberCount(), 0);  // 不被减成负数
+    f.bridge->pollStates();
+    DOCTEST_CHECK_EQ(f.controller.active()->rows, 200);  // 保持网页尺寸
+
+    // 正常 0→1→0：唯一一次归零投递恢复
+    f.bridge->addSubscriber();
+    DOCTEST_CHECK_EQ(f.bridge->subscriberCount(), 1);
+    f.bridge->removeSubscriber();
+    DOCTEST_CHECK_EQ(f.bridge->subscriberCount(), 0);
+    f.bridge->pollStates();
+    DOCTEST_CHECK_EQ(f.controller.active()->rows, 160);
+    DOCTEST_CHECK_EQ(f.controller.active()->cols, 50);
+    return true;
+})
