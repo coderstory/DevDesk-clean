@@ -115,10 +115,12 @@ public final class CortaBridgeSession: @unchecked Sendable {
             rows: UInt16(max(rows, 1)), columns: UInt16(max(cols, 1)))
         let session: TerminalSession
         do {
+            // 与 C++ 侧 kScrollbackDefault（module_terminal/terminal_settings.h）同值。
+            // 跨语言无法共享常量，改一处必须同步另一处（Windows vterm 也按 1000 裁）。
             session = try TerminalSession(
                 executable: executable, arguments: arguments,
                 environment: environment ?? ChildEnvironment.default(), size: size,
-                workingDirectory: workingDirectory)
+                workingDirectory: workingDirectory, scrollbackLimit: 1000)
         } catch {
             CortaBridgeSession.errorBox.lock.lock()
             CortaBridgeSession.errorBox.lastError = "\(error)"

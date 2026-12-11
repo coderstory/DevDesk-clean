@@ -1440,3 +1440,72 @@ REGISTER_TEST(terminalSearchRegexFallback,
     DOCTEST_REQUIRE(off.size() == 1u);
     return true;
 })
+
+REGISTER_TEST(terminalSearchNestedQuantifierGuard,
+              "terminal search: 嵌套量词模式判不可用并回退子串，安全模式仍走正则", {
+    using terminal::findMatchColumns;
+    using terminal::searchPatternUsable;
+
+    // 量词作用于自身含量词的组 → 拒绝（保守启发式）
+    DOCTEST_CHECK_FALSE(searchPatternUsable("(a+)+$", true));
+    DOCTEST_CHECK_FALSE(searchPatternUsable("(a*)*", true));
+    DOCTEST_CHECK_FALSE(searchPatternUsable("(\\w+\\s?)*", true));
+    // 组内无嵌套量词 / 组前缀不是量词 → 可用
+    DOCTEST_CHECK(searchPatternUsable("(ab)+", true));
+    DOCTEST_CHECK(searchPatternUsable("\\d+", true));
+    DOCTEST_CHECK(searchPatternUsable("(a|b)+", true));
+    DOCTEST_CHECK(searchPatternUsable("(?:ab)+", true));
+    // 转义与字符类里的量词字符不算量词
+    DOCTEST_CHECK(searchPatternUsable("\\++", true));
+    DOCTEST_CHECK(searchPatternUsable("[*+?]+", true));
+
+    // 不安全模式退回字面子串：文本里出现字面 "(a+)+$" 才命中
+    const auto literal = findMatchColumns("x(a+)+$y", "(a+)+$", false, true);
+    DOCTEST_REQUIRE(literal.size() == 1u);
+    DOCTEST_CHECK_EQ(literal[0].colBegin, 1);
+    DOCTEST_CHECK_EQ(literal[0].colEnd, 7);
+    // 安全模式仍按正则语义匹配 "(ab)+" 的重复
+    const auto grouped = findMatchColumns("abab", "(ab)+", false, true);
+    DOCTEST_REQUIRE(grouped.size() == 1u);
+    DOCTEST_CHECK_EQ(grouped[0].colBegin, 0);
+    DOCTEST_CHECK_EQ(grouped[0].colEnd, 4);
+    return true;
+})
+
+REGISTER_TEST(terminalSearchRegexZeroLengthConsistency,
+              "terminal search: 零长命中行不算命中且不高亮，非零命中正常（与高亮同口径）", {
+    using terminal::collectMatchLines;
+    using terminal::findMatchColumns;
+
+    const std::vector<std::string> sb = {"foo", "baaa", "bbb"};
+    auto scrollbackLine = [&sb](int idx, std::string& out) {
+        if (idx < 0 || idx >= static_cast<int>(sb.size())) return false;
+        out = sb[static_cast<size_t>(idx)];
+        return true;
+    };
+    const int total = static_cast<int>(sb.size());
+
+    // `^` 每行只有零长命中 → 0 行（旧实现每行都算命中）
+    DOCTEST_CHECK(collectMatchLines("^", total, total, scrollbackLine,
+                                    platform::TerminalFrame{}, false, true)
+                      .empty());
+    // `^foo` 非零命中仍算
+    const auto anchored = collectMatchLines("^foo", total, total, scrollbackLine,
+                                            platform::TerminalFrame{}, false, true);
+    DOCTEST_REQUIRE(anchored.size() == 1u);
+    DOCTEST_CHECK_EQ(anchored[0], 0);
+    // `a*` 在 "baaa" 命中、"bbb" 只有零长 → 只算前者
+    const auto starred = collectMatchLines("a*", total, total, scrollbackLine,
+                                           platform::TerminalFrame{}, false, true);
+    DOCTEST_REQUIRE(starred.size() == 1u);
+    DOCTEST_CHECK_EQ(starred[0], 1);
+
+    // 高亮同口径：零长被跳过，"baaa" 只出 "aaa" 一段
+    const auto spans = findMatchColumns("baaa", "a*", false, true);
+    DOCTEST_REQUIRE(spans.size() == 1u);
+    DOCTEST_CHECK(spans[0].colBegin < spans[0].colEnd);
+    DOCTEST_CHECK_EQ(spans[0].colBegin, 1);
+    DOCTEST_CHECK_EQ(spans[0].colEnd, 4);
+    DOCTEST_CHECK(findMatchColumns("bbb", "a*", false, true).empty());
+    return true;
+})

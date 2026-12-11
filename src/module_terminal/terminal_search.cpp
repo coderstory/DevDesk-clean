@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <regex>
 
 #include "terminal_grid_widget.h"
@@ -96,9 +98,90 @@ bool toWide(const std::string& text, std::wstring& out,
 
 } // namespace
 
+namespace {
+
+// 嵌套量词启发式：量词（* + ? {）作用于「自身含量词的组」→ 视为不可用。
+// 这是保守判据不是完整 ReDoS 分析：`(a+)+` / `(\w+\s?)*` 会被拦，
+// `(a+)?` 这类安全组合也一并拒绝（宁可回退子串，不赌 GUI 线程卡死）。
+// 正确跳过转义、字符类与 `(?:` / `(?<name>` 等组前缀；未闭合结构交给下方编译探测。
+bool hasNestedQuantifier(const std::string& p) {
+    bool escaped = false;
+    bool inClass = false;
+    bool justOpened = false;      // 上一个非转义字符是 '('，用于识别 '(?'
+    bool lastAtomNested = false;  // 紧邻原子（字符/转义/组）内部已含量词
+    std::vector<bool> levelHasQuant(1, false); // 每层组内是否出现过量词
+    for (char c : p) {
+        if (escaped) {
+            escaped = false;
+            lastAtomNested = false;
+            justOpened = false;
+            continue;
+        }
+        if (inClass) {
+            if (c == '\\') escaped = true;
+            else if (c == ']') inClass = false;
+            continue;
+        }
+        switch (c) {
+        case '\\':
+            escaped = true;
+            lastAtomNested = false;
+            justOpened = false;
+            break;
+        case '[':
+            inClass = true;
+            lastAtomNested = false;
+            justOpened = false;
+            break;
+        case '(':
+            levelHasQuant.push_back(false);
+            lastAtomNested = false;
+            justOpened = true;
+            break;
+        case ')': {
+            const bool inner = levelHasQuant.size() > 1 ? levelHasQuant.back() : false;
+            if (levelHasQuant.size() > 1) levelHasQuant.pop_back();
+            lastAtomNested = inner;
+            if (inner && !levelHasQuant.empty()) levelHasQuant.back() = true;
+            justOpened = false;
+            break;
+        }
+        case '*':
+        case '+':
+        case '{':
+            if (lastAtomNested) return true;
+            levelHasQuant.back() = true;
+            lastAtomNested = false;
+            justOpened = false;
+            break;
+        case '?':
+            if (justOpened) { // '(?:' / '(?=' / '(?!' / '(?<...' 的组语法，不是量词
+                justOpened = false;
+                lastAtomNested = false;
+            } else {
+                if (lastAtomNested) return true;
+                levelHasQuant.back() = true;
+                lastAtomNested = false;
+            }
+            break;
+        case '|':
+        case '^':
+        case '$':
+        default:
+            lastAtomNested = false;
+            justOpened = false;
+            break;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 bool searchPatternUsable(const std::string& pattern, bool regexMode) {
     if (!regexMode) return true;
     if (pattern.size() > kSearchPatternMaxBytes) return false;
+    if (hasNestedQuantifier(pattern)) return false;
     std::wstring wide;
     if (!toWide(pattern, wide, nullptr)) return false;
     try {
@@ -109,10 +192,60 @@ bool searchPatternUsable(const std::string& pattern, bool regexMode) {
     }
 }
 
+namespace {
+
+// 每行每帧重编 wregex 是热点：按 (pattern, caseSensitive) 缓存编译结果，MRU 上限 8。
+// 不可用模式也缓存 nullptr，命中路径不再做 UTF-8→wide 转换或编译。
+// shortcut: 固定 8 条 MRU，UI 搜索查询几乎总在当前一条；多查询轮换超出即重编，无需升级。
+constexpr size_t kRegexCacheMax = 8;
+
+struct CachedRegex {
+    std::string pattern;
+    bool caseSensitive = false;
+    std::shared_ptr<const std::wregex> re; // nullptr = 该模式不可用
+};
+
+std::mutex g_regexCacheMutex;
+std::vector<CachedRegex> g_regexCache; // MRU 在前
+
+std::shared_ptr<const std::wregex> regexForPattern(const std::string& pattern,
+                                                   bool caseSensitive) {
+    {
+        std::lock_guard<std::mutex> lock(g_regexCacheMutex);
+        for (size_t i = 0; i < g_regexCache.size(); ++i) {
+            if (g_regexCache[i].caseSensitive == caseSensitive &&
+                g_regexCache[i].pattern == pattern) {
+                CachedRegex hit = std::move(g_regexCache[i]);
+                g_regexCache.erase(g_regexCache.begin() + static_cast<long>(i));
+                g_regexCache.insert(g_regexCache.begin(), std::move(hit));
+                return g_regexCache.front().re;
+            }
+        }
+    }
+    std::shared_ptr<const std::wregex> re;
+    std::wstring wide;
+    if (searchPatternUsable(pattern, true) && toWide(pattern, wide, nullptr)) {
+        try {
+            re = std::make_shared<const std::wregex>(wide, regexFlags(caseSensitive));
+        } catch (const std::regex_error&) {
+            re = nullptr;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_regexCacheMutex);
+        if (g_regexCache.size() >= kRegexCacheMax) g_regexCache.pop_back();
+        g_regexCache.insert(g_regexCache.begin(), {pattern, caseSensitive, re});
+    }
+    return re;
+}
+
+} // namespace
+
 std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::string& needle,
                                         bool caseSensitive, bool regexMode) {
     std::vector<MatchSpan> out;
-    if (needle.empty() || text.empty() || text.size() < needle.size()) return out;
+    // 不能按字节长度预剪：正则模式可能比文本长（"(ab)+" 匹配 "ab"），子串路径自己会筛。
+    if (needle.empty() || text.empty()) return out;
 
     // 每个字节偏移对应的终端列与前缀宽（命中起点/终点换算用）
     std::vector<int> colAtByte(text.size() + 1, 0);
@@ -130,33 +263,32 @@ std::vector<MatchSpan> findMatchColumns(const std::string& text, const std::stri
     }
     colAtByte[text.size()] = col;
 
-    // 正则：模式/单行超限或编译失败 → 落回下方子串路径（不抛异常）
-    if (regexMode && text.size() <= kSearchLineMaxBytes &&
-        searchPatternUsable(needle, true)) {
-        std::wstring wideText;
-        std::wstring wideNeedle;
-        std::vector<size_t> unitStart;
-        if (toWide(text, wideText, &unitStart) &&
-            toWide(needle, wideNeedle, nullptr)) {
-            try {
-                const std::wregex re(wideNeedle, regexFlags(caseSensitive));
-                for (std::wsregex_iterator it(wideText.begin(), wideText.end(), re), end;
-                     it != end; ++it) {
-                    const std::wsmatch& m = *it;
-                    // 非重叠契约不变；零长命中不产生高亮段（行级匹配仍成立）
-                    if (m.length() == 0) continue;
-                    const size_t wBegin = static_cast<size_t>(m.position());
-                    const size_t wEnd = wBegin + static_cast<size_t>(m.length());
-                    const size_t beginByte = unitStart[wBegin];
-                    const size_t endByte =
-                        wEnd < unitStart.size() ? unitStart[wEnd] : text.size();
-                    const int colBegin = colAtByte[beginByte];
-                    const int colEnd = colAtByte[endByte];
-                    if (colEnd > colBegin) out.push_back({colBegin, colEnd});
+    // 正则：模式/单行超限、护栏拒绝或编译失败 → 落回下方子串路径（不抛异常）
+    if (regexMode && text.size() <= kSearchLineMaxBytes) {
+        const std::shared_ptr<const std::wregex> re = regexForPattern(needle, caseSensitive);
+        if (re) {
+            std::wstring wideText;
+            std::vector<size_t> unitStart;
+            if (toWide(text, wideText, &unitStart)) {
+                try {
+                    for (std::wsregex_iterator it(wideText.begin(), wideText.end(), *re), end;
+                         it != end; ++it) {
+                        const std::wsmatch& m = *it;
+                        // 非重叠契约不变；零长命中不产生高亮段
+                        if (m.length() == 0) continue;
+                        const size_t wBegin = static_cast<size_t>(m.position());
+                        const size_t wEnd = wBegin + static_cast<size_t>(m.length());
+                        const size_t beginByte = unitStart[wBegin];
+                        const size_t endByte =
+                            wEnd < unitStart.size() ? unitStart[wEnd] : text.size();
+                        const int colBegin = colAtByte[beginByte];
+                        const int colEnd = colAtByte[endByte];
+                        if (colEnd > colBegin) out.push_back({colBegin, colEnd});
+                    }
+                    return out;
+                } catch (const std::regex_error&) {
+                    out.clear(); // 意外匹配失败：按子串继续
                 }
-                return out;
-            } catch (const std::regex_error&) {
-                out.clear(); // 意外编译/匹配失败：按子串继续
             }
         }
     }
@@ -229,7 +361,15 @@ std::vector<int> collectMatchLines(
         if (regexReady && text.size() <= kSearchLineMaxBytes &&
             toWide(text, wideText, nullptr)) {
             try {
-                hit = std::regex_search(wideText, re);
+                // 与高亮同口径：只有零长命中的行不算命中（`^` 不匹配任何行），
+                // 存在非零长命中即算（`^foo` 仍命中）。
+                for (std::wsregex_iterator it(wideText.begin(), wideText.end(), re), end;
+                     it != end; ++it) {
+                    if (it->length() != 0) {
+                        hit = true;
+                        break;
+                    }
+                }
             } catch (const std::regex_error&) {
                 hit = caseSensitive ? text.find(needle) != std::string::npos
                                     : containsCaseInsensitive(text, needle);
