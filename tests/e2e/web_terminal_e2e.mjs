@@ -103,20 +103,24 @@ function sseCollect(base, onEvent, timeoutMs = 60000) {
       }
     }
   })();
-  return { close: () => controller.abort(), done: pump };
+  return { close: () => { try { controller.abort(); } catch { /* 已断 */ } return Promise.resolve(); }, done: pump };
 }
 
-// 网格帧 base64url 解码 + 文本还原（与前端 parseFrame 同口径：24B 头 + 逐行 run）。
-function frameTextFromPayload(payload) {
+// 网格帧 base64url 解码（与前端 parseFrame 同口径：24B 头 + 逐行 run）。
+// rows 增量帧只带变化行（rowCount ≤ rows）——返回稀疏 rowsText，由调用方合并进
+// 累积网格；整帧(full)可直接替换。行形状校验放宽为 rowCount ≤ rows。
+function frameRowsFromPayload(payload) {
   const buf = Buffer.from(String(payload.f).replace(/-/g, '+').replace(/_/g, '/'), 'base64');
   if (buf.length < 26 || buf[0] !== 0x44 || buf[1] !== 0x57) throw new Error('bad frame magic');
   const rows = buf.readUInt16LE(4);
   const cols = buf.readUInt16LE(6);
   let off = 24;
   const rowCount = buf.readUInt16LE(off); off += 2;
+  if (rowCount > rows || cols <= 0) throw new Error(`frame shape rows=${rowCount}/${rows} cols=${cols}`);
   const rowsText = [];
   for (let r = 0; r < rowCount; r++) {
     const rowIndex = buf.readUInt16LE(off); off += 2;
+    if (rowIndex >= rows) throw new Error(`row index ${rowIndex} >= rows ${rows}`);
     const runCount = buf.readUInt16LE(off); off += 2;
     let line = '';
     for (let k = 0; k < runCount; k++) {
@@ -127,8 +131,7 @@ function frameTextFromPayload(payload) {
     }
     rowsText[rowIndex] = line;
   }
-  if (rowsText.length !== rows || cols <= 0) throw new Error(`frame shape rows=${rowsText.length}/${rows} cols=${cols}`);
-  return rowsText.join('\n');
+  return { rows, cols, rowsText };
 }
 
 const state = { bin: null, port: 0, dataRoot: '', steps: [], screenshots: [], edge: 'unknown' };
@@ -246,6 +249,7 @@ async function main() {
 
     // 直连 SSE 订阅（浏览器已有一条订阅，这里第二条；上限 8）：收网格帧做文本断言。
     let lastFrameText = '';
+    let gridLines = [];   // 累积网格：full 替换、rows 增量合并（稀疏行覆盖）
     let sawFull = false;
     let sawSession = false;
     const sse = sseCollect(base, (ev) => {
@@ -254,7 +258,14 @@ async function main() {
       if (ev.ev === 'full' || ev.ev === 'rows') {
         if (ev.ev === 'full') sawFull = true;
         if (ev.d && typeof ev.d.f === 'string') {
-          try { lastFrameText = frameTextFromPayload(ev.d); } catch { /* 半帧 */ }
+          try {
+            const { rows, rowsText } = frameRowsFromPayload(ev.d);
+            if (ev.ev === 'full') { gridLines = new Array(rows).fill(''); }
+            for (let i = 0; i < rowsText.length; i++) {
+              if (rowsText[i] !== undefined) gridLines[i] = rowsText[i];
+            }
+            lastFrameText = gridLines.join('\n');
+          } catch { /* 半帧 */ }
         }
       }
     });

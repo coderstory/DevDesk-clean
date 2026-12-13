@@ -330,6 +330,39 @@ void WebTerminalService::handleInput(const platform::http::RequestCtx& ctx,
                                      platform::http::ResponseWriter& rw) {
     JsonObject body;
     if (!parsePlainBody(ctx, body, rw)) return;
+    // op 命令通道：tab 管理命令与 text/keys 输入语义不同，且 op=new 本身用于创建会话，
+    // 故不受下方无会话 409 门约束（其余 op 由队列侧自判）。
+    const auto opValue = body.get("op");
+    if (opValue.isString()) {
+        const std::string op = opValue.asString();
+        if (op != "new" && op != "close" && op != "select" && op != "rename" &&
+            op != "restart" && op != "resize" && op != "input") {
+            replyError(rw, 400, "bad_op");
+            return;
+        }
+        JsonObject cmd;
+        cmd.set("op", JsonValue(op));
+        if (body.has("id")) cmd.set("id", JsonValue(body.get("id")));
+        if (body.has("index")) cmd.set("index", JsonValue(body.get("index")));
+        if (body.has("title")) cmd.set("title", JsonValue(body.get("title")));
+        if (body.has("rows")) cmd.set("rows", JsonValue(body.get("rows")));
+        if (body.has("cols")) cmd.set("cols", JsonValue(body.get("cols")));
+        if (body.has("bp")) cmd.set("bp", JsonValue(body.get("bp")));
+        if (body.has("data")) {
+            cmd.set("data", JsonValue(body.get("data")));
+        } else if (op == "input" && body.has("text") && body.get("text").isString()) {
+            // 前端 sendInput 走 {op:'input',text}；队列侧只认 base64url 的 data。
+            const auto text = body.get("text").asString();
+            cmd.set("data", JsonValue(base64UrlEncode(
+                std::vector<std::uint8_t>(text.begin(), text.end()))));
+        }
+        if (!enqueueCommand(stringifyOr(JsonValue(cmd), "{}"))) {
+            replyError(rw, 503, "queue_full");
+            return;
+        }
+        replyJson(rw, 200, "{}");
+        return;
+    }
     // 跨线程契约（P0-A）：HTTP 线程绝不触碰 SessionController；只看 UI tick 同步的
     // activeSessions_（最多滞后一帧，可接受）。
     bool active = false;
