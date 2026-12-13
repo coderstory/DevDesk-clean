@@ -878,12 +878,15 @@ void MarkdownModule::drawTreeList(eui::Ui& ui,
                     // 单击 = 打开（既有）；双击 = 切预览态 + 首次一次性提示
                     //（need#560 Q-10a）。双击判定 = 同一路径两次点击间隔 < 500ms
                     //（claude_ui_list 同款口径，跨机一致优先于系统档）。
-                    [this, path = r.relPath] { handleTreeRowClick(path); },
-                    [this, path = r.relPath](
-                        const eui::PointerEvent& ev,
-                        const eui::Rect&) {
-                        openFileContextMenu(path, ev);
-                    });
+                    drawFileTreeItem(inner, id, w, t, 0xF15C, r.name,
+                                     r.relPath == currentPath_,
+                                     indent,
+                                     [this, path = r.relPath] { handleTreeRowClick(path); },
+                                     [this, path = r.relPath](
+                                         const eui::PointerEvent& ev,
+                                         const eui::Rect&) {
+                                         openFileContextMenu(path, ev);
+                                     });
                 }
                     })
                     .build();

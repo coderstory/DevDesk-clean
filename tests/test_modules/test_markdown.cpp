@@ -3142,14 +3142,14 @@ REGISTER_TEST(md_module_delete_note_ui, "markdown_module: 右键→删除→确�
     DOCTEST_REQUIRE_FIND(delLabel, ui.find("md.ctx.level.0.label.1"));
     DOCTEST_CHECK_EQ(delLabel->text, std::string("删除笔记"));
 
-    // 取消路径：删除项 → 确认弹窗（「不可恢复」文案）→ 取消 → 文件不动
+    // 取消路径：删除项 → 确认弹窗（「移入废纸篓」文案）→ 取消 → 文件不动
     auto* delItem = ui.find("md.ctx.level.0.item.1");
     DOCTEST_REQUIRE(delItem != nullptr && delItem->onClick != nullptr);
     delItem->onClick();
     frame("d4");
     DOCTEST_REQUIRE_FIND(body, ui.find("md.dialog.del.body"));
     DOCTEST_CHECK(body->text.find("a.md") != std::string::npos);
-    DOCTEST_CHECK(body->text.find("不可恢复") != std::string::npos);
+    DOCTEST_CHECK(body->text.find("废纸篓") != std::string::npos);
     auto* cancelBtn = ui.find("md.dialog.del.cancel.bg");
     DOCTEST_REQUIRE(cancelBtn != nullptr && cancelBtn->onClick != nullptr);
     cancelBtn->onClick();

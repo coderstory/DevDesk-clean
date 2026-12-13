@@ -1363,6 +1363,7 @@ private:
 
     // 视图状态
     ViewMode mode_ = ViewMode::Edit;
+    std::vector<MdHeading> outline_;   // 大纲（标题扫描结果）
     // 树行双击 = 切预览态（need#560 Q-10a）。提示只在「本次会话第一次把某行双击成预览」
     // 时弹一次；跨会话已读位 = 该路径已提示过。
     std::string previewHintShownFor_;

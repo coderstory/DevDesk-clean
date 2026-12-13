@@ -27,7 +27,7 @@ enum class DialogWidth {
     ExtraWide,  // 720 —— 超宽档
     Form,       // 760 — claude Profile 表单
     Custom,     // 0 —— dialogWidthPx 返回 0，由调用方经 shell.widthPx 自定档
-}
+};
 
 inline float dialogWidthPx(DialogWidth width) {
     switch (width) {

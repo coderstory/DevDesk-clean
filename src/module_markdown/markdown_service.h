@@ -91,6 +91,9 @@ public:
 // 非空 → fail 不删。根目录（空路径）不能删除。
     core::Result<void> deleteFolder(const std::filesystem::path& relPath);
 
+// FTS5 全文搜索（按 rank 排序）
+    core::Result<std::vector<NoteMeta>> search(const std::string& query);
+
 // 失败档 → 面向用户文案（与墙纸删除桥同口径）；service 层不带 UI 语义。
     static std::string trashFailureMessage(platform::file_trash::TrashFailure f);
 // 标签（数据全在 markdown_tags / markdown_note_tags）
@@ -160,10 +163,6 @@ public:
     core::Result<std::string> renameFolder(
         const std::filesystem::path& oldRelPath,
         const std::filesystem::path& newRelPath);
-
-// 删除文件夹：仅子树内无 .md（folderNoteCount == 0）时整棵删除（含空子目录）；
-// 非空 → fail 不删。根目录（空路径）不能删除。
-    core::Result<void> deleteFolder(const std::filesystem::path& relPath);
 
     // 笔记目录（绝对路径）
     const std::filesystem::path& notesDir() const { return notesDir_; }

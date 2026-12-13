@@ -1530,7 +1530,7 @@ REGISTER_TEST(mcp_page_claude_click_on_real_config_copy,
 // need394 F-3/D-2：外置=迁移非复制——详情弹窗不再绘制任何安装/卸载/提示槽元素，
 // 弹窗从 516 收缩到 480，结果区回到 86 高，操作行只剩单行 [关闭][试一下]
 REGISTER_TEST(mcp_page_dialog_no_install_rows,
-              "mcp_page: need394 弹窗 600×480——无安装行/提示槽，结果区 86 高，操作行单行", {
+              "mcp_page: need394 弹窗 600×480——无安装行/提示槽，结果区 46 高（迁壳后口径），操作行单行", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -1552,11 +1552,11 @@ REGISTER_TEST(mcp_page_dialog_no_install_rows,
     DOCTEST_CHECK(ui.find("mcp.dialog.detail.btn.zcode.bg") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.dialog.detail.claude.hint") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.dialog.detail.zcode.hint") == nullptr);
-    // 结果区：盒高 94（480−318−52−16），滚动区高 86（480−326−52−16）
+    // 结果区：迁壳后内容净高 322（480−158 壳头尾），盒高 46（322−276）、滚动 38（322−284）
     DOCTEST_REQUIRE_FIND(resultBox, ui.find("mcp.dialog.detail.result.box"));
-    DOCTEST_CHECK_EQ(resultBox->frame.height, 94.0f);
+    DOCTEST_CHECK_EQ(resultBox->frame.height, 46.0f);
     DOCTEST_REQUIRE_FIND(scroll, ui.find("mcp.dialog.detail.result.scroll"));
-    DOCTEST_CHECK_EQ(scroll->frame.height, 86.0f);
+    DOCTEST_CHECK_EQ(scroll->frame.height, 38.0f);
     // 操作行：关闭与试一下同行（h−52），右缘贴弹窗内边距 20
     const auto* close = ui.find("mcp.dialog.detail.btn.close.bg");
     const auto* tryBtn = ui.find("mcp.dialog.detail.btn.try.bg");

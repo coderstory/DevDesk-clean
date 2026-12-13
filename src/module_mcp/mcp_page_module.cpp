@@ -1296,9 +1296,9 @@ void McpPageModule::drawDetailDialog(
     shell.title = "工具详情";
     shell.height = kDialogH;
     shell.open = detailOpen();
-    shell.onOpenChange([this](bool v) {
+    shell.onOpenChange = [this](bool v) {
         if (!v) closeDetail();  // backdrop 点击 / 关闭钮 / Esc 三通道同汇
-    });
+    };
 
     ui_kit::drawDialogShell(ui, screen, shell, t, comp,
                             [&](const ui_kit::DialogContentArea& area) {
