@@ -21,6 +21,9 @@
 
 namespace {
 
+// 调用全在 #ifndef NDEBUG 的 debug-only 用例段：定义同门——Release（CI）下调用消失，
+// 不门住定义会 -Werror unused-function 红（CI 才红、本机 Debug 绿的根因）。
+#ifndef NDEBUG
 void setEnv(const char* name, const char* value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -28,6 +31,7 @@ void setEnv(const char* name, const char* value) {
     ::setenv(name, value, 1);
 #endif
 }
+#endif
 
 void clearEnv(const char* name) {
 #ifdef _WIN32
