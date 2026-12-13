@@ -91,10 +91,10 @@
     {
       "type": "assert",
       "check": "text",
-      "id": "app.schedule.edit.preview",
+      "id": "app.schedule.edit.saveError",
       "op": "contains",
       "text": "定时表达式无效",
-      "_comment": "清场真锁（need319）：字段空→cron 解析 0 字段红字；文案随 045a0821「人话化」改为 user_message cron.expr 句（原「实得 0 字段」已不在界面）。不能锁 .text 空串——EUI-NEO input 空值时把占位符写进 .text（input.h:495），equals 空串在此恒红"
+      "_comment": "清场真锁（need319）：字段空→cron 解析 0 字段红字。bug619 起校验红字统一走壳底固定槽 schedule.edit.saveError（不再沉在滚动内容底部），故断言该槽而非 preview"
     },
     {
       "type": "type",

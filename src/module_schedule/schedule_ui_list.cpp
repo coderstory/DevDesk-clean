@@ -516,13 +516,18 @@ ScheduleListUi::ScheduleListUi(ScheduleStore& store,
         editState_.open = false;
         editState_.saveError.clear();
     };
-    // 弹窗左下「删除」（池140 §5）：收编辑弹窗 → 走既有删除确认链路不变。
+    // 弹窗头部「删除」（池140 §5 / need336 chip）：收编辑弹窗 → 走既有删除确认链路不变。
     editHost_.requestDelete = [this](int64_t ruleId) {
         // ①need:300：延一帧——当帧只收编辑弹窗，次帧 compose 头再开删除确认
         //（同帧一开一关会冻结两壳透明度过渡，确认壳隐形吞弹窗；驱动实测红）。
         deferredDeleteId_ = ruleId;
         editState_.open = false;
         editState_.saveError.clear();
+    };
+    // bug621：编辑弹窗零渠道空态「去创建渠道」——收编辑弹窗后开渠道管理弹窗。
+    editHost_.openChannels = [this] {
+        editState_.open = false;
+        openChannels();
     };
     // 通知渠道管理（need527）：schedule_channel 的唯一生产写入入口。
     // 密钥一律经 secrets_store 写 app_secrets（account = wecom.<rowId>），
@@ -1184,9 +1189,12 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                     .color(t.colors.borderDefault)
                     .opacity(dataOpacity)
                     .build();
-                // 左块「下次」：15/600 textPrimary 为卡内第一数据锚；无值「—」12 灰
-                const bool hasNext =
-                    row.nextFireAt.has_value() && row.nextFireAt.value() > 0;
+                // 左块「下次」：15/600 textPrimary 为卡内第一数据锚；无值「—」12 灰。
+                // bug621：停用规则不触发，未来时刻与「已停用」chip 语义冲突 → 一并按
+                // 无值处理（灰「—」）；启用往返后时刻自然回来。
+                const bool hasNext = row.nextFireAt.has_value() &&
+                                     row.nextFireAt.value() > 0 &&
+                                     (row.isSystem || row.enabled);
                 ui.text(id + ".next.guide")
                     .position(padX, dataY)
                     .size(core::theme::scaled(80.0f), guideH)
@@ -1195,10 +1203,12 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                     .color(t.colors.textTertiary)
                     .opacity(dataOpacity)
                     .build();
+                // bug621：停用规则不触发，未来时刻与「已停用」chip 语义冲突 → 按无值
+                // 灰「—」渲染；启用往返后 nextFireText 时刻自然回来。
                 ui.text(id + ".next")
                     .position(padX, valueY)
                     .size(std::max(0.0f, innerW * 0.55f - core::theme::scaled(8.0f)), valueH)
-                    .text(nextFireText(row.nextFireAt, nowSec))
+                    .text(hasNext ? nextFireText(row.nextFireAt, nowSec) : "—")
                     .fontSize(hasNext ? t.sizes.fontSizeBody + 1.0f
                                       : t.sizes.fontSizeSmall)
                     .fontWeight(hasNext ? 600 : 400)

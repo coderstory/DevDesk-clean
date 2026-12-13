@@ -1093,3 +1093,47 @@ REGISTER_TEST(schedule_history_clear_requires_confirm,
     DOCTEST_CHECK(frame.find("schedule.history.empty") != nullptr);
     return true;
 })
+
+// 防：停用卡仍显示「下次 明天 09:00」与「已停用」chip 语义冲突（bug621，走查 P2）
+// ——停用规则不触发，未来时刻须按无值处理为灰「—」；启用往返后时刻自然回来。
+REGISTER_TEST(schedule_list_disabled_card_next_is_dash,
+              "schedule 停用卡「下次」=「—」而非未来时刻；启用后恢复", {
+    auto opened = openMigrated("disablednext");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+
+    const auto created = store.createRule(makeRule("停用它", 0, 1761000000));
+    DOCTEST_REQUIRE(created.isOk());
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    listUi.setTab(1);
+
+    // 启用态：显示真实时刻（回退成恒「—」即本用例必红）
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "disabled_on");
+    DOCTEST_REQUIRE_FIND(onNext, frame.find("schedule.list.user.0.next"));
+    DOCTEST_CHECK_NE(onNext->text, std::string("—"));
+
+    // 停用：点轨道落库 + tag 出现；同帧数据区须翻成「—」
+    const auto* track = frame.find("schedule.list.user.0.enabled.track");
+    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE(track->onClick != nullptr);
+    track->onClick();
+    composeFrame(listUi, frame, screen, "disabled_off");
+    DOCTEST_REQUIRE(frame.find("schedule.list.user.0.tag") != nullptr);
+    DOCTEST_REQUIRE_FIND(offNext, frame.find("schedule.list.user.0.next"));
+    DOCTEST_CHECK_EQ(offNext->text, std::string("—"));
+
+    // 再启用：时刻恢复（只断言非「—」——compose 用真实墙钟 now，逐字比较会随
+    // 「今天/明天」跨日漂移）
+    const auto* trackOn = frame.find("schedule.list.user.0.enabled.track");
+    DOCTEST_REQUIRE(trackOn != nullptr);
+    trackOn->onClick();
+    composeFrame(listUi, frame, screen, "disabled_reenable");
+    DOCTEST_REQUIRE_FIND(backNext, frame.find("schedule.list.user.0.next"));
+    DOCTEST_CHECK_NE(backNext->text, std::string("—"));
+    return true;
+})

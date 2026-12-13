@@ -15,15 +15,15 @@
 //      回调）→ tint 层出现（opacity 目标 1）、卡面圆角/缩放不变（hover 不放大）；
 //      bg.visualStateSourceId 指向 .hit 且 pressedScale≈0.965（按下果冻接线）；
 //      系统卡同法验 hover 浏览反馈（且无按下果冻接线）；指针移出 → tint 回 0。
-//   D. 点卡开编辑弹窗：弹窗「启用」开关在表单首行、编辑态左下「删除」文字钮
-//      存在；新建弹窗（页头唯一入口）无删除钮。
+//   D. 点卡开编辑弹窗：弹窗「启用」开关在表单首行、编辑态头区「删除」chip
+//      存在（bug621：壳底左槽已撤，唯一入口）；新建弹窗无删除钮。
 //   E. 归档折叠段：点折叠头展开 → 归档卡整卡可点 + 卡位在折叠头下方（bug 574
 //      空用户列表时曾画到折叠头上方/空态上——--empty-rules 档同场景复现）+ hover。
 //   G. 运行历史抽屉（原 D 段保留）：卡片/状态点/渠道 chip/重试 + 右边界同基准
 //      + 行卡左缘 = 面板左 24（bug 574 贴左缘回归）。
 //   H. 通知中心弹窗（bug 574）：行收单件流子元素 + title 落行盒内 + 内容区
 //      左边距 24——旧版五散件直挂滚动列被流式竖摞成错乱。
-//   F. 删除链路：编辑弹窗左下「删除」→ 既有删除确认小弹窗 → 软删落库。
+//   F. 删除链路：编辑弹窗头区「删除」chip → 既有删除确认小弹窗 → 软删落库。
 //
 // 种子走真 ScheduleStore::createRule 落库口；系统卡经 provider 注册缝挂静态
 // 来源；归档卡种一条 archivedAt 非空规则。模块经 core::appDatabase() 取连接。
@@ -636,7 +636,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // ---------- D. 点卡开编辑弹窗（启用开关 + 左下删除）----------
+    // ---------- D. 点卡开编辑弹窗（启用开关 + 头区删除 chip）----------
     if (const auto* card = findElement("schedule.list.user.0")) {
         clickElement(*card);
         settleFrames(15);
@@ -649,7 +649,8 @@ int main(int argc, char* argv[]) {
             passed = false;
         }
         expectNode("schedule.edit.enabled", &passed);  // 表单首行「启用」开关
-        expectNode("schedule.edit.dialog.third", &passed);   // 编辑态底区左端危险删除钮（need294 迁壳 → need338 壳 thirdAction 左槽）
+        expectNode("schedule.edit.delete", &passed);   // bug621：删除唯一入口=头部 danger chip（壳底左槽已撤）
+        expectNoNode("schedule.edit.dialog.third", &passed);
         expectNode("schedule.edit.dialog.confirm", &passed);  // 壳底区主钮=保存
         expectNode("schedule.edit.dialog.cancel", &passed);
         shot(shotEdit);
@@ -824,13 +825,13 @@ int main(int argc, char* argv[]) {
         if (passed) std::cout << "H PASS 通知行单件成行 + 内容区左边距（bug 574）\n";
     }
 
-    // ---------- F. 删除链路：编辑弹窗左下删除 → 确认弹窗 → 软删落库 ----------
+    // ---------- F. 删除链路：编辑弹窗头区「删除」chip（bug621 唯一入口）→ 确认弹窗 → 软删落库 ----------
     if (const auto* card = findElement("schedule.list.user.0")) {
         clickElement(*card);
         settleFrames(15);
-        const auto* del = findElement("schedule.edit.dialog.third");
+        const auto* del = findElement("schedule.edit.delete");
         if (del == nullptr) {
-            std::cerr << "schedule_ui_probe: F FAIL 编辑弹窗无删除钮\n";
+            std::cerr << "schedule_ui_probe: F FAIL 编辑弹窗无头区删除 chip\n";
             passed = false;
         } else {
             clickElement(*del);
@@ -862,7 +863,7 @@ int main(int argc, char* argv[]) {
         clickElement(*card);
         settleFrames(15);
     }
-    if (const auto* del = findElement("schedule.edit.dialog.third")) {
+    if (const auto* del = findElement("schedule.edit.delete")) {
         clickElement(*del);
         settleFrames(15);
     }

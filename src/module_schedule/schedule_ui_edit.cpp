@@ -527,16 +527,8 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
         };
     shell.cancel = {"取消", doCancel};
     shell.confirm = {"保存", doSave};
-    // need338：删除钉壳底区行左端（壳 thirdAction 左槽 + dangerThird 危险变
-    // 体），几何随壳 clamp 后真实 h——旧手工钮按本函数 h=640 常量偏移，小视口
-    // 壳钳高下命中区溢出到 backdrop（点背景=误触删除链，即 #338 症状）。仅编
-    // 辑既有规则出现；点击链路不变：requestDelete(ruleId) → 宿主延帧开确认
-    // 弹窗（need300 deferredDeleteId_ 机制原样保留）。
-    if (st.ruleId != 0 && host.requestDelete) {
-        shell.thirdAction = {
-            "删除", [&st, &host] { host.requestDelete(st.ruleId); }};
-        shell.dangerThird = true;
-    }
+    // bug621：删除只留头区 danger chip（need336）；壳底 thirdAction 左槽撤除，
+    // 消除同色同级双入口。点击链路不变（host.requestDelete）。
     // need337：壳高随内容自适应（AW 方案）：provider 供自然内容高（上帧
     // contentBottom 实测、帧间自收敛），请求高 = 69 + 高 + 89；上限仍 640 档
     //（h−158 = 头 69 + 底 73 + 隙 16 投影为内容高上限），小视口由壳视口
@@ -598,9 +590,14 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
         // 挂当前 open 容器 = 本滚动列，与既有壳 content 契约同构）。滚动条覆盖
         // 式不占内容宽（字段宽不随滚动条出现回缩）。
         const float viewTop = 56.0f;
+        // bug619：壳底保存/校验红字固定槽高——滚动视口让出该槽，错误条恒定
+        // 落在内容区底（视口内），不再沉到滚动内容底部（1200x1000 下预览块
+        // y=760 超出滚动视口底 751，点保存画面无变化）。
+        constexpr float kSaveErrorBarH = 26.0f;
         components::scrollView(ui, "schedule.edit.scroll")
             .position(0.0f, viewTop)
-            .size(area.w + ui_kit::kDialogBodyInsetX, area.y + area.h - viewTop)
+            .size(area.w + ui_kit::kDialogBodyInsetX,
+                  area.y + area.h - viewTop - kSaveErrorBarH)
             .theme(themeTokens)
             .scrollbarOverlay(true)
             .contentHeightProvider(
@@ -956,6 +953,7 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                     .position(x0, fy + 20.0f)
                     .size(innerW, 36.0f)
                     .value(actionJsonField(st.form.actionJson, "title"))
+                    .placeholder("留空则用规则名")
                     .fontSize(t.sizes.fontSizeBody)
                     .theme(themeTokens)
                     .onChange([setActionField](const std::string& v) {
@@ -968,6 +966,7 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                     .position(x0, fy + 20.0f)
                     .size(innerW, 36.0f)
                     .value(actionJsonField(st.form.actionJson, "body"))
+                    .placeholder("如 该开周会了")
                     .fontSize(t.sizes.fontSizeBody)
                     .theme(themeTokens)
                     .onChange([setActionField](const std::string& v) {
@@ -982,6 +981,7 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                     .position(x0, fy + 20.0f)
                     .size(innerW, 88.0f)
                     .value(actionJsonField(st.form.actionJson, "body"))
+                    .placeholder("留空则显示「到点提醒：规则名」")
                     .fontSize(t.sizes.fontSizeBody)
                     .theme(themeTokens)
                     .multiline(true)
@@ -1017,7 +1017,33 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
             // 闹钟自带全屏呈现、action_runner alarm 分支不读渠道：alarm 下整块不绘制、fy 不推进（无空洞）
             if (st.form.actionKind != "alarm") {
                 drawLabel(ui, "schedule.edit.channels.label", x0, fy, "通知渠道", t);
-                {
+                if (host.channels.empty()) {
+                    // bug621：零渠道纯空白无引导（走查 P2）——空态句 + 「去创建渠道」
+                    // 就近入口；无 openChannels 回调（宿主未接）时只留提示句。
+                    ui.text("schedule.edit.channels.empty")
+                        .position(x0, fy + 20.0f)
+                        .size(innerW, 16.0f)
+                        .text("还没有通知渠道，提醒将无法投递")
+                        .fontSize(t.sizes.fontSizeSmall - 1.0f)
+                        .lineHeight(16.0f)
+                        .color(t.colors.textTertiary)
+                        .build();
+                    if (host.openChannels) {
+                        components::button(ui, "schedule.edit.channels.create")
+                            .position(x0, fy + 42.0f)
+                            .size(104.0f, 32.0f)
+                            .text("去创建渠道")
+                            .fontSize(t.sizes.fontSizeSmall - 1.0f)
+                            .colors(t.colors.background, t.colors.hover,
+                                    eui::mixColor(t.colors.surface, t.colors.primary, 0.15f))
+                            .textColor(t.colors.primary)
+                            .radius(t.sizes.radius)
+                            .border(1.0f, t.colors.borderDefault)
+                            .onClick([&host] { host.openChannels(); })
+                            .build();
+                    }
+                    fy += 84.0f;
+                } else {
                     float cx = x0;
                     for (size_t i = 0; i < host.channels.size(); ++i) {
                         const auto& ch = host.channels[i];
@@ -1034,30 +1060,27 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                                         });
                         cx += cw + 8.0f;
                     }
+                    fy += 72.0f;
                 }
-                fy += 72.0f;
             }
 
-            // 实时预览接下来 5 次（经 nextFire 迭代；非法 spec 显示红字不落库）
+            // 实时预览接下来 5 次（经 nextFire 迭代）。红字不在此渲染——bug619：
+            // 校验/保存失败统一走壳底固定槽（单一来源，见内容 lambda 尾），避免
+            // 错误沉在滚动内容底部不可见。
             drawLabel(ui, "schedule.edit.preview.label", x0, fy, "接下来 5 次", t);
             {
                 std::string lines;
-                const std::string error = !st.saveError.empty() ? st.saveError : st.form.errorText;
-                if (!error.empty()) {
-                    lines = error;
-                } else {
-                    for (size_t i = 0; i < st.previewCache.size(); ++i) {
-                        std::tm local{};
-                        core::time::localTime(static_cast<std::time_t>(st.previewCache[i]), &local);
-                        if (i) lines += "\n";
-                        lines += formatDate(local.tm_year + 1900, local.tm_mon + 1,
-                                            local.tm_mday) +
-                                 " " + formatTime(local.tm_hour, local.tm_min);
-                    }
-                    if (st.previewCache.empty() && st.form.kind != core::schedule::RuleKind::Event &&
-                        st.form.kind != core::schedule::RuleKind::Resident) {
-                        lines = "无下次触发时刻";
-                    }
+                for (size_t i = 0; i < st.previewCache.size(); ++i) {
+                    std::tm local{};
+                    core::time::localTime(static_cast<std::time_t>(st.previewCache[i]), &local);
+                    if (i) lines += "\n";
+                    lines += formatDate(local.tm_year + 1900, local.tm_mon + 1,
+                                        local.tm_mday) +
+                             " " + formatTime(local.tm_hour, local.tm_min);
+                }
+                if (st.previewCache.empty() && st.form.kind != core::schedule::RuleKind::Event &&
+                    st.form.kind != core::schedule::RuleKind::Resident) {
+                    lines = "无下次触发时刻";
                 }
                 ui.text("schedule.edit.preview")
                     .position(x0, fy + 20.0f)
@@ -1065,18 +1088,32 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                     .text(lines)
                     .fontSize(t.sizes.fontSizeSmall)
                     .lineHeight(18.0f)
-                    .color(error.empty() ? t.colors.textSecondary : t.colors.errorText)
+                    .color(t.colors.textSecondary)
                     .build();
             }
             fy += 120.0f;
 
             // need337：内容底回写（面板绝对底）——壳高 provider 按 −69、滚动
-            // 量高与 fields 层高按 −56 消费，三处同源自收敛。删除钮已迁壳
-            // thirdAction 左槽 + dangerThird（need338，见上方 spec 装配处）。
+            // 量高与 fields 层高按 −56 消费，三处同源自收敛。删除唯一入口在头区
+            // chip（need336；bug621 撤壳底 thirdAction）。
             st.contentBottom = viewTop + fy;
             })
                 .build();
             })
+            .build();
+
+        // bug619：保存/校验失败红字固定槽（壳底、不随表单滚动）——saveError
+        // 优先于表单校验红字，失败当帧即显；空态保留槽位避免布局跳变。
+        const std::string saveError =
+            !st.saveError.empty() ? st.saveError : st.form.errorText;
+        ui.text("schedule.edit.saveError")
+            .position(x0, area.y + area.h - kSaveErrorBarH)
+            .size(innerW, kSaveErrorBarH)
+            .text(saveError)
+            .fontSize(t.sizes.fontSizeSmall)
+            .lineHeight(16.0f)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.errorText)
             .build();
         });
 }

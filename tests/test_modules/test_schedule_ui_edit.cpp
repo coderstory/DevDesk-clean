@@ -590,3 +590,138 @@ REGISTER_TEST(scheduleEditEnableSwitchAfterName, "schedule 编辑弹窗：启用
     ui.end();
     return true;
 });
+
+// 防：保存/校验失败红字沉在滚动内容底部（bug619，1200x1000 下预览块 y=760
+// 超出滚动视口底 751），点保存画面无变化。错误必须落在壳底固定槽（不随表单
+// 滚动、frame 在视口内），且为唯一来源（预览块不再重复渲染红字）。
+REGISTER_TEST(scheduleSaveErrorVisible,
+             "schedule_save_error_visible：保存失败红字在壳底固定槽可见（不沉滚动底）", {
+    module::schedule::ui::EditDialogState st;
+    st.open = true;
+    st.ruleId = 0;
+    st.form.kind = core::schedule::RuleKind::Cron;
+    st.form.name = "非法 cron";
+    st.form.cronExpr = "99 99 * *";
+    st.form.channelIds = {1};  // 默认动作 remind 须有渠道（排除渠道拦截干扰）
+    module::schedule::ui::EditDialogHost host;
+    const eui::Screen screen{1200.0f, 1000.0f};  // 复现档：滚动视口底 751
+    const auto ctx = makeCtx(localUnix(2026, 10, 27, 8, 0));
+
+    // 帧 1：点保存 → 校验失败写 st.saveError
+    {
+        eui::Ui ui;
+        ui.begin("schedule_save_error_frame1");
+        module::schedule::ui::drawEditDialog(ui, screen, core::theme::current(), st, host, ctx);
+        const auto* confirm = ui.find("schedule.edit.dialog.confirm.bg");
+        DOCTEST_REQUIRE(confirm != nullptr);
+        DOCTEST_REQUIRE(confirm->onClick != nullptr);
+        confirm->onClick();
+        ui.end();
+    }
+    DOCTEST_CHECK_FALSE(st.saveError.empty());
+
+    // 帧 2：重绘 + 布局，断言错误面在壳底固定槽且落在视口内
+    eui::Ui ui;
+    ui.begin("schedule_save_error_frame2");
+    module::schedule::ui::drawEditDialog(ui, screen, core::theme::current(), st, host, ctx);
+    ui.layout(screen.width, screen.height);
+    const auto* err = ui.find("schedule.edit.saveError");
+    DOCTEST_REQUIRE(err != nullptr);
+    DOCTEST_CHECK(err->text == st.saveError);  // 固定槽显示保存失败文案
+    // 固定槽几何（与字号档无关）：贴在滚动视口下沿之下（不随表单滚动）、
+    // 落在面板内且不出屏幕——即错误面恒定在用户视野内。
+    const auto* scroll = ui.find("schedule.edit.scroll");
+    DOCTEST_REQUIRE(scroll != nullptr);
+    const float scrollBottom = scroll->frame.y + scroll->frame.height;
+    DOCTEST_CHECK(err->frame.y + 0.5f >= scrollBottom);
+    const auto* panel = ui.find("schedule.edit.dialog.panel");
+    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_CHECK(err->frame.y + err->frame.height <=
+                  panel->frame.y + panel->frame.height + 0.5f);
+    DOCTEST_CHECK(err->frame.y + err->frame.height <= screen.height + 0.5f);
+    // 单一来源：预览块不再渲染红字
+    const auto* preview = ui.find("schedule.edit.preview");
+    DOCTEST_REQUIRE(preview != nullptr);
+    DOCTEST_CHECK(preview->text.find(st.saveError) == std::string::npos);
+    ui.end();
+
+    // 恢复合法输入 → 错误清除（固定槽空态）
+    st.form.cronExpr = "0 9 * * *";
+    st.saveError.clear();
+    eui::Ui ui2;
+    ui2.begin("schedule_save_error_frame3");
+    module::schedule::ui::drawEditDialog(ui2, screen, core::theme::current(), st, host, ctx);
+    ui2.layout(screen.width, screen.height);
+    const auto* err2 = ui2.find("schedule.edit.saveError");
+    DOCTEST_REQUIRE(err2 != nullptr);
+    DOCTEST_CHECK(err2->text.empty());
+    ui2.end();
+    return true;
+});
+
+// 防：删除入口回退双份（bug621，走查 P2）——头区 danger chip 保留，壳底左槽
+// thirdAction 撤除。两处同色同级 = 用户犹豫点哪个；点击链路 host.requestDelete 不变。
+REGISTER_TEST(scheduleEditDeleteSingleEntry,
+             "schedule 编辑弹窗：删除唯一入口=头部 chip，壳底无第三动作", {
+    module::schedule::ui::EditDialogState st;
+    st.open = true;
+    st.ruleId = 42;
+    st.form.kind = core::schedule::RuleKind::Once;
+    st.form.onceAtLocal = "2026-12-01 09:00";
+    int64_t deleted = 0;
+    module::schedule::ui::EditDialogHost host;
+    host.requestDelete = [&deleted](int64_t id) { deleted = id; };
+    const eui::Screen screen{1280.0f, 800.0f};
+    eui::Ui ui;
+    ui.begin("schedule_delete_single");
+    module::schedule::ui::drawEditDialog(ui, screen, core::theme::current(), st, host,
+                                         makeCtx(localUnix(2026, 10, 27, 8, 0)));
+    DOCTEST_REQUIRE_FIND(chip, ui.find("schedule.edit.delete"));
+    DOCTEST_CHECK(chip->y < 52.0f);                 // 头区（非底区）
+    DOCTEST_CHECK(ui.find("schedule.edit.dialog.third") == nullptr);
+    DOCTEST_CHECK(ui.find("schedule.edit.dialog.third.bg") == nullptr);
+    const auto* delBg = ui.find("schedule.edit.delete.bg");
+    DOCTEST_REQUIRE(delBg != nullptr);
+    DOCTEST_REQUIRE(delBg->onClick != nullptr);
+    delBg->onClick();
+    DOCTEST_CHECK_EQ(deleted, 42);
+    ui.end();
+    return true;
+});
+
+// 防：零渠道「通知渠道」块回退纯空白（bug621，走查 P2）——必须有提示句与
+// 「去创建渠道」就近入口，且点击经 host.openChannels 接线。
+REGISTER_TEST(scheduleEditEmptyChannelsGuide,
+             "schedule 编辑弹窗：零渠道空态有提示句 + 「去创建渠道」入口", {
+    module::schedule::ui::EditDialogState st;
+    st.open = true;
+    st.ruleId = 0;
+    st.form.kind = core::schedule::RuleKind::Once;
+    st.form.onceAtLocal = "2026-12-01 09:00";  // 默认动作 remind，零渠道
+    bool opened = false;
+    module::schedule::ui::EditDialogHost host;  // channels 为空
+    host.openChannels = [&opened] { opened = true; };
+    const eui::Screen screen{1280.0f, 800.0f};
+    eui::Ui ui;
+    ui.begin("schedule_channels_empty");
+    module::schedule::ui::drawEditDialog(ui, screen, core::theme::current(), st, host,
+                                         makeCtx(localUnix(2026, 10, 27, 8, 0)));
+    DOCTEST_REQUIRE_FIND(emptyMsg, ui.find("schedule.edit.channels.empty"));
+    DOCTEST_CHECK_FALSE(emptyMsg->text.empty());
+    const auto* createBtn = ui.find("schedule.edit.channels.create.bg");
+    DOCTEST_REQUIRE(createBtn != nullptr);
+    DOCTEST_REQUIRE(createBtn->onClick != nullptr);
+    createBtn->onClick();
+    DOCTEST_CHECK(opened);
+    // 既有渠道存在时不渲染空态（回退即本用例必红）
+    host.channels.push_back({1, "os", "系统"});
+    eui::Ui ui2;
+    ui2.begin("schedule_channels_nonempty");
+    module::schedule::ui::drawEditDialog(ui2, screen, core::theme::current(), st, host,
+                                          makeCtx(localUnix(2026, 10, 27, 8, 0)));
+    DOCTEST_CHECK(ui2.find("schedule.edit.channels.empty") == nullptr);
+    DOCTEST_REQUIRE(ui2.find("schedule.edit.channel.0") != nullptr);
+    ui2.end();
+    ui.end();
+    return true;
+});

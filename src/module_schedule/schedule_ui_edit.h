@@ -128,6 +128,8 @@ struct EditDialogHost {
     // 弹窗头部右缘「删除」danger chip（need336 归位；仅编辑既有规则时出现）：
     // 宿主收编辑弹窗并走既有删除确认链路（requestDeleteRule → 确认小弹窗）。
     std::function<void(int64_t ruleId)> requestDelete;
+    // bug621：零渠道空态「去创建渠道」跳转（宿主开渠道管理弹窗）。空 = 不渲染入口。
+    std::function<void()> openChannels;
 };
 
 // 弹窗自身状态（打开态 + 表单 + 预览缓存）。渲染每帧按当前表单重算预览
