@@ -94,7 +94,7 @@ public:
 // FTS5 全文搜索（按 rank 排序）
     core::Result<std::vector<NoteMeta>> search(const std::string& query);
 
-// 失败档 → 面向用户文案（与墙纸删除桥同口径）；service 层不带 UI 语义。
+// 失败档 → 面向用户文案（need#560；与墙纸删除桥同口径）；service 层不带 UI 语义。
     static std::string trashFailureMessage(platform::file_trash::TrashFailure f);
 // 标签（数据全在 markdown_tags / markdown_note_tags）
 
