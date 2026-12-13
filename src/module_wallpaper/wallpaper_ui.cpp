@@ -1533,8 +1533,8 @@ void drawFdaAlertDialog(eui::Ui& ui, const eui::Screen& screen, const Tokens& t,
 // 主钮才经 actions.deleteCurrent → service.requestDeleteCurrent（异步删除；结果回执
 // 走服务既定 deleteResultHandler_ 通道 = 装配层注入的应用级 toast，本层不自造）。
 void drawDeleteConfirmDialog(eui::Ui& ui, const eui::Screen& screen,
-                             const Tokens& t, const WallpaperSnapshot& snapshot,
-                             const UiActions& actions, UiState& state) {
+                             const Tokens& t, const UiActions& actions,
+                             UiState& state) {
     const auto themeTokens = ::core::theme::componentTokensWeChat(t);
     ui_kit::DialogShellSpec shell;
     shell.id = "wallpaper.dialog.delete.confirm";
@@ -1562,10 +1562,7 @@ void drawDeleteConfirmDialog(eui::Ui& ui, const eui::Screen& screen,
             .size(area.w, area.h)
             .wrap()
             .maxWidth(area.w)
-            .text(snapshot.currentItemFileName.empty()
-                      ? std::string("删除后会自动播放下一个。")
-                      : ("「" + snapshot.currentItemFileName +
-                         "」会移到系统废纸篓，之后可从废纸篓恢复。删除后会自动播放下一个。"))
+            .text("当前素材会移到系统废纸篓，之后可从废纸篓恢复。删除后会自动播放下一个。")
             .fontSize(t.sizes.fontSizeBody - 1.0f)
             .lineHeight(22.0f)
             .color(t.colors.textSecondary)
@@ -1639,7 +1636,7 @@ void composeWallpaperUi(eui::Ui& ui, const eui::Screen& screen,
     // bug#634：FDA 授权失效引导（命中才建，提示一次后服务清位即不再出现）。
     drawFdaAlertDialog(ui, screen, t, snapshot, actions);
     // bug#635：删除确认（会话内开合；点确认才走服务链）。
-    drawDeleteConfirmDialog(ui, screen, t, snapshot, actions, state);
+    drawDeleteConfirmDialog(ui, screen, t, actions, state);
 }
 
 } // namespace module::wallpaper

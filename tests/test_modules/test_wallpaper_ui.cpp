@@ -1468,8 +1468,7 @@ REGISTER_TEST(wallpaper_ui_delete_confirm_entry,
     wp::WallpaperSnapshot snapshot = makeSnapshot(
         wp::WallpaperKind::Video, wp::Availability::Playing,
         wp::PlayMode::LoopList);
-    // need356 弹窗展示口径：文件名来自快照字段（服务在可播态才给值）。
-    snapshot.currentItemFileName = "示例视频.mp4";
+    // need665：确认弹窗不再展示文件名（快照字段仅服务内部用，UI 不引用）。
     eui::Ui ui;
     composeFrame(ui, kPage1600x1000, snapshot, actions, state);
     // 播放态才有入口；文案与位置（三钮右锚组内）。
@@ -1481,13 +1480,14 @@ REGISTER_TEST(wallpaper_ui_delete_confirm_entry,
     DOCTEST_REQUIRE(fireClick(ui, "wallpaper.status.delete.bg"));
     DOCTEST_CHECK(state.deleteConfirmOpen);
     DOCTEST_CHECK_EQ(deleteCalls, 0);
-    // 确认窗内容取快照文件名（need356 弹窗展示口径）。
+    // need#665：确认弹窗不再展示文件名——快照带文件名，正文不得出现。
+    snapshot.currentItemFileName = "示例视频.mp4";
     eui::Ui confirmUi;
     composeFrame(confirmUi, kPage1600x1000, snapshot, actions, state);
     DOCTEST_REQUIRE(confirmUi.find("wallpaper.dialog.delete.confirm") != nullptr);
     const std::string body =
         elementText(confirmUi, "wallpaper.dialog.delete.confirm.body");
-    DOCTEST_CHECK_MESSAGE(contains(body, snapshot.currentItemFileName), body);
+    DOCTEST_CHECK_MESSAGE(!contains(body, snapshot.currentItemFileName), body);
     DOCTEST_CHECK_MESSAGE(contains(body, "废纸篓"), body);
     // 取消 = 关窗 + 零服务调用。
     DOCTEST_REQUIRE(fireClick(confirmUi, "wallpaper.dialog.delete.confirm.cancel.bg"));
