@@ -146,6 +146,9 @@ struct EditDialogState {
     // need337：上帧内容层底部（面板绝对 y，content lambda 尾回写）。供下帧壳高
     // provider 与滚动量高（帧间自收敛；0 = 未实测，壳高回退 640 档）。
     float contentBottom = 0.0f;
+    // bug622⑤：动作类型切换（表单高度突变）当帧置位，次帧内容 lambda 消费——
+    // 滚动位置复位到顶，防「切动作后视口停在半截字段」。
+    bool pendingActionScrollReset = false;
 };
 
 // 编辑弹窗绘制（关闭态也常驻构建，EUI 内建收起过渡依赖节点存在）。元素 id 以

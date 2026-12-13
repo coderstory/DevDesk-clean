@@ -17,7 +17,9 @@
 #include <components/dialog.h>
 #include <components/input.h>
 #include <components/scrollview.h>
+#include <components/tooltip.h>
 
+#include <eui/dsl_shapes.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -316,6 +318,14 @@ core::Result<RuleRecord> buildRuleRecord(const EditFormState& form,
     if (next.isFail()) {
         return core::propagate<RuleRecord>(next);
     }
+    // bug620：一次性规则触发时刻已过期时 nextFire 返回空——原实现照常落库为
+    // 「启用」哑火规则（卡片绿开关 + 下次「—」，永不触发且无感知）。保存期拦截，
+    // 红字要求改到未来时间；预览仍照旧显示（不拦预览）。
+    if (!next.value().has_value() &&
+        spec.value().kind == core::schedule::RuleKind::Once) {
+        return core::propagate<RuleRecord>(
+            failValidation("触发时刻已过，请改到未来时间后保存"));
+    }
     rec.nextFireAt = next.value();
     return core::Result<RuleRecord>::ok(rec);
 }
@@ -613,6 +623,12 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                 .size(area.w + ui_kit::kDialogBodyInsetX,
                       std::max(0.0f, st.contentBottom - viewTop))
                 .content([&] {
+            // bug622⑤：消费动作切换的滚动复位标记（setScrollOffset 帧末取件，
+            // 与列表页 TAB 回顶同机制）。
+            if (st.pendingActionScrollReset) {
+                st.pendingActionScrollReset = false;
+                ui.setScrollOffset("schedule.edit.scroll", 0.0f);
+            }
             // 每帧按当前表单重算：校验红字 + 预览缓存同一真源（nextFire 迭代）
             st.form.errorText.clear();
             {
@@ -914,6 +930,9 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
                             kActions[i].label, st.form.actionKind == kActions[i].key, t,
                             [&st, k = std::string(kActions[i].key)] {
                                 st.form.actionKind = k;
+                                // bug622⑤：切换动作类型表单高度突变（闹钟多行框 ↔
+                                // 提醒单行框），标记次帧复位滚动位置。
+                                st.pendingActionScrollReset = true;
                             });
             }
             fy += 56.0f;
@@ -1115,6 +1134,21 @@ void drawEditDialog(eui::Ui& ui, const eui::Screen& screen, const core::theme::T
             .verticalAlign(eui::VerticalAlign::Center)
             .color(t.colors.errorText)
             .build();
+        // bug622②：滚动区底缘渐隐带（渐变 rect，表面色透明→不透明）——小窗
+        // （1000×640）内容 676 高 vs 视口 359 时，底缘硬切 + label 半截；渐隐给出
+        // 「下方还有内容」的连续暗示。贴滚动视口底、不占内容高；用 ignoreLayout
+        // 脱离壳内容流（绝对定位），不拦命中（无 onTap/onHover）。
+        {
+            constexpr float kFadeH = 24.0f;
+            const eui::Color surf = t.colors.surface;
+            ui.rect("schedule.edit.scroll.fade")
+                .position(x0, area.y + area.h - kSaveErrorBarH - kFadeH)
+                .size(innerW, kFadeH)
+                .ignoreLayout()
+                .gradient(eui::Color{surf.r, surf.g, surf.b, 0.0f}, surf,
+                          eui::GradientDirection::Vertical)
+                .build();
+        }
         });
 }
 

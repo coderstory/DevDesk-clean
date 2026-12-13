@@ -21,11 +21,13 @@
 #include "ui_kit/metrics.h"
 #include "ui_kit/wswitch.h"
 #include "ui_kit/wtab.h"
+#include <ui_kit/light_toast.h>
 
 #include <components/button.h>
 #include <components/dialog.h>
 #include <components/scrollview.h>
 #include <components/switch.h>
+#include <components/tooltip.h>
 #include <components/theme.h>
 
 #include <algorithm>
@@ -282,6 +284,14 @@ std::vector<CardSlot> masonryLayout(const std::vector<float>& heights,
 }
 
 const eui::Color kTransparent{0.0f, 0.0f, 0.0f, 0.0f};
+
+// bug622①：tooltip hover 源 rect 的三态色。正常全透明，hover/press 给非零 alpha
+//（home .press 同款）——EUI stateColorsVisible 要求 hover 色 ≠ 正常色，全透明三态
+// 会让 hoverBlend 恒 0、tooltip 永不显形。
+eui::Color hintStateColor(const core::theme::Tokens& t, float alpha) {
+    const eui::Color& base = t.isDark ? t.colors.surface : t.colors.textPrimary;
+    return eui::Color{base.r, base.g, base.b, alpha};
+}
 
 } // namespace
 
@@ -979,6 +989,8 @@ void ScheduleListUi::resetForTest() {
     deferredDeleteId_ = 0;
     cancelPendingDelete();
     clearHistoryConfirm_ = false;
+    toggleToast_.clear();
+    toggleToastAt_ = {};
 }
 
 void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
@@ -991,6 +1003,17 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
     const auto& t = core::theme::current();
     const auto comp = core::theme::componentTokensWeChat(t);
     const int64_t nowSec = static_cast<int64_t>(core::time::nowUnix());
+    // bug620：列表侧独立于编辑侧判「过期」——存量规则 next_fire_at 为空且从未
+    // 触发（last_fire_at 无值）+ 未执行过 = 已过期；已执行过的一次性规则由引擎
+    // 归档（archivedAt 非空），不进本判定。
+    auto markExpired = [](ListRow& row) {
+        row.expired = !row.archived && row.enabled &&
+                      !row.nextFireAt.has_value() && row.kind == "once" &&
+                      !row.lastRunAt.has_value();
+    };
+    for (auto& row : assembly_.userRows) markExpired(row);
+    for (auto& row : assembly_.systemRows) markExpired(row);
+    for (auto& row : assembly_.archivedRows) markExpired(row);
 
     // ---- 固定区几何（池140 §1.1/§1.3）：页 pad 20 / 页头 40 / gap 8 / TAB 36 ----
     const float pad = kPagePad;
@@ -1080,8 +1103,13 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                         ? 0.0f
                         : core::theme::scaled(20.0f) +
                               textWidth(chipText, chipFont);
-                const char* tagText =
-                    row.archived ? "已归档" : (!row.enabled ? "已停用" : nullptr);
+                // bug620：过期 once 规则补「已过期」tag——与「已停用」「已归档」同档。
+                // 判据直接取 row.expired（markExpired 单一写点，含 !lastRunAt），
+                // 不再内联复制条件（双源漂移会漏判「执行过」）。
+                const char* tagText = row.archived
+                                          ? "已归档"
+                                          : (!row.enabled ? "已停用"
+                                                          : (row.expired ? "已过期" : nullptr));
                 const float tagW =
                     tagText != nullptr
                         ? core::theme::scaled(16.0f) +
@@ -1192,9 +1220,18 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                 // 左块「下次」：15/600 textPrimary 为卡内第一数据锚；无值「—」12 灰。
                 // bug621：停用规则不触发，未来时刻与「已停用」chip 语义冲突 → 一并按
                 // 无值处理（灰「—」）；启用往返后时刻自然回来。
+                // bug622①：三态可区分——过期「已过期」、停用「已停用」、无下次
+                // 「无下次」，tooltip 说明成因（hover 显示，无值「—」不再无解释）。
                 const bool hasNext = row.nextFireAt.has_value() &&
                                      row.nextFireAt.value() > 0 &&
                                      (row.isSystem || row.enabled);
+                const bool expiredRow = row.expired;
+                const std::string nextHint = !hasNext
+                    ? (row.isSystem ? "系统项无下次时刻"
+                                    : (!row.enabled ? "已停用，不会触发"
+                                                    : (expiredRow ? "触发时刻已过，不会触发"
+                                                                   : "无下次触发时刻")))
+                    : "";
                 ui.text(id + ".next.guide")
                     .position(padX, dataY)
                     .size(core::theme::scaled(80.0f), guideH)
@@ -1217,6 +1254,8 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                     .color(hasNext ? t.colors.textPrimary : t.colors.textTertiary)
                     .opacity(dataOpacity)
                     .build();
+                // bug622①：无值「—」的成因 tooltip（有真实时刻时不画——只补无值语义）。
+                // hover 源 rect 与 tooltip 本体建在卡命中面之后（见 content 尾部）。
                 if (row.isSystem) {
                     // 系统卡右块「来源」：模块名 12 + 4 + 「只读」11（超长省略）
                     ui.text(id + ".source.guide")
@@ -1345,7 +1384,34 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                         core::theme::scaled(44.0f), core::theme::scaled(24.0f), t,
                         [this, ruleId = row.ruleId](bool v) {
                             toggleRuleEnabled(ruleId, v);
+                            // bug622④：点即生效静默无提示 → 一次性轻提示回执
+                            //（1.5s 自动消失；文案直述结果，误触可据此再点回）。
+                            toggleToast_ = v ? "已启用" : "已停用";
+                            toggleToastAt_ = std::chrono::steady_clock::now();
                         });
+                }
+                // bug622①：无值「—」tooltip 的 hover 源 hit rect + tooltip 本体——
+                // 必须建在整卡命中面**之后**（EUI 兄弟命中逆序，先建者被后建者吞），
+                // 否则 hover 全被卡面截走、tooltip 永不显形。
+                if (!hasNext && !nextHint.empty()) {
+                    ui.rect(id + ".next.hint.hit")
+                        .position(padX, dataY)
+                        .size(core::theme::scaled(80.0f), guideH + valueH)
+                        .states(kTransparent,
+                                hintStateColor(t, t.isDark ? 0.08f : 0.06f),
+                                hintStateColor(t, t.isDark ? 0.12f : 0.10f))
+                        .build();
+                    components::tooltip(ui, id + ".next.tooltip")
+                        .theme(comp)
+                        .source(id + ".next.hint.hit")
+                        .value(nextHint)
+                        .anchor(padX + core::theme::scaled(20.0f),
+                                valueY + valueH * 0.5f)
+                        .bounds(cardW, cardH)
+                        .minWidth(140.0f)
+                        .maxWidth(220.0f)
+                        .zIndex(40)
+                        .build();
                 }
             })
             .build();
@@ -1507,6 +1573,10 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                             }
                             if (userTab) {
                                 // 归档折叠段（§1.1：仅用户 TAB 滚动区尾部，默认折叠）
+                                // 空态盒居中、归档头左贴，小窗下两者并置松散。
+                                ui.stack("schedule.list.archive.gap")
+                                    .size(w, core::theme::scaled(16.0f))
+                                    .build();
                                 ui.row("schedule.list.archive.header")
                                     .size(w, core::theme::scaled(32.0f))
                                     .alignItems(eui::Align::CENTER)
@@ -1542,7 +1612,7 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
                                     drawMasonry(ui, assembly_.archivedRows,
                                                 "schedule.list.archive.", w,
                                                 userMasonryH +
-                                                    core::theme::scaled(32.0f));
+                                                    core::theme::scaled(16.0f + 32.0f));
                                 }
                             }
                         })
@@ -1557,6 +1627,21 @@ void ScheduleListUi::compose(eui::Ui& ui, const eui::Screen& screen) {
             }
             if (tabFadePending_) {
                 tabFadePending_ = false;
+            }
+
+            // bug622④：卡面启停开关的一次性轻提示（1.5s 自动消失，居中页面上部）。
+            // 存文案+时刻戳、时间窗内每帧连调（当帧消费即清 = 只活一帧）。
+            if (!toggleToast_.empty()) {
+                const auto now = std::chrono::steady_clock::now();
+                const float elapsed =
+                    std::chrono::duration<float>(now - toggleToastAt_).count();
+                if (elapsed >= ui_kit::kLightToastDurationSec) {
+                    toggleToast_.clear();
+                } else {
+                    ui_kit::showLightToast(ui, "schedule.list.toggle.toast",
+                                           toggleToast_, pageW * 0.5f,
+                                           tabY + tabRowH + core::theme::scaled(40.0f), t);
+                }
             }
         })
         .build();

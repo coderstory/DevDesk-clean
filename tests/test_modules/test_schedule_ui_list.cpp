@@ -17,6 +17,7 @@
 #include "module_schedule/schedule_ui_history.h"
 #include "ui_kit/jelly.h"
 #include "module_schedule/schedule_ui_list.h"
+#include <ui_kit/light_toast.h>
 #include "settings_config.h"
 
 
@@ -1135,5 +1136,167 @@ REGISTER_TEST(schedule_list_disabled_card_next_is_dash,
     composeFrame(listUi, frame, screen, "disabled_reenable");
     DOCTEST_REQUIRE_FIND(backNext, frame.find("schedule.list.user.0.next"));
     DOCTEST_CHECK_NE(backNext->text, std::string("—"));
+    return true;
+})
+
+// 防：过期一次性规则（next_fire_at 空 + 启用 + 未归档 + 无运行记录）静默显示
+// 为普通卡（bug620，走查 P1）——卡面须出「已过期」tag、「下次」tooltip 说明
+// 「触发时刻已过」；已执行过的归档一次性规则不误判。
+REGISTER_TEST(schedule_list_expired_once_card_tag_and_hint,
+              "schedule 过期 once 卡：「已过期」tag + 下次 tooltip 成因说明", {
+    auto opened = openMigrated("expiredtag");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+
+    RuleRecord expired = makeRule("过期单次", 0, std::nullopt);
+    expired.kind = "once";
+    expired.specJson = R"({"at":1761500000})";
+    DOCTEST_REQUIRE(store.createRule(expired).isOk());
+
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    listUi.setTab(1);
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "expired_card");
+    DOCTEST_REQUIRE(frame.find("schedule.list.user.0") != nullptr);
+    const auto* tag = frame.find("schedule.list.user.0.tag.label");
+    DOCTEST_REQUIRE(tag != nullptr);
+    DOCTEST_CHECK_EQ(tag->text, std::string("已过期"));
+    const auto* tip = frame.find("schedule.list.user.0.next.tooltip.text");
+    DOCTEST_REQUIRE(tip != nullptr);
+    DOCTEST_CHECK(tip->text.find("触发时刻已过") != std::string::npos);
+    return true;
+})
+
+// 防：无值「—」三态不可区分（bug622①，走查 P3）——停用 tooltip 说「已停用」，
+// 过期说「触发时刻已过」，无下次说「无下次触发时刻」；有真实时刻不画 tooltip。
+REGISTER_TEST(schedule_list_next_tooltip_three_states,
+              "schedule 卡「下次」tooltip 三态可区分；有时刻不画", {
+    auto opened = openMigrated("nexttip");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+
+    // 启用有时刻（不画 tooltip）
+    DOCTEST_REQUIRE(store.createRule(makeRule("有下次", 0, 1761000000)).isOk());
+    // 停用有时刻（tooltip=已停用）
+    RuleRecord off = makeRule("停用它", 0, 1762000000);
+    off.enabled = false;
+    DOCTEST_REQUIRE(store.createRule(off).isOk());
+
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    listUi.setTab(1);
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "next_tip");
+    DOCTEST_CHECK(frame.find("schedule.list.user.0.next.tooltip") == nullptr);
+    const auto* tip = frame.find("schedule.list.user.1.next.tooltip.text");
+    DOCTEST_REQUIRE(tip != nullptr);
+    DOCTEST_CHECK(tip->text.find("已停用") != std::string::npos);
+    return true;
+})
+
+// 防：卡面开关点即生效静默无回执（bug622④，走查 P3）——拨开关须出一次性轻提示
+// （「已启用」/「已停用」），下帧消费清空。
+REGISTER_TEST(schedule_list_toggle_switch_toast,
+              "schedule 卡面开关：拨动即出一次性轻提示回执", {
+    ui_kit::resetLightToastForTests();
+    auto opened = openMigrated("toggleswitch");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+    DOCTEST_REQUIRE(store.createRule(makeRule("开关回执", 0, 1761000000)).isOk());
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    listUi.setTab(1);
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "toggle_off");
+    const auto* track = frame.find("schedule.list.user.0.enabled.track");
+    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE(track->onClick != nullptr);
+    track->onClick();
+    composeFrame(listUi, frame, screen, "toggle_off_toast");
+    const auto* toast = frame.find("schedule.list.toggle.toast.text");
+    DOCTEST_REQUIRE(toast != nullptr);
+    DOCTEST_CHECK_EQ(toast->text, std::string("已停用"));
+    return true;
+})
+
+// 防：无值「—」tooltip 三重死（bug622②，走查 P3）——① hover 源 hit rect 建在整卡
+// 命中面之后（EUI 兄弟命中逆序，先建者被吞）；② hit rect 三态色非全透明
+//（EUI stateColorsVisible 要求 hover 色 ≠ 正常色，全透明三态 → hoverBlend 恒 0
+//→ tooltip 永不显形）。
+REGISTER_TEST(schedule_list_next_tooltip_hover_wired,
+              "schedule 卡「下次」tooltip：hover 源在命中面之后 + 三态色非全透明", {
+    auto opened = openMigrated("nexttipwire");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+    // 无下次时刻 → 画 tooltip（hint = 「无下次触发时刻」）
+    DOCTEST_REQUIRE(store.createRule(makeRule("无下次", 0, std::nullopt)).isOk());
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    listUi.setTab(1);
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "next_tip_wire");
+    DOCTEST_REQUIRE(frame.find("schedule.list.user.0") != nullptr);
+    const auto* hint = frame.find("schedule.list.user.0.next.hint.hit");
+    DOCTEST_REQUIRE(hint != nullptr);
+    // ② 三态色：hasStateColors 且 hover 色 alpha > 0（否则 stateColorsVisible=false）
+    DOCTEST_CHECK(hint->hasStateColors);
+    DOCTEST_CHECK(hint->hoverColor.a > 0.0f);
+    // ① z 序：hit rect 与 tooltip 都排在整卡命中面之后
+    const auto* card = frame.find("schedule.list.user.0");
+    DOCTEST_REQUIRE(card != nullptr);
+    auto endsWith = [](const std::string& id, const std::string& suffix) {
+        return id.size() >= suffix.size() &&
+               id.compare(id.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    DOCTEST_REQUIRE(card->children.size() >= 2);
+    const std::string& lastId = card->children.back()->id;
+    DOCTEST_CHECK(endsWith(lastId, "schedule.list.user.0.next.tooltip"));
+    const std::string& hintId = card->children[card->children.size() - 2]->id;
+    DOCTEST_CHECK(endsWith(hintId, "schedule.list.user.0.next.hint.hit"));
+    return true;
+})
+
+// 防：卡面启停轻提示只活一帧（bug622③，走查 P3）——旧实现当帧消费即清，
+// 按需重组下节点下一帧就没了（「1.5s 自动消失」实为一帧闪烁）。判据：触发后
+// 连 compose 两帧，toast 节点必须仍在（第三帧起才允许消失）。
+REGISTER_TEST(schedule_list_toggle_toast_survives_frames,
+              "schedule 卡面开关轻提示：触发后跨帧仍存活（非一帧闪烁）", {
+    ui_kit::resetLightToastForTests();
+    auto opened = openMigrated("toggleswitch2");
+    DOCTEST_REQUIRE(opened.isOk());
+    auto& db = opened.value().db();
+    ScheduleStore store(db);
+    ScheduleProviderRegistry providers;
+    ScheduleListUi listUi(store, providers);
+    DOCTEST_REQUIRE(store.createRule(makeRule("开关回执2", 0, 1761000000)).isOk());
+    listUi.reload(1760000000);
+    const eui::Screen screen = makeScreen();
+    listUi.setTab(1);
+    eui::Ui frame;
+    composeFrame(listUi, frame, screen, "t2_off");
+    const auto* track = frame.find("schedule.list.user.0.enabled.track");
+    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE(track->onClick != nullptr);
+    track->onClick();
+    // 触发帧 + 后续两帧（均在 1.5s 窗口内）：toast 必须连续存在
+    for (int i = 0; i < 3; ++i) {
+        composeFrame(listUi, frame, screen, ("t2_toast" + std::to_string(i)).c_str());
+        const auto* toast = frame.find("schedule.list.toggle.toast.text");
+        DOCTEST_REQUIRE_MESSAGE(toast != nullptr, "轻提示跨帧消失（只活一帧）");
+        DOCTEST_CHECK_EQ(toast->text, std::string("已停用"));
+    }
     return true;
 })

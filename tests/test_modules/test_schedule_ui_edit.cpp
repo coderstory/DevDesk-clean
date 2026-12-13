@@ -291,6 +291,33 @@ REGISTER_TEST(scheduleEditPreviewOncePastIsEmpty, "schedule 编辑弹窗：一�
     return true;
 });
 
+// 防：过期一次性规则静默落库为「启用」哑火规则（bug620，走查 P1）——nextFire
+// 返回空仍按成功落库，卡片绿开关 + 下次「—」，永不触发且无感知。保存期必须
+// 红字拦截（buildRuleRecord fail），且预览不拦（预览只读反馈，先看时刻）。
+REGISTER_TEST(scheduleEditExpiredOnceSaveRejected,
+              "schedule 编辑弹窗：过期一次性规则保存红字拦截，预览不受影响", {
+    EditFormState f;
+    f.channelIds = {1};
+    f.kind = RuleKind::Once;
+    f.onceUseLocal = true;
+    f.onceAtLocal = "2020-01-01 09:00";
+    const int64_t now = localUnix(2026, 10, 27, 8, 0);
+    // 预览照旧为空（不拦预览）
+    const auto preview = module::schedule::ui::previewNextFires(f, now, makeCtx(now));
+    DOCTEST_REQUIRE(preview.isOk());
+    DOCTEST_CHECK(preview.value().empty());
+    // 保存拦截 + 红字文案
+    const auto rec = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    DOCTEST_CHECK(rec.isFail());
+    DOCTEST_CHECK(rec.errorMessage().find("触发时刻已过") != std::string::npos);
+    // 未来时刻不受影响（回退成恒拦即本用例必红）
+    f.onceAtLocal = "2027-01-01 09:00";
+    const auto ok = module::schedule::ui::buildRuleRecord(f, makeCtx(now));
+    DOCTEST_REQUIRE(ok.isOk());
+    DOCTEST_REQUIRE(ok.value().nextFireAt.has_value());
+    return true;
+});
+
 // 防：渠道多选/动作/错过策略在保存载荷中丢失 → 投递错渠道、错过策略被重置为默认。
 REGISTER_TEST(scheduleEditBuildRecordChannelsAndPolicy, "schedule 编辑弹窗：保存载荷含 channel_ids/动作/策略与重算的 next_fire_at", {
     EditFormState f = makeDailyForm();
@@ -721,6 +748,73 @@ REGISTER_TEST(scheduleEditEmptyChannelsGuide,
                                           makeCtx(localUnix(2026, 10, 27, 8, 0)));
     DOCTEST_CHECK(ui2.find("schedule.edit.channels.empty") == nullptr);
     DOCTEST_REQUIRE(ui2.find("schedule.edit.channel.0") != nullptr);
+    ui2.end();
+    ui.end();
+    return true;
+});
+
+// 防：小窗（1000×640）编辑弹窗滚动区底缘硬切、label 半截无暗示（bug622②，
+// 走查 P3）——底缘须有渐隐带（渐变 rect 贴滚动视口底、不占内容高）。
+REGISTER_TEST(scheduleEditScrollBottomFade,
+             "schedule 编辑弹窗：滚动区底缘渐隐带存在（小窗硬切暗示）", {
+    module::schedule::ui::EditDialogState st;
+    st.open = true;
+    st.ruleId = 0;
+    st.form.kind = core::schedule::RuleKind::Once;
+    st.form.onceAtLocal = "2026-12-01 09:00";
+    st.contentBottom = 676.0f;  // 复现档：内容 676 高 > 视口 359
+    module::schedule::ui::EditDialogHost host;
+    const eui::Screen screen{1000.0f, 640.0f};
+    eui::Ui ui;
+    ui.begin("schedule_edit_fade");
+    module::schedule::ui::drawEditDialog(ui, screen, core::theme::current(), st, host,
+                                         makeCtx(localUnix(2026, 10, 27, 8, 0)));
+    // compose 只建树不排版；frame 断言前必须 layout，否则 frame 全 0。
+    ui.layout(screen.width, screen.height);
+    const auto* fade = ui.find("schedule.edit.scroll.fade");
+    DOCTEST_REQUIRE(fade != nullptr);
+    DOCTEST_CHECK(fade->gradient.enabled);
+    // 渐隐带贴滚动视口底缘（底 = 视口底）、落在面板内，且不随内容滚动。
+    const auto* scroll = ui.find("schedule.edit.scroll");
+    DOCTEST_REQUIRE(scroll != nullptr);
+    const float scrollBottom = scroll->frame.y + scroll->frame.height;
+    DOCTEST_CHECK(fade->frame.y + fade->frame.height <= scrollBottom + 0.5f);
+    DOCTEST_CHECK(fade->frame.y + 0.5f >= scroll->frame.y);
+    const auto* panel = ui.find("schedule.edit.dialog.panel");
+    DOCTEST_REQUIRE(panel != nullptr);
+    DOCTEST_CHECK(fade->frame.y + fade->frame.height <=
+                  panel->frame.y + panel->frame.height + 0.5f);
+    ui.end();
+    return true;
+});
+
+// 防：切换动作类型（闹钟 ↔ 仅提醒）表单高度跳变后滚动位置不复位（bug622⑤，
+// 走查 P3）——切动作当帧置位、次帧内容消费 setScrollOffset 回顶。
+REGISTER_TEST(scheduleEditActionSwitchScrollReset,
+             "schedule 编辑弹窗：切换动作类型标记次帧滚动复位", {
+    module::schedule::ui::EditDialogState st;
+    st.open = true;
+    st.ruleId = 0;
+    st.form.kind = core::schedule::RuleKind::Once;
+    st.form.onceAtLocal = "2026-12-01 09:00";
+    module::schedule::ui::EditDialogHost host;
+    const eui::Screen screen{1280.0f, 800.0f};
+    const auto ctx = makeCtx(localUnix(2026, 10, 27, 8, 0));
+    eui::Ui ui;
+    ui.begin("schedule_edit_action_switch");
+    module::schedule::ui::drawEditDialog(ui, screen, core::theme::current(), st, host, ctx);
+    // 点「闹钟」页签（index 3）→ 标记置位
+    const auto* tab = ui.find("schedule.edit.action.3.bg");
+    DOCTEST_REQUIRE(tab != nullptr);
+    DOCTEST_REQUIRE(tab->onClick != nullptr);
+    tab->onClick();
+    DOCTEST_CHECK(st.form.actionKind == "alarm");
+    DOCTEST_CHECK(st.pendingActionScrollReset);
+    // 次帧内容 lambda 消费标记（headless 帧末不真取件，断言标记已清即可）
+    eui::Ui ui2;
+    ui2.begin("schedule_edit_action_switch2");
+    module::schedule::ui::drawEditDialog(ui2, screen, core::theme::current(), st, host, ctx);
+    DOCTEST_CHECK_FALSE(st.pendingActionScrollReset);
     ui2.end();
     ui.end();
     return true;

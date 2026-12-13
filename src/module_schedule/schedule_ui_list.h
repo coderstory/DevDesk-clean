@@ -20,8 +20,8 @@
 #include <eui/dsl_base.h>
 #include <eui/types.h>
 
+#include <chrono>
 #include <cstdint>
-#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -45,6 +45,9 @@ struct ListRow {
     std::string lastRunStatus;           // success/failed/...；空 = 无记录
     bool enabled = true;
     bool archived = false;
+    // bug620：过期一次性规则（next_fire_at 空 + 启用 + 未归档 + 无运行记录）
+    // ——卡面「已过期」tag 与「下次」tooltip 的判据；由 compose 装配时计算。
+    bool expired = false;
     // 系统项字段
     std::string source;
     std::string key;
@@ -218,6 +221,10 @@ private:
     int activeTab_ = 0;
     bool pendingScrollReset_ = false;
     bool tabFadePending_ = false;
+    // bug622④：卡面启停开关的一次性轻提示——文案 + 触发时刻；时间窗内每帧连调
+    // showLightToast（当帧消费即清会只活一帧，按需重组下节点下帧即消失）。
+    std::string toggleToast_;
+    std::chrono::steady_clock::time_point toggleToastAt_{};
     // 卡 hover 集合（池140）：透明命中面 onHover 写、卡面 tint/按下果冻每帧读。
     // 新卡面零可点控件，命中面 = 整卡唯一 hover 源，单集合即可（旧双集合随
     // 卡内操作钮一起删除）。EUI 兄弟命中逆序遍历：命中面必须建在卡 stack 内
