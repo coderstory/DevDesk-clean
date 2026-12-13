@@ -25,8 +25,9 @@ enum class DialogWidth {
     Standard,   // 460 —— todo 全部 / markdown 全部
     Wide,       // 640 —— todo 详情 / 逾期
     ExtraWide,  // 720 —— 超宽档
-    Form,       // 760 —— claude Profile 表单
-};
+    Form,       // 760 — claude Profile 表单
+    Custom,     // 0 —— dialogWidthPx 返回 0，由调用方经 shell.widthPx 自定档
+}
 
 inline float dialogWidthPx(DialogWidth width) {
     switch (width) {
@@ -40,6 +41,8 @@ inline float dialogWidthPx(DialogWidth width) {
             return 720.0f;
         case DialogWidth::Form:
             return 760.0f;
+        case DialogWidth::Custom:
+            return 0.0f;
     }
     return 460.0f;  // 兜底：枚举穷举，仅为满足「所有路径有返回」
 }

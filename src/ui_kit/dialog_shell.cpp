@@ -73,8 +73,9 @@ void drawDialogShell(eui::Ui& ui, const eui::Screen& screen, const DialogShellSp
                      const std::function<void(const DialogContentArea&)>& content) {
     // 视口 clamp（规范 §3.4/§8）：宽高 ≤ 视口 − 96（上下左右边距各 48）；极窄视口
     // clamp 优先、可低于最小下限。框架内部另有 −48 一档 clamp，比这里更松不生效。
-    const float w =
-        std::min(dialogWidthPx(spec.width), std::max(0.0f, screen.width - 96.0f));
+    const float w = spec.widthPx > 0.0f
+        ? spec.widthPx
+        : std::min(dialogWidthPx(spec.width), std::max(0.0f, screen.width - 96.0f));
     // need337：内容自然高供给（可选）——壳随内容：请求高 = 69 + provider(w−48)
     // + 89；无 provider 维持请求高语义（spec.height）。两者同过下限抬升 + 视口
     // clamp（下行不变）。
@@ -91,6 +92,11 @@ void drawDialogShell(eui::Ui& ui, const eui::Screen& screen, const DialogShellSp
         .screen(screen.width, screen.height)
         .size(w, h)
         .theme(themeTokens);
+    if (spec.surface) {
+        components::DialogStyle style(themeTokens);
+        style.surface = *spec.surface;
+        builder.style(style);
+    }
     if (spec.zIndex != kDialogZIndexUnset) {
         builder.zIndex(spec.zIndex);
     }

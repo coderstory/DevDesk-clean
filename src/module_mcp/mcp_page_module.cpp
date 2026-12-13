@@ -21,7 +21,7 @@
 #include "core/router.h"
 #include "core/ticker.h"
 #include <components/button.h>
-#include <components/dialog.h>
+#include <ui_kit/dialog_shell.h>  // 详情弹窗走标准壳（窗口级遮罩/焦点域/Esc 统一）
 #include <components/input.h>
 #include <components/scrollview.h>
 #include <components/switch.h>
@@ -1289,15 +1289,19 @@ void McpPageModule::drawDetailDialog(
         resultText = tryResultText_;
     }
 
-    components::dialog(ui, "mcp.dialog.detail")
-        .open(detailOpen())
-        .screen(screen.width, screen.height)
-        .size(kDialogW, kDialogH)
-        .theme(comp)
-        .onOpenChange([this](bool v) {
-            if (!v) closeDetail();  // backdrop 点击 / 关闭钮 / Esc 三通道同汇
-        })
-        .content([&] {
+    ui_kit::DialogShellSpec shell;
+    shell.id = "mcp.dialog.detail";
+    shell.width = ui_kit::DialogWidth::Custom;
+    shell.widthPx = kDialogW;
+    shell.title = "工具详情";
+    shell.height = kDialogH;
+    shell.open = detailOpen();
+    shell.onOpenChange([this](bool v) {
+        if (!v) closeDetail();  // backdrop 点击 / 关闭钮 / Esc 三通道同汇
+    });
+
+    ui_kit::drawDialogShell(ui, screen, shell, t, comp,
+                            [&](const ui_kit::DialogContentArea& area) {
             if (!detailTool_) return;
             // keep-alive 本帧副本：弹窗开着时工具被注销也不会悬垂
             const auto tool = detailTool_;
@@ -1306,13 +1310,13 @@ void McpPageModule::drawDetailDialog(
 
             // hero：图标位 + 名称（mono）+ 标签行
             ui.rect("mcp.dialog.detail.hero.icon.bg")
-                .position(20.0f, 16.0f)
+                .position(20.0f, area.y)
                 .size(52.0f, 52.0f)
                 .radius(t.sizes.radiusLarge)
                 .color(t.colors.primarySoftBg)
                 .build();
             ui.text("mcp.dialog.detail.hero.icon")
-                .position(20.0f, 16.0f)
+                .position(20.0f, area.y)
                 .size(core::theme::scaled(52.0f), core::theme::scaled(52.0f))
                 .icon(eui::utf8(toolIconGlyph(tool->name())))
                 .fontSize(core::theme::scaled(20.0f))
@@ -1321,7 +1325,7 @@ void McpPageModule::drawDetailDialog(
                 .verticalAlign(eui::VerticalAlign::Center)
                 .build();
             ui.text("mcp.dialog.detail.hero.name")
-                .position(88.0f, 20.0f)
+                .position(88.0f, area.y + 4.0f)
                 .size(w - 108.0f, core::theme::scaled(24.0f))
                 .text(tool->name())
                 .fontFamily("monospace")
@@ -1330,13 +1334,13 @@ void McpPageModule::drawDetailDialog(
                 .color(t.colors.textPrimary)
                 .build();
             ui.rect("mcp.dialog.detail.hero.tag.builtin.bg")
-                .position(88.0f, 50.0f)
+                .position(88.0f, area.y + 34.0f)
                 .size(40.0f, core::theme::scaled(18.0f))
                 .radius(t.sizes.radiusPill)
                 .color(t.colors.primarySoftBg)
                 .build();
             ui.text("mcp.dialog.detail.hero.tag.builtin")
-                .position(88.0f, 50.0f)
+                .position(88.0f, area.y + 34.0f)
                 .size(40.0f, core::theme::scaled(18.0f))
                 .text("内置")
                 .fontSize(core::theme::scaled(11.0f))
@@ -1345,13 +1349,13 @@ void McpPageModule::drawDetailDialog(
                 .verticalAlign(eui::VerticalAlign::Center)
                 .build();
             ui.rect("mcp.dialog.detail.hero.tag.svc.bg")
-                .position(134.0f, 50.0f)
+                .position(134.0f, area.y + 34.0f)
                 .size(40.0f, core::theme::scaled(18.0f))
                 .radius(t.sizes.radiusPill)
                 .color(t.colors.borderMuted)
                 .build();
             ui.text("mcp.dialog.detail.hero.tag.svc")
-                .position(134.0f, 50.0f)
+                .position(134.0f, area.y + 34.0f)
                 .size(40.0f, core::theme::scaled(18.0f))
                 .text("服务")
                 .fontSize(core::theme::scaled(11.0f))
@@ -1364,8 +1368,8 @@ void McpPageModule::drawDetailDialog(
             // 须按节点框 clip——不变量同 schema.text（折行溢出不越盒压参数区），
             // 否则墨迹直铺压到 148 的「参数 schema」标题/框。
             ui.text("mcp.dialog.detail.desc")
-                .position(20.0f, 88.0f)
-                .size(w - 40.0f, core::theme::scaled(48.0f))
+                .position(20.0f, area.y + 60.0f)
+                .size(w - 40.0f, core::theme::scaled(44.0f))
                 .text(tool->description())
                 .fontSize(core::theme::scaled(13.0f))
                 .lineHeight(core::theme::scaled(19.0f))
@@ -1383,7 +1387,7 @@ void McpPageModule::drawDetailDialog(
             if (!paramSpecs_.empty()) {
                 const float paramHalfW = (w - 40.0f - 16.0f) * 0.5f;
                 ui.text("mcp.dialog.detail.params.title")
-                    .position(20.0f, 148.0f)
+                    .position(20.0f, area.y + 112.0f)
                     .size(w - 40.0f, core::theme::scaled(16.0f))
                     .text("参数")
                     .fontSize(core::theme::scaled(11.0f))
@@ -1394,8 +1398,8 @@ void McpPageModule::drawDetailDialog(
                 constexpr float kParamLabelW = 110.0f;
                 for (std::size_t i = 0; i < paramSpecs_.size(); ++i) {
                     const ParamSpec& spec = paramSpecs_[i];
-                    const float rowY = 168.0f + static_cast<float>(i / 2) *
-                                                   (kParamRowH + kParamRowGap);
+                    const float rowY = area.y + 136.0f + static_cast<float>(i / 2) *
+                                                          (kParamRowH + kParamRowGap);
                     const float colX = 20.0f +
                                        (i % 2 == 0 ? 0.0f
                                                    : paramHalfW + 16.0f);
@@ -1460,7 +1464,7 @@ void McpPageModule::drawDetailDialog(
                 // 校验错误就近红字（表单下方固定槽位 278..294；无错不建不占位）
                 if (!paramsError_.empty()) {
                     ui.text("mcp.dialog.detail.params.error")
-                        .position(28.0f, 278.0f)
+                        .position(28.0f, area.y + 232.0f)
                         .size(w - 56.0f, 16.0f)
                         .text(paramsError_)
                         .fontSize(core::theme::scaled(11.0f))
@@ -1474,16 +1478,15 @@ void McpPageModule::drawDetailDialog(
             } else {
                 // inputSchemaJson：monospace 展示块（浅底 + muted 边）
                 ui.text("mcp.dialog.detail.schema.title")
-                    .position(20.0f, 148.0f)
+                    .position(20.0f, area.y + 112.0f)
                     .size(w - 40.0f, core::theme::scaled(16.0f))
                     .text("参数 schema（JSON）")
                     .fontSize(core::theme::scaled(11.0f))
                     .color(t.colors.textTertiary)
                     .build();
                 // #640③：回退形态无表单 →「试一下」以空参 {} 执行；执行前必须
-                // 有明示（此前静默空参，带副作用工具有误跑风险）。
                 ui.text("mcp.dialog.detail.schema.hint")
-                    .position(20.0f, 162.0f)
+                    .position(20.0f, area.y + 126.0f)
                     .size(w - 40.0f, core::theme::scaled(14.0f))
                     .text("该工具参数为嵌套结构或超过 6 项，无参数表单；"
                           "点「试一下」将按空参数 {} 调用。")
@@ -1495,16 +1498,16 @@ void McpPageModule::drawDetailDialog(
                     .clip()
                     .build();
                 ui.rect("mcp.dialog.detail.schema.box")
-                    .position(20.0f, 168.0f)
-                    .size(w - 40.0f, 118.0f)
+                    .position(20.0f, area.y + 144.0f)
+                    .size(w - 40.0f, 76.0f)
                     .radius(t.sizes.radius)
                     .color(t.colors.background)
                     .border(1.0f, t.colors.borderMuted)
                     .build();
                 // 不变量：schema 文本按节点框 clip，折行溢出不越 schema.box 压「运行结果」标题。
                 ui.text("mcp.dialog.detail.schema.text")
-                    .position(28.0f, 190.0f)
-                    .size(w - 56.0f, core::theme::scaled(88.0f))
+                    .position(28.0f, area.y + 152.0f)
+                    .size(w - 56.0f, core::theme::scaled(60.0f))
                     .text(tool->inputSchemaJson())
                     .fontFamily("monospace")
                     .fontSize(core::theme::scaled(12.0f))
@@ -1517,7 +1520,7 @@ void McpPageModule::drawDetailDialog(
 
             // 结果区：成功/失败前缀区分；运行中占位
             ui.text("mcp.dialog.detail.result.title")
-                .position(20.0f, 298.0f)
+                .position(20.0f, area.y + 248.0f)
                 .size(w - 40.0f, core::theme::scaled(16.0f))
                 .text("运行结果")
                 .fontSize(core::theme::scaled(11.0f))
@@ -1525,10 +1528,8 @@ void McpPageModule::drawDetailDialog(
                 .build();
             const bool resultEmpty = !running && !hasResult;
             ui.rect("mcp.dialog.detail.result.box")
-                .position(20.0f, 318.0f)
-                // need394（D-2）：安装行迁走后结果区不再为两行安装钮让位，
-                // 底缘预留回到操作行一行（32 + 上距 16 + 底距 20）→ 高 94
-                .size(w - 40.0f, h - 318.0f - 52.0f - 16.0f)
+                .position(20.0f, area.y + 268.0f)
+                .size(w - 40.0f, area.h - 276.0f)
                 .radius(t.sizes.radius)
                 .color(t.colors.background)
                 .border(1.0f, t.colors.borderMuted)
@@ -1540,8 +1541,8 @@ void McpPageModule::drawDetailDialog(
             const std::vector<std::string> resultLines = splitResultLines(display);
             const float resultLineH = core::theme::scaled(17.0f);
             components::scrollView(ui, "mcp.dialog.detail.result.scroll")
-                .position(28.0f, 326.0f)
-                .size(w - 56.0f, h - 326.0f - 52.0f - 16.0f)  // need394 D-2 同上
+                .position(28.0f, area.y + 276.0f)
+                .size(w - 56.0f, area.h - 284.0f)
                 .gap(0.0f)
                 .step(resultLineH)
                 .theme(comp)
@@ -1575,7 +1576,7 @@ void McpPageModule::drawDetailDialog(
             //（关闭 404..476、试一下 484..580，w=600，右缘留 20）
             components::button(ui, "mcp.dialog.detail.btn.try")
                 .theme(comp, true)
-                .position(w - 20.0f - 96.0f, h - 52.0f)
+                .position(w - 20.0f - 96.0f, h - 56.0f)
                 .size(96.0f, 32.0f)
                 .text(running ? "运行中…" : "试一下")
                 .fontSize(core::theme::scaled(13.0f))
@@ -1584,14 +1585,13 @@ void McpPageModule::drawDetailDialog(
                 .build();
             components::button(ui, "mcp.dialog.detail.btn.close")
                 .theme(comp, false)
-                .position(w - 20.0f - 96.0f - 8.0f - 72.0f, h - 52.0f)
+                .position(w - 20.0f - 96.0f - 8.0f - 72.0f, h - 56.0f)
                 .size(72.0f, 32.0f)
                 .text("关闭")
                 .fontSize(core::theme::scaled(13.0f))
                 .onClick([this] { closeDetail(); })
                 .build();
-        })
-        .build();
+    });
 }
 
 bool McpPageModule::onKeyEvent(const eui::KeyEvent& event) {

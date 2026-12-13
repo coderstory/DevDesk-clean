@@ -39,6 +39,8 @@ struct DialogShellSpec {
     std::string id;
     DialogWidth width = DialogWidth::Standard;
     float height = 0.0f;  // 请求高；低于 dialogMinH() 抬到下限（框架再做视口 clamp）
+    // 定宽档：> 0 时覆盖 width（DialogWidth::Custom 用；既有调用点不传即走 width）
+    float widthPx = 0.0f;
     bool open = false;
     int zIndex = kDialogZIndexUnset;  // kDialogZIndexUnset = 不调 .zIndex()（默认 1000）
     std::string title;                // 头区标题（20/700，色见 titleColor）
@@ -47,6 +49,8 @@ struct DialogShellSpec {
     unsigned int titleIcon = 0;
     // 标题色（缺省 textPrimary）。警示类弹窗传 errorText 提强度。
     std::optional<eui::Color> titleColor;
+    // 面板底色覆写（todo 详情按优先级 tint）；缺省 = themeTokens.surface
+    std::optional<eui::Color> surface;
     DialogShellButton cancel;         // 副按钮（左）：关闭/取消
     DialogShellButton confirm;        // 主按钮（右）：应用/确认
     // 第三动作（可选）：按钮行左缘锚定（x=24，与右锚组同基线），副按钮样式。
