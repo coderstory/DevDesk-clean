@@ -16,6 +16,7 @@
 #include "test_support.h"  // TestEnv（appDatabase 注册）
 #include <filesystem>
 #include <cstdio>   // 造 >50MB 稀疏文件
+#include <ios>       // std::ios::binary（check-std-includes：不靠传递包含）
 #include <iterator>
 #include <string>
 #include <chrono>  // last_write_time 偏移（mtime 推后）
