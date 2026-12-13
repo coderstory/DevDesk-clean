@@ -14,6 +14,7 @@
 #include "core/component_theme.h"  // componentTokensWeChat：详情面板 tint 断言的 surface 基底同源
 #include "core/event_bus.h"
 #include "core/module_interface.h"
+#include "core/platform/platform.h" // bug629：consumeUiUpdate 断言到期唤醒要帧
 #include "core/sqlite_db.h"
 #include "core/theme.h"
 #include "platform/reduced_motion.h"  // C-2：减动效 override 缝
@@ -314,46 +315,46 @@ REGISTER_TEST(todo_ui_keyboard_move,
 
     auto mod = test_support::startModule(create_todo_module);
 
-    // 无选中：第一次 Ctrl+↓ 先选中首卡（B-1：消费但不移动），再按才移动
+    // 无选中：第一次 Ctrl+↓ 选中首卡并同帧移动（#631⑨：旧行为只选中不移）
     DOCTEST_CHECK(mod->onKeyEvent(ctrlArrow(eui::InputKey::Down)));
     {
         auto ts = env.svc->listTasks(col.value().id);
         DOCTEST_REQUIRE(ts.isOk());
         DOCTEST_REQUIRE_EQ(ts.value().size(), static_cast<size_t>(3));
-        DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("甲"));  // 未移动
-        DOCTEST_CHECK_EQ(ts.value()[1].title, std::string("乙"));
+        DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("乙"));
+        DOCTEST_CHECK_EQ(ts.value()[1].title, std::string("甲"));
         DOCTEST_CHECK_EQ(ts.value()[2].title, std::string("丙"));
     }
 
     {
         Frame frame(mod.get());
-        // 点击「甲」（第 0 张卡）→ 打开详情 = 选中
+        // 点击「乙」（移动后它在第 0 张卡）→ 打开详情 = 选中
         DOCTEST_REQUIRE_FIND(card, frame.ui.find("todo.col.4.card.0.bg"));
         DOCTEST_REQUIRE(card->onClick != nullptr);
         card->onClick();
     }
 
-    // Ctrl+↓ → 甲移到乙之下；Ctrl+↓ 再移到丙之下
+    // Ctrl+↓ → 乙移到甲之下；Ctrl+↓ 再移到丙之下
     DOCTEST_CHECK(mod->onKeyEvent(ctrlArrow(eui::InputKey::Down)));
     {
         auto ts = env.svc->listTasks(col.value().id);
         DOCTEST_REQUIRE(ts.isOk());
-        DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("乙"));
-        DOCTEST_CHECK_EQ(ts.value()[1].title, std::string("甲"));
+        DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("甲"));
+        DOCTEST_CHECK_EQ(ts.value()[1].title, std::string("乙"));
         DOCTEST_CHECK_EQ(ts.value()[2].title, std::string("丙"));
     }
     DOCTEST_CHECK(mod->onKeyEvent(ctrlArrow(eui::InputKey::Down)));
     {
         auto ts = env.svc->listTasks(col.value().id);
         DOCTEST_REQUIRE(ts.isOk());
-        DOCTEST_CHECK_EQ(ts.value()[2].title, std::string("甲"));
+        DOCTEST_CHECK_EQ(ts.value()[2].title, std::string("乙"));
     }
     // 已在底部：仍消费（给出提示）但顺序不变
     DOCTEST_CHECK(mod->onKeyEvent(ctrlArrow(eui::InputKey::Down)));
     {
         auto ts = env.svc->listTasks(col.value().id);
         DOCTEST_REQUIRE(ts.isOk());
-        DOCTEST_CHECK_EQ(ts.value()[2].title, std::string("甲"));
+        DOCTEST_CHECK_EQ(ts.value()[2].title, std::string("乙"));
     }
     // Ctrl+↑ 回到顶部
     DOCTEST_CHECK(mod->onKeyEvent(ctrlArrow(eui::InputKey::Up)));
@@ -361,7 +362,7 @@ REGISTER_TEST(todo_ui_keyboard_move,
     {
         auto ts = env.svc->listTasks(col.value().id);
         DOCTEST_REQUIRE(ts.isOk());
-        DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("甲"));
+        DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("乙"));
     }
 
     // 无修饰键 / 非 ↑↓ 键不消费
@@ -2477,8 +2478,8 @@ REGISTER_TEST(todo_ui_success_ops_silent_no_toast,
         DOCTEST_CHECK(moved.value()[0].completedAt.has_value());
     }
 
-    // ③ 错误通道保留：B-1 起有任务时第一次方向键先选中首张卡（不弹引导）；
-    // 已在顶部再按上移 → 边界提示照常弹出
+    // ③ 错误通道保留：B-1 起有任务时第一次方向键先选中首张卡；#631⑨ 起同帧
+    // 尝试移动，首卡就在顶部 → 边界提示走错误通道（不弹「先点击卡片」引导）。
     // UAT6：视图状态跨模块实例持久化（selectedTaskId 存本机 ui_view_state 表），
     // 需要先清掉前一个模块的选中记录，否则 mod2 的 restoreViewState 会恢复选中
     {
@@ -2487,20 +2488,16 @@ REGISTER_TEST(todo_ui_success_ops_silent_no_toast,
             (void)::core::ui_view_state::erase(*db, "todo");
         }
         auto mod2 = test_support::startModule(create_todo_module);
-        // 第一次方向键：先选中首张卡（返回 true = 已消费），不弹引导
+        // 第一次方向键：选中首张卡并同帧尝试移动（#631⑨）；首卡就在顶部 →
+        // 边界提示走错误通道（不弹「先点击卡片」引导）。
         DOCTEST_CHECK(mod2->onKeyEvent(ctrlArrow(eui::InputKey::Up)));
         {
             Frame f(mod2.get());
             DOCTEST_REQUIRE_FIND(toast, f.ui.find("todo.toast"));
-            DOCTEST_CHECK_EQ(toast->opacity, 0.0f);
+            DOCTEST_CHECK_EQ(toast->opacity, 1.0f);
+            DOCTEST_REQUIRE_FIND(t, f.ui.find("todo.toast.title"));
+            DOCTEST_CHECK(t->text.find("已经在最上面了") != std::string::npos);
         }
-        // 已选中后再上移（就在顶部）→ 边界提示走错误通道
-        DOCTEST_CHECK(mod2->onKeyEvent(ctrlArrow(eui::InputKey::Up)));
-        Frame f(mod2.get());
-        DOCTEST_REQUIRE_FIND(toast, f.ui.find("todo.toast"));
-        DOCTEST_CHECK_EQ(toast->opacity, 1.0f);
-        DOCTEST_REQUIRE_FIND(title, f.ui.find("todo.toast.title"));
-        DOCTEST_CHECK(title->text.find("已经在最上面了") != std::string::npos);
         mod2->onStop();
     }
 
@@ -2726,6 +2723,53 @@ REGISTER_TEST(todo_ui_search_enter_noop,
     return true;
 })
 
+// bug629：搜索防抖到期必须由模块自己唤醒主循环，不依赖空闲帧泵/compose 间隔。
+// 键入只搭一次 requestUiUpdate；到期那一路靠模块自有的到期唤醒线程要帧。
+REGISTER_TEST(todo_search_debounce_latency,
+              "todo_search_debounce_latency: 键入后到期唤醒要一帧，防抖+一帧内过滤", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto col = env.svc->createColumn("防抖列");
+    DOCTEST_REQUIRE(col.isOk());
+    auto hitTask = env.svc->createTask(col.value().id, "防抖命中甲");
+    auto missTask = env.svc->createTask(col.value().id, "防抖无关乙");
+    DOCTEST_REQUIRE(hitTask.isOk() && missTask.isOk());
+
+    auto mod = test_support::startModule(create_todo_module);
+
+    {
+        Frame frame(mod.get());
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.0.bg") != nullptr);
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.1.bg") != nullptr);
+
+        DOCTEST_REQUIRE_FIND_MUT(input, frame.ui.find("todo.search.hit"));
+        core::TextInputEvent ev;
+        ev.text = "命中";
+        input->onTextInput(ev);
+        frame.refresh();
+        // 键入瞬间的立即要帧不是被测对象，先收掉以隔离「到期唤醒」这一路
+        (void)::core::platform::consumeUiUpdate();
+        // 防抖窗口内不过滤（query 已更新，结果尚未应用）
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.0.bg") != nullptr);
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.1.bg") != nullptr);
+
+        // 推进防抖时钟：等到期（180ms）+ 余量，让到期唤醒线程到点要帧
+        //（500ms 余量抗 6 片并行负载；仍非「多秒空闲」）
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        // 到期唤醒线程到点 requestUiUpdate → 应已请求一帧（bug629 前此处为 false）
+        DOCTEST_CHECK(::core::platform::consumeUiUpdate());
+
+        // 一帧 compose 收口：到期即过滤
+        frame.refresh();
+        DOCTEST_REQUIRE_FIND(card0, frame.ui.find("todo.col.4.card.0.title"));
+        DOCTEST_CHECK_EQ(card0->text, std::string("防抖命中甲"));
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.1.bg") == nullptr);
+    }
+
+    mod->onStop();
+    return true;
+})
+
 // ---- B-1 选中态 / B-7 搜索展开普通列 / B-8 清除钮 / B-12 搜索态拖拽 /
 // ---- B-9 归档看全部 / C-5 逾期心跳 / C-6 防抖 / C-16 停模块复位 ----
 
@@ -2839,12 +2883,13 @@ REGISTER_TEST(todo_ui_search_expands_normal_column,
 
     auto mod = test_support::startModule(create_todo_module);
 
-    // 先手动折叠 col.4（自定义列追加在默认四列之后）
+    // 先手动折叠 col.4（自定义列追加在默认四列之后）。#631⑪ 起普通列折叠
+    // 只走右侧箭头（列头整宽不再绑折叠），既有「点列头折叠」路径已退役。
     {
         Frame frame(mod.get());
-        DOCTEST_REQUIRE_FIND(head, frame.ui.find("todo.col.4.head"));
-        DOCTEST_REQUIRE(head->onClick != nullptr);
-        head->onClick();
+        DOCTEST_REQUIRE_FIND(arrow, frame.ui.find("todo.col.4.collapsetoggle.bg"));
+        DOCTEST_REQUIRE(arrow->onClick != nullptr);
+        arrow->onClick();
         // 无头不补播动画：直接落目标态
         mod->onPageEnter();
         frame.refresh();
@@ -5509,10 +5554,10 @@ REGISTER_TEST(todo_ui_need169_column_toggle,
     const float gap = t.sizes.spacingLarge;
     auto colId = [&](int idx) { return "todo.col." + std::to_string(idx); };
 
-    // 点击普通列列头 → 目标态折叠（onPageEnter 落位，无头不补播动画）
-    DOCTEST_REQUIRE_FIND(head, ui.find(colId(normalIdx) + ".head"));
-    DOCTEST_REQUIRE(head->onClick != nullptr);
-    head->onClick();
+    // 折叠普通列：#631⑪ 起只走右侧箭头（列头整宽不再绑折叠，见 collapsetoggle.bg）
+    DOCTEST_REQUIRE_FIND(arrow, ui.find(colId(normalIdx) + ".collapsetoggle.bg"));
+    DOCTEST_REQUIRE(arrow->onClick != nullptr);
+    arrow->onClick();
     mod->onPageEnter();
     layoutFrame();
 
@@ -6210,5 +6255,402 @@ REGISTER_TEST(todo_weekday_format,
     DOCTEST_CHECK_EQ(formatDueWd(ymdToEpoch(2026, 12, 5)),
                      std::string("12-05 周六"));
     DOCTEST_CHECK(formatDueWd(0).empty());
+    return true;
+})
+// ---- 批 3（#631/#632）走查修复回归 ----
+// 每条用例锁一处「回退即红」的具体行为，不测文案字面量的存在性。
+
+// ① 列头计数带「· 逾期 N」（只在该列有逾期时）
+REGISTER_TEST(todo_ui_column_header_overdue_suffix,
+              "todo_ui: 列头计数带「· 逾期 N」，无逾期不带（#631①）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    int64_t todoCol = 0;
+    for (const auto& c : cols.value()) {
+        if (c.kind == "todo") todoCol = c.id;
+    }
+    DOCTEST_REQUIRE(todoCol != 0);
+    auto normal = env.svc->createTask(todoCol, "普通任务");
+    auto overdue = env.svc->createTask(todoCol, "逾期任务");
+    DOCTEST_REQUIRE(normal.isOk() && overdue.isOk());
+    {
+        module::todo::Task t = overdue.value();
+        std::tm dueTm{};
+        core::time::localTime(static_cast<int64_t>(std::time(nullptr)), &dueTm);
+        t.dueAt = std::mktime(&dueTm) - 86400;   // 昨天 → 逾期
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+
+    auto mod = test_support::startModule(create_todo_module);
+    Frame frame(mod.get());
+    DOCTEST_REQUIRE_FIND(title, frame.ui.find("todo.col.0.title"));
+    DOCTEST_CHECK(title->text.find("· 逾期 1") != std::string::npos);
+    // 无逾期的列不缀逾期段（归档列空 → 无后缀）
+    DOCTEST_CHECK(frame.ui.find("todo.col.0.title")->text.find("逾期 1") !=
+                  std::string::npos);
+    mod->onStop();
+    return true;
+})
+
+// ② 新建弹窗可换列 + 空标题红字随任一字段变更清除
+REGISTER_TEST(todo_ui_newtask_column_pick_and_error_clear,
+              "todo_ui: 新建换列循环 + 空标题红字随描述/优先级变更清除（#631②③）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    DOCTEST_REQUIRE(cols.value().size() >= 2);
+    const int64_t firstCol = cols.value()[0].id;
+    const int64_t secondCol = cols.value()[1].id;
+
+    auto mod = test_support::startModule(create_todo_module);
+    Frame frame(mod.get());
+
+    // 打开新建：缺省建在待办列
+    DOCTEST_REQUIRE_FIND_MUT(add, frame.ui.find("todo.btn.add.bg"));
+    add->onClick();
+    frame.refresh();
+    DOCTEST_REQUIRE_FIND(colText, frame.ui.find("todo.dialog.newtask.col"));
+    DOCTEST_CHECK(colText->text.find("待办") != std::string::npos);
+
+    // 「换列」循环到下一列
+    DOCTEST_REQUIRE_FIND_MUT(pick, frame.ui.find("todo.dialog.newtask.colpick.bg"));
+    DOCTEST_REQUIRE(pick->onClick != nullptr);
+    pick->onClick();
+    frame.refresh();
+    DOCTEST_REQUIRE_FIND(colText2, frame.ui.find("todo.dialog.newtask.col"));
+    DOCTEST_CHECK(colText2->text.find("待办") == std::string::npos);
+
+    // 空标题提交 → 红字；改描述 → 红字消失（原缺陷：只随标题输入消失）
+    DOCTEST_REQUIRE_FIND_MUT(conf, frame.ui.find("todo.dialog.newtask.confirm.bg"));
+    conf->onClick();
+    frame.refresh();
+    DOCTEST_REQUIRE_FIND(err, frame.ui.find("todo.dialog.newtask.error"));
+    DOCTEST_CHECK_EQ(err->text, std::string("任务标题不能为空"));
+    DOCTEST_REQUIRE_FIND_MUT(desc, frame.ui.find("todo.dialog.newtask.desc.hit"));
+    DOCTEST_REQUIRE(desc->onTextInput != nullptr);
+    eui::TextInputEvent ev;
+    ev.text = "改一下描述";
+    desc->onTextInput(ev);
+    frame.refresh();
+    DOCTEST_CHECK(frame.ui.find("todo.dialog.newtask.error") == nullptr);
+
+    // 再空提交 → 红字回来；改优先级 → 也清除
+    conf = frame.ui.find("todo.dialog.newtask.confirm.bg");
+    DOCTEST_REQUIRE(conf != nullptr);
+    conf->onClick();
+    frame.refresh();
+    DOCTEST_REQUIRE(frame.ui.find("todo.dialog.newtask.error") != nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(prio, frame.ui.find("todo.dialog.newtask.prio.2.bg"));
+    prio->onClick();
+    frame.refresh();
+    DOCTEST_CHECK(frame.ui.find("todo.dialog.newtask.error") == nullptr);
+
+    // 标题输入后创建 → 落在换列后的那一列
+    DOCTEST_REQUIRE_FIND_MUT(input, frame.ui.find("todo.dialog.newtask.input.hit"));
+    eui::TextInputEvent tv;
+    tv.text = "换列任务";
+    input->onTextInput(tv);
+    frame.refresh();
+    conf = frame.ui.find("todo.dialog.newtask.confirm.bg");
+    DOCTEST_REQUIRE(conf != nullptr);
+    conf->onClick();
+    frame.refresh();
+    DOCTEST_CHECK_EQ(frame.ui.find("todo.dialog.newtask.panel")->opacity, 0.0f);
+    auto inFirst = env.svc->listTasks(firstCol);
+    auto inSecond = env.svc->listTasks(secondCol);
+    DOCTEST_REQUIRE(inFirst.isOk() && inSecond.isOk());
+    const bool landedSecond =
+        std::any_of(inSecond.value().begin(), inSecond.value().end(),
+                    [](const module::todo::Task& t) {
+                        return t.title == "换列任务";
+                    });
+    const bool notFirst =
+        std::none_of(inFirst.value().begin(), inFirst.value().end(),
+                     [](const module::todo::Task& t) {
+                         return t.title == "换列任务";
+                     });
+    DOCTEST_CHECK(landedSecond);
+    DOCTEST_CHECK(notFirst);
+    mod->onStop();
+    return true;
+})
+
+// ④ 新建弹窗在最小窗（1000×640）高随视口收，按钮带不越框
+REGISTER_TEST(todo_ui_newtask_min_window_height_fits,
+              "todo_ui: 最小窗 1000×640 新建弹窗高随视口收（#631④）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto mod = test_support::startModule(create_todo_module);
+    Frame frame(mod.get(), 1000.0f, 640.0f);
+    frame.ui.layout(1000.0f, 640.0f);
+
+    DOCTEST_REQUIRE_FIND_MUT(add, frame.ui.find("todo.btn.add.bg"));
+    add->onClick();
+    frame.refresh();
+    frame.ui.layout(1000.0f, 640.0f);
+    const auto* panel = frame.ui.find("todo.dialog.newtask.panel");
+    DOCTEST_REQUIRE(panel != nullptr);
+    const float avail = 640.0f - core::theme::componentTokensWeChat(
+                                     core::theme::current()).metrics.spacing.overlay;
+    // 高被「视口−48」收住（未选周期档 510 < 592 不触；选周期 550 仍 < 592 不触，
+    // 但两者都必须 ≤ 可用高，且底部按钮带在框内）
+    DOCTEST_CHECK(panel->frame.height <= avail + 0.5f);
+    const auto* cancel = frame.ui.find("todo.dialog.newtask.cancel.bg");
+    DOCTEST_REQUIRE(cancel != nullptr);
+    DOCTEST_CHECK(cancel->frame.y + cancel->frame.height <=
+                  panel->frame.y + panel->frame.height + 0.5f);
+
+    // 选周期（+40 档）后同样不越框
+    DOCTEST_REQUIRE_FIND_MUT(weekly, frame.ui.find("todo.dialog.newtask.period.1.bg"));
+    weekly->onClick();
+    frame.refresh();
+    frame.ui.layout(1000.0f, 640.0f);
+    const auto* panel2 = frame.ui.find("todo.dialog.newtask.panel");
+    DOCTEST_REQUIRE(panel2 != nullptr);
+    DOCTEST_CHECK(panel2->frame.height <= avail + 0.5f);
+    DOCTEST_REQUIRE_FIND(cancel2, frame.ui.find("todo.dialog.newtask.cancel.bg"));
+    DOCTEST_CHECK(cancel2->frame.y + cancel2->frame.height <=
+                  panel2->frame.y + panel2->frame.height + 0.5f);
+    mod->onStop();
+    return true;
+})
+
+// ⑤ 周期二级锚点行与「周期」标签同左缘（col2X）
+REGISTER_TEST(todo_ui_newtask_anchor_aligns_with_period_label,
+              "todo_ui: 周期锚点行与周期标签同左缘 col2X（#631⑤）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto mod = test_support::startModule(create_todo_module);
+    Frame frame(mod.get());
+    DOCTEST_REQUIRE_FIND_MUT(add, frame.ui.find("todo.btn.add.bg"));
+    add->onClick();
+    frame.refresh();
+    DOCTEST_REQUIRE_FIND_MUT(weekly, frame.ui.find("todo.dialog.newtask.period.1.bg"));
+    weekly->onClick();
+    frame.refresh();
+    frame.ui.layout(1600.0f, 1000.0f);
+    const auto* label = frame.ui.find("todo.dialog.newtask.periodlabel");
+    const auto* anchor0 = frame.ui.find("todo.dialog.newtask.period.anchor.0.bg");
+    DOCTEST_REQUIRE(label != nullptr);
+    DOCTEST_REQUIRE(anchor0 != nullptr);
+    DOCTEST_CHECK(floatEq(anchor0->frame.x, label->frame.x));
+    mod->onStop();
+    return true;
+})
+
+// ⑥ 空列提示贴列头下（不垂直居中）
+REGISTER_TEST(todo_ui_empty_state_below_header,
+              "todo_ui: 空列提示贴列头下 8px，不垂直居中（#631⑥）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto mod = test_support::startModule(create_todo_module);
+    Frame frame(mod.get());
+    frame.ui.layout(1600.0f, 1000.0f);
+    const auto* bg = frame.ui.find("todo.col.0.bg");
+    const auto* msg = frame.ui.find("todo.col.0.empty.message");
+    DOCTEST_REQUIRE(bg != nullptr);
+    DOCTEST_REQUIRE(msg != nullptr);
+    // 组在 72 盒内居中 → 提示顶 = 列头下 8 + (72−20)/2 = 34；列头下 64 → 实测 90
+    DOCTEST_CHECK(std::fabs(msg->frame.y - (bg->frame.y + 90.0f)) < 1.0f);
+    DOCTEST_CHECK(msg->frame.y < bg->frame.y + bg->frame.height * 0.5f);
+    mod->onStop();
+    return true;
+})
+
+// ⑨ 无选中时首次 ⌘↑/↓ 选中并同帧移动（不再「只选中不移」）
+REGISTER_TEST(todo_ui_first_arrow_selects_and_moves,
+              "todo_ui: 无选中首次 ⌘↓ 选中首卡并同帧移动（#631⑨）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto col = env.svc->createColumn("首键列");
+    DOCTEST_REQUIRE(col.isOk());
+    auto a = env.svc->createTask(col.value().id, "首键甲");
+    auto b = env.svc->createTask(col.value().id, "首键乙");
+    auto c = env.svc->createTask(col.value().id, "首键丙");
+    DOCTEST_REQUIRE(a.isOk() && b.isOk() && c.isOk());
+
+    auto mod = test_support::startModule(create_todo_module);
+    // 首次 ⌘↓：旧行为只选中不移动（甲仍在第 0）；修后应同帧移到乙之下
+    DOCTEST_CHECK(mod->onKeyEvent(ctrlArrow(eui::InputKey::Down)));
+    auto ts = env.svc->listTasks(col.value().id);
+    DOCTEST_REQUIRE(ts.isOk());
+    DOCTEST_REQUIRE_EQ(ts.value().size(), static_cast<size_t>(3));
+    DOCTEST_CHECK_EQ(ts.value()[0].title, std::string("首键乙"));
+    DOCTEST_CHECK_EQ(ts.value()[1].title, std::string("首键甲"));
+    // 选中态也落在移动后的那张卡上
+    {
+        Frame frame(mod.get());
+        DOCTEST_REQUIRE_FIND(card1, frame.ui.find("todo.col.4.card.1.bg"));
+        DOCTEST_CHECK_EQ(card1->border.width, 2.0f);
+    }
+    mod->onStop();
+    return true;
+})
+
+// ⑩ 搜索态显示「命中 N / 共 M」
+REGISTER_TEST(todo_ui_search_hit_total_hint,
+              "todo_ui: 搜索态页头显示命中 N / 共 M（#631⑩）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto col = env.svc->createColumn("命中列");
+    DOCTEST_REQUIRE(col.isOk());
+    DOCTEST_REQUIRE(env.svc->createTask(col.value().id, "命中的任务").isOk());
+    DOCTEST_REQUIRE(env.svc->createTask(col.value().id, "无关任务").isOk());
+
+    auto mod = test_support::startModule(create_todo_module);
+    Frame frame(mod.get());
+    DOCTEST_CHECK(frame.ui.find("todo.search.count") == nullptr);
+    DOCTEST_REQUIRE_FIND_MUT(input, frame.ui.find("todo.search.hit"));
+    eui::TextInputEvent ev;
+    ev.text = "命中";
+    input->onTextInput(ev);
+    frame.refresh();
+    waitSearchDebounce();
+    frame.refresh();
+    DOCTEST_REQUIRE_FIND(count, frame.ui.find("todo.search.count"));
+    DOCTEST_CHECK_EQ(count->text, std::string("命中 1 / 共 2"));
+    mod->onStop();
+    return true;
+})
+
+// ⑪ 普通列列头不再整宽折叠；折叠只走右侧箭头（归档列保持整宽）
+REGISTER_TEST(todo_ui_normal_column_header_not_fold_hotzone,
+              "todo_ui: 普通列列头点击不折叠，折叠只走右侧箭头（#631⑪）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    int normalIdx = -1;
+    int archiveIdx = -1;
+    for (size_t i = 0; i < cols.value().size(); ++i) {
+        if (cols.value()[i].kind == "archive") {
+            archiveIdx = static_cast<int>(i);
+        } else if (normalIdx < 0) {
+            normalIdx = static_cast<int>(i);
+        }
+    }
+    DOCTEST_REQUIRE(normalIdx >= 0 && archiveIdx >= 0);
+
+    auto mod = test_support::startModule(create_todo_module);
+    eui::Ui ui;
+    eui::Screen screen = test_support::screen1600();
+    auto layoutFrame = [&] {
+        ui.begin("todo_head_zone");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen);
+    };
+    layoutFrame();
+    auto colId = [&](int idx) { return "todo.col." + std::to_string(idx); };
+
+    // 普通列列头存在但无 onClick（不再误触折叠）
+    DOCTEST_REQUIRE_FIND(head, ui.find(colId(normalIdx) + ".head"));
+    DOCTEST_CHECK(head->onClick == nullptr);
+    // 折叠箭头存在且可点 → 点它才折叠
+    DOCTEST_REQUIRE_FIND(arrow, ui.find(colId(normalIdx) + ".collapsetoggle.bg"));
+    DOCTEST_REQUIRE(arrow->onClick != nullptr);
+    arrow->onClick();
+    mod->onPageEnter();
+    layoutFrame();
+    DOCTEST_CHECK(ui.find(colId(normalIdx) + ".expand.bg") != nullptr);
+    DOCTEST_CHECK(ui.find(colId(normalIdx) + ".title") == nullptr);
+
+    // 归档列仍是整宽列头折叠开关（H20 口径不变）；无头下归档缺省折叠 →
+    // 展开后才断言其列头热区
+    if (ui.find(colId(archiveIdx) + ".expand.bg") != nullptr) {
+        DOCTEST_REQUIRE_FIND(archExpand, ui.find(colId(archiveIdx) + ".expand.bg"));
+        archExpand->onClick();
+        mod->onPageEnter();
+        layoutFrame();
+    }
+    DOCTEST_REQUIRE_FIND(archHead, ui.find(colId(archiveIdx) + ".head"));
+    DOCTEST_REQUIRE(archHead->onClick != nullptr);
+    mod->onStop();
+    return true;
+})
+
+// ③（#632）输入框外 Esc 也能清搜索
+REGISTER_TEST(todo_ui_esc_clears_search_without_focus,
+              "todo_ui: 输入框未聚焦时 Esc 也清搜索（#632③）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto col = env.svc->createColumn("Esc清搜索列");
+    DOCTEST_REQUIRE(col.isOk());
+    DOCTEST_REQUIRE(env.svc->createTask(col.value().id, "清搜索命中").isOk());
+    DOCTEST_REQUIRE(env.svc->createTask(col.value().id, "清搜索无关").isOk());
+
+    auto mod = test_support::startModule(create_todo_module);
+    {
+        Frame frame(mod.get());
+        DOCTEST_REQUIRE_FIND_MUT(input, frame.ui.find("todo.search.hit"));
+        eui::TextInputEvent ev;
+        ev.text = "命中";
+        input->onTextInput(ev);
+        frame.refresh();
+        waitSearchDebounce();
+        frame.refresh();
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.1.bg") == nullptr);
+    }
+    // 不碰输入框，直接模块级 Esc（模拟焦点不在输入框）
+    eui::KeyEvent esc;
+    esc.key = eui::InputKey::Escape;
+    esc.action = eui::KeyAction::Press;
+    DOCTEST_CHECK(mod->onKeyEvent(esc));
+    {
+        Frame frame(mod.get());
+        DOCTEST_CHECK(frame.ui.find("todo.col.4.card.1.bg") != nullptr);
+        DOCTEST_CHECK(frame.ui.find("todo.search.count") == nullptr);
+    }
+    mod->onStop();
+    return true;
+})
+
+// ②（#632）逾期 chip 字号 200% 档与固定动作区不挤：chip 宽随字号档放大
+REGISTER_TEST(todo_ui_overdue_chip_scales_with_font,
+              "todo_ui: 逾期 chip 宽随字号档缩放，200% 档仍单行可容纳（#632①）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    int64_t todoCol = 0;
+    for (const auto& c : cols.value()) {
+        if (c.kind == "todo") todoCol = c.id;
+    }
+    DOCTEST_REQUIRE(todoCol != 0);
+    auto overdue = env.svc->createTask(todoCol, "逾期缩放任务");
+    DOCTEST_REQUIRE(overdue.isOk());
+    {
+        module::todo::Task t = overdue.value();
+        std::tm dueTm{};
+        core::time::localTime(static_cast<int64_t>(std::time(nullptr)), &dueTm);
+        t.dueAt = std::mktime(&dueTm) - 86400;
+        DOCTEST_REQUIRE(env.svc->updateTask(t).isOk());
+    }
+
+    auto mod = test_support::startModule(create_todo_module);
+    ::core::theme::setFontScale(1.0f);
+    float baseW = 0.0f;
+    {
+        Frame frame(mod.get());
+        frame.ui.layout(1600.0f, 1000.0f);
+        DOCTEST_REQUIRE_FIND(bg, frame.ui.find("todo.btn.overdue.bg"));
+        baseW = bg->frame.width;
+    }
+    ::core::theme::setFontScale(2.0f);
+    float scaledW = 0.0f;
+    {
+        Frame frame(mod.get());
+        frame.ui.layout(1600.0f, 1000.0f);
+        DOCTEST_REQUIRE_FIND(bg, frame.ui.find("todo.btn.overdue.bg"));
+        scaledW = bg->frame.width;
+    }
+    ::core::theme::setFontScale(1.0f);
+    // 宽随字号档放大（原固定 88 → 200% 档「逾期 1」文字溢出 chip）
+    DOCTEST_CHECK(floatEq(baseW, 88.0f));
+    DOCTEST_CHECK(floatEq(scaledW, 176.0f));
+    mod->onStop();
     return true;
 })

@@ -5,6 +5,7 @@
 
 #include <core/component_theme.h>
 #include <core/theme.h>
+#include <core/platform_info.h>
 
 #include <components/button.h>
 #include <components/card.h>
@@ -90,6 +91,15 @@ inline eui::Color dueFaceColor(Priority p, const core::theme::Tokens& t,
     return cardFaceColor(p, t);
 }
 
+// 列内逾期数（列头「· 逾期 N」）：只统计当前渲染集（搜索过滤后），与可见卡一致
+inline size_t overdueCountIn(const std::vector<const Task*>& tasks) {
+    size_t n = 0;
+    for (const Task* t : tasks) {
+        if (isOverdue(*t)) ++n;
+    }
+    return n;
+}
+
 // ---- H20：动作区按真实控件重算（不再留 560 死值）----
 // 搜索框 240×40 → 逾期 chip 88×28 → 「新建任务」120×40（页头按钮统一 40 档，
 // need294 批次C），控件间 2×spacingSmall。
@@ -116,8 +126,13 @@ void drawHeader(eui::Ui& ui, float contentW, float headerH, float bodyH,
     const auto componentTheme = core::theme::componentTokensWeChat(t);
     // 右侧固定组 = 逾期 chip + 新建任务 + 两处 gap；搜索框按可用宽在上限 240 /
     // 下限 140 之间收窄，保证标题至少 kHeaderTitleMinW（bug311）
-    const float fixedActionsW = kHeaderOverdueW + kHeaderNewTaskW +
-                                t.sizes.spacingSmall * 2.0f;
+    // 逾期 chip 宽随字号档缩放：200% 档固定 88 装不下 24px 的「逾期 12」
+    const float overdueW = core::theme::scaled(kHeaderOverdueW);
+    // 搜索态在搜索框与逾期 chip 之间插「命中 N / 共 M」，让隐藏总量可见
+    const bool showSearchCount = v.searchActive;
+    const float searchCountW = showSearchCount ? core::theme::scaled(96.0f) : 0.0f;
+    const float fixedActionsW = overdueW + kHeaderNewTaskW + searchCountW +
+                                t.sizes.spacingSmall * (showSearchCount ? 3.0f : 2.0f);
     const float searchW = std::min(kHeaderSearchW,
                                    std::max(core::theme::scaled(kHeaderSearchMinW),
                                             contentW -
@@ -209,17 +224,17 @@ void drawHeader(eui::Ui& ui, float contentW, float headerH, float bodyH,
                     // 逾期入口：chip 小标签（S3.3 #5）；0 时置灰不可点；有逾期时微信绿高亮可点
                     const bool hasOverdue = v.overdueCount > 0;
                     ui.stack("todo.btn.overdue.wrap")
-                        .size(88.0f, 28.0f)
+                        .size(overdueW, 28.0f)
                         .content([&] {
                             ui.rect("todo.btn.overdue.bg")
                                 .position(0.0f, 0.0f)
-                                .size(88.0f, 28.0f)
+                                .size(overdueW, 28.0f)
                                 .color(hasOverdue ? t.colors.primarySoftBg : t.colors.hover)
                                 .radius(14.0f)
                                 .build();
                             ui.text("todo.btn.overdue.text")
                                 .position(0.0f, 0.0f)
-                                .size(88.0f, core::theme::scaled(28.0f))
+                                .size(overdueW, core::theme::scaled(28.0f))
                                 .text("逾期 " + std::to_string(v.overdueCount))
                                 .fontSize(core::theme::scaled(12.0f))
                                 .lineHeight(core::theme::scaled(28.0f))
@@ -231,13 +246,26 @@ void drawHeader(eui::Ui& ui, float contentW, float headerH, float bodyH,
                             if (hasOverdue) {
                                 ui.rect("todo.btn.overdue.hit")
                                     .position(0.0f, 0.0f)
-                                    .size(88.0f, 28.0f)
+                                    .size(overdueW, 28.0f)
                                     .color(eui::Color{0,0,0,0})
                                     .onClick([cb = v.act.overdueClicked] { cb(); })
                                     .build();
                             }
                         })
                         .build();
+
+                    if (showSearchCount) {
+                        ui.text("todo.search.count")
+                            .size(searchCountW, 40.0f)
+                            .text("命中 " + std::to_string(v.searchMatchIds.size()) +
+                                 " / 共 " + std::to_string(v.tasks.size()))
+                            .fontSize(t.sizes.fontSizeSmall)
+                            .lineHeight(core::theme::scaled(40.0f))
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .color(t.colors.textTertiary)
+                            .build();
+                    }
 
                     // H20：唯一创建入口（列头 + / 空列添加入口已删除），走富创建弹窗
                     components::button(ui, "todo.btn.add")
@@ -249,6 +277,19 @@ void drawHeader(eui::Ui& ui, float contentW, float headerH, float bodyH,
                         .textColor(t.colors.onPrimary)
                         .radius(t.sizes.radius)
                         .onClick([cb = v.act.addTaskClicked] { cb(); })
+                        .build();
+                    // C-13：快捷键可发现入口（hover 才显，不占布局）
+                    components::tooltip(ui, "todo.btn.add.tooltip")
+                        .theme(componentTheme)
+                        .source("todo.btn.add.bg")
+                        .anchor(kHeaderNewTaskW * 0.5f, 20.0f)
+                        .bounds(kHeaderNewTaskW, 40.0f)
+                        .minWidth(200.0f)
+                        .maxWidth(260.0f)
+                        .value("新建任务（" +
+                               ::core::platform_info::shortcutModifierLabel() +
+                               "N）｜完成 " + ::core::platform_info::shortcutModifierLabel() +
+                               "D｜移列 [" + "]｜移动 ↑↓")
                         .build();
                 })
                 .build();
@@ -542,12 +583,9 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
             head.hoverColor(t.colors.primarySoftBg)
                 .onClick([cb = v.act.archiveToggle] { cb(); });
         } else {
-            // need#169：普通列整条列头同为折叠开关（与归档列同口径，热区整宽）。
-            // 按值捕获回调（元素可能跨帧持有）；cb 空时静默（测试手搓 BoardActions 场景）。
-            head.hoverColor(t.colors.primarySoftBg)
-                .onClick([cb = v.act.columnToggle, colIndex] {
-                    if (cb) cb(colIndex);
-                });
+            // 普通列列头只做 hover 高亮，不绑折叠：整宽热区误触率高（想点空白也折叠）。
+            // 折叠只由右侧箭头触发（与归档列同口径，见下方 drawHeadContent）。
+            head.hoverColor(t.colors.primarySoftBg);
         }
         head.build();
 
@@ -568,7 +606,10 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
             target.text(id + ".title")
                 .position(titleX, 16.0f)
                 .size(titleW, core::theme::scaled(20.0f))
-                .text(col.title + " (" + std::to_string(taskCount) + ")")
+                .text(col.title + " (" + std::to_string(taskCount) + ")" +
+                      (overdueCountIn(renderTasks) > 0
+                           ? " · 逾期 " + std::to_string(overdueCountIn(renderTasks))
+                           : std::string()))
                 .fontSize(t.sizes.fontSizeWeChat)
                 .lineHeight(core::theme::scaled(20.0f))
                 .fontWeight(600)
@@ -606,6 +647,35 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
                     .anchor(width - 28.0f, 30.0f)
                     .bounds(width, kColumnHeaderHeight)
                     .value("收起归档")
+                    .build();
+            } else {
+                // 普通列折叠开关：右侧 32px 箭头（原整条列头热区收窄到这里）
+                target.rect(id + ".collapsetoggle.bg")
+                    .position(width - 44.0f, 14.0f)
+                    .size(32.0f, 32.0f)
+                    .color(eui::Color{0, 0, 0, 0})
+                    .hoverColor(t.colors.primarySoftBg)
+                    .radius(6.0f)
+                    .onClick([cb = v.act.columnToggle, colIndex] {
+                        if (cb) cb(colIndex);
+                    })
+                    .build();
+                target.text(id + ".collapsetoggle.icon")
+                    .position(width - 44.0f, 14.0f)
+                    .size(32.0f, 32.0f)
+                    .icon(0xF053)  // fa-chevron-left（展开态指向左 = 收起）
+                    .fontSize(core::theme::scaled(14.0f))
+                    .lineHeight(core::theme::scaled(14.0f))
+                    .horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.primary)
+                    .build();
+                components::tooltip(target, id + ".collapsetoggle.tooltip")
+                    .theme(core::theme::componentTokensWeChat(t))
+                    .source(id + ".collapsetoggle.bg")
+                    .anchor(width - 28.0f, 30.0f)
+                    .bounds(width, kColumnHeaderHeight)
+                    .value("收起「" + col.title + "」")
                     .build();
             }
         };
@@ -750,8 +820,8 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
         } else {
             opts.message = "暂无任务";
         }
-        ui_kit::emptyState(ui, id + ".empty", opts, 0.0f, height / 2.0f - 36.0f,
-                           width, 72.0f, t);
+        ui_kit::emptyState(ui, id + ".empty", opts, 0.0f,
+                           kColumnHeaderHeight + 8.0f, width, 72.0f, t);
         // H20：空列「+ 添加任务」入口删除——创建入口唯一（页头「新建任务」）
         return;
     }

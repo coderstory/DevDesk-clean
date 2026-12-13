@@ -9,6 +9,7 @@
 #include <core/str_util.h>
 #include <core/theme.h>
 #include <core/ui_geometry.h>
+#include <core/platform_info.h>
 #include <ui_kit/dialog_form.h>
 #include <ui_kit/dialog_shell.h>
 #include <ui_kit/metrics.h>
@@ -240,9 +241,11 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                        const DialogHost& host) {
     const auto themeTokens = core::theme::componentTokensWeChat(t);
     const float w = elasticDialogW(screen.width, 640.0f);
-    // need558：选周期时二级锚点行 +40（互斥清空截止后的补位）；未选周期保持 510 原档
+    // 高随可用视口收：最小窗 640 下 550 会被 dialog 组件夹到「视口−48」，
+    // 内容 y 是绝对值不随夹高滚动 → 底部按钮带被顶出内容。
     const float anchorShift = (d.newTask.period != Period::None) ? 40.0f : 0.0f;
-    const float h = 510.0f + anchorShift;   // need557：周期行 +40；need558：锚点行 +40
+    const float availH = std::max(0.0f, screen.height - themeTokens.metrics.spacing.overlay);
+    const float h = std::min(510.0f + anchorShift, availH);
     const float innerW = w - ui_kit::kDialogBodyInsetX;   // 弹性：随窗口放缩
     const float x0 = ui_kit::kDialogInsetX;
 
@@ -266,9 +269,33 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 if (c.id == d.newTask.columnId) colName = c.title;
             }
             ui_kit::drawDialogText(ui, "todo.dialog.newtask.col", w,
-                                   "将创建在「" + colName + "」列",
+                                   "将创建在「" + colName + "」列（点右侧列名可换列）",
                                    t.sizes.fontSizeSmall - 1.0f, t.colors.textTertiary,
                                    {.y = 52.0f, .height = 16.0f, .lineHeight = 16.0f});
+            // 建到哪一列（B 面「新建无列选择器」）：点标签循环切到下一列
+            components::button(ui, "todo.dialog.newtask.colpick")
+                .position(w - ui_kit::kDialogBodyInsetX - 64.0f, 50.0f)
+                .size(64.0f, 20.0f)
+                .text("换列")
+                .fontSize(t.sizes.fontSizeSmall - 1.0f)
+                .colors(t.colors.background, t.colors.hover,
+                        t.colors.primarySoftBg)
+                .textColor(t.colors.textTertiary)
+                .radius(t.sizes.radiusSmall)
+                .border(1.0f, t.colors.borderDefault)
+                .onClick([&d, &host] {
+                    if (host.columns == nullptr || host.columns->empty()) return;
+                    size_t idx = 0;
+                    for (size_t i = 0; i < host.columns->size(); ++i) {
+                        if ((*host.columns)[i].id == d.newTask.columnId) {
+                            idx = i;
+                            break;
+                        }
+                    }
+                    d.newTask.columnId =
+                        (*host.columns)[(idx + 1) % host.columns->size()].id;
+                })
+                .build();
 
             // 标题大输入（demo .titleinput）：回车直接创建
             components::input(ui, "todo.dialog.newtask.input")
@@ -280,7 +307,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 .theme(themeTokens)
                 .onChange([&d](const std::string& text) {
                     d.newTask.title = text;
-                    d.newTask.error.clear();  // 错误随下一次输入清除
+                    d.newTask.error.clear();  // 错误随任一字段变更清除
                 })
                 .onEnter([&d, &host] { d.newTask.submit(d.popups, host); })
                 .onCancel([&d, &host] {
@@ -300,7 +327,10 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 .fontSize(t.sizes.fontSizeSmall)
                 .multiline(true)
                 .theme(themeTokens)
-                .onChange([&d](const std::string& text) { d.newTask.description = text; })
+                .onChange([&d](const std::string& text) {
+                    d.newTask.description = text;
+                    d.newTask.error.clear();
+                })
                 .build();
 
             // 优先级 | 截止日期 双列（列宽各半按弹窗宽弹性分）
@@ -323,7 +353,10 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                               x0 + static_cast<float>(i) * (opW + kGap), 232.0f, opW,
                               32.0f, prioritySegLabel(prios[i]),
                               d.newTask.priority == prios[i], t,
-                              [&d, p = prios[i]] { d.newTask.priority = p; });
+                              [&d, p = prios[i]] {
+                                  d.newTask.priority = p;
+                                  d.newTask.error.clear();
+                              });
                 }
             }
             // 截止 segment 三选：今天/明天/选择…（选择… = datepicker；再点选中档 = 取消）
@@ -337,6 +370,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                           col2X, 232.0f, opW, 32.0f, "今天",
                           hasDue && d.newTask.dueChoice == DueChoice::Today, t,
                           [&d] {
+                              d.newTask.error.clear();
                               if (d.newTask.dueAt.has_value() &&
                                   d.newTask.dueChoice == DueChoice::Today) {
                                   d.newTask.dueAt = std::nullopt;   // 再点 = 取消
@@ -351,6 +385,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                           col2X + opW + kGap, 232.0f, opW, 32.0f, "明天",
                           hasDue && d.newTask.dueChoice == DueChoice::Tomorrow, t,
                           [&d] {
+                              d.newTask.error.clear();
                               if (d.newTask.dueAt.has_value() &&
                                   d.newTask.dueChoice == DueChoice::Tomorrow) {
                                   d.newTask.dueAt = std::nullopt;
@@ -368,6 +403,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                           col2X + (opW + kGap) * 2.0f, 232.0f, opW, 32.0f, pickLabel,
                           hasDue && d.newTask.dueChoice == DueChoice::Custom, t,
                           [&d] {
+                              d.newTask.error.clear();
                               d.datePickOwner = DatePickOwner::NewTask;
                               d.popups.open(Popup::DatePick);
                           },
@@ -389,6 +425,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                               opW, 32.0f, periodSegLabel(periods[i]),
                               d.newTask.period == periods[i], t,
                               [&d, p = periods[i]] {
+                                  d.newTask.error.clear();
                                   d.newTask.period = p;
                                   // 互斥：选周期 → 清空截止；anchor 未设时按今天给默认
                                   //（每周=今天 ISO 周几 / 每月=今天几号）
@@ -414,22 +451,23 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
             if (d.newTask.period != Period::None) {
                 if (d.newTask.period == Period::Weekly) {
                     constexpr float kGap = 6.0f;
-                    const float opW = (innerW - kGap * 6.0f) / 7.0f;
+                    const float opW = (colW - kGap * 6.0f) / 7.0f;
                     for (int i = 0; i < 7; ++i) {
                         const int anchor = i + 1;   // ISO 1=周一..7=周日
                         drawSegOp(ui, "todo.dialog.newtask.period.anchor." +
                                           std::to_string(i),
-                                  x0 + static_cast<float>(i) * (opW + kGap),
+                                  col2X + static_cast<float>(i) * (opW + kGap),
                                   336.0f, opW, 32.0f,
                                   weekdayName(anchor % 7),
                                   d.newTask.periodAnchor == anchor, t,
                                   [&d, anchor] {
                                       d.newTask.periodAnchor = anchor;
+                                      d.newTask.error.clear();
                                   });
                     }
                 } else {
                     ui.stack("todo.dialog.newtask.period.anchor.month.w")
-                        .position(x0, 336.0f)
+                        .position(col2X, 336.0f)
                         .size(160.0f, 32.0f)
                         .content([&] {
                             components::stepper(
@@ -443,6 +481,7 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                                 .onChange([&d](long long v) {
                                     d.newTask.periodAnchor =
                                         static_cast<int>(v);
+                                    d.newTask.error.clear();
                                 })
                                 .build();
                         })
@@ -479,22 +518,37 @@ void drawNewTaskDialog(eui::Ui& ui, const eui::Screen& screen,
                 .placeholder("+ 添加标签，回车添加")
                 .fontSize(t.sizes.fontSizeSmall)
                 .theme(themeTokens)
-                .onChange([&d](const std::string& text) { d.newTask.tagInput = text; })
+                .onChange([&d](const std::string& text) {
+                    d.newTask.tagInput = text;
+                    d.newTask.error.clear();
+                })
                 .onEnter([&d] { d.newTask.addTag(); })
                 .onCancel([&d] { d.newTask.tagInput.clear(); })
                 .build();
 
-            // 内嵌红字错误行（校验/创建失败就地可见，弹窗不关）
+            // 内嵌红字错误行（校验/创建失败就地可见，弹窗不关）；位置随锚点行，
+            // 并随「高随视口收」下沉——钉死 444 会在最小窗把红字顶出按钮带之上
             ui_kit::drawDialogText(ui, "todo.dialog.newtask.error", w, d.newTask.error,
                                    t.sizes.fontSizeSmall, t.colors.errorText,
-                                   {.y = 444.0f + anchorShift, .height = 16.0f,
-                                    .lineHeight = 16.0f, .skipIfEmpty = true});
+                                   {.y = std::min(444.0f + anchorShift, h - 88.0f),
+                                    .height = 16.0f, .lineHeight = 16.0f,
+                                    .skipIfEmpty = true});
+            // C-13：快捷键提示（与页头 tooltip 同源口径）
+            ui_kit::drawDialogText(
+                ui, "todo.dialog.newtask.shortcuts", w,
+                "快捷键：" + ::core::platform_info::shortcutModifierLabel() +
+                    "N 新建任务｜" + ::core::platform_info::shortcutModifierLabel() +
+                    "D 完成｜" + ::core::platform_info::shortcutModifierLabel() +
+                    "[ / ] 移列｜" + ::core::platform_info::shortcutModifierLabel() +
+                    "↑ / ↓ 移动",
+                t.sizes.fontSizeSmall - 2.0f, t.colors.textTertiary,
+                {.y = h - 24.0f, .height = 14.0f, .lineHeight = 14.0f});
 
             // 底部：hint 左 + 取消|创建 右（demo .dlgf）
             ui_kit::drawDialogText(
                 ui, "todo.dialog.newtask.hint", w, "创建后可在详情里继续编辑",
                 t.sizes.fontSizeSmall - 2.0f, t.colors.textTertiary,
-                {.y = h - 52.0f, .height = 16.0f, .lineHeight = 16.0f});
+                {.y = h - 70.0f, .height = 16.0f, .lineHeight = 16.0f});
             drawDialogFooterButtons(ui, "todo.dialog.newtask", w, h, "创建",
                                     [&d] {
                                         // 取消 = 显式放弃草稿（不受守卫；文案与行为一致）

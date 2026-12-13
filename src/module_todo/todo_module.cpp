@@ -32,9 +32,11 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -57,6 +59,8 @@ constexpr int64_t kArchiveAutoCollapseDelayMs = 200;
 
 // C-6：搜索防抖窗口（输入后 ~180ms 再查库；清空/回车立即提交）
 constexpr int64_t kSearchDebounceMs = 180;
+// bug629：到期唤醒等待的分片上界（ms）——新键入/取消能及时收束，不白等满窗口
+constexpr int64_t kSearchDebounceWakeSliceMs = 20;
 // C-5：逾期计数低频重算（页头 badge 随时间/跨日刷新；不每帧查库）
 constexpr int64_t kOverdueRefreshMs = 30000;
 
@@ -88,6 +92,8 @@ public:
     ~TodoModule() override {
         // 后台重载线程引用 service_（本对象成员）：析构前必须回收，在途结果直接丢弃
         stopAsyncReload();
+        // bug629：到期唤醒线程可能在等防抖窗口，析构前必须收口（否则 joinable → terminate）
+        stopDebounceThread();
     }
 
     void onStart() override {
@@ -176,6 +182,7 @@ public:
         appliedSearchQuery_.clear();
         searchMatchIds_.clear();
         searchPendingAtMs_ = 0;
+        stopDebounceThread();   // bug629：收口到期唤醒线程（join，防 joinable terminate）
         selectedTaskId_ = 0;
         archiveShowAll_ = false;
         searchAutoExpanded_ = false;
@@ -282,6 +289,7 @@ public:
         overdueRefreshAtMs_ = steadyNowMs() + kOverdueRefreshMs;
         // 重载后立即按当前输入重查（输入态防抖在途也一并提交，避免旧结果滞留）
         searchPendingAtMs_ = 0;
+        cancelSearchDebounceWake();
         if (!searchQuery_.empty()) refreshSearch();
         // 重载/删卡后列内卡数可能减少：按上次视口高钳制，防旧偏移遗留空白列
         clampColumnScrolls(lastColumnViewportH_);
@@ -404,13 +412,72 @@ public:
         clampColumnScrolls(lastColumnViewportH_);
     }
 
-    // C-6：防抖窗口推进（compose 首步）：到点后真正查库。事件驱动主循环靠帧泵
-    // （todo.archive.anim.driver）在窗口在途时持续出帧，不依赖下一次输入。
+    // C-6：防抖窗口推进（compose 首步）：到点后真正查库。
     void advanceSearchDebounce() {
         if (searchPendingAtMs_ == 0) return;
         if (steadyNowMs() < searchPendingAtMs_) return;
         searchPendingAtMs_ = 0;
         refreshSearch();
+    }
+
+    // bug629：键入后主循环可能长时间不出帧——打字不产生指针事件，EUI 的 onFrame
+    // 帧泵（todo.archive.anim.driver）只在指针/手势事件帧派发（runtime_lifecycle.h
+    // 指针事件循环），空闲期不挂/低频，防抖到期判定被 compose 间隔绑架（实测 ~2s）。
+    // 独立等待线程到点 requestUiUpdate 强制出一帧，下一帧 compose 首步
+    // advanceSearchDebounce 随即收口，延迟 = 防抖窗口 + 一帧。
+    void ensureDebounceThread() {
+        if (debounceThread_.joinable()) return;
+        debounceStop_ = false;
+        debounceThread_ = std::thread([this] { debounceWakeLoop(); });
+    }
+
+    void debounceWakeLoop() {
+        std::unique_lock<std::mutex> lk(debounceMutex_);
+        while (!debounceStop_) {
+            if (debounceDeadlineMs_ == 0) {
+                debounceCv_.wait(lk);
+                continue;
+            }
+            const int64_t now = steadyNowMs();
+            if (now >= debounceDeadlineMs_) {
+                debounceDeadlineMs_ = 0;
+                lk.unlock();
+                ::core::platform::requestUiUpdate();
+                lk.lock();
+                continue;
+            }
+            debounceCv_.wait_for(
+                lk, std::chrono::milliseconds(std::min<int64_t>(
+                         debounceDeadlineMs_ - now, kSearchDebounceWakeSliceMs)));
+        }
+    }
+
+    void scheduleSearchDebounceWake(int64_t deadlineMs) {
+        ensureDebounceThread();
+        {
+            std::lock_guard<std::mutex> lk(debounceMutex_);
+            debounceDeadlineMs_ = deadlineMs;
+        }
+        debounceCv_.notify_all();
+    }
+
+    void cancelSearchDebounceWake() {
+        {
+            std::lock_guard<std::mutex> lk(debounceMutex_);
+            if (debounceDeadlineMs_ == 0) return;
+            debounceDeadlineMs_ = 0;
+        }
+        debounceCv_.notify_all();
+    }
+
+    void stopDebounceThread() {
+        {
+            std::lock_guard<std::mutex> lk(debounceMutex_);
+            debounceStop_ = true;
+            debounceDeadlineMs_ = 0;
+        }
+        debounceCv_.notify_all();
+        if (debounceThread_.joinable()) debounceThread_.join();
     }
 
     // C-5：逾期计数低频重算（口径同 core/overdue.h：未完成 + 截止日早于今天 +
@@ -1423,6 +1490,14 @@ void dragEdgeAutoScroll(const core::theme::Tokens& t, float boardTop,
         }
         if (event.key == eui::InputKey::Escape) {
             if (closeTopmostPopup()) return true;
+            // 搜索词在而输入框未聚焦：Esc 先清搜索（无需先点搜索框）
+            if (!searchQuery_.empty()) {
+                searchQuery_.clear();
+                searchPendingAtMs_ = 0;
+                cancelSearchDebounceWake();
+                refreshSearch();
+                return true;
+            }
             // H20 §5.1：无弹窗时 Esc 收起展开态的归档列（与点收起按钮同走手动切换）
             if (colState(archiveColId(), true).expanded) {
                 onArchiveToggle();
@@ -1463,12 +1538,13 @@ void dragEdgeAutoScroll(const core::theme::Tokens& t, float boardTop,
         if (!event.modifiers.shortcut()) return false;
         if (service_ == nullptr) return false;
         if (selectedTaskId_ == 0 || ui::findTask(tasks_, selectedTaskId_) == nullptr) {
-            // B-1：第一次方向键先选中首张卡（再按一次才移动）；空板才走引导提示
+            // B-1：无选中时首次按键 = 选中首张卡并同帧移动（旧行为只选中不移，
+            // 用户误判功能坏）。空板仍走引导提示。
             const int64_t first = firstSelectableTaskId();
             if (first != 0) {
                 selectedTaskId_ = first;
                 saveViewState();
-                ::core::platform::requestUiUpdate();
+                moveTaskByKeyboard(event.key == eui::InputKey::Up);
                 return true;
             }
             setStatus("先点击卡片选中任务，再用 " +
@@ -1514,17 +1590,20 @@ private:
             // C-6：输入只更新文本并起防抖窗口，不每键同步查库；清空立即提交
             searchQuery_ = value;
             searchPendingAtMs_ = 0;
+            cancelSearchDebounceWake();
             if (value.empty()) {
                 refreshSearch();
                 return;
             }
             searchPendingAtMs_ = steadyNowMs() + kSearchDebounceMs;
-            // 事件驱动主循环：窗口在途需要帧泵（compose 里挂 todo.archive.anim.driver）
+            // 先要一帧渲染新输入；再调度到期唤醒，防抖窗口内主循环不出帧也能到点收口
             ::core::platform::requestUiUpdate();
+            scheduleSearchDebounceWake(searchPendingAtMs_);
         },
         .searchCancelled = [this] {
             // 清除（Esc / 搜索框「×」）：立即提交空查询
             searchPendingAtMs_ = 0;
+            cancelSearchDebounceWake();
             if (!searchQuery_.empty()) {
                 searchQuery_.clear();
                 refreshSearch();
@@ -1534,6 +1613,7 @@ private:
             // 回车：跳过防抖立即查库（无待提交时 no-op，保持既有 Enter 无副作用口径）
             if (searchPendingAtMs_ == 0) return;
             searchPendingAtMs_ = 0;
+            cancelSearchDebounceWake();
             refreshSearch();
         },
         .overdueClicked = [this] {
@@ -1680,6 +1760,13 @@ private:
     std::atomic<bool> reloadInFlight_{false};
     std::atomic<bool> reloadReady_{false};
     ReloadResult reloadResult_;
+    // bug629：搜索防抖到期唤醒线程（不依赖 compose 帧泵；onStop/析构 join）。
+    // 只在防抖在途时持有截止壁钟；等待分片化，取消/停止能及时收束。
+    std::thread debounceThread_;
+    std::mutex debounceMutex_;
+    std::condition_variable debounceCv_;
+    int64_t debounceDeadlineMs_ = 0;   // 0 = 无待唤醒
+    bool debounceStop_ = false;
     // 轮次戳（仅 UI 线程读写）：同步 reloadAll 递增，reap 时若与起点的戳不同 → 丢弃后台旧快照
     uint64_t reloadStamp_ = 0;
     uint64_t asyncReloadStamp_ = 0;
