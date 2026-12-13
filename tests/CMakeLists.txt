@@ -1,3 +1,5 @@
+include(${CMAKE_CURRENT_SOURCE_DIR}/web_terminal_tests.cmake)
+
 add_executable(devdesk_tests
     test_main.cpp
     ${CMAKE_SOURCE_DIR}/src/app_sidebar.cpp
@@ -241,6 +243,7 @@ add_executable(devdesk_tests
     test_modules/test_terminal_links.cpp
     test_modules/test_terminal_settings.cpp
     test_modules/test_terminal_frame.cpp
+    ${DEVDESK_WEB_TERMINAL_TEST_SOURCES}
     test_modules/test_module_icons.cpp
     test_modules/test_font_em_layout.cpp
     test_modules/test_module_gating.cpp

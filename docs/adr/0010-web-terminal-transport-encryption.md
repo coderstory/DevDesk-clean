@@ -1,8 +1,6 @@
 # ADR 0010：网页终端应用层每会话加密（HTTP 层仍明文）
 
-Superseded by ADR 0011
-
-Status: accepted
+Status: superseded by ADR 0012（2026-12-13 剥除验证链，本 ADR 的每会话加密决策不再生效）
 
 Date: 2026-11-23
 

@@ -1,7 +1,5 @@
 # ADR 0009：网页终端默认关闭、开启后明文 HTTP + 扫码绑定与 TOTP 鉴权
 
-Superseded by ADR 0011
-
 终端模块新增网页访问：把 tab 列表、终端配置与终端主窗体搬到网页，供局域网访问、移动端适配，主要用途是在手机上跑 claude code。本 ADR 只讨论暴露面与鉴权。
 
 ## 决策
@@ -33,3 +31,7 @@ Superseded by ADR 0011
 只讨论暴露面与鉴权。渲染形态、前后端协议细节不在本 ADR 内。
 
 Status: accepted (transport clause superseded by ADR 0010; credential-handling notes adjusted by ADR 0010 / PRD P-22)
+
+---
+
+Status: superseded by ADR 0012（2026-12-13 还原网页终端并剥除验证链；本 ADR 的鉴权 / 加密 / 绑定条款全部失效，暴露面条款以 ADR 0012 为准）
