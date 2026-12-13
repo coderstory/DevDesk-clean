@@ -239,6 +239,10 @@ std::optional<platform::git::StatusKind> GitChangeListModel::fileStatus(
     return std::nullopt;
 }
 
+bool GitChangeListModel::isStagedFile(const std::string& relPath) const {
+    return staged_.count(relPath) > 0;
+}
+
 void GitChangeListModel::setGroupCollapsed(ChangeListRow::Group group,
                                            bool collapsed) {
     groupTouched_.insert(group);

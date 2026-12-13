@@ -82,6 +82,9 @@ public:
     // 单文件状态（不依赖可见行集——选中行在折叠目录下仍可取徽标/判 U）
     std::optional<platform::git::StatusKind> fileStatus(
         const std::string& relPath) const;
+    // 该文件是否在「已暂存」桶（bug#610③：右卡 diff 基准按行所属组选，
+    // staged→TreeToIndex、unstaged→IndexToWorkdir，技术方案 §2.1 双次口径）
+    bool isStagedFile(const std::string& relPath) const;
 
     // 组头折叠（设计 §4.3/§6.4；折叠态记忆，clue#14 口径）
     void setGroupCollapsed(ChangeListRow::Group group, bool collapsed);

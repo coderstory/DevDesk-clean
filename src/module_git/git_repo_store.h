@@ -37,6 +37,10 @@ public:
     // 清除（失效路径 / 用户主动）：落一个全空字段的文件
     static core::Result<void> clear();
 
+    // 只清上次记忆仓（N1 失效路径）：lastRepoPath 置空，recentRepos 保留并剔除
+    // 已失效（路径不存在）条目——UI 承诺「已清除该条记忆」，不是清空历史
+    static core::Result<void> clearLast();
+
     // 记忆是否有内容（load().lastRepoPath 非空）
     static bool hasMemory();
 };

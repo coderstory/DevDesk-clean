@@ -115,3 +115,34 @@ REGISTER_TEST(gitRepoStoreRoundtripAndClear, "记忆仓：save/load 往返 + cle
     DOCTEST_CHECK(GitRepoStore::load().recentRepos.empty());
     return true;
 })
+
+// bug#609：失效记忆仓只清 lastRepoPath——最近仓历史保留，仅剔除已失效（路径不存在）
+// 条目；UI 文案「已清除该条记忆」不是清空历史。全清语义仍归 clear()。
+REGISTER_TEST(gitStaleRepoKeepHistory,
+             "bug609：记忆仓失效只清 lastRepoPath——保留最近仓历史并剔除已失效路径（git_stale_repo_keep_history）",
+             {
+    const auto root = test_support::makeTempDir("devdesk_git_stale_", "root");
+    const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
+                                           platform::git::pathToUtf8(root).c_str());
+    const auto alive = root / "存活仓";
+    const auto gone = root / "已删仓";  // 故意不创建 = 已失效
+    std::filesystem::create_directories(alive);
+    GitRepoMemory mem;
+    mem.lastRepoPath = platform::git::pathToUtf8(gone);
+    mem.recentRepos = {platform::git::pathToUtf8(alive),
+                       platform::git::pathToUtf8(gone)};
+    DOCTEST_REQUIRE(GitRepoStore::save(mem).isOk());
+
+    DOCTEST_CHECK(GitRepoStore::clearLast().isOk());
+    const auto after = GitRepoStore::load();
+    DOCTEST_CHECK(after.lastRepoPath.empty());  // 只清该条记忆
+    DOCTEST_REQUIRE_EQ(after.recentRepos.size(), static_cast<size_t>(1));
+    DOCTEST_CHECK_EQ(after.recentRepos[0], platform::git::pathToUtf8(alive));
+
+    // 对照：原 clear() 仍整表清空，语义未被动到
+    DOCTEST_REQUIRE(GitRepoStore::save(mem).isOk());
+    DOCTEST_CHECK(GitRepoStore::clear().isOk());
+    DOCTEST_CHECK(GitRepoStore::load().lastRepoPath.empty());
+    DOCTEST_CHECK(GitRepoStore::load().recentRepos.empty());
+    return true;
+})

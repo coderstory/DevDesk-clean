@@ -8,10 +8,6 @@
 #include "git_views.h"
 #include "platform/git/git_paths.h"
 
-#include <chrono>
-#include <utility>
-#include <vector>
-
 namespace module::git {
 
 GitModule::GitModule()
@@ -66,6 +62,27 @@ void GitModule::onStop() {
 
 void GitModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     composeGitPage(ui, screen, *controller_, core::theme::current());
+}
+
+bool GitModule::onKeyEvent(const eui::KeyEvent& event) {
+    if (event.action != eui::KeyAction::Press &&
+        event.action != eui::KeyAction::Repeat) {
+        return false;
+    }
+    if (event.key == eui::InputKey::Escape) {
+        if (controller_->repoDropdownVisible()) {
+            controller_->closeRepoDropdown();
+            return true;
+        }
+        if (!controller_->filterDraft().empty()) {
+            controller_->clearFilter();
+            return true;
+        }
+        return false;
+    }
+    if (event.key == eui::InputKey::Down) return controller_->moveSelection(1);
+    if (event.key == eui::InputKey::Up) return controller_->moveSelection(-1);
+    return false;
 }
 
 void GitModule::openRepo(const std::string& repoPathUtf8) {

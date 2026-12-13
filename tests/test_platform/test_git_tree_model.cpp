@@ -19,7 +19,10 @@
 #include "platform/git/git_paths.h"
 #include "platform/git/git_repo.h"
 
+#include <algorithm>
+#include <string>
 #include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 using module::git::fs_walk::EntryKind;
@@ -107,3 +110,49 @@ REGISTER_TEST(gitTreeWalkSubrepoDegraded, "walkChildren: 子目录含 .git → S
     }();
     return git_fixture::cleanupRepoDir(dir, ok);
 })
+
+// bug#607：批量 ignore 判定与逐条 isIgnored 同语义（一次子进程取代 N 次 spawn）。
+REGISTER_TEST(gitRepoIgnoredPathsBatchMatchesSingle, "ignoredPaths: 批量与逐条 isIgnored 同判（中文/嵌套目录）", {
+    fs::path dir;
+    const bool ok = [&]() -> bool {
+        dir = test_support::makeTempDir("devdesk_git_ign_batch_", "repo");
+        git_fixture::initRepo(dir);
+        writeTextFile(dir / ".gitignore", "build/\n*.log\n嵌套/内层/\n");
+        writeTextFile(dir / "a.txt", "hello\n");
+        git_fixture::commitAll(dir, {{".gitignore", "build/\n*.log\n嵌套/内层/\n"},
+                                     {"a.txt", "hello\n"}});
+        writeTextFile(dir / "x.log", "noise\n");
+        writeTextFile(dir / "build" / "o.o", "obj\n");
+        writeTextFile(dir / "中文目录" / "忽略.log", "noise\n");
+        writeTextFile(dir / "嵌套" / "内层" / "q.txt", "q\n");
+        auto opened = Repo::open(dir);
+        DOCTEST_REQUIRE(opened.isOk());
+        if (opened.isFail()) return false;
+        Repo& repo = opened.value();
+
+        const std::vector<std::string> probe = {"a.txt",           "x.log",
+                                                "build",          "中文目录/忽略.log",
+                                                "嵌套/内层",       "嵌套"};
+        auto batch = repo.ignoredPaths(probe);
+        DOCTEST_REQUIRE(batch.isOk());
+        if (batch.isFail()) return false;
+        std::vector<std::string> expected;
+        for (const auto& p : probe) {
+            auto single = repo.isIgnored(p);
+            DOCTEST_REQUIRE(single.isOk());
+            if (single.isOk() && single.value()) expected.push_back(p);
+        }
+        std::vector<std::string> got = batch.value();
+        std::sort(got.begin(), got.end());
+        std::sort(expected.begin(), expected.end());
+        DOCTEST_CHECK_EQ(got, expected);
+        // 固定语义点：忽略规则命中的目录/文件进集合，未被忽略的不进
+        DOCTEST_CHECK(std::find(got.begin(), got.end(), "build") != got.end());
+        DOCTEST_CHECK(std::find(got.begin(), got.end(), "x.log") != got.end());
+        DOCTEST_CHECK(std::find(got.begin(), got.end(), "嵌套/内层") != got.end());
+        DOCTEST_CHECK(std::find(got.begin(), got.end(), "a.txt") == got.end());
+        return true;
+    }();
+    return git_fixture::cleanupRepoDir(dir, ok);
+})
+

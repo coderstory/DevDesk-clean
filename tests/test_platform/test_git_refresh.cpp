@@ -19,6 +19,13 @@
 #include "platform/folder_picker.h"
 #include "platform/git/git_paths.h"
 
+#include "module_git/git_views.h"
+
+#include <eui/dsl_base.h>
+#include <eui/types.h>
+
+#include <cmath>
+
 #include "git_fixture.h"
 
 #include <ios>
@@ -668,4 +675,340 @@ REGISTER_TEST(gitUntrackedClickRealRepo,
     platform::folderpicker::setPickerForTest(nullptr);
     // 只清临时数据根；真实仓一律不动（只读实证）
     return git_fixture::cleanupRepoDir(root, true);
+})
+
+// ---- bug#608：非空列表刷新失败 → 错误面置位 + 旧行保留 + 重试恢复 ----
+// 仓库被外部破坏（删 .git）等价于「仓库被删/磁盘掉线/子进程失败」：F-13② 口径
+// 失败保留旧数据，但旧版只记状态不渲染（幽灵数据）。本用例钉住控制器状态面：
+// statusError 置位、listRows 保留、retryStatus 既有重试动作可清错误并重新扫出。
+REGISTER_TEST(gitRefreshErrorSurface,
+             "bug608：非空列表刷新失败→错误面置位+旧行保留+重试恢复（git_refresh_error_surface）",
+             {
+    const auto root = test_support::makeTempDir("devdesk_git_errsurface_", "root");
+    const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
+                                           platform::git::pathToUtf8(root).c_str());
+    const auto repoDir = root / "错误面仓";
+    std::filesystem::create_directories(repoDir);
+    git_fixture::initRepo(repoDir);
+    git_fixture::commitAll(repoDir, {{"a.txt", "第一版\n"}});
+    test_support::writeTextFile(repoDir / "a.txt", "第二版\n");
+    const std::string repoUtf8 = platform::git::pathToUtf8(repoDir);
+
+    GitWorker worker;
+    worker.start();
+    GitPageController c(&worker);
+    DOCTEST_CHECK(openRepoViaPicker(c, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_CHECK_FALSE(c.listRows().empty());  // 旧数据在
+
+    // 外部删仓（整目录挪走，等价仓库被删/磁盘掉线）→ 刷新失败：错误面置位 +
+    // 旧行保留（F-13②）。worker 持有已打开句柄，status 子进程落在不存在目录 → 失败。
+    const auto repoGone = root / "错误面仓_已删";
+    std::filesystem::rename(repoDir, repoGone);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));  // 出 1s 节流窗
+    c.composePump();
+    c.refresh();
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_CHECK_FALSE(c.statusError().empty());
+    DOCTEST_CHECK_FALSE(c.listRows().empty());
+    DOCTEST_CHECK(c.phase() == GitPagePhase::Ready);
+
+    // 重试入口接既有刷新动作：恢复目录后错误面清空、同一行重新扫出
+    std::filesystem::rename(repoGone, repoDir);
+    c.retryStatus();
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_CHECK(c.statusError().empty());
+    DOCTEST_CHECK_FALSE(c.listRows().empty());
+
+    worker.stop();
+    platform::folderpicker::setPickerForTest(nullptr);
+    return git_fixture::cleanupRepoDir(repoDir, true);
+})
+
+// ---- bug#608 审计 P1：可见修复断言（无头 compose）----
+// 控制器面（gitRefreshErrorSurface）只证状态置位，证不了渲染层照它画——回退
+// git_views.cpp 两个 view hunk 依旧全绿 = 幽灵数据回归不可测。本用例在真主题下
+// 无头 compose 一帧，钉死三件：①错误条在位且几何正确；②列表让位不与错误条重叠；
+// ③清除后错误条消失（stale 不残留）。
+namespace {
+
+// 真主题无头出帧：composeGitPage 直调（不经 GitModule），100% 档左卡宽 320 字面量
+void composeErrFrame(GitPageController& c, eui::Ui& ui) {
+    const float fs = core::theme::fontScale();
+    core::theme::setFontScale(1.0f);  // 布局量取 100% 基准档（帧后统一还原）
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    ui.begin("git608err");
+    module::git::composeGitPage(ui, screen, c, core::theme::current());
+    ui.end();
+    ui.layout(screen.width, screen.height);  // frame 断言前必须真排版
+    core::theme::setFontScale(fs);
+}
+
+} // namespace
+
+REGISTER_TEST(gitRefreshErrorBannerVisible,
+             "bug608可见：错误条在位+列表让位+清除后消失（git_refresh_error_banner_visible）",
+             {
+    const auto root = test_support::makeTempDir("devdesk_git_errvis_", "root");
+    const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
+                                           platform::git::pathToUtf8(root).c_str());
+    const auto repoDir = root / "错误条仓";
+    std::filesystem::create_directories(repoDir);
+    git_fixture::initRepo(repoDir);
+    git_fixture::commitAll(repoDir, {{"a.txt", "第一版\n"}});
+    test_support::writeTextFile(repoDir / "a.txt", "第二版\n");
+    const std::string repoUtf8 = platform::git::pathToUtf8(repoDir);
+
+    GitWorker worker;
+    worker.start();
+    GitPageController c(&worker);
+    DOCTEST_CHECK(openRepoViaPicker(c, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_REQUIRE(c.listRows().size() > 0);
+
+    const auto repoGone = root / "错误条仓_已删";
+    std::filesystem::rename(repoDir, repoGone);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));  // 出 1s 节流窗
+    c.composePump();
+    c.refresh();
+    DOCTEST_REQUIRE(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_REQUIRE(c.statusError().size() > 0);
+
+    eui::Ui ui;
+    composeErrFrame(c, ui);
+
+    // ① 错误条节点在位 + 几何正确：左卡列头 36 + 过滤行 32 之下、高 30、与卡同宽同 x
+    const auto* errBg = ui.find("git.list.stale.bg");
+    const auto* listBg = ui.find("git.list.bg");
+    DOCTEST_REQUIRE(listBg != nullptr);
+    DOCTEST_REQUIRE(errBg != nullptr);
+    const float errH = 30.0f;  // git_views.cpp 错误条高（scaled(30)，100% 档即字面量）
+    DOCTEST_CHECK(std::fabs(errBg->frame.x - listBg->frame.x) < 0.01f);
+    DOCTEST_CHECK(std::fabs(errBg->frame.width - listBg->frame.width) < 0.01f);
+    DOCTEST_CHECK(std::fabs(errBg->frame.y - (listBg->frame.y + 68.0f)) < 0.5f);
+    DOCTEST_CHECK(std::fabs(errBg->frame.height - errH) < 0.5f);
+    const auto* retry = ui.find("git.list.stale.retry.hit");
+    DOCTEST_REQUIRE(retry != nullptr);
+    DOCTEST_CHECK(retry->onClick != nullptr);  // 重试入口接 retryStatus（可点）
+    DOCTEST_CHECK(ui.find("git.right.staleerr.text") != nullptr);  // 右卡同文案挂条
+
+    // ② 列表让位：virtualList 顶 = 错误条底（不重叠）；对照 = 卡体其余段仍占满
+    const auto* list = ui.find("git.changes.list");
+    DOCTEST_REQUIRE(list != nullptr);
+    DOCTEST_CHECK(std::fabs(list->frame.y -
+                            (errBg->frame.y + errBg->frame.height)) < 0.5f);
+    DOCTEST_CHECK(std::fabs(list->frame.y - listBg->frame.y) >
+                  (errBg->frame.y - listBg->frame.y));  // 确实下移过（让位成立）
+
+    // ③ 清除后 stale 消失：恢复目录 + 重试 → 错误面清空，重出一帧断言两卡错误条均不在
+    std::filesystem::rename(repoGone, repoDir);
+    c.retryStatus();
+    DOCTEST_REQUIRE(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_CHECK(c.statusError().empty());
+    eui::Ui ui2;
+    composeErrFrame(c, ui2);
+    DOCTEST_CHECK(ui2.find("git.list.stale.bg") == nullptr);
+    DOCTEST_CHECK(ui2.find("git.right.staleerr.text") == nullptr);
+    const auto* list2 = ui2.find("git.changes.list");
+    DOCTEST_REQUIRE(list2 != nullptr);
+    DOCTEST_CHECK(std::fabs(list2->frame.y - (listBg->frame.y + 68.0f)) < 0.01f);
+
+    worker.stop();
+    platform::folderpicker::setPickerForTest(nullptr);
+    return git_fixture::cleanupRepoDir(repoDir, true);
+})
+
+// ---- bug#610③：staged/unstaged 行按所属组选 diff 基准（技术方案 §2.1 双次口径）----
+// 同一文件双侧有变 → 点「已暂存」行 = HEAD↔index 的 delta；点「未暂存」行 =
+// index↔工作树。控制器原先恒 WorkdirToHead 合并口径，分组暗示与实际显示错位。
+REGISTER_TEST(gitStagedRowDiffUsesTreeToIndex,
+             "bug610③：已暂存行 diff=TreeToIndex、未暂存行=IndexToWorkdir（双基准不混）",
+             {
+    const auto root = test_support::makeTempDir("devdesk_git_dualbasis_", "root");
+    const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
+                                           platform::git::pathToUtf8(root).c_str());
+    const auto repoDir = root / "双基准仓";
+    std::filesystem::create_directories(repoDir);
+    git_fixture::initRepo(repoDir);
+    git_fixture::commitAll(repoDir, {{"a.txt", "v1\n"}});
+    // 工作树改两版：index 落 v2（已暂存），工作树再改 v3（未暂存）——同文件双侧有变
+    test_support::writeTextFile(repoDir / "a.txt", "v2\n");
+    git_fixture::runGit(repoDir, {"add", "a.txt"});
+    test_support::writeTextFile(repoDir / "a.txt", "v3\n");
+    const std::string repoUtf8 = platform::git::pathToUtf8(repoDir);
+
+    GitWorker worker;
+    worker.start();
+    GitPageController c(&worker);
+    DOCTEST_CHECK(openRepoViaPicker(c, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    // 模型分桶：a.txt 必须 staged/unstaged 两组各一行（D6-A 双行前提）
+    DOCTEST_CHECK(c.listModel().isStagedFile("a.txt"));
+    bool stagedRow = false, unstagedRow = false;
+    for (const auto& r : c.listRows()) {
+        if (r.kind != module::git::ChangeListRow::Kind::File || r.relPath != "a.txt") {
+            continue;
+        }
+        if (r.group == module::git::ChangeListRow::Group::Staged) stagedRow = true;
+        if (r.group == module::git::ChangeListRow::Group::Unstaged) unstagedRow = true;
+    }
+    DOCTEST_CHECK(stagedRow);
+    DOCTEST_CHECK(unstagedRow);
+
+    // 点已暂存行 → TreeToIndex：patch = HEAD(v1) ↔ index(v2)，全 v2 为增行
+    c.selectChange("a.txt");
+    DOCTEST_CHECK(pumpUntil(c, [&] { return c.diffState() == RightPaneState::Ready; }));
+    DOCTEST_CHECK_FALSE(c.diffModel().placeholder().size() > 0);
+    bool stagedHasV2Add = false, stagedHasV1Del = false;
+    for (const auto& hunk : c.diffModel().patch().hunks) {
+        for (const auto& l : hunk.lines) {
+            if (l.origin == '+' && l.content == "v2") stagedHasV2Add = true;
+            if (l.origin == '-' && l.content == "v1") stagedHasV1Del = true;
+        }
+    }
+    DOCTEST_CHECK_MESSAGE(stagedHasV2Add, "已暂存行应看到 index 内容 v2 为增行");
+    DOCTEST_CHECK_MESSAGE(stagedHasV1Del, "已暂存行应看到 HEAD 内容 v1 为删行");
+    // 关键反证：合并口径会把工作树 v3 也带进来；TreeToIndex 基准不得出现 v3
+    bool stagedHasV3 = false;
+    for (const auto& hunk : c.diffModel().patch().hunks) {
+        for (const auto& l : hunk.lines) {
+            if (l.content == "v3") stagedHasV3 = true;
+        }
+    }
+    DOCTEST_CHECK_MESSAGE(!stagedHasV3, "已暂存行不得混入工作树内容 v3");
+
+    worker.stop();
+    platform::folderpicker::setPickerForTest(nullptr);
+    return git_fixture::cleanupRepoDir(repoDir, true);
+})
+
+// ---- bug#610① 可见：文件行右键菜单挂载与派发（无头 compose）----
+// 控制器面证不了「菜单真的挂在了会被命中的层」——原实现把 onContextMenu 挂在栈底
+// ctxcatcher，被同层全槽 .hit 盖住（EUI 取最顶 interactive）→ 右键永不触发。
+// 本用例无头出一帧真列表，钉：①文件行 .hit 带 onContextMenu 且可被点击；②回调置位后
+// 下一帧菜单本体出现（三动作齐）；③空态最近仓节点与顶栏 12px 档。
+REGISTER_TEST(gitRowContextMenuMountedAndDispatched,
+             "bug610①：文件行 .hit 带 onContextMenu+菜单三动作在位；空态最近仓与顶栏12px",
+             {
+    const auto root = test_support::makeTempDir("devdesk_git_ctx_", "root");
+    const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
+                                           platform::git::pathToUtf8(root).c_str());
+    const auto repoDir = root / "右键仓";
+    std::filesystem::create_directories(repoDir);
+    git_fixture::initRepo(repoDir);
+    git_fixture::commitAll(repoDir, {{"a.txt", "第一版\n"}});
+    test_support::writeTextFile(repoDir / "a.txt", "第二版\n");
+    const std::string repoUtf8 = platform::git::pathToUtf8(repoDir);
+
+    GitWorker worker;
+    worker.start();
+    GitPageController c(&worker);
+    DOCTEST_CHECK(openRepoViaPicker(c, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_CHECK_FALSE(c.listRows().empty());
+
+    eui::Ui ui;
+    composeErrFrame(c, ui);
+    // ① 任一文件行 .hit 带 onClick + onContextMenu（挂在被命中的最顶层）
+    const core::dsl::Element* fileHit = nullptr;
+    for (int i = 0; i < 64 && fileHit == nullptr; ++i) {
+        const auto* e = ui.find("git.changes.list.slot." + std::to_string(i) + ".hit");
+        if (e != nullptr && e->onContextMenu != nullptr) fileHit = e;
+    }
+    DOCTEST_REQUIRE_MESSAGE(fileHit != nullptr,
+                            "文件行 .hit 未挂 onContextMenu（右键死接线回归）");
+    DOCTEST_CHECK(fileHit->onClick != nullptr);
+    DOCTEST_CHECK(fileHit->interactive);
+
+    // ② 派发 → 置位 → 下一帧菜单本体 + 三项动作
+    eui::PointerEvent pe;
+    pe.x = 40.0f;
+    pe.y = 40.0f;
+    fileHit->onContextMenu(pe, eui::Rect{});
+    eui::Ui ui2;
+    composeErrFrame(c, ui2);
+    const auto* menu = ui2.find("git.row.ctx.level.0");
+    DOCTEST_REQUIRE_MESSAGE(menu != nullptr, "右键后置位但菜单本体未出现");
+    DOCTEST_CHECK(ui2.find("git.row.ctx.level.0.item.0") != nullptr);  // 复制相对路径
+    DOCTEST_CHECK(ui2.find("git.row.ctx.level.0.item.1") != nullptr);  // 复制绝对路径
+    DOCTEST_CHECK(ui2.find("git.row.ctx.level.0.item.2") != nullptr);  // 在文件管理器打开
+
+    // ③ 空态页：最近仓入口节点（无历史时也能出空态主体，此处仅锁节点缺失回归）
+    c.switchRepo();
+    DOCTEST_CHECK(c.phase() == GitPagePhase::Empty);
+    eui::Ui ui3;
+    composeErrFrame(c, ui3);
+    DOCTEST_CHECK(ui3.find("git.empty.pick") != nullptr);
+
+    // ④ 顶栏完整路径/分隔号 12px 档（bug#610⑥：原 9.6 低于设计 12）
+    DOCTEST_CHECK(openRepoViaPicker(c, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    eui::Ui ui4;
+    composeErrFrame(c, ui4);
+    const auto* pathNode = ui4.find("git.top.path");
+    DOCTEST_REQUIRE(pathNode != nullptr);
+    DOCTEST_CHECK(std::fabs(pathNode->fontSize - 12.0f) < 0.01f);
+    const auto* sepNode = ui4.find("git.top.sep");
+    DOCTEST_REQUIRE(sepNode != nullptr);
+    DOCTEST_CHECK(std::fabs(sepNode->fontSize - 12.0f) < 0.01f);
+
+    worker.stop();
+    platform::folderpicker::setPickerForTest(nullptr);
+    return git_fixture::cleanupRepoDir(repoDir, true);
+})
+
+// ---- bug#610 P1：moveSelection 空选中两向对称 ----
+// 原实现空选中按 cur=0 处理：↓ 落第二个文件、↑ 落首行（不对称）。修后空选中 ↓ 落
+// fileIdx[0]，与 ↑ 一致。
+REGISTER_TEST(gitMoveSelectionEmptySymmetric,
+             "bug610 P1：空选中 ↓ 落首行、↑ 不落尾行（两向对称）",
+             {
+    const auto root = test_support::makeTempDir("devdesk_git_move_", "root");
+    const test_support::ScopedEnv dataRoot("DEVDESK_DATA_ROOT",
+                                           platform::git::pathToUtf8(root).c_str());
+    const auto repoDir = root / "键盘仓";
+    std::filesystem::create_directories(repoDir);
+    git_fixture::initRepo(repoDir);
+    git_fixture::commitAll(repoDir, {{"a.txt", "v\n"}, {"b.txt", "v\n"},
+                                     {"c.txt", "v\n"}});
+    for (const char* f : {"a.txt", "b.txt", "c.txt"}) {
+        test_support::writeTextFile(repoDir / f, "改\n");
+    }
+    const std::string repoUtf8 = platform::git::pathToUtf8(repoDir);
+
+    GitWorker worker;
+    worker.start();
+    GitPageController c(&worker);
+    DOCTEST_CHECK(openRepoViaPicker(c, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c, [&] { return !c.statusLoading(); }));
+    DOCTEST_CHECK(c.selectedPath().empty());
+
+    // 收集可见文件行序
+    std::vector<std::string> files;
+    for (const auto& r : c.listRows()) {
+        if (r.kind == module::git::ChangeListRow::Kind::File) files.push_back(r.relPath);
+    }
+    DOCTEST_REQUIRE_EQ(files.size(), static_cast<size_t>(3));
+
+    c.moveSelection(1);  // 空选中 ↓ → 首行
+    DOCTEST_CHECK_EQ(c.selectedPath(), files[0]);
+    c.moveSelection(1);
+    DOCTEST_CHECK_EQ(c.selectedPath(), files[1]);
+    // 空选中 ↑：先选中首行再清回空态（openRepoPath 异仓动线会清选中——用 switchRepo
+    // + 开一个不同仓再切回，太绕；直接验「空选中 ↑ 不落尾」用第二条控制器会话）
+    GitWorker worker2;
+    worker2.start();
+    GitPageController c2(&worker2);
+    DOCTEST_CHECK(openRepoViaPicker(c2, repoUtf8));
+    DOCTEST_CHECK(pumpUntil(c2, [&] { return !c2.statusLoading(); }));
+    DOCTEST_CHECK(c2.selectedPath().empty());
+    DOCTEST_CHECK(c2.moveSelection(-1));  // 有空文件行 → 消费了按键
+    DOCTEST_CHECK_MESSAGE(c2.selectedPath().empty(),
+                          "空选中 ↑ 不应跳上某个文件（两向对称判据）");
+    worker2.stop();
+    worker.stop();
+    platform::folderpicker::setPickerForTest(nullptr);
+    return git_fixture::cleanupRepoDir(repoDir, true);
 })

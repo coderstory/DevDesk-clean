@@ -2,7 +2,9 @@
 
 #include "core/logging.h"
 #include "core/theme.h"
+#include "core/window/window_backend.h"  // setClipboardText（行内复制动作）
 #include "git_repo_store.h"
+#include "platform/file_open.h"
 #include "platform/folder_picker.h"
 #include "platform/git/git_paths.h"
 #include "ui_kit/text_highlight/code_lexers.h"
@@ -17,15 +19,7 @@ namespace th = ui_kit::text_highlight;
 
 namespace module::git {
 
-namespace {
-
-// F-01 校验失败三文案（错误条主文案按原因区分；spec §5.7 / PRD §5）
-constexpr const char* kErrNotARepo = "该目录不是 git 仓库";
-constexpr const char* kErrNoPermission = "没有权限访问该目录";
-constexpr const char* kErrMemoryPrefix = "上次打开的仓库不可用：";
-constexpr const char* kErrMemoryHint = "已清除该条记忆，请重新选择仓库。";
-
-std::string repoNameFromPath(const std::string& pathUtf8) {
+std::string GitPageController::repoNameFromPath(const std::string& pathUtf8) {
     if (pathUtf8.empty()) return {};
     size_t end = pathUtf8.size();
     while (end > 0 && (pathUtf8[end - 1] == '/' || pathUtf8[end - 1] == '\\')) {
@@ -35,6 +29,14 @@ std::string repoNameFromPath(const std::string& pathUtf8) {
     return start == std::string::npos ? pathUtf8.substr(0, end)
                                       : pathUtf8.substr(start + 1, end - start - 1);
 }
+
+namespace {
+
+// F-01 校验失败三文案（错误条主文案按原因区分；spec §5.7 / PRD §5）
+constexpr const char* kErrNotARepo = "该目录不是 git 仓库";
+constexpr const char* kErrNoPermission = "没有权限访问该目录";
+constexpr const char* kErrMemoryPrefix = "上次打开的仓库不可用：";
+constexpr const char* kErrMemoryHint = "已清除该条记忆，请重新选择仓库。";
 
 // LRU 去重键：lexically_normal + 折叠小写（Windows 路径大小写不敏感语义；
 // 非对称盘符大小写写入同条历史，无平台 #ifdef）
@@ -46,7 +48,6 @@ std::string recentRepoKey(const std::string& pathUtf8) {
 }
 
 } // namespace
-
 // F-13 watcher 过滤表（技术方案 §2.2；relativePath 为相对 watch 根的 POSIX 分隔路径）
 // marksOpenStale=「无条件置过期条」（元数据跳变/溢出 → diff 基准可能过期）；
 // 工作树路径是否命中打开文件由控制器另行比对（onWatchEvents）
@@ -74,6 +75,14 @@ WatchVerdict classifyWatchEvent(platform::FileWatchAction action,
 }
 
 GitPageController::GitPageController(GitWorker* worker) : worker_(worker) {}
+
+// 析构必须停 worker：控制器先于 worker 析构时（模块成员序已保证 worker_ 后
+// 析构，但测试/外部仍可能反序构造），worker 任务回调仍会 postToUi 触碰本对象的
+// inboxMu_（实测 mutex lock failed → 进程崩，bug#610 P1）。stop() 幂等。
+GitPageController::~GitPageController() {
+    onStop();
+    if (worker_ != nullptr) worker_->stop();
+}
 
 void GitPageController::postToUi(std::function<void()> continuation) {
     std::lock_guard<std::mutex> lock(inboxMu_);
@@ -115,7 +124,7 @@ void GitPageController::composePump() {
             for (const auto& p : recentRepos_) {
                 RecentRepoEntry e;
                 e.path = p;
-                e.name = repoNameFromPath(p);
+                e.name = GitPageController::repoNameFromPath(p);
                 e.exists = std::filesystem::exists(platform::git::utf8ToPath(p));
                 e.current = (p == workdirUtf8_);
                 recentEntries_.push_back(std::move(e));
@@ -233,7 +242,9 @@ void GitPageController::onStart() {
 }
 
 void GitPageController::onStop() {
-    // 停机：清回投箱（停机期间不再有回投目标；在途 worker 任务随 stop 丢弃）
+    // 停机：清回投箱（停机期间不再有回投目标；在途 worker 任务随 stop 丢弃）。
+    // 析构也必须先走本函数：worker 任务回调在 worker join 前仍可能 postToUi
+    // 触碰已析构的 inboxMu_（实测 mutex lock failed → 进程崩，bug#610 P1）。
     std::lock_guard<std::mutex> lock(inboxMu_);
     inbox_.clear();
 }
@@ -255,8 +266,7 @@ void GitPageController::beginPickRepo() {
 }
 
 void GitPageController::switchRepo() {
-    // I-09：迁移 N2 空态页；仓/模式/右栏打开文件与视图类型按 N10 枚举保留在内存，
-    // 同仓再选时 openRepo 恢复。树展开状态与滚动位不保留（openRepo 会 reset）。
+    // I-09：迁移空态页；视图形态/右栏打开文件按 N10 保留在内存，同仓再选即恢复。
     phase_ = GitPagePhase::Empty;
     emptyError_.reset();
     validating_ = false;
@@ -265,6 +275,7 @@ void GitPageController::switchRepo() {
     staleBar_ = false;
     repoDropdownVisible_ = false;
     resetRightPane();
+    if (repoChangeCb_) repoChangeCb_(std::string());  // 关仓=重挂 watcher（空根停用，旧根不再空转）
 }
 
 void GitPageController::validateAsync(const std::string& repoPathUtf8,
@@ -294,22 +305,28 @@ void GitPageController::validateAsync(const std::string& repoPathUtf8,
                 return;
             }
             if (fromMemory) {
-                // N1 记忆仓失效：清除 + 空态页错误条（F-14③）
-                auto cleared = GitRepoStore::clear();
+                // N1 记忆仓失效：只清该条记忆（bug#609：保留最近仓历史，仅剔除失效
+                // 路径）+ 空态页错误条（F-14③）
+                auto cleared = GitRepoStore::clearLast();
                 if (cleared.isFail()) {
                     LOG_WARN("GitPage: 失效记忆清除失败: " + cleared.errorMessage());
                 }
+                // 内存 LRU 与落盘口径对齐（否则失效行会在下次开仓写回）
+                recentRepos_ = GitRepoStore::load().recentRepos;
                 emptyError_ = EmptyError{kErrMemoryPrefix + message, kErrMemoryHint,
                                          /*fromMemory=*/true};
                 return;
             }
             // need299 §6.10②：下拉失效仓行/浏览目录校验失败 → 回空态页错误块
-            //（Ready 期点击也落同一面，错误不静默）
+            //（Ready 期点击也落同一面，错误不静默）。第二行带失败目录（bug#610②：
+            // 定值文案分不出选错的是哪个仓），与记忆失效档同双行样式。
             closeRepo();
+            // bug#615⑥：落空态即重挂 watcher（空根停用），旧根 FSEvents 不再空转
+            if (repoChangeCb_) repoChangeCb_(std::string());
             if (code == core::ErrorCode::FilePermissionDenied) {
-                emptyError_ = EmptyError{kErrNoPermission, {}, false};
+                emptyError_ = EmptyError{kErrNoPermission, path, false};
             } else {
-                emptyError_ = EmptyError{kErrNotARepo, {}, false};
+                emptyError_ = EmptyError{kErrNotARepo, path, false};
             }
         });
     });
@@ -412,6 +429,9 @@ void GitPageController::onWatchEvents(
         watchDirtyUi_ = true;  // composePump 节流闸放行时投一次 status
         // F-13③：元数据跳变/溢出 → 打开 diff 基准可能过期；工作树事件命中打开
         // 文件 → 内容过期。过期条覆盖绘制，不进布局（零滚动跳动）。
+        // bug#610⑦：无打开内容时置条 = 死条（reloadStale 早退，点击无反应）——只在
+        // 真有打开文件时才置。
+        if (selectedPath_.empty()) return;
         if (metaOrUnknown) {
             staleBar_ = true;
             return;
@@ -488,11 +508,13 @@ void GitPageController::autoTriggerUntrackedEnum() {
 }
 
 void GitPageController::clearSelectionIfMissing() {
-    // N8（设计 §6.1 边界/§7）：选中文件被后台刷新删除 → 右栏回空态 + 列表去行
+    // N8（设计 §6.1 边界/§7）：选中文件被后台刷新删除 → 右栏回空态 + 列表去行。
+    // bug#615⑦：原先静默清空 + 重置 tab；改为保留 tab（用户正在「内容」阅读，刷新
+    // 顺手切回「差异」无任何提示），并留一次性轻提示文案。
     if (selectedPath_.empty()) return;
     if (rowHasFile(selectedPath_)) return;
+    lastToast_ = "文件已不在变更列表";
     selectedPath_.clear();
-    rightTab_ = RightTab::Diff;
     diffModel_.clear();
     diffPath_.clear();
     diffState_ = RightPaneState::None;
@@ -701,8 +723,15 @@ void GitPageController::requestDiff(const std::string& relPath, bool force) {
             return;
         }
         // per-task 后台计算（技术方案 §6）：diff 单文件 pathFilter，worker 线程内
-        // 摘出目标 patch，只把 patch 拷回 UI 线程
-        auto diff = repo->diff(platform::git::DiffBasis::WorkdirToHead, relPath);
+        // 摘出目标 patch，只把 patch 拷回 UI 线程。
+        // bug#610③：基准按行所属组二选一（技术方案 §2.1 双次口径）——已暂存行=HEAD↔index、
+        // 未暂存行=index↔工作树；未选中行（外部桥）保持 WorkdirToHead 合并口径。
+        const bool stagedRow = listModel_.isStagedFile(relPath);
+        const platform::git::DiffBasis basis = stagedRow
+            ? platform::git::DiffBasis::TreeToIndex
+            : (selectedPath_.empty() ? platform::git::DiffBasis::WorkdirToHead
+                                     : platform::git::DiffBasis::IndexToWorkdir);
+        auto diff = repo->diff(basis, relPath);
         const bool ok = diff.isOk();
         platform::git::DiffPatch patch;
         std::string message;
@@ -715,10 +744,8 @@ void GitPageController::requestDiff(const std::string& relPath, bool force) {
                     break;
                 }
             }
-            // bug#18：untracked 条目 libgit2 不带 UNTRACKED_CONTENT → patch 无 hunks
-            // （F-09 内存约束下禁加该 flag）。模型层合成：≤1MiB 文本全增行 /
-            // >1MiB·二进制占位（need291：目录占位文案分支随 F-05 目录行不进 diff
-            // 交互根治而退役）
+            // bug#18：untracked 条目不带 UNTRACKED_CONTENT → patch 无 hunks；模型层
+            // 合成全增行/占位（F-09 内存约束，见 git_diff_model.cpp synthesize 注释）
             synthesizeUntrackedDiff(
                 patch,
                 platform::git::utf8ToPath(path) / platform::git::utf8ToPath(relPath));
@@ -801,16 +828,75 @@ void GitPageController::buildContentRuns() {
     }
 }
 
-void GitPageController::refresh() {
-    if (phase_ != GitPagePhase::Ready) return;
-    if (refreshThrottled()) return;  // F-09④：1s 内至多触发一次重算（手动/watcher 同闸）
+bool GitPageController::refresh() {
+    if (phase_ != GitPagePhase::Ready) return false;
+    if (refreshThrottled()) {
+        // I-07：1s 节流窗内点击不再静默丢弃——回 false 让视图给一次性轻提示
+        lastToast_ = "刷新太频繁，已忽略本次点击";
+        return false;
+    }
     // F-09（need291）：刷新=快照重建行序列；展开位图/组折叠/选中/untracked 缓存
     // 全保留（模型内状态，applyStatusSnapshot 统一重建）；过滤词保留重应用（§4.9）
     requestStatus();
+    return true;
 }
 
 std::string GitPageController::repoDisplayName() const {
     return repoNameFromPath(workdirUtf8_);
+}
+
+bool GitPageController::moveSelection(int delta) {
+    if (phase_ != GitPagePhase::Ready) return false;
+    // 文件行序列（含折叠隐藏——listRows_ 是可见行集；只在其间移动）
+    std::vector<size_t> fileIdx;
+    fileIdx.reserve(listRows_.size());
+    for (size_t i = 0; i < listRows_.size(); ++i) {
+        if (listRows_[i].kind == ChangeListRow::Kind::File) fileIdx.push_back(i);
+    }
+    if (fileIdx.empty()) return false;
+    if (selectedPath_.empty()) {
+        // 空选中两向对称：↓ 落首行；↑ 不落尾行（消费按键但不跳选）
+        if (delta <= 0) return true;
+        selectChange(listRows_[fileIdx.front()].relPath);
+        scrollSelectedIntoView();
+        return true;
+    }
+    size_t cur = 0;
+    bool found = false;
+    for (size_t k = 0; k < fileIdx.size(); ++k) {
+        if (listRows_[fileIdx[k]].relPath == selectedPath_) {
+            cur = k;
+            found = true;
+            break;
+        }
+    }
+    if (!found) cur = 0;  // 选中行不在可见集（折叠等）→ 从首行起
+    const size_t next = static_cast<size_t>(
+        std::max(0, std::min(static_cast<int>(fileIdx.size()) - 1,
+                             static_cast<int>(cur) + delta)));
+    if (next == cur) return true;
+    selectChange(listRows_[fileIdx[next]].relPath);
+    scrollSelectedIntoView();
+    return true;
+}
+
+void GitPageController::copyRelPath(const std::string& relPath) {
+    ::core::window::setClipboardText(relPath);
+    lastToast_ = "已复制相对路径：" + relPath;
+}
+
+void GitPageController::copyAbsPath(const std::string& relPath) {
+    const std::string abs = platform::git::pathToUtf8(
+        platform::git::utf8ToPath(workdirUtf8_) / platform::git::utf8ToPath(relPath));
+    ::core::window::setClipboardText(abs);
+    lastToast_ = "已复制绝对路径：" + abs;
+}
+
+void GitPageController::openInFileManager(const std::string& relPath) {
+    const std::string abs = platform::git::pathToUtf8(
+        platform::git::utf8ToPath(workdirUtf8_) / platform::git::utf8ToPath(relPath));
+    const auto r = ::platform::file_open::openDirectory(abs);
+    lastToast_ = r.isOk() ? "已在文件管理器打开：" + relPath : "无法打开文件管理器";
 }
 
 } // namespace module::git

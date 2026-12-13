@@ -23,6 +23,8 @@ public:
     std::string iconGlyph() const override { return "\xEF\x84\xA6"; }  // U+F126 fa-code-branch
 
     void compose(eui::Ui& ui, const eui::Screen& screen) override;
+    // bug#610⑧：页面级键盘（↑/↓ 移动选中文件行；Esc 收下拉/清过滤）
+    bool onKeyEvent(const eui::KeyEvent& event) override;
 
     // onStart：worker 线程 + watcher 挂载 + 会话恢复（git CLI 后端无库级全局初始化）
     void onStart() override;
@@ -35,9 +37,10 @@ public:
 private:
     void mountWatcher();  // 以 controller 当前 watch 根挂 watcher（300ms debounce）
 
+    // 声明序：worker_ 在 controller_ 之前析构会 dangling——控制器持有其裸指针
+    // 且析构要停它；故 worker_ 声明在前（后构造、先析构安全），controller_ 后。
     std::unique_ptr<GitWorker> worker_;
     std::unique_ptr<GitPageController> controller_;
-    // 声明在 controller_ 之后：先于 controller 析构（join 后台线程，回调不悬垂）
     std::unique_ptr<::platform::FileWatcher> watcher_;
 };
 

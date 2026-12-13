@@ -6,21 +6,29 @@
 #include "git_views.h"
 
 #include "git_colors.h"
-
+#include "platform/file_open.h"  // openInFileManagerLabel（行内「在文件管理器打开」）
+#include "platform/git/git_paths.h"  // utf8ToPath（空态页最近仓存在性探测）
+#include <components/contextmenu.h>
 #include <components/input.h>
 #include <components/theme.h>
 #include <components/tooltip.h>
 #include <components/virtuallist.h>
 #include <ui_kit/empty_state.h>  // need:297 E2-b：空态统一 kit 标准形态
+#include <ui_kit/light_toast.h>  // 一次性轻提示（刷新节流/复制/文件消失反馈）
 #include <ui_kit/wtab.h>  // need:296 D3：视图切换 Tab 换块面式统一组件
 #include <core/component_theme.h>
 #include <core/render/text.h>
+#include <core/router.h>
+#include <core/ui_geometry.h>
+#include <core/window/window_backend.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <functional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -60,10 +68,10 @@ constexpr float kCardRadius = 16.0f;          // §1.2 两卡 radius 16
 
 // FontAwesome（设计 §11 映射）
 constexpr unsigned kGlyphFolderTree = 0xF802;       // fa-folder-tree
-constexpr unsigned kGlyphList = 0xF03A;             // fa-list
-constexpr unsigned kGlyphCollapse = 0xF100;         // fa-angle-double-left
 constexpr unsigned kGlyphFolder = 0xF07B;           // fa-folder
 constexpr unsigned kGlyphFolderOpen = 0xF07C;       // fa-folder-open
+constexpr unsigned kGlyphList = 0xF03A;             // fa-list
+constexpr unsigned kGlyphChevronRight = 0xF054;     // fa-chevron-right（左栏折叠态顶栏恢复钮）
 constexpr unsigned kGlyphSpinner = 0xF021;          // fa-refresh（旋转圈降级 pulse）
 constexpr unsigned kGlyphCircleCheck = 0xF058;      // fa-circle-check
 constexpr unsigned kGlyphCodeBranch = 0xF126;       // fa-code-branch
@@ -71,6 +79,12 @@ constexpr unsigned kGlyphCircleExclaim = 0xF06A;    // fa-circle-exclamation
 constexpr unsigned kGlyphCaretDown = 0xF107;        // fa-angle-down（切换仓库下拉 §11）
 constexpr unsigned kGlyphCheck = 0xF00C;            // fa-check（当前仓标记 §3.1）
 constexpr unsigned kGlyphXmark = 0xF00D;            // fa-xmark（过滤清除 × §11）
+constexpr unsigned kGlyphCollapse = 0xF100;         // fa-angle-double-left
+// 文件行右键菜单跨帧状态（行闭包置位路径+锚点，composeGitPage 每帧渲染菜单本体；
+// 切页即清——留着旧锚点会让菜单在新页面自动重现）
+std::string ctxMenuPath;
+eui::Vec2 ctxMenuAnchor;
+bool ctxMenuOpen = false;
 
 // 文本宽度估算（wtabTextWidth 同式：CJK 0.43 / ASCII 0.56 × 字号 + 1.6 基宽；
 // 偏大只多留白，用于固定头内元素定位，不做逐字截断）
@@ -161,14 +175,22 @@ float skeletonPulseOpacity() {
     return static_cast<float>(0.45 + 0.55 * eased);
 }
 
-// 透明命中层 + 文本 + 可选底色的行内小元件（按钮/Tab 共用骨架）
+// 透明命中层 + 文本 + 可选底色的行内小元件（按钮/Tab 共用骨架）。
+// onContextMenu 与 onClick 同挂本层：EUI 右键取「最顶 interactive」单目标，挂在栈底
+// 兄弟节点会被同层全槽 .hit 盖住永不触发（bug#610①）。
 void hitRect(eui::Ui& ui, const std::string& id, float x, float y, float w,
-             float h, const std::function<void()>& onClick) {
+             float h, const std::function<void()>& onClick,
+             const std::function<void(const eui::PointerEvent&)>& onContextMenu =
+                 nullptr) {
     auto hit = ui.rect(id)
-        .position(x, y)
-        .size(w, h)
-        .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f});
+                   .position(x, y)
+                   .size(w, h)
+                   .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f});
     if (onClick) hit.onClick(onClick);
+    if (onContextMenu) {
+        hit.onContextMenu([cb = onContextMenu](const eui::PointerEvent& ev,
+                                              const eui::Rect&) { cb(ev); });
+    }
     hit.build();
 }
 
@@ -287,7 +309,13 @@ void composeEmptyPage(eui::Ui& ui, const eui::Screen& screen,
                                                              : scaled(64.0f)) +
                                  scaled(16.0f)
                            : 0.0f;
-    const float blockH = scaled(28.0f) + scaled(30.0f) + errH + scaled(36.0f);
+    // bug#610④：最近仓入口（空态页原先是死胡同——最近仓历史只能走系统目录对话框）
+    const auto& recent = c.recentRepos();
+    const float recentLabelH = recent.empty() ? 0.0f : scaled(20.0f);
+    const float recentRowsH = static_cast<float>(recent.size()) * scaled(32.0f);
+    const float recentBlockH = recentLabelH + recentRowsH + scaled(12.0f);
+    const float blockH = scaled(28.0f) + scaled(30.0f) + errH + scaled(36.0f) +
+                         recentBlockH;
     float y = (h - blockH) * 0.5f;
 
     ui.text("git.empty.title")
@@ -311,7 +339,7 @@ void composeEmptyPage(eui::Ui& ui, const eui::Screen& screen,
         .build();
     y += scaled(30.0f);
 
-    // 记忆仓失效 / 校验失败错误条（记忆失效带第二行清除说明）
+    // 记忆仓失效 / 校验失败错误条（记忆失效带第二行清除说明；非记忆档第二行=失败目录）
     if (const auto& err = c.emptyError()) {
         const float barH =
             err->detail.empty() ? scaled(44.0f) : scaled(64.0f);
@@ -329,13 +357,28 @@ void composeEmptyPage(eui::Ui& ui, const eui::Screen& screen,
             .color(t.colors.errorText)
             .build();
         if (!err->detail.empty()) {
+            // 第二行可能是长绝对路径（bug#610②）：省略号截断 + tooltip 全文
+            const auto [shown, trunc] = ellipsisFit(err->detail, scaled(12.0f),
+                                                    blockW - scaled(32.0f));
             ui.text("git.empty.error.detail")
                 .position(blockX + scaled(16.0f), y + scaled(30.0f))
                 .size(blockW - scaled(32.0f), scaled(20.0f))
-                .text(err->detail)
+                .text(shown)
                 .fontSize(scaled(12.0f))
                 .color(t.colors.textTertiary)
                 .build();
+            if (trunc) {
+                components::tooltip(ui, "git.empty.error.detail.tip")
+                    .theme(core::theme::componentTokens(t))
+                    .source("git.empty.error.detail")
+                    .value(err->detail)
+                    .anchor(blockX + blockW * 0.5f, y + scaled(40.0f))
+                    .bounds(blockW, scaled(40.0f))
+                    .minWidth(120.0f)
+                    .maxWidth(480.0f)
+                    .zIndex(40)
+                    .build();
+            }
         }
         y += barH + scaled(16.0f);
     }
@@ -344,6 +387,74 @@ void composeEmptyPage(eui::Ui& ui, const eui::Screen& screen,
     primaryButton(ui, "git.empty.pick", "选择仓库目录",
                   blockX + (blockW - btnW) * 0.5f, y, btnW, scaled(40.0f), t,
                   [&c] { c.beginPickRepo(); }, c.validating());
+    y += scaled(36.0f);
+
+    // P2：空态页「关闭仓库」入口（Ready→Empty 迁移；同仓再选即恢复）——switchRepo
+    // 生产路径原先 0 调用，是审计点名的死链。
+    if (!c.repoPathUtf8().empty()) {
+        const float closeW = scaled(96.0f);
+        secondaryButton(ui, "git.empty.close", "关闭仓库",
+                        blockX + (blockW - closeW) * 0.5f, y, closeW,
+                        scaled(28.0f), t, [&c] { c.switchRepo(); });
+        y += scaled(28.0f);
+    }
+    if (!recent.empty()) {
+        y += scaled(12.0f);
+        ui.text("git.empty.recent.label")
+            .position(blockX, y)
+            .size(blockW, recentLabelH)
+            .text("最近打开")
+            .fontSize(scaled(11.0f))
+            .fontWeight(400)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary)
+            .build();
+        y += recentLabelH;
+        std::error_code ec;
+        for (size_t i = 0; i < recent.size(); ++i) {
+            const std::string& path = recent[i];
+            ec.clear();
+            const bool exists = std::filesystem::exists(
+                platform::git::utf8ToPath(path), ec);
+            const std::string name =
+                ec ? std::string() : GitPageController::repoNameFromPath(path);
+            const std::string idx = std::to_string(i);
+            const auto [shownPath, trunc] = ellipsisFit(path, scaled(12.0f),
+                                                        blockW - scaled(24.0f));
+            ui.text("git.empty.recent.row." + idx + ".name")
+                .position(blockX + scaled(12.0f), y)
+                .size(blockW - scaled(24.0f), scaled(16.0f))
+                .text(name.empty() ? shownPath : name)
+                .fontSize(scaled(13.0f))
+                .verticalAlign(eui::VerticalAlign::Center)
+                .color(exists ? t.colors.textPrimary : t.colors.textTertiary)
+                .build();
+            ui.text("git.empty.recent.row." + idx + ".path")
+                .position(blockX + scaled(12.0f), y + scaled(16.0f))
+                .size(blockW - scaled(24.0f), scaled(16.0f))
+                .text(shownPath + (exists ? std::string() : std::string("（已失效）")))
+                .fontSize(scaled(11.0f))
+                .verticalAlign(eui::VerticalAlign::Center)
+                .color(t.colors.textTertiary)
+                .build();
+            if (trunc || !exists) {
+                components::tooltip(ui, "git.empty.recent.row." + idx + ".tip")
+                    .theme(core::theme::componentTokens(t))
+                    .source("git.empty.recent.row." + idx + ".path")
+                    .value(path + (exists ? std::string() : std::string("（已失效）")))
+                    .anchor(blockX + blockW * 0.5f, y + scaled(16.0f))
+                    .bounds(blockW, scaled(32.0f))
+                    .minWidth(120.0f)
+                    .maxWidth(480.0f)
+                    .zIndex(40)
+                    .build();
+            }
+            hitRect(ui, "git.empty.recent.row." + idx + ".hit", blockX, y, blockW,
+                    scaled(32.0f),
+                    [&c, p = path] { c.openRecentRepo(p); });
+            y += scaled(32.0f);
+        }
+    }
 }
 
 // ---- 顶栏（§3 need:299 重排 48px：折叠展开钮(条件)+仓名+路径480+…+[切换仓库▾][刷新]；
@@ -385,7 +496,7 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
             .content([&] {
                 ui.text("git.top.expand.glyph")
                     .size(scaled(25.6f), scaled(25.6f))
-                    .icon(kGlyphList)
+                    .icon(kGlyphChevronRight)  // bug#615④：与「平铺」fa-list 区分（展开语义）
                     .fontSize(scaled(11.2f))
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center)
@@ -417,12 +528,12 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
     // 仓名↔路径分隔「·」（§3：flex gap 12 + 分隔符；D2 原缺分隔符且间距超规）
     x += nameW + scaled(12.0f);
     const float sepW =
-        core::TextPrimitive::measureTextWidth("·", {}, scaled(9.6f), 400);
+        core::TextPrimitive::measureTextWidth("·", {}, scaled(12.0f), 400);
     ui.text("git.top.sep")
         .position(x, kPageMargin)
         .size(sepW, kTopBarH)
         .text("·")
-        .fontSize(scaled(9.6f))
+        .fontSize(scaled(12.0f))
         .verticalAlign(eui::VerticalAlign::Center)
         .color(t.colors.textTertiary)
         .build();
@@ -435,12 +546,12 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
     const float pathW = std::min(
         pathMaxW, std::max(scaled(40.0f), switchRight - scaled(12.0f) - x));
     const auto [shownPath, pathTruncated] =
-        ellipsisFitMeasured(c.repoPathUtf8(), scaled(9.6f), pathW);
+        ellipsisFitMeasured(c.repoPathUtf8(), scaled(12.0f), pathW);
     ui.text("git.top.path")
         .position(x, kPageMargin)
         .size(pathW, kTopBarH)
         .text(shownPath)
-        .fontSize(scaled(9.6f))
+        .fontSize(scaled(12.0f))
         .verticalAlign(eui::VerticalAlign::Center)
         .color(t.colors.textTertiary)
         .build();
@@ -467,9 +578,25 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
     const float refreshX = cardX + cardW - inner - refreshW;
     const float switchX = refreshX - scaled(12.0f) - switchW;
     secondaryButton(ui, "git.top.refresh", "↻ 刷新", refreshX, btnY, refreshW, btnH,
-                    t, [&c] { c.refresh(); }, scaled(11.2f));
+                    t, [&c] { c.refresh(); }, scaled(12.0f));
     secondaryButton(ui, "git.top.switch", "切换仓库", switchX, btnY, switchW, btnH,
                     t, [&c] { c.toggleRepoDropdown(); }, scaled(11.2f));
+    // bug#610⑨：已有行时刷新/切仓无进度指示——刷新中在切换钮左侧加 12px 旋转圈
+    //（pulse 降级同 §4.4 加载行；状态读 statusLoading，骨架/错误条不抢位）
+    if (c.statusLoading() && !c.listRows().empty()) {
+        const float spin = scaled(12.0f);
+        const float spinX = switchX - scaled(8.0f) - spin;
+        ui.text("git.top.refresh.spin")
+            .position(spinX, kPageMargin + (kTopBarH - spin) * 0.5f)
+            .size(spin, spin)
+            .icon(kGlyphSpinner)
+            .fontSize(scaled(12.0f))
+            .opacity(skeletonPulseOpacity())
+            .onFrame([](float) {})
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary)
+            .build();
+    }
     // 文案右侧 fa-angle-down（need339 0.8 档 9.6px，原 12；槽宽 14 不缩，纯装饰穿透）
     ui.text("git.top.switch.caret")
         .position(switchX + switchW - scaled(16.0f), btnY)
@@ -847,16 +974,31 @@ void drawChangeListRow(eui::Ui& ui, const std::string& rowId,
             }
 
             if (row.kind == ChangeListRow::Kind::Truncate) {
-                // §6.2：>500 截断尾行「还有 N 个文件」（need:299：搜索引导随 #300 删）
+                // §6.2：>500 截断尾行「还有 N 个文件」+ 就近「在文件管理器打开」
+                //（bug#615②：原先纯文本死行，用户看不到剩余文件）
                 float x = indent + scaled(14.0f);
+                const std::string openLabel =
+                    std::string(::platform::file_open::openInFileManagerLabel()) + "…";
+                const float openW = textWidthEstimate(openLabel, scaled(12.0f)) + scaled(8.0f);
                 ui.text(rowId + ".text")
                     .position(x, 0.0f)
-                    .size(contentWidth - x - scaled(12.0f), rowH)
+                    .size(contentWidth - x - scaled(12.0f) - openW, rowH)
                     .text("还有 " + std::to_string(row.remainCount) + " 个文件")
                     .fontSize(scaled(12.0f))
                     .verticalAlign(eui::VerticalAlign::Center)
                     .color(t.colors.textTertiary)
                     .build();
+                ui.text(rowId + ".open")
+                    .position(contentWidth - scaled(12.0f) - openW, 0.0f)
+                    .size(openW, rowH)
+                    .text(openLabel)
+                    .fontSize(scaled(12.0f))
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.primaryText)
+                    .build();
+                hitRect(ui, rowId + ".open.hit",
+                        contentWidth - scaled(12.0f) - openW, 0.0f, openW, rowH,
+                        [&c, rel = row.dirRel] { c.openInFileManager(rel); });
                 return;
             }
 
@@ -972,8 +1114,17 @@ void drawChangeListRow(eui::Ui& ui, const std::string& rowId,
                     .build();
             }
             // 主动线：文件行点击 → diff（F-05；untracked 子文件行同链路）
-            hitRect(ui, rowId + ".hit", 0.0f, 0.0f, contentWidth, rowH,
-                    [&c, p = row.relPath] { c.selectChange(p); });
+            // bug#615③：命中矩形用槽高 slotH（原 rowH 底部留 4px 死带，密集点选无响应）
+            // bug#610①：右键挂在本层 .hit（栈内最顶 interactive）；原挂在栈底 ctxcatcher
+            // 会被本层全槽 .hit 盖住——EUI 取最顶 interactive 而它无 onContextMenu → 永不触发
+            hitRect(ui, rowId + ".hit", 0.0f, 0.0f, contentWidth, slotH,
+                    [&c, p = row.relPath] { c.selectChange(p); },
+                    [rel = row.relPath](const eui::PointerEvent& ev) {
+                        ctxMenuPath = rel;
+                        ctxMenuAnchor = {static_cast<float>(ev.x),
+                                         static_cast<float>(ev.y)};
+                        ctxMenuOpen = true;
+                    });
         })
         .build();
 }
@@ -1052,9 +1203,51 @@ void composeListCard(eui::Ui& ui, float x, float y, float w, float h,
             .build();
     }
 
-    const float listY = y + headH + filterH;
-    const float listH = h - headH - filterH;
     const auto& rows = c.listRows();  // 成员引用：行闭包布局期回调仍有效
+
+    // bug#608：非空列表刷新失败 → 常驻错误条（旧行仍在，明确告知 + 重试入口接既有
+    // 刷新动作）。空列表失败面已由下方错误块承担，此处只补「有旧数据」的渲染面。
+    const bool staleError = !c.statusError().empty() && !rows.empty();
+    float staleErrH = 0.0f;
+    if (staleError) {
+        staleErrH = scaled(30.0f);
+        const float errY = y + headH + filterH;
+        ui.rect("git.list.stale.bg")
+            .position(x, errY)
+            .size(w, staleErrH)
+            .color(components::theme::withOpacity(t.colors.error, 0.10f))
+            .build();
+        ui.rect("git.list.stale.border")
+            .position(x, errY + staleErrH)
+            .size(w, 1.0f)
+            .color(t.colors.borderDefault)
+            .build();
+        ui.text("git.list.stale.icon")
+            .position(x + scaled(12.0f), errY)
+            .size(scaled(20.0f), staleErrH)
+            .icon(kGlyphCircleExclaim)
+            .fontSize(scaled(13.0f))
+            .horizontalAlign(eui::HorizontalAlign::Center)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.error)
+            .build();
+        ui.text("git.list.stale.text")
+            .position(x + scaled(36.0f), errY)
+            .size(w - scaled(120.0f), staleErrH)
+            .text("刷新失败，展示的是旧数据")
+            .fontSize(scaled(12.0f))
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.errorText)
+            .build();
+        secondaryButton(ui, "git.list.stale.retry", "重试",
+                        x + w - scaled(12.0f) - scaled(72.0f),
+                        errY + scaled(1.0f), scaled(72.0f),
+                        staleErrH - scaled(2.0f), t,
+                        [&c] { c.retryStatus(); });
+    }
+
+    const float listY = y + headH + filterH + staleErrH;
+    const float listH = h - headH - filterH - staleErrH;
 
     if (c.statusLoading() && rows.empty()) {
         // 加载态（§4.8）：组头骨架 ×1 + 行骨架 ×6（无 shimmer，同高不跳版）
@@ -1119,8 +1312,9 @@ void composeListCard(eui::Ui& ui, float x, float y, float w, float h,
             opts.message = "无匹配文件";
             opts.guide = "试试更短关键词，或点 × 清空";
         } else {
-            // 空态（§4.8：组头全隐藏 + 弱提示一行）
-            opts.message = "没有未提交变更";
+            // 空态（§4.8：组头全隐藏 + 弱提示一行）——bug#615①：主画面文案由右卡
+            // 承担，左卡只留弱提示，不与右卡「工作区很干净」重复
+            opts.message = "暂无变更";
         }
         // 两种空态基 id 分离（need310③）：过滤无匹配 ≠ 工作区干净。基 id 各自
         // 独立，探针对 .message/.guide 的单断言不会因两态共用基 id 而假阳。
@@ -1579,10 +1773,16 @@ void composeRightEmpty(eui::Ui& ui, float x, float y, float w, float h,
                        GitPageController* c = nullptr) {
     const float blockW = std::min(420.0f, w);
     const float blockX = x + (w - blockW) * 0.5f;
-    float by = y + h * 0.32f;
+    // bug#615⑤：块高居中（原 h*0.32 比例锚，与左卡/整页空态的居中锚不统一）。
+    // groupH = 首行顶到末段底的跨度：icon 顶 + (icon→main 36) + main 20 + (main→sub 26)
+    // + sub 18 +（有操作时 sub→action 30 + action 32）。各段步距见下方 by +=。
+    const bool hasAction = c != nullptr;
+    const float groupH = scaled(24.0f) + scaled(36.0f) + scaled(20.0f) +
+                         scaled(26.0f) + scaled(18.0f) +
+                         (hasAction ? scaled(30.0f) + scaled(32.0f) : 0.0f);
+    float by = y + std::max(0.0f, (h - groupH) * 0.5f);
     ui.text("git.right.empty.icon")
         .position(blockX + (blockW - scaled(24.0f)) * 0.5f, by)
-        .size(scaled(24.0f), scaled(24.0f))
         .icon(glyph)
         .fontSize(scaled(20.0f))
         .horizontalAlign(eui::HorizontalAlign::Center)
@@ -1816,6 +2016,38 @@ void composeDiffCard(eui::Ui& ui, float x, float y, float w, float h,
         hitRect(ui, "git.right.stale.hit", x, bodyY, w, barH,
                 [&c] { c.reloadStale(); });
     }
+
+    // bug#608：非空列表刷新失败 → 右卡顶部同样挂常驻错误条（沿用过期条覆盖式样式：
+    // 不进布局，出现/消失零跳动），文案与重试入口与左卡一致。
+    if (!c.statusError().empty() && !rows.empty()) {
+        const float barH = scaled(28.0f);
+        ui.stack("git.right.staleerr")
+            .position(x, bodyY)
+            .size(w, barH)
+            .zIndex(30)
+            .content([&] {
+                ui.rect("git.right.staleerr.bg")
+                    .size(w, barH)
+                    .color(components::theme::withOpacity(t.colors.error, 0.12f))
+                    .build();
+                ui.rect("git.right.staleerr.border")
+                    .position(0.0f, barH - 1.0f)
+                    .size(w, 1.0f)
+                    .color(t.colors.borderDefault)
+                    .build();
+                ui.text("git.right.staleerr.text")
+                    .size(w, barH)
+                    .text("刷新失败，展示的是旧数据")
+                    .fontSize(scaled(12.0f))
+                    .horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.errorText)
+                    .build();
+            })
+            .build();
+        hitRect(ui, "git.right.staleerr.hit", x, bodyY, w, barH,
+                [&c] { c.retryStatus(); });
+    }
 }
 
 } // namespace
@@ -1824,6 +2056,8 @@ void composeGitPage(eui::Ui& ui, const eui::Screen& screen,
                     GitPageController& c, const core::theme::Tokens& t) {
     c.composePump();
     if (c.phase() == GitPagePhase::Empty) {
+        ctxMenuOpen = false;   // 离开列表页即清：旧锚点会让菜单切页回来自动重现
+        ctxMenuPath.clear();
         composeEmptyPage(ui, screen, c, t);
         return;
     }
@@ -1847,9 +2081,41 @@ void composeGitPage(eui::Ui& ui, const eui::Screen& screen,
     const float rightW = w - rightX - kPageMargin;
     composeDiffCard(ui, rightX, bodyY, rightW, bodyH, c, t);
 
+    // bug#610①/⑤/⑩：文件行右键菜单（复制相对/绝对路径、在文件管理器打开）；状态由
+    // 行闭包置位，离开列表页（Empty 分支）即清——否则旧锚点会让菜单切页回来自动重现。
+    if (ctxMenuOpen && !ctxMenuPath.empty()) {
+        std::vector<components::ContextMenuItem> items;
+        items.push_back({"复制相对路径", [&c] { c.copyRelPath(ctxMenuPath); }});
+        items.push_back({"复制绝对路径", [&c] { c.copyAbsPath(ctxMenuPath); }});
+        items.push_back({std::string(::platform::file_open::openInFileManagerLabel()),
+                         [&c] { c.openInFileManager(ctxMenuPath); }});
+        const ::core::Router* router = ::core::appRouter();
+        const core::MenuAnchor anchor = core::menuAnchorForPointer(
+            ctxMenuAnchor.x, ctxMenuAnchor.y, router ? router->pageOriginX() : 0.0f,
+            0.0f, 1.0f);
+        components::contextMenu(ui, "git.row.ctx")
+            .open(true)
+            .screen(w, h)
+            .position(anchor.x, anchor.y)
+            .autoWidth()
+            .items(std::move(items))
+            .theme(core::theme::componentTokensWeChat(t))
+            .zIndex(60)
+            .onOpenChange([](bool v) { ctxMenuOpen = v; })
+            .build();
+    }
+
     // 切换仓库历史下拉（need:299 §3.1）：compose 在两卡之后 = z 序最上（scrim 同层；
     // 临时浮层不改页面构图 §1.1）
     composeRepoDropdown(ui, w, h, c, t);
+
+    // bug#610①/⑤/⑩：一次性轻提示（刷新被节流 / 复制成功 / 文件消失）——居中 1.5s
+    if (!c.lastToast().empty()) {
+        const std::string msg = c.lastToast();
+        ui_kit::showLightToast(ui, "git.toast", msg, w * 0.5f,
+                               kPageMargin + kTopBarH + scaled(28.0f), t);
+        c.clearToast();
+    }
 }
 
 } // namespace module::git

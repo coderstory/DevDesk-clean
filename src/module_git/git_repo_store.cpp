@@ -7,6 +7,7 @@
 
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace module::git {
 
@@ -94,6 +95,23 @@ core::Result<void> GitRepoStore::save(const GitRepoMemory& memory) {
 }
 
 core::Result<void> GitRepoStore::clear() { return save(GitRepoMemory{}); }
+
+core::Result<void> GitRepoStore::clearLast() {
+    GitRepoMemory mem = load();
+    mem.lastRepoPath.clear();
+    // 历史里已被外部删掉的路径一并剔除，避免失效行复活（存在性探测，无 git 子进程）
+    std::vector<std::string> kept;
+    kept.reserve(mem.recentRepos.size());
+    std::error_code ec;
+    for (const auto& p : mem.recentRepos) {
+        ec.clear();
+        if (std::filesystem::exists(platform::git::utf8ToPath(p), ec)) {
+            kept.push_back(p);
+        }
+    }
+    mem.recentRepos = std::move(kept);
+    return save(mem);
+}
 
 bool GitRepoStore::hasMemory() { return !load().lastRepoPath.empty(); }
 

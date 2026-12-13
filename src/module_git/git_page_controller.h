@@ -60,8 +60,9 @@ public:
     // F-01 校验失败三文案（错误码区分）：
     //   ①非 git 仓（ValidationError）②无权限（FilePermissionDenied）③记忆仓失效
     struct EmptyError {
-        std::string title;    // 错误条主文案
-        std::string detail;   // 第二行说明（记忆失效时=「已清除该条记忆，请重新选择仓库。」）
+        std::string title;      // 错误条主文案
+        std::string detail;     // 第二行说明（记忆失效=「已清除该条记忆…」；非记忆
+                                // 校验失败=失败目录，省得用户猜选错的是哪一个）
         bool fromMemory = false;
     };
 
@@ -74,6 +75,9 @@ public:
     };
 
     explicit GitPageController(GitWorker* worker);
+    // 析构 = 停机（清回投箱 + 停 worker）：worker 线程 join 前其任务回调仍会
+    // postToUi 触碰 inboxMu_（实测 mutex lock failed → 进程崩，bug#610 P1）。
+    ~GitPageController();
 
     // ---- 生命周期（模块 onStart/onStop 转发）----
     void onStart();   // N1：记忆仓自动恢复（异步校验，失效即清除）；会话存活时走 N10 会话恢复
@@ -94,22 +98,27 @@ public:
 
     // ---- 交互动作（UI 线程）----
     void beginPickRepo();   // I-10：空态页主按钮/下拉「浏览目录…」→ 系统对话框 → 异步校验
-    void switchRepo();      // I-09：迁移 N2 空态页（N10 右栏两项保留，同仓再选即恢复）
-    // D1-C 树/平铺双态（连点幂等；展开位图两形态互不消费=设计 §6.3）
+    void switchRepo();      // 迁移空态页（保留视图形态/右栏打开文件；同仓再选即恢复）
     void setViewMode(ChangeViewMode mode);
     ChangeViewMode viewMode() const { return viewMode_; }
     // D6-A 组头折叠（>200 默认折叠注入在模型侧）
     void toggleGroup(ChangeListRow::Group group);
-    // 目录行展开/收起（D3-A：点击=toggle 永不进 diff）。tracked 目录纯模型位图；
     // untracked 嵌套 lazy 目录 = 懒枚举触发点（F-04：markLoading→worker walkChildren→
     // applyUntrackedChildren；seq 过期丢弃同 requestStatus 口径）。顶层 untracked
     // 条目无目录行（裁决④），由 applyStatusSnapshot 自动枚举
     void toggleDir(const std::string& dirRel);
     void toggleUntrackedDir(const std::string& dirRel);
     void retryUntrackedDir(const std::string& dirRel);  // N4 错误态重试
-    void selectChange(const std::string& path);       // 文件行 → diff 主动线（F-05）
+    void selectChange(const std::string& path);       // 文件行 → diff 主动线（F-05）；不重置 tab（§6.1 切文件保持 tab）
     void setRightTab(RightTab tab);                   // 差异/内容 tab（§6.6 切换不重发请求）
     RightTab rightTab() const { return rightTab_; }
+    // I-06：文件行动作——复制相对路径 / 复制绝对路径 / 在文件管理器打开（文案入 lastToast_）
+    void copyRelPath(const std::string& relPath);
+    void copyAbsPath(const std::string& relPath);
+    void openInFileManager(const std::string& relPath);
+    // bug#610⑧：键盘——↑/↓ 在文件行间移动选中（selectChange 主动线），返回是否消费
+    bool moveSelection(int delta);
+    void closeRepoDropdown() { repoDropdownVisible_ = false; }
     // D4-A 左栏折叠/展开（§6.5 连点幂等；折叠态右卡满宽）
     bool listCollapsed() const { return listCollapsed_; }
     void toggleListCollapsed() { listCollapsed_ = !listCollapsed_; }
@@ -117,7 +126,12 @@ public:
     void retryDiff();                                 // I-08 diff 错误态重试
     void retryStatus();                               // N2 扫描失败重试（绕 1s 节流闸）
     void reloadStale();  // F-13③：过期条「点击重载」→ 重读打开内容/diff + status
-    void refresh();  // I-07：手动刷新（1s 节流，F-09④；watcher 自动刷新同闸）
+    // I-07：手动刷新（1s 节流，F-09④；watcher 自动刷新同闸）。返回 true = 真的投了
+    // status；false = 被 1s 节流窗吞掉（调用方据此给一次性轻提示，不再静默丢弃）
+    bool refresh();
+    // 复制反馈消息（视图据此出一次性轻提示；文案由控制器给，测试读面一致）
+    const std::string& lastToast() const { return lastToast_; }
+    void clearToast() { lastToast_.clear(); }
 
     // ---- 列表过滤（need:299 §4.2b/§4.9；纯输入框即输即滤，无按钮无防抖）----
     const std::string& filterDraft() const { return filterDraft_; }
@@ -144,10 +158,13 @@ public:
     const std::optional<EmptyError>& emptyError() const { return emptyError_; }
     const std::string& repoPathUtf8() const { return workdirUtf8_; }
     std::string repoDisplayName() const;  // 仓名 = 路径末段
+    static std::string repoNameFromPath(const std::string& pathUtf8);  // 任意路径取仓名（空态页最近仓行）
     GitChangeListModel& listModel() { return listModel_; }
     // 变更列表行序列（composePump 每帧物化；virtualList 行闭包可能在 compose
     // 作用域外被布局期回调——必须指向成员而非栈上临时）
     const std::vector<ChangeListRow>& listRows() const { return listRows_; }
+    // 最近仓历史（新→旧，≤8）：空态页「最近打开」入口与测试读面共用
+    const std::vector<std::string>& recentRepos() const { return recentRepos_; }
     bool statusLoading() const { return statusLoading_; }
     const std::string& statusError() const { return statusError_; }
     // 选中与右栏动线
@@ -208,7 +225,7 @@ private:
     // 最近仓 LRU 维护（openRepo 成功时：前插+lexically_normal 折叠小写键去重+截 8）
     void recordRecentRepo(const std::string& repoPathUtf8);
 
-    GitWorker* worker_;
+    GitWorker* worker_;  // 借用（模块 / 测试局部对象持有）；析构由控制器停
     GitChangeListModel listModel_;
     std::vector<ChangeListRow> listRows_;
     platform::git::StatusSnapshot lastSnapshot_;
@@ -232,7 +249,7 @@ private:
     std::string filterDraft_;
     // 切换仓库下拉（need:299 §3.1）+ 最近仓历史（≤8 LRU，git_manager.json 持久化）
     bool repoDropdownVisible_ = false;
-    std::vector<std::string> recentRepos_;    // 新→旧；onStart 一次性载入
+    std::vector<std::string> recentRepos_;          // 新→旧；onStart 一次性载入
     bool recentLoaded_ = false;
     mutable std::vector<RecentRepoEntry> recentEntries_;  // 下拉可见时 composePump 刷新
 
@@ -259,6 +276,7 @@ private:
     bool watcherActive_ = true;   // false → 2s 轮询降级
     bool watchDirtyUi_ = false;   // 1s 节流队列（trailing：到窗即发一次）
     bool staleBar_ = false;
+    std::string lastToast_;  // 一次性轻提示文案（复制成功等；视图每帧消费后清空）
     std::chrono::steady_clock::time_point lastStatusAt_{};
 
     // worker → UI 回投箱（互斥；只存闭包，composePump 排空执行）
