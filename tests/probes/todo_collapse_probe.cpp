@@ -165,7 +165,8 @@ int main(int argc, char* argv[]) {
     shot(shotBefore, "before");
 
     // ---- N1/N2: 点击 col0 列头 → 折叠 + 回流 ----
-    if (const auto* head = findEl("todo.col.0.head")) {
+    // #631⑪：折叠开关从列头整宽点击改为右侧 32px 箭头（collapsetoggle），点列头已不折叠
+    if (const auto* head = findEl("todo.col.0.collapsetoggle.bg")) {
         click(*head);
         pump(350);
         const bool stripOn = findEl("todo.col.0.expand.bg") != nullptr;
@@ -205,12 +206,12 @@ int main(int argc, char* argv[]) {
         }
         shot(shotAfter, "after");
     } else {
-        std::cerr << "N1 ERR: 找不到 todo.col.0.head\n";
+        std::cerr << "N1 ERR: 找不到 todo.col.0.collapsetoggle.bg\n";
         passed = false;
     }
 
     // ---- N3: 再折叠 col1 → 两条窄态条共存，col2 继续回流 ----
-    if (const auto* head1 = findEl("todo.col.1.head")) {
+    if (const auto* head1 = findEl("todo.col.1.collapsetoggle.bg")) {
         click(*head1);
         pump(350);
         const bool both = findEl("todo.col.0.expand.bg") != nullptr &&
@@ -230,7 +231,7 @@ int main(int argc, char* argv[]) {
         }
         shot(shotTwo, "two");
     } else {
-        std::cerr << "N3 ERR: 找不到 todo.col.1.head\n";
+        std::cerr << "N3 ERR: 找不到 todo.col.1.collapsetoggle.bg\n";
         passed = false;
     }
 
