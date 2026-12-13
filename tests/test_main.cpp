@@ -206,8 +206,6 @@ void resetCaseGlobals() {
     // 用例注入 recording 桩后 fail-fast 会留桩，后续用例吃到别人的路由计数。
     // 出厂态 = 四槽全 nullptr（默认桩：start/applyPort fail、stop no-op、status 空）。
     ::app::mcp::setHandlers(nullptr, nullptr, nullptr, nullptr);
-    // 16b) MCP 破坏性开关两槽（同 16）：getter 默认 false / setter 默认 fail。
-    ::app::mcp::setDestructiveHandlers(nullptr, nullptr);
     // 18) toast 通知桥注入槽（toast_notice_bridge.h）：单槽进程级函数指针——
     // 用例注入 recording 桩后 fail-fast 会留桩，后续用例的 flush 会弹进别人的
     // sink。出厂态 = nullptr（默认桩：投递静默丢弃，零 UI 副作用）。

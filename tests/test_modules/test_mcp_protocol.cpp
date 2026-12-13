@@ -896,106 +896,28 @@ REGISTER_TEST(mcp_protocol_delete_session_semantics,
     return true;
 })
 
-// 防：破坏性工具页头总开关三态口径漂移——默认关（isError=true、工具零执行、文案
-// 含未授权）、显式打开（正常执行）、开关关但工具只读（不受影响）。三行同一调用
-// 形状（注册工具 → 开会话 → tools/call → 断言 calls/isError/正文），仅开关与
-// 工具破坏性属性不同。
-REGISTER_TEST(mcp_protocol_destructive_gate_matrix,
-              "mcp protocol: 破坏性门禁矩阵（默认拒 / 开关开后放行 / 只读不受影响）", {
-    struct Case {
-        const char* desc;
-        bool destructive;      // 工具标记为破坏性
-        bool allowDestructive; // 显式打开页头开关
-        int expectCalls;
-        bool expectIsError;
-        const char* expectBodyFragment;  // 空 = 不断言正文；"!isError" = 断言无 isError
-    };
-    const Case cases[] = {
-        {"destructive-denied-by-default", true, false, 0, true, "未授权"},
-        {"destructive-allowed-when-enabled", true, true, 1, false, "ran"},
-        {"readonly-unaffected-with-gate-off", false, false, 1, false, "!isError"},
-    };
-    for (const auto& c : cases) {
-        Fixture fixture;
-        auto tool = std::make_shared<StubTool>(c.destructive ? "danger_tool" : "safe_tool",
-                                               "ran", false, c.destructive);
-        DOCTEST_REQUIRE(fixture.tools.registerTool(tool).isOk());
-        if (c.allowDestructive) fixture.protocol.setAllowDestructive(true);
-        const std::string sid = fixture.openSession();
-        std::string ignored;
-        auto outcome = fixture.protocol.handlePost(
-            std::string(R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":")") +
-                (c.destructive ? "danger_tool" : "safe_tool") + R"(","arguments":{}}})",
-            sid, "", ignored);
-        DOCTEST_REQUIRE_MESSAGE(outcome.status == 200, c.desc);
-        DOCTEST_CHECK_MESSAGE(tool->calls == c.expectCalls, c.desc);
-
-        if (std::string(c.expectBodyFragment) == "!isError") {
-            DOCTEST_CHECK_MESSAGE(outcome.body.find("isError") == std::string::npos, c.desc);
-            continue;
-        }
-        const auto root = parseBody(outcome.body);
-        DOCTEST_REQUIRE_MESSAGE(root.isObject(), c.desc);
-        const auto result = root.asObject().get("result");
-        DOCTEST_REQUIRE_MESSAGE(result.isObject(), c.desc);
-        DOCTEST_CHECK_MESSAGE(boolField(result.asObject(), "isError") == c.expectIsError,
-                              c.desc);
-        if (c.expectIsError) {
-            const auto content = result.asObject().get("content");
-            DOCTEST_REQUIRE_MESSAGE(content.isArray(), c.desc);
-            DOCTEST_REQUIRE_EQ(content.size(), 1);
-            const auto first = content[0];  // JsonValue 只有 operator[]，无 asArray/at
-            DOCTEST_REQUIRE_MESSAGE(first.isObject(), c.desc);
-            DOCTEST_CHECK_MESSAGE(
-                strField(first.asObject(), "text").find(c.expectBodyFragment) !=
-                    std::string::npos,
-                c.desc);
-        } else {
-            DOCTEST_CHECK_MESSAGE(outcome.body.find(c.expectBodyFragment) != std::string::npos,
-                                  c.desc);
-        }
-    }
-    return true;
-})
-
-REGISTER_TEST(mcp_protocol_destructive_task_tool_double_gate,
-              "mcp protocol: F-7 破坏性动态任务工具受页头总开关协议层先拒后不调", {
-    test_support::TestDb tdb("mcpproto", "destrtask");
-    module::agent::AgentStore store(tdb.handle());
-    auto taskId = store.createTask("Cleanup", "删除临时文件", "manual", "default", 5, true);
-    DOCTEST_REQUIRE(taskId.isOk());
-
+// need#617：破坏性开关整链移除后，协议层恒放行——破坏性工具与只读工具同路径，
+// 正常执行、无「未授权」拒绝文案。
+REGISTER_TEST(mcp_protocol_destructive_always_allowed,
+              "mcp protocol: 破坏性工具恒放行（need#617：无开关即无拒绝路径）", {
     Fixture fixture;
-    int execCalls = 0;
-    module::agent::AgentTaskToolRegistry taskReg(
-        store, fixture.tools,
-        [&execCalls](int64_t, const std::string&) {
-            ++execCalls;
-            return core::Result<core::mcp::ToolResult>::ok(
-                core::mcp::ToolResult{false, "started"});
-        });
-    taskReg.syncAll();
-
-    const std::string toolName = "task_" + std::to_string(taskId.value()) + "_Cleanup";
-    const std::string req =
-        R"({"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":")" +
-        toolName + R"(","arguments":{}}})";
+    auto danger = std::make_shared<StubTool>("danger_tool", "ran", false, true);
+    auto safe = std::make_shared<StubTool>("safe_tool", "ran", false, false);
+    DOCTEST_REQUIRE(fixture.tools.registerTool(danger).isOk());
+    DOCTEST_REQUIRE(fixture.tools.registerTool(safe).isOk());
     const std::string sid = fixture.openSession();
     std::string ignored;
-
-    // 开关关闭（默认）：协议层先拒后不调，execCalls 恒为 0
-    fixture.protocol.setAllowDestructive(false);
-    auto denied = fixture.protocol.handlePost(req, sid, "", ignored);
-    DOCTEST_REQUIRE_EQ(denied.status, 200);
-    DOCTEST_CHECK_EQ(execCalls, 0);
-    DOCTEST_CHECK(denied.body.find("\"isError\":true") != std::string::npos);
-    DOCTEST_CHECK(denied.body.find("未授权") != std::string::npos);
-
-    // 开关开启：放行到执行链
-    fixture.protocol.setAllowDestructive(true);
-    auto allowed = fixture.protocol.handlePost(req, sid, "", ignored);
-    DOCTEST_REQUIRE_EQ(allowed.status, 200);
-    DOCTEST_CHECK_EQ(execCalls, 1);
-    DOCTEST_CHECK(allowed.body.find("started") != std::string::npos);
+    for (const char* name : {"danger_tool", "safe_tool"}) {
+        auto outcome = fixture.protocol.handlePost(
+            std::string(R"({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":")") +
+                name + R"(","arguments":{}}})",
+            sid, "", ignored);
+        DOCTEST_REQUIRE_EQ(outcome.status, 200);
+        DOCTEST_CHECK(outcome.body.find("isError") == std::string::npos);
+        DOCTEST_CHECK(outcome.body.find("未授权") == std::string::npos);
+        DOCTEST_CHECK(outcome.body.find("ran") != std::string::npos);
+    }
+    DOCTEST_CHECK_EQ(danger->calls, 1);
+    DOCTEST_CHECK_EQ(safe->calls, 1);
     return true;
 })

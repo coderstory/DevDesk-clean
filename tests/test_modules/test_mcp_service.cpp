@@ -92,7 +92,7 @@ public:
     }
 };
 
-// 破坏性工具探针：isDestructive()=true + 调用计数（验证「先拒后不调」）。
+// 破坏性工具探针：isDestructive()=true + 调用计数（need#617：服务层恒放行）。
 class DangerStubTool final : public core::mcp::IMcpTool {
 public:
     std::string name() const override { return "probe_destructive_tool"; }
@@ -441,8 +441,9 @@ REGISTER_TEST(mcp_service_stop_waits_inflight_tool_then_converges,
     return true;
 })
 
-REGISTER_TEST(mcp_service_allow_destructive_live_and_restart,
-              "mcp service: 运行中开关即时生效；重启后仍允许（真 HTTP 往返）", {
+// need#617：破坏性开关移除后，破坏性工具在服务层恒放行（真 HTTP 往返）。
+REGISTER_TEST(mcp_service_destructive_always_allowed_live,
+              "mcp service: 破坏性工具恒放行（need#617；真 HTTP 往返）", {
     core::mcp::McpToolRegistry reg;
     auto tool = std::make_shared<DangerStubTool>();
     DOCTEST_REQUIRE(reg.registerTool(tool).isOk());
@@ -454,20 +455,13 @@ REGISTER_TEST(mcp_service_allow_destructive_live_and_restart,
 
     const std::string call =
         R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"probe_destructive_tool","arguments":{}}})";
-    auto blocked = postJson(port, call, {{"Mcp-Session-Id", sid}});
-    DOCTEST_REQUIRE_EQ(blocked.statusCode, 200);
-    DOCTEST_CHECK(blocked.body.find("\"isError\":true") != std::string::npos);
-    DOCTEST_CHECK_EQ(tool->calls.load(), 0);
-
-    svc.setAllowDestructive(true);  // 运行中转发到 live protocol
-    DOCTEST_CHECK_TRUE(svc.allowDestructive());
     auto allowed = postJson(port, call, {{"Mcp-Session-Id", sid}});
     DOCTEST_REQUIRE_EQ(allowed.statusCode, 200);
     DOCTEST_CHECK(allowed.body.find("\"isError\"") == std::string::npos);
     DOCTEST_CHECK_EQ(tool->calls.load(), 1);
 
     svc.stop();
-    DOCTEST_REQUIRE(svc.start(0).isOk());  // 重启：新 protocol 必须拿到成员值
+    DOCTEST_REQUIRE(svc.start(0).isOk());  // 重启后仍恒放行
     const int port2 = svc.port();
     const std::string sid2 = initializeSession(port2);
     DOCTEST_REQUIRE(!sid2.empty());

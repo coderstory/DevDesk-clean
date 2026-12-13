@@ -7376,12 +7376,6 @@ REGISTER_TEST(agent_ui_mcp_exposure_badge_and_toggle_lifecycle,
     DOCTEST_REQUIRE(store.setTaskEnabled(idOff.value(), false).isOk());
 
     core::mcp::McpToolRegistry mcpReg;
-    static bool s_allowDestr = false;
-    s_allowDestr = false;
-    app::mcp::setDestructiveHandlers([] { return s_allowDestr; }, nullptr);
-    struct DestrGuard {
-        ~DestrGuard() { app::mcp::setDestructiveHandlers(nullptr, nullptr); }
-    } destrGuard;
 
     std::atomic<bool> inHttp{false};
     std::atomic<bool> releaseHttp{false};
@@ -7410,24 +7404,16 @@ REGISTER_TEST(agent_ui_mcp_exposure_badge_and_toggle_lifecycle,
     DOCTEST_CHECK(mcpReg.find(module::agent::kTaskStatusToolName).isOk());
     DOCTEST_CHECK_EQ(mcpReg.size(), 2u);  // task + agent_task_status
 
-    // 帧 1：任务卡不带 MCP 暴露徽章（老板令 2026-12-06）+ 页头开关关时显示「破坏性·外部已拒」
+    // 帧 1：任务卡不带 MCP 暴露徽章（老板令 2026-12-06）+ 破坏性标恒「破坏性」（need#617）
     eui::Ui ui1;
     composeTo(ui1, mod, kScreen, "agent_mcp_badge_1");
     DOCTEST_CHECK(ui1.find("agent.task." + tidEn + ".mcp") == nullptr);
     DOCTEST_CHECK(ui1.find("agent.task." + tidEn + ".mcp.bg") == nullptr);
     DOCTEST_CHECK(ui1.find("agent.task." + tidOff + ".mcp") == nullptr);
     DOCTEST_REQUIRE_FIND(destr1, ui1.find("agent.task." + tidEn + ".destructive"));
-    DOCTEST_CHECK_EQ(destr1->text, std::string("破坏性·外部已拒"));
+    DOCTEST_CHECK_EQ(destr1->text, std::string("破坏性"));
 
-    // 页头开关打开 → 下帧破坏性标即时切「破坏性」
-    s_allowDestr = true;
-    eui::Ui ui2;
-    composeTo(ui2, mod, kScreen, "agent_mcp_badge_2");
-    DOCTEST_REQUIRE_FIND(destr2, ui2.find("agent.task." + tidEn + ".destructive"));
-    DOCTEST_CHECK_EQ(destr2->text, std::string("破坏性"));
-
-    // 停用 → 立即注销工具；再启用 → 立即恢复
-    DOCTEST_REQUIRE(clickId(ui2, "agent.task." + tidEn + ".toggle"));
+    DOCTEST_REQUIRE(clickId(ui1, "agent.task." + tidEn + ".toggle"));
     DOCTEST_CHECK(mcpReg.find(expectedName).isFail());
     eui::Ui ui3;
     composeTo(ui3, mod, kScreen, "agent_mcp_badge_3");

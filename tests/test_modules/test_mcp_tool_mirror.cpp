@@ -436,7 +436,7 @@ REGISTER_TEST(mcp_tool_mirror_name_clash_no_retry,
     return true;
 });
 
-// ---- 落点 10：适配层 isDestructive 透传（服务端闸/在途上限的取值源头） ----
+// ---- 落点 10：适配层 isDestructive 透传（AgentLoop 任务级闸 / tools/list 标注的取值源头） ----
 REGISTER_TEST(mcp_tool_mirror_destructive_flag,
               "mcp tool mirror: 适配层 isDestructive 透传源工具（破坏性 true / 只读 false）", {
     auto danger = std::make_shared<FakeITool>("mirror.danger", kGoodSchema, true);

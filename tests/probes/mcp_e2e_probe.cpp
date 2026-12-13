@@ -384,7 +384,7 @@ int main() {
         }
     }
 
-    // F-06：破坏性工具服务端闸真往返（默认拒 → 开启放行 → 收尾复位）。注册必须
+    // F-06：破坏性工具恒放行真往返（need#617：开关整链移除）。注册必须
     // 在 40 计数断言之后，否则 tools/list 变 41。
     auto probeTool = std::make_shared<ProbeDestructiveTool>();
     auto probeReg = core::mcp::globalMcpTools().registerTool(probeTool);
@@ -403,34 +403,14 @@ int main() {
             result.isObject() ? result.asObject().get("isError") : JsonValue();
         return e.isBool() && e.asBool();
     };
-    auto probeText = [](const JsonValue& result) {
-        const auto content =
-            result.isObject() ? result.asObject().get("content") : JsonValue();
-        if (!content.isArray() || content.size() == 0) return std::string();
-        const auto block = content[0];
-        return block.isObject() ? strOrEmpty(block.asObject().get("text"))
-                                : std::string();
-    };
 
-    const auto refusedResult = callProbeTool(4);
-    const std::string refusedText = probeText(refusedResult);
-    check(probeFailed(refusedResult),
-          "开关关闭 → probe 破坏性工具 isError=true");
-    check(probeTool->calls.load() == 0,
-          "开关关闭 → 工具未被调用（calls=" +
-              std::to_string(probeTool->calls.load()) + "）");
-    check(refusedText.find("开关为关闭状态") != std::string::npos,
-          "开关关闭 → 拒绝文案含「开关为关闭状态」（实际: " + refusedText + "）");
-
-    module::mcp::globalMcpService().setAllowDestructive(true);
     const auto allowedResult = callProbeTool(5);
     check(!probeFailed(allowedResult),
-          "开关开启 → probe 破坏性工具 isError 非 true");
+          "破坏性工具恒放行 → probe 破坏性工具 isError 非 true");
     check(probeTool->calls.load() == 1,
-          "开关开启 → 工具被调用一次（calls=" +
+          "破坏性工具恒放行 → 工具被调用一次（calls=" +
               std::to_string(probeTool->calls.load()) + "）");
 
-    module::mcp::globalMcpService().setAllowDestructive(false);
     core::mcp::globalMcpTools().unregisterTool("probe_destructive_tool");
     check(core::mcp::globalMcpTools().size() == listedCount,
           "收尾注销 → 注册表回到 tools/list 基线（期望 " +

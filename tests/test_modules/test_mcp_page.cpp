@@ -815,48 +815,18 @@ REGISTER_TEST(mcp_page_default_ctor_reads_global_registry,
     return true;
 })
 
-// 「破坏性工具」桥 recording 桩（同 MemoryBridgeGuard：RAII 复位防串扰）。
-bool g_allowDestructive = false;
-bool allowDestructiveRec() { return g_allowDestructive; }
-core::Result<void> setAllowDestructiveRec(bool on) {
-    g_allowDestructive = on;
-    return core::Result<void>::ok();
-}
-struct DestructiveBridgeGuard {
-    DestructiveBridgeGuard() {
-        app::mcp::setDestructiveHandlers(&allowDestructiveRec,
-                                         &setAllowDestructiveRec);
-    }
-    ~DestructiveBridgeGuard() {
-        app::mcp::setDestructiveHandlers(nullptr, nullptr);
-    }
-    DestructiveBridgeGuard(const DestructiveBridgeGuard&) = delete;
-    DestructiveBridgeGuard& operator=(const DestructiveBridgeGuard&) = delete;
-};
 
-// 开关轨道色：checked == tokens.primary（SwitchStyle.on），unchecked 为灰混合。
-bool trackIsPrimary(const core::dsl::Element* track) {
-    const auto& t = core::theme::current();
-    return track->color.r == t.colors.primary.r &&
-           track->color.g == t.colors.primary.g &&
-           track->color.b == t.colors.primary.b;
-}
-
-// 防：破坏性工具行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹。
-// 防：破坏性工具行缺件 / 开关不读桥 / 失败反馈缺失或视觉不回弹 / 图标误用记忆行码点。
-// 页头宿主安装区行盒、折叠/展开卡高与右锚钮尺寸常量。
-// need#572：展开卡高含折叠区末行破坏性开关行（+8 行距 +64 行高）；headerH 公式
-// 回收旧 64+26 预留（底部固定空白删除）；本组用例不装任务区桥（无 tab 行）。
+// 页头宿主安装区行盒、折叠/展开卡高与右锚钮尺寸常量（need#616：四宿主行）。
+// 本组用例不装任务区桥（无 tab 行）。
 namespace hostDesign {
 constexpr float kRowH = 36.0f;
 constexpr float kRowGap = 8.0f;
 constexpr float kBtnW = 160.0f;
 constexpr float kBtnH = 32.0f;
-constexpr float kDestrRowH = 64.0f;
 constexpr float kCollapsedCardH = 118.0f;    // 状态行底 94 + 底距 24
-constexpr float kCardH = 320.0f;             // 248 + 8 + 64（破坏性开关行入折叠区）
+constexpr float kCardH = 336.0f;             // 四宿主行（need#616）
 constexpr float kCollapsedHeaderH = 134.0f;  // 118 + gap 16（无 tab）
-constexpr float kExpandedHeaderH = 336.0f;   // 320 + gap 16
+constexpr float kExpandedHeaderH = 352.0f;   // 336 + gap 16
 constexpr float kHeadPad = 24.0f;
 }  // namespace hostDesign
 
@@ -869,82 +839,6 @@ bool clickHeadCollapse(McpPageModule& mod, eui::Ui& ui,
     return true;
 }
 
-// need#572：破坏性开关行迁入页头卡折叠区——先展开再断言；折叠态不建行。
-// （行宽 = 卡内宽 contentW−2×24；x = 列左 32 + 卡内边距 24。）
-bool expandHead(McpPageModule& mod, eui::Ui& ui, const eui::Screen& screen,
-                const char* tag) {
-    composeFrame(mod, ui, screen, tag);
-    if (ui.find("mcp.module.destructive") == nullptr) {
-        return clickHeadCollapse(mod, ui, screen, (std::string(tag) + "_open").c_str());
-    }
-    return true;
-}
-
-REGISTER_TEST(mcp_page_destructive_row,
-              "mcp_page: 破坏性工具行 64 高/标题说明/开关（页头卡折叠区内）；桥失败红字回弹；桥成功点亮", {
-    core::mcp::McpToolRegistry reg;
-    McpPageModule mod(reg);
-    const eui::Screen screen = makeScreen();
-    {
-        eui::Ui ui;  // 默认桩（未装配）：开关 = 关
-        DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_1"));
-        DOCTEST_REQUIRE_FIND(row, ui.find("mcp.module.destructive"));
-        DOCTEST_CHECK_EQ(row->width.value, 1136.0f - 2.0f * hostDesign::kHeadPad);
-        DOCTEST_CHECK_EQ(row->height.value, 64.0f);
-        // 行在页头卡内（x = 页边 32 + 卡内边距 24，y 在卡体 118..320 区间）
-        DOCTEST_CHECK_EQ(row->frame.x, 32.0f + hostDesign::kHeadPad);
-        DOCTEST_CHECK(row->frame.y > hostDesign::kCollapsedCardH);
-        DOCTEST_CHECK(row->frame.y + row->height.value <= hostDesign::kCardH);
-        DOCTEST_REQUIRE_FIND(title, ui.find("mcp.module.destructive.title"));
-        DOCTEST_CHECK_EQ(title->text, std::string("破坏性工具"));
-        DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.module.destructive.desc"));
-        DOCTEST_CHECK(desc->text.find("MCP 客户端") != std::string::npos);
-        DOCTEST_REQUIRE_FIND(toggle, ui.find("mcp.module.destructive.toggle.hit"));
-        DOCTEST_REQUIRE(toggle->onClick != nullptr);
-        DOCTEST_REQUIRE_FIND(track, ui.find("mcp.module.destructive.toggle.track"));
-        DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 默认桩 = 关
-        // 图标必须是警示三角（fa-triangle-exclamation）
-        DOCTEST_REQUIRE_FIND(icon, ui.find("mcp.module.destructive.icon"));
-        DOCTEST_CHECK_EQ(icon->text, eui::utf8(0xF071));
-        // 折叠态整行不建（收在折叠区内）
-        {
-            eui::Ui uiCollapsed;
-            McpPageModule modCollapsed(reg);
-            composeFrame(modCollapsed, uiCollapsed, screen, "mcp_drow_1c");
-            DOCTEST_CHECK(uiCollapsed.find("mcp.module.destructive") == nullptr);
-        }
-    }
-    {
-        eui::Ui ui;  // 桥未装配时点击：setAllowDestructive fail → 红字 + 轨道回弹
-        DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_2"));
-        DOCTEST_REQUIRE_FIND(toggle2, ui.find("mcp.module.destructive.toggle.hit"));
-        DOCTEST_REQUIRE(toggle2->onClick != nullptr);
-        toggle2->onClick();
-        composeFrame(mod, ui, screen, "mcp_drow_3");
-        DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.module.destructive.desc"));
-        DOCTEST_CHECK(desc->text.find("保存失败") != std::string::npos);
-        const auto& t = core::theme::current();
-        DOCTEST_CHECK(desc->textColor.r == t.colors.errorText.r);
-        DOCTEST_REQUIRE_FIND(track, ui.find("mcp.module.destructive.toggle.track"));
-        DOCTEST_CHECK_FALSE(trackIsPrimary(track));  // 回弹
-    }
-    {
-        DestructiveBridgeGuard guard;
-        g_allowDestructive = false;
-        eui::Ui ui;  // 桥已装配：点击 → 成功 → 下一帧点亮、红字让位回说明
-        DOCTEST_REQUIRE(expandHead(mod, ui, screen, "mcp_drow_4"));
-        DOCTEST_REQUIRE_FIND(toggle2, ui.find("mcp.module.destructive.toggle.hit"));
-        DOCTEST_REQUIRE(toggle2->onClick != nullptr);
-        toggle2->onClick();
-        DOCTEST_CHECK_TRUE(g_allowDestructive);  // onChange(true) 真到达桥
-        composeFrame(mod, ui, screen, "mcp_drow_5");
-        DOCTEST_REQUIRE_FIND(track, ui.find("mcp.module.destructive.toggle.track"));
-        DOCTEST_CHECK_TRUE(trackIsPrimary(track));  // 点亮
-        DOCTEST_REQUIRE_FIND(desc, ui.find("mcp.module.destructive.desc"));
-        DOCTEST_CHECK(desc->text.find("保存失败") == std::string::npos);
-    }
-    return true;
-})
 
 // ── need244：「安装到 Claude Code」按钮 ──
 // 防的事故：三钮重叠遮挡、服务未运行仍可点安装（写出连不上的地址）、
@@ -1098,7 +992,7 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     DOCTEST_CHECK_NE(ui.find("mcp.title"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.subtitle"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.status.text"), nullptr);
-    DOCTEST_CHECK(ui.find("mcp.module.destructive") == nullptr);
+    DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
     DOCTEST_REQUIRE_FIND(collapseBtn, ui.find("mcp.head.collapse"));
     DOCTEST_REQUIRE(collapseBtn->onClick != nullptr);
     // 整卡可点：hit 面覆盖整卡（need#572）
@@ -1120,22 +1014,15 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
         screen.height - hostDesign::kCollapsedHeaderH;
     DOCTEST_CHECK_EQ(listCollapsed->frame.height, expectedCollapsedListH);
 
-    // 2. 点折叠区后展开：卡高 320，宿主安装区 + 破坏性开关行挂出，箭头旋 90°，
-    //    列表区高相应收缩
+    // 2. 点折叠区后展开：卡高 336（四宿主行），箭头旋 90°，列表区高相应收缩
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_2"));
     DOCTEST_REQUIRE_FIND(headExpanded, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(headExpanded->frame.height, hostDesign::kCardH);
     DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.claude.btn.bg"), nullptr);
-    DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.btn.bg"), nullptr);
-    // 破坏性开关行 = 折叠区末行（zcode 行下 + 行距 8）
-    DOCTEST_REQUIRE_FIND(destrRow, ui.find("mcp.module.destructive"));
-    DOCTEST_REQUIRE_FIND(zcodeBtn, ui.find("mcp.head.host.zcode.btn.bg"));
-    const float zcodeRowBottom = zcodeBtn->frame.y - 2.0f +
-                                 hostDesign::kRowH + hostDesign::kRowGap;
-    DOCTEST_CHECK(std::fabs(destrRow->frame.y - zcodeRowBottom) < 1.0f);
-    DOCTEST_CHECK_EQ(destrRow->frame.height, core::theme::scaled(hostDesign::kDestrRowH));
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.dsh.btn.bg"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.omp.btn.bg"), nullptr);
     DOCTEST_REQUIRE_FIND(collapseIconOpen, ui.find("mcp.head.collapse.icon"));
     DOCTEST_CHECK(std::fabs(collapseIconOpen->transform.rotate - 1.5707963f) < 0.01f);
     DOCTEST_REQUIRE_FIND(listExpanded, ui.find("mcp.list.scroll"));
@@ -1144,13 +1031,12 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     DOCTEST_CHECK_EQ(listExpanded->frame.height, expectedExpandedListH);
     DOCTEST_CHECK(expectedCollapsedListH > expectedExpandedListH);
 
-    // 3. 再点收起：回到 118，宿主安装区/破坏性开关行卸载，箭头归零，列表区恢复
+    // 3. 再点收起：回到 118，宿主安装区卸载，箭头归零，列表区恢复
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_3"));
     DOCTEST_REQUIRE_FIND(headClosedAgain, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(headClosedAgain->frame.height, hostDesign::kCollapsedCardH);
     DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
     DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg") == nullptr);
-    DOCTEST_CHECK(ui.find("mcp.module.destructive") == nullptr);
     DOCTEST_REQUIRE_FIND(collapseIconClosed, ui.find("mcp.head.collapse.icon"));
     DOCTEST_CHECK_EQ(collapseIconClosed->transform.rotate, 0.0f);
     DOCTEST_REQUIRE_FIND(listClosedAgain, ui.find("mcp.list.scroll"));
@@ -1166,9 +1052,9 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     return true;
 })
 
-// 展开态页头两宿主行镜像（Claude 上 / ZCode 下，行距 8），右锚钮 160×32 右缘对齐卡内边距
+// 展开态页头四宿主行镜像（Claude/ZCode/dsh/omp，行距 8），右锚钮 160×32 右缘对齐卡内边距
 REGISTER_TEST(mcp_page_host_rows_geometry,
-              "mcp_page: 展开态页头两宿主行镜像——钮 160×32 右锚对齐，行序 Claude 上/ZCode 下", {
+              "mcp_page: 展开态页头四宿主行镜像——钮 160×32 右锚对齐，行序 Claude/ZCode/dsh/omp", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -1185,31 +1071,50 @@ REGISTER_TEST(mcp_page_host_rows_geometry,
 
     const auto* claude = ui.find("mcp.head.host.claude.btn.bg");
     const auto* zcode = ui.find("mcp.head.host.zcode.btn.bg");
-    DOCTEST_REQUIRE(claude != nullptr);
+    const auto* dsh = ui.find("mcp.head.host.dsh.btn.bg");
+    const auto* omp = ui.find("mcp.head.host.omp.btn.bg");
     DOCTEST_REQUIRE(zcode != nullptr);
+    DOCTEST_REQUIRE(dsh != nullptr);
+    DOCTEST_REQUIRE(omp != nullptr);
     DOCTEST_CHECK_EQ(claude->frame.width, hostDesign::kBtnW);
     DOCTEST_CHECK_EQ(claude->frame.height, hostDesign::kBtnH);
     DOCTEST_CHECK_EQ(zcode->frame.width, hostDesign::kBtnW);
+    DOCTEST_CHECK_EQ(dsh->frame.width, hostDesign::kBtnW);
+    DOCTEST_CHECK_EQ(omp->frame.width, hostDesign::kBtnW);
     // 两宿主互为镜像：钮右缘同一垂线（右锛 = 卡右 − 24）
     const float claudeRight = claude->frame.x + claude->frame.width;
     const float zcodeRight = zcode->frame.x + zcode->frame.width;
+    const float dshRight = dsh->frame.x + dsh->frame.width;
+    const float ompRight = omp->frame.x + omp->frame.width;
     DOCTEST_CHECK_EQ(claudeRight, zcodeRight);
-    // 行序与行距：Claude 行在 ZCode 行正上方，差值 = 行高 + 行距
+    DOCTEST_CHECK_EQ(claudeRight, dshRight);
+    DOCTEST_CHECK_EQ(claudeRight, ompRight);
+    // 行序与行距：四行等距，差值 = 行高 + 行距
     DOCTEST_CHECK_EQ(zcode->frame.y - claude->frame.y,
+                     hostDesign::kRowH + hostDesign::kRowGap);
+    DOCTEST_CHECK_EQ(dsh->frame.y - zcode->frame.y,
+                     hostDesign::kRowH + hostDesign::kRowGap);
+    DOCTEST_CHECK_EQ(omp->frame.y - dsh->frame.y,
                      hostDesign::kRowH + hostDesign::kRowGap);
     // 钉位锛链齐备（dot / 宿主名 / 状态词）+ 标签行/分隔线
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.claude.dot"), nullptr);
     const auto* claudeName = ui.find("mcp.head.host.claude.name");
     const auto* zcodeName = ui.find("mcp.head.host.zcode.name");
+    const auto* dshName = ui.find("mcp.head.host.dsh.name");
+    const auto* ompName = ui.find("mcp.head.host.omp.name");
     DOCTEST_REQUIRE(claudeName != nullptr);
     DOCTEST_REQUIRE(zcodeName != nullptr);
     DOCTEST_CHECK_EQ(claudeName->text, std::string("Claude Code"));
     DOCTEST_CHECK_EQ(zcodeName->text, std::string("ZCode"));
-    DOCTEST_CHECK_NE(ui.find("mcp.head.host.claude.state"), nullptr);
-    DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.state"), nullptr);
+    DOCTEST_REQUIRE(dshName != nullptr);
+    DOCTEST_REQUIRE(ompName != nullptr);
+    DOCTEST_CHECK_EQ(dshName->text, std::string("dsh"));
+    DOCTEST_CHECK_EQ(ompName->text, std::string("omp"));
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.dsh.state"), nullptr);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.host.omp.state"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.host.label"), nullptr);
     DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
-    // 页头卡展开态（宿主区 + 破坏性开关行进折叠区，卡随内容长高）
+    // 页头卡展开态（四宿主行收在折叠区，卡随内容长高）
     DOCTEST_REQUIRE_FIND(head, ui.find("mcp.head"));
     DOCTEST_CHECK_EQ(head->frame.height, hostDesign::kCardH);
     // 钮在卡内（右缘不越卡内边距 24）
@@ -1381,6 +1286,160 @@ REGISTER_TEST(mcp_page_zcode_host_dir_detection,
                          std::string("从 ZCode 卸载"));
         DOCTEST_REQUIRE_FIND(stateWord, ui.find("mcp.head.host.zcode.state"));
         DOCTEST_CHECK_EQ(stateWord->text, std::string("已安装"));
+    }
+    return true;
+})
+
+// need#616：dsh / omp 宿主行——目录缺失=未安装（置灰）；目录在 + 文件缺失=可装，
+// 点击真装（写盘 → 翻已装态）。隔离真实 ~/.dsh / ~/.omp。
+namespace {
+
+struct DshHomeGuard {
+    DshHomeGuard(bool profileDir, bool patchFile) {
+        const char* savedHome = std::getenv("HOME");
+        savedHome_ = savedHome ? savedHome : std::string();
+        const char* savedDshHome = std::getenv("DSH_HOME");
+        savedDshHome_ = savedDshHome ? savedDshHome : std::string();
+        home_ = test_temp::tempPath("dsh_host_cfg");
+        std::error_code ec;
+        if (profileDir) {
+            std::filesystem::create_directories(home_ / ".dsh" / "profiles" / "desktop",
+                                                ec);
+        }
+        if (profileDir && patchFile) {
+            std::ofstream f(home_ / ".dsh" / "profiles" / "desktop" /
+                                "cordis.patch.yml",
+                            std::ios::binary | std::ios::trunc);
+            f << "- id: other\n  name: \"@deepseek-ai/dsh-other\"\n";
+        }
+        test_support::setEnvVar("HOME", home_.string());
+        test_support::setEnvVar("DSH_HOME", (home_ / ".dsh").string());
+    }
+    ~DshHomeGuard() {
+        test_support::setEnvVar("HOME", savedHome_);
+        test_support::setEnvVar("DSH_HOME", savedDshHome_);
+        std::error_code ec;
+        std::filesystem::remove_all(home_, ec);
+    }
+    DshHomeGuard(const DshHomeGuard&) = delete;
+    DshHomeGuard& operator=(const DshHomeGuard&) = delete;
+    std::filesystem::path patchFile() const {
+        return home_ / ".dsh" / "profiles" / "desktop" / "cordis.patch.yml";
+    }
+    std::filesystem::path home_;
+    std::string savedHome_;
+    std::string savedDshHome_;
+};
+
+struct OmpHomeGuard {
+    explicit OmpHomeGuard(bool agentDir) {
+        const char* savedHome = std::getenv("HOME");
+        savedHome_ = savedHome ? savedHome : std::string();
+        home_ = test_temp::tempPath("omp_host_cfg");
+        std::error_code ec;
+        if (agentDir) {
+            std::filesystem::create_directories(home_ / ".omp" / "agent", ec);
+        }
+        test_support::setEnvVar("HOME", home_.string());
+    }
+    ~OmpHomeGuard() {
+        test_support::setEnvVar("HOME", savedHome_);
+        std::error_code ec;
+        std::filesystem::remove_all(home_, ec);
+    }
+    OmpHomeGuard(const OmpHomeGuard&) = delete;
+    OmpHomeGuard& operator=(const OmpHomeGuard&) = delete;
+    std::filesystem::path mcpFile() const {
+        return home_ / ".omp" / "agent" / "mcp.json";
+    }
+    std::filesystem::path home_;
+    std::string savedHome_;
+};
+
+}  // namespace
+
+REGISTER_TEST(mcp_page_dsh_omp_host_dir_detection,
+              "mcp_page: dsh/omp 宿主判定=目录；文件缺失时点击安装新建并翻已装", {
+    core::mcp::McpToolRegistry reg;
+    std::shared_ptr<FakeTool> alpha, beta;
+    seedTwoTools(reg, alpha, beta);
+    const eui::Screen screen = makeScreen();
+
+    {  // dsh：profile 目录缺失 → 置灰 + 提示，不建文件
+        McpPageModule mod(reg);
+        BridgeGuard bridge;
+        g_bridge = BridgeState{};
+        g_bridge.running = true;
+        g_bridge.port = 8888;
+        CcConfigGuard ccCfg(true);
+        DshHomeGuard dsh(false, false);
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_dsh_dir_1");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_dsh_dir_1_open"));
+        DOCTEST_CHECK(ui.find("mcp.head.host.dsh.btn.bg")->disabled);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.dsh.hint"));
+        DOCTEST_CHECK(hint->text.find("未检测到 dsh") != std::string::npos);
+        DOCTEST_CHECK_FALSE(std::filesystem::exists(dsh.patchFile()));
+    }
+    {  // dsh：目录在 + patch 缺失 → 点击安装 → 写盘 → 翻已装
+        McpPageModule mod(reg);
+        BridgeGuard bridge;
+        g_bridge = BridgeState{};
+        g_bridge.running = true;
+        g_bridge.port = 8888;
+        CcConfigGuard ccCfg(true);
+        DshHomeGuard dsh(true, false);
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_dsh_dir_2");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_dsh_dir_2_open"));
+        const auto* btnBg = ui.find("mcp.head.host.dsh.btn.bg");
+        DOCTEST_REQUIRE(btnBg != nullptr);
+        DOCTEST_CHECK_FALSE(btnBg->disabled);
+        btnBg->onClick();
+        composeFrame(mod, ui, screen, "mcp_dsh_dir_2b");
+        const std::string written = core::readTextFile(dsh.patchFile());
+        DOCTEST_CHECK(written.find("url: http://127.0.0.1:8888/mcp") !=
+                      std::string::npos);
+        DOCTEST_CHECK_EQ(buttonLabel(ui, "mcp.head.host.dsh.btn")->text,
+                         std::string("从 dsh 卸载"));
+    }
+    {  // omp：agent 目录缺失 → 置灰 + 提示，不建文件
+        McpPageModule mod(reg);
+        BridgeGuard bridge;
+        g_bridge = BridgeState{};
+        g_bridge.running = true;
+        g_bridge.port = 8888;
+        CcConfigGuard ccCfg(true);
+        OmpHomeGuard omp(false);
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_omp_dir_1");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_omp_dir_1_open"));
+        DOCTEST_CHECK(ui.find("mcp.head.host.omp.btn.bg")->disabled);
+        DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.omp.hint"));
+        DOCTEST_CHECK(hint->text.find("未检测到 omp") != std::string::npos);
+        DOCTEST_CHECK_FALSE(std::filesystem::exists(omp.mcpFile()));
+    }
+    {  // omp：目录在 + json 缺失 → 点击安装 → 写盘 → 翻已装
+        McpPageModule mod(reg);
+        BridgeGuard bridge;
+        g_bridge = BridgeState{};
+        g_bridge.running = true;
+        g_bridge.port = 8888;
+        CcConfigGuard ccCfg(true);
+        OmpHomeGuard omp(true);
+        eui::Ui ui;
+        composeFrame(mod, ui, screen, "mcp_omp_dir_2");
+        DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_omp_dir_2_open"));
+        const auto* btnBg = ui.find("mcp.head.host.omp.btn.bg");
+        DOCTEST_REQUIRE(btnBg != nullptr);
+        DOCTEST_CHECK_FALSE(btnBg->disabled);
+        btnBg->onClick();
+        composeFrame(mod, ui, screen, "mcp_omp_dir_2b");
+        const std::string written = core::readTextFile(omp.mcpFile());
+        DOCTEST_CHECK(written.find("\"devdesk\"") != std::string::npos);
+        DOCTEST_CHECK(written.find("http://127.0.0.1:8888/mcp") != std::string::npos);
+        DOCTEST_CHECK_EQ(buttonLabel(ui, "mcp.head.host.omp.btn")->text,
+                         std::string("从 omp 卸载"));
     }
     return true;
 })

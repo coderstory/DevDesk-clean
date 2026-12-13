@@ -376,7 +376,7 @@ REGISTER_TEST(settings_bool_switch_roundtrip_family,
 // 全平台观感变）；②sanitize 钳制失效（脏库巨值直进 alpha 链 → 晕层全灰）；
 //③顶层键清单与 save rows 脱钩（static_assert 拦编译期，这里拦运行期总数）。
 REGISTER_TEST(settings_fluid_intensity_roundtrip,
-              "settings: fluidBackgroundIntensityPercent 默认 120 + 往返 + 无键回默认 + 钳 [80,170] + 键数 34", {
+              "settings: fluidBackgroundIntensityPercent 默认 120 + 往返 + 无键回默认 + 钳 [80,170] + 键数 33", {
     namespace ms = module::settings;
     test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgfluidint", true);
     const auto path = test_support::tempConfigFile(kCfgPrefix, "fluidint");
@@ -416,10 +416,10 @@ REGISTER_TEST(settings_fluid_intensity_roundtrip,
         R"({"fluidBackgroundIntensityPercent": 999})"));
     DOCTEST_CHECK_EQ(store.load().fluidBackgroundIntensityPercent, 170);
 
-    // 顶层键数（need#578 +1 → 34；与 save rows
-    // static_assert 编译期互锁互补，运行期拦 kTopLevelKeys 手滑删行）
+    // 顶层键数（与 save rows static_assert 编译期互锁互补，
+    // 运行期拦 kTopLevelKeys 手滑删行）
     DOCTEST_CHECK_EQ(ms::SettingsStore::topLevelKeyCount(),
-                     std::size_t{34});
+                     std::size_t{33});
     removeQuietly(path);
     return true;
 })
@@ -5731,6 +5731,89 @@ REGISTER_TEST(settings_persist_failure_toast,
     DOCTEST_CHECK(toastTitle->text.find("设置保存失败") != std::string::npos);
     DOCTEST_REQUIRE_FIND(toastBody, ui2.find("settings.toast.message"));
     DOCTEST_CHECK(toastBody->text.find("数据库未就绪") != std::string::npos);
+    mod->onStop();
+    return true;
+})
+
+// bug#650：Esc 丢端口草稿「疑似不生效」的复核——走**真实 Runtime 按键链**（不是直驱
+// input->onKeyEvent），按真机序：点击输入框聚焦 → 键入草稿 → Esc → 回读框内文本。
+// 判据三条：① Esc 后框内回落已应用端口（草稿已丢，不留脏值）；② 配置未落库；
+// ③ Esc 未触发「应用」（代理端口不变）。直驱 onKeyEvent 的旧用例证不了这条——
+// driver 实测脏值残留（s3-range.png）走的是 Runtime 键派发路径。
+REGISTER_TEST(settings_port_esc_real_runtime_chain,
+              "settings: Esc 丢端口草稿真实 Runtime 链（点击聚焦→键入→Esc 回落，bug#650）", {
+    test_support::TestEnv env(kCfgPrefix, "portesc_rt", true);
+    test_support::ScopedConfigPath cfgEnv(
+        test_support::tempConfigFile(kCfgPrefix, "portesc_rt_cfg"));
+    // MCP 卡默认关门：播种开启，端口行才在场
+    DOCTEST_REQUIRE(test_support::seedConfigJsonRows(
+        ::core::appDatabase(), module::settings::SettingsStore::keyNamespace(),
+        std::string("{\"enabledModules\": [\"home\", \"markdown\", \"todo\", "
+                    "\"claude_proxy\", \"settings\", \"mcp\"]}")));
+    auto mod = test_support::startModule(create_settings_module);
+    eui::Screen screen = test_support::screen1600();
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));   // 通用 tab（代理 + MCP 卡）
+
+    // 真实帧驱动：compose 用 Runtime（帧末消费 requestFocus），update 派发键
+    test_support::HeadlessFrame f("portesc_rt");
+    auto frame = [&](void) {
+        return f.frame([&](eui::Ui& u) { mod->compose(u, screen); });
+    };
+    DOCTEST_REQUIRE(frame());
+
+    // ① 代理端口输入框在场、显已应用端口 8888
+    DOCTEST_REQUIRE(f.ui->find("settings.card.proxy.port.input.hit") != nullptr);
+    DOCTEST_REQUIRE(f.ui->find("settings.card.proxy.port.input.text") != nullptr);
+    DOCTEST_CHECK_EQ(
+        f.ui->find("settings.card.proxy.port.input.text")->text,
+        std::string("8888"));
+
+    // ② 点击输入框 = 真聚焦（Runtime::update 内 setFocusedId → onFocus）。坐标取
+    //    元素 frame 中心（几何随布局漂移不影响）；指针事件只在 update 消费。
+    const auto* portHit = f.ui->find("settings.card.proxy.port.input.hit");
+    DOCTEST_REQUIRE(portHit != nullptr);
+    const float portCx = portHit->frame.x + portHit->frame.width * 0.5f;
+    const float portCy = portHit->frame.y + portHit->frame.height * 0.5f;
+    core::queuePointerButton(nullptr, portCx, portCy, core::PointerButton::Left,
+                             core::PointerAction::Press, {});
+    core::queuePointerButton(nullptr, portCx, portCy, core::PointerButton::Left,
+                             core::PointerAction::Release, {});
+    f.rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    DOCTEST_REQUIRE(frame());
+    DOCTEST_CHECK(f.ui->isFocused("settings.card.proxy.port.input.hit"));
+
+    // ③ 键入草稿（聚焦态直接追加在既有文本后；本用例只判「Esc 后是否回落」，
+    //    不依赖输入起点）——Esc 丢弃的是草稿，框内应回到已应用端口
+    core::TextInputEvent t;
+    t.text = "9999";
+    core::queueTextInput(nullptr, t.text);
+    f.rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    DOCTEST_REQUIRE(frame());
+
+    // ④ Esc：Runtime 派发到焦点元素（input onKeyEvent → onCancel → 丢草稿）
+    core::KeyEvent esc;
+    esc.key = eui::InputKey::Escape;
+    esc.action = eui::KeyAction::Press;
+    core::queueKeyInput(nullptr, esc);
+    f.rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    DOCTEST_REQUIRE(frame());
+
+    // 判据①：Esc 后框内 = 已应用端口（草稿清空回落），无脏值拼接
+    DOCTEST_REQUIRE_FIND(shown, f.ui->find("settings.card.proxy.port.input.text"));
+    DOCTEST_CHECK_EQ(shown->text, std::string("8888"));
+
+    // 判据②：配置未落库（Esc 不触发 applyProxyPort）
+    module::settings::SettingsStore store(::core::appDatabase());
+    DOCTEST_CHECK_EQ(store.load().proxyPort, 8888);
+
+    // 判据③：MCP 端口行同款（同一 onCancel 接线）——Esc 后框内回已应用端口 8931
+    DOCTEST_REQUIRE(frame());
+    DOCTEST_REQUIRE(f.ui->find("settings.card.mcp.port.input.hit") != nullptr);
+    DOCTEST_REQUIRE(f.ui->find("settings.card.mcp.port.input.text") != nullptr);
+    DOCTEST_CHECK_EQ(f.ui->find("settings.card.mcp.port.input.text")->text,
+                     std::string("8931"));
+    DOCTEST_CHECK_EQ(store.load().mcpPort, 8931);
+
     mod->onStop();
     return true;
 })
