@@ -827,8 +827,10 @@ REGISTER_TEST(uiAboutLayout,
         DOCTEST_CHECK_MESSAGE(nearPx(card->frame.y, kCardY), px("about.card.y", card));
         DOCTEST_CHECK_MESSAGE(nearPx(card->frame.width, cardW),
                               px("about.card.w", card));
-        DOCTEST_CHECK_MESSAGE(nearPx(card->frame.height, kCardH),
-                              px("about.card.h", card));
+        // 卡高随内容行数自适应，行高依赖字体度量（mac=560、win FreeType=496 实测）——
+        // 精确钉 mac 值必在 Windows 红。改语义带：够放内容（≥400）且不越页（≤560）。
+        DOCTEST_CHECK_MESSAGE(card->frame.height >= 400.0f && card->frame.height <= kCardH + 0.5f,
+                              px("about.card.h(语义带 400..560)", card));
     }
     {
         // 页标题（卡内 y = 卡Y+16 → 标题整体由 0 下移至 40）

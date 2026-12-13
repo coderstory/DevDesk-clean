@@ -1296,7 +1296,7 @@ namespace {
 
 struct DshHomeGuard {
     DshHomeGuard(bool profileDir, bool patchFile) {
-        const char* savedHome = std::getenv("HOME");
+        const char* savedHome = std::getenv(zcHomeEnvName());
         savedHome_ = savedHome ? savedHome : std::string();
         const char* savedDshHome = std::getenv("DSH_HOME");
         savedDshHome_ = savedDshHome ? savedDshHome : std::string();
@@ -1312,11 +1312,11 @@ struct DshHomeGuard {
                             std::ios::binary | std::ios::trunc);
             f << "- id: other\n  name: \"@deepseek-ai/dsh-other\"\n";
         }
-        test_support::setEnvVar("HOME", home_.string());
+        test_support::setEnvVar(zcHomeEnvName(), home_.string());
         test_support::setEnvVar("DSH_HOME", (home_ / ".dsh").string());
     }
     ~DshHomeGuard() {
-        test_support::setEnvVar("HOME", savedHome_);
+        test_support::setEnvVar(zcHomeEnvName(), savedHome_);
         test_support::setEnvVar("DSH_HOME", savedDshHome_);
         std::error_code ec;
         std::filesystem::remove_all(home_, ec);
@@ -1333,17 +1333,17 @@ struct DshHomeGuard {
 
 struct OmpHomeGuard {
     explicit OmpHomeGuard(bool agentDir) {
-        const char* savedHome = std::getenv("HOME");
+        const char* savedHome = std::getenv(zcHomeEnvName());
         savedHome_ = savedHome ? savedHome : std::string();
         home_ = test_temp::tempPath("omp_host_cfg");
         std::error_code ec;
         if (agentDir) {
             std::filesystem::create_directories(home_ / ".omp" / "agent", ec);
         }
-        test_support::setEnvVar("HOME", home_.string());
+        test_support::setEnvVar(zcHomeEnvName(), home_.string());
     }
     ~OmpHomeGuard() {
-        test_support::setEnvVar("HOME", savedHome_);
+        test_support::setEnvVar(zcHomeEnvName(), savedHome_);
         std::error_code ec;
         std::filesystem::remove_all(home_, ec);
     }
