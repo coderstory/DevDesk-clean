@@ -410,6 +410,12 @@ foreach(_f ${_devdesk_cases_on_disk})
     if(_uidrv_pos EQUAL 0)
         continue()
     endif()
+    # skip e2e/ dir（独立 Playwright 契约链：常量探针是独立 exe 走 DEVDESK_BUILD_E2E
+    # 门，*.mjs/脚本非 C++ 用例——不按本目录 GLOB 核对）
+    string(FIND "${_canon}" "${_devdesk_tests_dir}/e2e/" _e2e_pos)
+    if(_e2e_pos EQUAL 0)
+        continue()
+    endif()
     list(APPEND _devdesk_cases_on_disk_canon "${_canon}")
 endforeach()
 
@@ -1128,6 +1134,28 @@ if(DEVDESK_BUILD_LIVE_TOOLS)
     add_test(NAME mcp_live_check COMMAND mcp_live --check)
     # LABELS 只有 live、没有 probe：默认门禁跑 `ctest -L probe`，看不到它。
     set_tests_properties(mcp_live_check PROPERTIES LABELS "live")
+endif()
+
+# ==================== 网页终端 E2E（tests/e2e/；need#661 无加密版）====================
+# web_terminal_e2e 是 Playwright 真产品首连（起 Debug 产品 → /api/status → SSE 明文 JSON
+# → /api/input 回显 → /api/settings 往返 → 浏览器渲染 → 关流重连 → 杀进程重启）。它需要
+# 真 GUI 会话 + node + npm 依赖，**不接进 ctest**（ctest 环境与 node_modules 均不保证）：
+# 显式入口 = bash tests/e2e/run-e2e.sh；CI 走 ci.yml 的 Playwright 步（无 GUI 会话时脚本
+# 打印 E2E_SKIP_NO_DISPLAY 退 0，不静默绿）。
+# web_terminal_contract_probe 是零依赖自检，只钉生产头文件的协议常量（快照出厂态 /
+# 补丁语义 / bindState 枚举序）——改协议未同步前端时先在这里红；挂 LABELS "e2e"，
+# 默认门禁（ctest -L probe）看不到，与 live 工具同档不污染日常。
+option(DEVDESK_BUILD_E2E
+    "构建网页终端 E2E 自检（tests/e2e/；协议常量钉子，默认 OFF）" OFF)
+if(DEVDESK_BUILD_E2E)
+    add_executable(web_terminal_contract_probe e2e/web_terminal_contract_probe.cpp)
+    target_include_directories(web_terminal_contract_probe PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(web_terminal_contract_probe PRIVATE devdesk_core)
+    devdesk_apply_warnings(web_terminal_contract_probe)
+    add_test(NAME web_terminal_contract_probe COMMAND web_terminal_contract_probe)
+    set_tests_properties(web_terminal_contract_probe PROPERTIES LABELS "e2e")
 endif()
 
 # terminal_grid_geometry_probe.cpp：元素级几何断言（块/半块/框线/宽字/底色）。

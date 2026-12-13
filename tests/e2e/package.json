@@ -1,0 +1,12 @@
+{
+  "name": "devdesk-e2e",
+  "private": true,
+  "type": "module",
+  "description": "need#661 网页终端无加密版首连 E2E（Playwright，测试链不入包）",
+  "scripts": {
+    "e2e": "node web_terminal_e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1"
+  }
+}

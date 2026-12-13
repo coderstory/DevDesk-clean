@@ -86,6 +86,33 @@ jobs:
           path: /tmp/ci.log
           if-no-files-found: ignore
 
+      # need#661：网页终端无加密版「真产品首连」E2E（明文 JSON 通道，ADR 0012）。
+      # 覆盖 status 探活 → SSE 明文订阅（首帧 full）→ input 回显 → settings 往返 →
+      # 浏览器渲染 → 关流重连 → 杀进程重启自动重连。
+      # **CI 为 Release 构建，无 debug-only 自启入口（DEVDESK_WEB_AUTOSTART 仅 Debug）**，
+      # 故这里预期脚本打印 E2E_SKIP_NO_DISPLAY 退 0（显式标记，不静默绿）；真跑在本机
+      # `bash tests/e2e/run-e2e.sh`（build/ Debug 产物 + Playwright 浏览器）。
+      # Windows 侧同入口见下方 windows job（同一 tests/e2e/run-e2e.sh，同理）。
+      - name: Playwright 依赖 + 网页终端 E2E（need#661）
+        working-directory: DevDesk/tests/e2e
+        env:
+          DEVDESK_E2E_ALLOW_SKIP: "1"
+          DEVDESK_E2E_BIN: ${{ github.workspace }}/DevDesk/build-release/DevDesk
+        run: |
+          set +e
+          bash run-e2e.sh 2>&1 | tee /tmp/e2e.log
+          exit ${PIPESTATUS[0]}
+
+      - name: E2E 证据与日志（need#661）
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-terminal-e2e-macos
+          path: |
+            /tmp/e2e.log
+            DevDesk/evidence/need661-e2e/*.png
+          if-no-files-found: ignore
+
       # ── ASan/UBSan（07 号票，计划 T5）─────────────────────────────────────
       # AppleClang 一等支持 sanitizer：独立目录 build-san/ 再来一遍 Debug 构建，
       # 全量单测在 sanitizer 下跑绿才算过。flags 靠 CXXFLAGS/LDFLAGS 环境变量注入 ——
@@ -210,6 +237,18 @@ jobs:
           DEVDESK_PROBE_HEADLESS=1 ./build-release/tests/font_metrics_probe.exe \
             --out evidence/font-metrics/font_metrics_windows.json
           cat evidence/font-metrics/font_metrics_windows.json
+
+      # need#661：Windows 侧同一 E2E 入口（同理）。Release 二进制无 debug-only 自启入口，
+      # 预期脚本打印 E2E_SKIP_NO_DISPLAY 退 0（显式标记，不静默绿）；真跑在本机
+      # `bash tests/e2e/run-e2e.sh`（build/ Debug 产物）。
+      - name: Playwright 依赖 + 网页终端 E2E（need#661，Windows）
+        shell: msys2 {0}
+        env:
+          DEVDESK_E2E_ALLOW_SKIP: "1"
+          DEVDESK_E2E_BIN: ${{ github.workspace }}\DevDesk\build-release\DevDesk.exe
+        run: |
+          cd DevDesk/tests/e2e
+          bash run-e2e.sh
 
       - name: 上传字体度量 JSON（need132 F-06）
         if: success()
