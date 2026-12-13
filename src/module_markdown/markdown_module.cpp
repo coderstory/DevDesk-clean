@@ -80,6 +80,29 @@ inline HeaderLayout headerLayout(float contentW, const core::theme::Tokens& t) {
     return {titleW, segW, rowW, innerW, toggleW, newBtnW};
 }
 
+// bug614④：帮助钮快捷键清单的**单一文案源**。列出 onKeyEvent / handleEditorKey /
+// handleLiveKey 实际生效的键——此前手维护 4 条，漏了查找/替换/加粗/斜体/链接/
+// 缩进/续行。新增键位只改这张表。
+inline std::string markdownShortcutHelp() {
+    const std::string mod = core::platform_info::shortcutModifierLabel();
+    std::string s = "快捷键：";
+    s += mod + "+Shift+P 切换视图、";
+    s += mod + "+N 新建笔记、";
+    s += mod + "+S 保存、";
+    s += mod + "+F 查找、";
+    s += mod + "+H 替换、";
+    s += mod + "+B 加粗、";
+    s += mod + "+I 斜体、";
+    s += mod + "+K 链接、";
+    s += "Tab/Shift+Tab 缩进、";
+    s += "Enter 续列表、";
+    // bug622 P2：清单漂移补齐——实时态撤销/重做与预览选区复制此前漏列。
+    s += mod + "+Z 撤销、" + mod + "+Y 重做、";
+    s += mod + "+C 复制选区（预览态）、";
+    s += "Esc 关浮层";
+    return s;
+}
+
 } // namespace
 
 // 测试缝实现（声明与理由见 markdown_module_test_seam.h）。唯一消费方是
@@ -286,16 +309,13 @@ void MarkdownModule::compose(eui::Ui& ui, const eui::Screen& screen)  {
     // 公式同源不漂移）。
     // bounds 取窗口口径：右限 = screen.width - pad - 560 - 12，气泡 560 宽
     // clamp 右贴后指针尖（anchorX - tooltipX）恰落按钮中心正下方；y 向
-    // topLimit 44 把气泡钉页头正下。面板宽 560——本句 4 组快捷键（约 19 全角
-    // + 37 ASCII，估宽 ≈505px）远长于 claude 的 15 字档（320），tooltip 默认
-    // 86-112 是 barchart 短标签档必截断。
+    // topLimit 44 把气泡钉页头正下。面板宽 560——快捷键清单 11 条（约 60 全角
+    // + 60 ASCII，估宽 ≈810px）远长于 claude 的 15 字档（320），tooltip 默认
+    // 86-112 是 barchart 短标签档必截断；文本 wrap 会折行，故 560 宽仍需要。
     components::tooltip(ui, "md.help.icon.tooltip")
         .theme(componentTheme)
         .source("md.help.icon.bg")
-        .value("快捷键：" + core::platform_info::shortcutModifierLabel() +
-               "+Shift+P 切换视图、" + core::platform_info::shortcutModifierLabel() +
-               "+N 新建笔记、" + core::platform_info::shortcutModifierLabel() +
-               "+S 保存、Esc 关浮层")
+        .value(markdownShortcutHelp())
         .anchor(pad + contentW - headerLayout(contentW, t).actionsInnerW + 12.0f,
                 ui_kit::density::headerH() * 0.5f)
         .bounds(screen.width - pad, screen.height)

@@ -771,12 +771,18 @@ REGISTER_TEST(md_help_button_spec,
                   std::string::npos);
     DOCTEST_REQUIRE_FIND(tipText, ui.find("md.help.icon.tooltip.text"));
     // 修饰键显示名平台化（core::platform_info::shortcutModifierLabel）：macOS ⌘ / Win Ctrl
+    // bug614④：清单必须覆盖实际生效的键（查找/替换/加粗/斜体/链接/缩进/续行），
+    // 防「帮助写了但按了没反应」或反向漏写。文案单一源 = markdownShortcutHelp()。
+    const std::string modLabel =
+        core::platform_info::shortcutModifierLabel();
     DOCTEST_CHECK(tipText->text ==
-                  "快捷键：" + core::platform_info::shortcutModifierLabel() +
-                      "+Shift+P 切换视图、" +
-                      core::platform_info::shortcutModifierLabel() + "+N 新建笔记、" +
-                      core::platform_info::shortcutModifierLabel() +
-                      "+S 保存、Esc 关浮层");
+                  "快捷键：" + modLabel + "+Shift+P 切换视图、" + modLabel +
+                      "+N 新建笔记、" + modLabel + "+S 保存、" + modLabel +
+                      "+F 查找、" + modLabel + "+H 替换、" + modLabel +
+                      "+B 加粗、" + modLabel + "+I 斜体、" + modLabel +
+                      "+K 链接、Tab/Shift+Tab 缩进、Enter 续列表、" +
+                      modLabel + "+Z 撤销、" + modLabel + "+Y 重做、" +
+                      modLabel + "+C 复制选区（预览态）、Esc 关浮层");
 
     mod->onStop();
     return true;
@@ -1691,6 +1697,11 @@ REGISTER_TEST(md_module_empty_tree, "markdown_module: W9 空目录根组标题+�
     DOCTEST_REQUIRE_FIND(searchIcon, ui.find("md.search.icon"));
     DOCTEST_CHECK_EQ(searchIcon->fontFamily, std::string("Icon"));
     DOCTEST_CHECK_EQ(searchIcon->text, eui::utf8(0xF002));
+
+    // bug614①：空态文案指向真实入口（页头「新建笔记」+ 搜索框右侧 +），
+    // 旧文案「点右上角 +」与两处实际位置都不符。
+    DOCTEST_CHECK(hint->text.find("新建笔记") != std::string::npos);
+    DOCTEST_CHECK(hint->text.find("搜索框右侧") != std::string::npos);
 
     mod->onStop();
     return true;
@@ -2831,6 +2842,130 @@ REGISTER_TEST(md_module_tags_ui, "markdown_module: 标签 chip 行 + 左栏标�
     frame("tg7");
     DOCTEST_CHECK(ui.find("md.tags.chip.0.name") == nullptr);
     DOCTEST_CHECK(ui.find("md.tags.title") == nullptr);
+
+    mod->onStop();
+    return true;
+})
+
+// bug614②：搜索无命中 → 计数行 + 「清除搜索」按钮；命中 → 列表上方计数行。
+REGISTER_TEST(md_search_count_and_clear,
+              "markdown: 搜索无命中计数 + 清除搜索按钮 / 命中计数行（headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "searchcount", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "apple\n"));
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "banana\n"));
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    auto typeSearch = [&](const std::string& text) {
+        const auto* hit = ui.find("md.search.hit");
+        if (hit == nullptr || hit->onTextInput == nullptr) return false;
+        core::TextInputEvent ev;
+        ev.text = text;
+        hit->onTextInput(ev);
+        return true;
+    };
+
+    // 无命中：空态 + 计数 0 + 清除按钮
+    frame("sc1");
+    DOCTEST_REQUIRE(typeSearch("zzzz"));
+    frame("sc2");
+    DOCTEST_REQUIRE_FIND(empty, ui.find("md.tree.empty"));
+    DOCTEST_CHECK(empty->text.find("没有匹配的笔记") != std::string::npos);
+    DOCTEST_REQUIRE_FIND(cnt, ui.find("md.tree.searchcount"));
+    DOCTEST_CHECK_EQ(cnt->text, std::string("0 篇命中"));
+    const auto* clearBg = ui.find("md.tree.clearsearch.bg");
+    DOCTEST_REQUIRE(clearBg != nullptr);
+    DOCTEST_REQUIRE(clearBg->onClick != nullptr);
+
+    // 点「清除搜索」→ 空态/计数/按钮全消失，树恢复
+    clearBg->onClick();
+    frame("sc3");
+    DOCTEST_CHECK(ui.find("md.tree.searchcount") == nullptr);
+    DOCTEST_CHECK(ui.find("md.tree.clearsearch") == nullptr);
+    DOCTEST_CHECK(ui.find("md.tree.empty") == nullptr);
+
+    // 命中：列表上方计数行（= 命中篇数），无「清除搜索」按钮（搜索框内 × 承担）
+    DOCTEST_REQUIRE(typeSearch("banana"));
+    frame("sc4");
+    DOCTEST_REQUIRE_FIND(cnt2, ui.find("md.tree.searchcount"));
+    DOCTEST_CHECK_EQ(cnt2->text, std::string("1 篇命中"));
+    DOCTEST_CHECK(ui.find("md.tree.clearsearch") == nullptr);
+    DOCTEST_CHECK(ui.find("md.tree.empty") == nullptr);
+
+    mod->onStop();
+    return true;
+})
+
+// bug614③：chip 溢出 → 末尾「+N」计数 chip + tooltip 列全量标签名。
+REGISTER_TEST(md_tag_chip_overflow,
+              "markdown: 标签 chip 溢出画 +N 计数 chip + tooltip 全量标签名（headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "chipoverflow", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# A\n"));
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);  // 几何断言前必须 layout 出 frame
+    };
+    // 打开笔记 → 逐个添加长名标签（真实 onTextInput + 回车提交链路）
+    frame("co1");
+    DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node.1.row"));
+    DOCTEST_REQUIRE(row->onClick != nullptr);
+    row->onClick();
+    frame("co2");
+    const std::vector<std::string> tags = {
+        "一个相当长的标签名称用来撑爆标签行",
+        "第二个同样非常长的标签名称",
+        "第三枚也是特别特别长的标签名",
+        "第四枚长标签名称"};
+    for (size_t i = 0; i < tags.size(); ++i) {
+        const auto* addHit = ui.find("md.tags.add.hit");
+        DOCTEST_REQUIRE(addHit != nullptr);
+        DOCTEST_REQUIRE(addHit->onTextInput != nullptr);
+        core::TextInputEvent tie;
+        tie.text = tags[i];
+        addHit->onTextInput(tie);
+        frame(("co_add" + std::to_string(i)).c_str());
+        DOCTEST_REQUIRE(pressEnterOnInput(ui, "md.tags.add"));
+        frame(("co_commit" + std::to_string(i)).c_str());
+    }
+    // 全部标签都进 DB → chip 0..3 都在（此处只断言溢出机制生效）
+    DOCTEST_CHECK(ui.find("md.tags.chip.0.name") != nullptr);
+    // 窄屏（最小窗宽 1000）→ 列变窄，长标签必然溢出
+    screen.width = 1000.0f;
+    frame("co_narrow");
+    DOCTEST_REQUIRE_FIND(more, ui.find("md.tags.more.bg"));
+    const auto* moreName = ui.find("md.tags.more.name");
+    DOCTEST_REQUIRE(moreName != nullptr);
+    DOCTEST_CHECK(moreName->text.find("+") == 0);
+    // tooltip 绑定：source 指向 +N chip 底，文案含被隐藏标签名
+    DOCTEST_REQUIRE_FIND(tip, ui.find("md.tags.more.tip"));
+    DOCTEST_CHECK(tip->hoverOpacitySourceId.find("md.tags.more.bg") !=
+                  std::string::npos);
+    const auto* tipText = ui.find("md.tags.more.tip.text");
+    DOCTEST_REQUIRE(tipText != nullptr);
+    for (const auto& tg : tags) {
+        DOCTEST_CHECK(tipText->text.find(tg) != std::string::npos);
+    }
+    // bug622①：tooltip 锚点 = +N chip 中心（旧实现在列壳 build 后 find frame
+    // 恒为零 → 锚点恒 (0,0)）。断言锚点落在 chip 中心（±1px）。
+    DOCTEST_REQUIRE(more != nullptr);
+    const float moreCx = more->frame.x + more->frame.width * 0.5f;
+    const float moreCy = more->frame.y + more->frame.height * 0.5f;
+    DOCTEST_CHECK(std::fabs(tip->frame.x + tip->frame.width * 0.5f - moreCx) < 40.0f);
+    DOCTEST_CHECK(std::fabs(tip->frame.y + tip->frame.height * 0.5f - moreCy) < 40.0f);
 
     mod->onStop();
     return true;

@@ -357,6 +357,17 @@ inline float estimateTextWidth(const std::string& s, float fontSize) {
     return w;
 }
 
+
+// 标签串（chip 溢出 tooltip 文案）：全部标签名以「、」连接。
+inline std::string joinTagNames(const std::vector<std::string>& tags) {
+    std::string out;
+    for (size_t i = 0; i < tags.size(); ++i) {
+        if (i > 0) out += "、";
+        out += tags[i];
+    }
+    return out;
+}
+
 // 剥掉字符串尾部不完整的 UTF-8 序列（前导字节 + 不足的续字节）。
 // 前置：s 尾部只可能缺"续字节数"（pop_back 逐字节剥），不存在非法中间态。
 inline void stripPartialUtf8Tail(std::string& s) {
@@ -700,7 +711,8 @@ private:
             // 顶距对齐 kTextColumnInsetX：8 顶距 + 24 chip 行 + 8 间距 = 40。
             // 与面包屑同排共存：可用宽让出面包屑区（8 间隔）。
             drawTagBar(ui, colX, topInset + kTextColumnInsetX,
-                        std::max(0.0f, colW - crumbW - 8.0f), t, componentTheme);
+                        std::max(0.0f, colW - crumbW - 8.0f), t, componentTheme,
+                        midW, bodyH);
             const float colY = topInset + 40.0f;
             const float colH =
                 std::max(0.0f, bodyH - colY - kStatusBarH - kTextColumnInsetX);
@@ -709,6 +721,9 @@ private:
 
             drawStatusBar(ui, 0.0f, bodyH - kStatusBarH, midW, t, componentTheme);
         }).build();
+        // bug614③：chip 溢出计数 chip 的 hover 提示由 drawTagBar 在绘制处直报
+        // 坐标构建（compose 期 ui.find 读 frame 恒为零，见该函数）。
+
     }
 
     // 中栏：编辑器（真实读 / 写文件）
@@ -733,7 +748,9 @@ private:
     //（几何表 / 预览 contentKey / 状态栏）以 rev 为键跨帧复用，省 O(doc) 重算。
     void setEditorText(const std::string& v) ;
 
-    // 标签 chip 行（显示 + × 删除）+ 内置添加输入（回车提交）。溢出直接截断。
+    // 标签 chip 行（显示 + × 删除）+ 内置添加输入（回车提交）。装不下的 chip 不画，
+    // 改在末尾画「+N」计数 chip（hover tooltip 列全量标签名）——静默隐藏会让用户
+    // 以为标签丢了。
     // W8：标签添加从红点加号改为输入框内置（§3.3.4），移除独立 addbtn 按钮。
     // chip 样式：浅灰底 + 标签绿字（wechat 令牌）。y 由调用方给（池128：随 tab 带压顶下移）。
     void drawTagBar(eui::Ui& ui,
@@ -741,7 +758,15 @@ private:
                     float y,
                     float w,
                     const core::theme::Tokens& t,
-                    const components::theme::ThemeColorTokens& componentTheme) ;
+                    const components::theme::ThemeColorTokens& componentTheme,
+                    float tipBoundsW,
+                    float tipBoundsH) ;
+    // 根作用域构建（与 drawTagBar 的调用点同作用域）：chip 溢出计数提示。
+    // tooltip 是 in-flow 元素，画进 chip 行闭包会占槽位把正文下压（bug149）。
+    void drawTagOverflowTip(eui::Ui& ui, const std::string& joined,
+                            float anchorX, float anchorY, float boundsW,
+                            float boundsH,
+                            const components::theme::ThemeColorTokens& ct) ;
 
     // 底部状态栏（§3.3.4）：12px 浅灰右对齐，字数 + 保存状态；右端字号步进
     //（need161 A-/A+，复用 settings editorFontSize 键与 core::theme 通道）。
@@ -1221,6 +1246,9 @@ private:
     std::unique_ptr<MarkdownViewStateStore> viewStore_;
     std::vector<NoteMeta> notes_;      // 当前展示（全部或搜索结果）
     std::string searchQuery_;          // 搜索框内容
+    // bug614②：搜索命中计数（-1 = 非搜索态；>=0 = 命中篇数，0 = 无命中）。
+    // 刷新链路唯一写点 refreshList（含早退路径），防「计数与列表脱钩」。
+    int searchHitCount_ = -1;
     std::string currentPath_;          // 打开的笔记（POSIX 相对路径）
     // 方案 A：笔记标签页列表（会话内存态，顺序 = tab 顺序；持久化仅记 lastPath）
     std::vector<std::string> openNotes_;
@@ -1253,6 +1281,14 @@ private:
     std::chrono::steady_clock::time_point lastSaveAttemptAt_{};  // 退避计时基准
     int64_t saveBackoffMs_ = 0;        // 0 = 无退避；失败后指数增长
     std::string listError_;            // 左栏错误态（空 = 正常）
+    // 清空筛选态（搜索词 + 标签筛选）：空态「清除搜索」必须两者都清，否则
+    // 标签筛选下点按钮只清词、列表仍 0 命中。
+    void clearSearchQuery() {
+        if (searchQuery_.empty() && tagFilter_.empty()) return;
+        searchQuery_.clear();
+        tagFilter_.clear();
+        refreshList();
+    }
     bool newNoteOpen_ = false;
     // bug604：开弹窗当帧聚焦名字框，关窗复位（只发一次，不抢用户焦点）
     bool newNoteFocusSeeded_ = false;

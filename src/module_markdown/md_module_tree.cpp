@@ -439,12 +439,16 @@ void MarkdownModule::drawTreeColumn(eui::Ui& ui,
                 refreshList();
             })
             .build();
+        // bug614⑤：搜索框 40 高内的 18px 图标按行盒中线居中（原固定 y=59 在
+        // 130% 档行盒变大后偏下）。lineHeight = 40 走 scaled（同 input 行盒）。
         ui.text("md.search.icon")
-            .position(28.0f, 59.0f)
-            .size(core::theme::scaled(18.0f), core::theme::scaled(18.0f))
+            .position(28.0f, 48.0f)
+            .size(core::theme::scaled(18.0f), core::theme::scaled(40.0f))
             .icon(0xF002)  // fa-magnifying-glass
             .fontSize(core::theme::scaled(kTreeFontSize))
-            .lineHeight(core::theme::scaled(18.0f))
+            .lineHeight(core::theme::scaled(40.0f))
+            .horizontalAlign(eui::HorizontalAlign::Center)
+            .verticalAlign(eui::VerticalAlign::Center)
             .color(t.colors.textTertiary)
             .build();
         // 清空按钮（补充项 §3.2.4）：搜索非空时显示「×」，点击清空。
@@ -454,10 +458,7 @@ void MarkdownModule::drawTreeColumn(eui::Ui& ui,
                 .size(28.0f, 40.0f)
                 .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
                 .hoverColor(t.colors.hover)
-                .onClick([this] {
-                    searchQuery_.clear();
-                    refreshList();
-                })
+                .onClick([this] { clearSearchQuery(); })
                 .build();
             ui.text("md.search.clear.icon")
                 .position(16.0f + searchW - 28.0f, 48.0f)
@@ -591,7 +592,9 @@ void MarkdownModule::drawTreeColumn(eui::Ui& ui,
                     ui.text("md.tree.empty")
                         .position(36.0f, listY + 40.0f)
                         .size(sideW - 48.0f, core::theme::scaled(40.0f))
-                        .text("还没有笔记\n点右上角 + 开始")
+                        // bug614①：入口语义对齐实际位置——「新建笔记」在页头
+                        // 右上角，+ 在搜索框右侧，旧文案「点右上角 +」两处都不对。
+                        .text("还没有笔记\n点上方「新建笔记」或搜索框右侧 + 开始")
                         .fontSize(t.sizes.fontSizeSmall)
                         .lineHeight(core::theme::scaled(18.0f))
                         .wrap()
@@ -599,20 +602,53 @@ void MarkdownModule::drawTreeColumn(eui::Ui& ui,
                         .build();
                 }
             } else {
+                // bug614②：无命中给出计数 + 「清除搜索」按钮（旧只有「没有匹配的
+                // 笔记」一句，用户不知道筛掉了几篇、也不知道怎么退出筛选）。
                 ui.text("md.tree.empty")
                     .position(16.0f, listY + 8.0f)
-                    .size(sideW - 32.0f, core::theme::scaled(40.0f))
+                    .size(sideW - 32.0f, core::theme::scaled(18.0f))
                     .text("没有匹配的笔记")
                     .fontSize(t.sizes.fontSizeSmall)
                     .lineHeight(core::theme::scaled(18.0f))
                     .wrap()
                     .color(t.colors.textTertiary)
                     .build();
+                // bug614②：命中计数 + 「清除搜索」入口
+                ui.text("md.tree.searchcount")
+                    .position(16.0f, listY + 30.0f)
+                    .size(sideW - 32.0f, core::theme::scaled(16.0f))
+                    .text(std::to_string(searchHitCount_) + " 篇命中")
+                    .fontSize(core::theme::scaled(10.0f))
+                    .lineHeight(core::theme::scaled(16.0f))
+                    .color(t.colors.textTertiary)
+                    .build();
+                components::button(ui, "md.tree.clearsearch")
+                    .position(16.0f, listY + 52.0f)
+                    .size(88.0f, 28.0f)
+                    .text("清除搜索")
+                    .fontSize(t.sizes.fontSizeSmall)
+                    .theme(componentTheme, components::ButtonVariant::Ghost)
+                    .textColor(t.colors.textSecondary)
+                    .radius(t.sizes.radiusSmall)
+                    .onClick([this] { clearSearchQuery(); })
+                    .build();
             }
         } else if (!searchQuery_.empty()) {
             drawNoteList(ui, listY, listH, sideW, t, componentTheme);
         } else {
             drawTreeList(ui, listY, listH, sideW, t, componentTheme);
+        }
+        // bug614②：命中态在列表上方标一行「N 篇命中」（不占列表高度）。
+        // 无命中态的计数与「清除搜索」按钮画在空态里（见上）。
+        if (!searchQuery_.empty() && !notes_.empty() && listError_.empty()) {
+            ui.text("md.tree.searchcount")
+                .position(16.0f, listY - 18.0f)
+                .size(sideW - 32.0f, core::theme::scaled(14.0f))
+                .text(std::to_string(searchHitCount_) + " 篇命中")
+                .fontSize(core::theme::scaled(10.0f))
+                .lineHeight(core::theme::scaled(14.0f))
+                .color(t.colors.textTertiary)
+                .build();
         }
         // +笔记/+文件夹 已上移到搜索框右侧（见上方），底部不再有按钮。
     }).build();
@@ -868,6 +904,7 @@ void MarkdownModule::refreshList() {
         notes_.clear();
         allFolders_.clear();
         allTags_.clear();
+        searchHitCount_ = -1;  // 非搜索态（无服务 = 无列表）
         return;
     }
     // 磁盘全层目录实时枚举（含空目录），树据此显示空文件夹行
@@ -881,6 +918,7 @@ void MarkdownModule::refreshList() {
         showToast("笔记列表加载失败", r.errorMessage(), true);
         listError_ = r.errorMessage();
         notes_.clear();  // 不拿旧数据伪装成当前态
+        searchHitCount_ = -1;
         return;
     }
     listError_.clear();
@@ -904,6 +942,12 @@ void MarkdownModule::refreshList() {
             LOG_WARN("标签筛选失败: " + fr.errorMessage());
         }
     }
+    // bug614②：命中计数 = 列表实际条数（标签筛选后），与画出的列表同源。
+    // bug622 P1：判据 = 非筛选态（无搜索词且无标签筛选）才置 -1，否则标签筛选
+    // 下 0 命中会显示「-1 篇命中」。
+    searchHitCount_ = (searchQuery_.empty() && tagFilter_.empty())
+                          ? -1
+                          : static_cast<int>(notes_.size());
     refreshTags();
 }
 

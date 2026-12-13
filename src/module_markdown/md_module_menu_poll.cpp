@@ -9,6 +9,7 @@
 #include <ui_kit/dialog_shell.h>  // bug165：新建笔记弹窗迁标准壳（need156）
 #include <core/window/window_backend.h>  // bug547：预览复制 setClipboardText
 
+#include <iterator>  // std::distance（check-std-includes：不靠传递包含）
 #include <utility>  // std::move（check-std-includes：不靠传递包含）
 
 namespace module::markdown {

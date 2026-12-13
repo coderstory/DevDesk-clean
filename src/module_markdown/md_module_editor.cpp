@@ -273,15 +273,22 @@ void MarkdownModule::drawTagBar(eui::Ui& ui,
                 float y,
                 float w,
                 const core::theme::Tokens& t,
-                const components::theme::ThemeColorTokens& componentTheme) {
+                const components::theme::ThemeColorTokens& componentTheme,
+                float tipBoundsW,
+                float tipBoundsH) {
     const float h = 24.0f;
     const float fs = 11.0f;
     float cx = x;
+    size_t shown = 0;
     for (size_t i = 0; i < currentTags_.size(); ++i) {
         const std::string& name = currentTags_[i];
         const std::string id = "md.tags.chip." + std::to_string(i);
         const float chipW = 10.0f + estimateTextWidth(name, fs) + 26.0f;
-        if (cx + chipW > x + w) break;  // 溢出截断（见函数头注释）
+        // 留「+N」计数 chip 的位置（至少 2 个隐藏才画得下）；都放不下就停止
+        const size_t hidden = currentTags_.size() - i;
+        const float moreW = 10.0f + estimateTextWidth("+" + std::to_string(hidden), fs) + 10.0f;
+        if (cx + chipW + (hidden > 1 ? moreW + 6.0f : 0.0f) > x + w) break;
+        ++shown;
         ui.stack(id)
             .position(cx, y)
             .size(chipW, h)
@@ -326,6 +333,45 @@ void MarkdownModule::drawTagBar(eui::Ui& ui,
             .build();
         cx += chipW + 6.0f;
     }
+    // bug614③：装不下的标签不再静默消失——末尾画「+N」计数 chip，hover tooltip
+    // 列全量标签名（显示名 = 索引序，与实际标签一一对应）。
+    if (shown < currentTags_.size()) {
+        const size_t hidden = currentTags_.size() - shown;
+        const std::string label = "+" + std::to_string(hidden);
+        const float moreW = 10.0f + estimateTextWidth(label, fs) + 10.0f;
+        const std::string id = "md.tags.more";
+        // bug622①：tooltip 锚点在此绘制处直报（noteBrandTile 先例）——列壳内
+        // compose 期 ui.find 读 frame 恒为零（EUI 布局在 compose 后跑），旧实现在
+        // 列壳 build 后 find+原点换算恒得 (0,0)，气泡钉在页角。
+        const float anchorX = cx + moreW * 0.5f;
+        const float anchorY = y + h * 0.5f;
+        ui.stack(id)
+            .position(cx, y)
+            .size(moreW, h)
+            .content([&] {
+                ui.rect(id + ".bg")
+                    .size(moreW, h)
+                    .color(t.colors.hover)
+                    .hoverColor(t.colors.primarySoftBg)
+                    .radius(t.sizes.radiusSmall)
+                    .build();
+                ui.text(id + ".name")
+                    .position(0.0f, 0.0f)
+                    .size(moreW, h)
+                    .text(label)
+                    .fontSize(fs)
+                    .lineHeight(h)
+                    .horizontalAlign(eui::HorizontalAlign::Center)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.textTertiary)
+                    .build();
+            })
+            .build();
+        // tooltip 组件自身 ignoreLayout，画在列壳 stack 内不占流内槽位（bug149）。
+        drawTagOverflowTip(ui, joinTagNames(currentTags_), anchorX, anchorY,
+                           tipBoundsW, tipBoundsH, componentTheme);
+        cx += moreW + 6.0f;
+    }
     // 内置添加输入（§3.3.4：从红点加号改为输入框内置「添加标签」入口）。
     // 回车提交（onEnter 已接 commitAddTag）；移除独立 addbtn 按钮。
     const float inW = 120.0f;
@@ -343,6 +389,24 @@ void MarkdownModule::drawTagBar(eui::Ui& ui,
             .onCancel([this] { tagInput_.clear(); })
             .build();
     }
+}
+
+// bug614③：chip 溢出提示。坐标由调用方在绘制处直报（见 drawTagBar）；
+// tooltip 组件自身 ignoreLayout，画在列壳 stack 内不占槽位。
+void MarkdownModule::drawTagOverflowTip(eui::Ui& ui, const std::string& joined,
+                            float anchorX, float anchorY, float boundsW,
+                            float boundsH,
+                            const components::theme::ThemeColorTokens& ct) {
+    components::tooltip(ui, "md.tags.more.tip")
+        .theme(ct)
+        .source("md.tags.more.bg")
+        .value(joined)
+        .anchor(anchorX, anchorY)
+        .bounds(boundsW, boundsH)
+        .minWidth(120.0f)
+        .maxWidth(320.0f)
+        .zIndex(40)
+        .build();
 }
 
 void MarkdownModule::drawStatusBar(eui::Ui& ui, float x, float y, float w,
