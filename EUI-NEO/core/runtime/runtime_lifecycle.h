@@ -166,6 +166,11 @@ inline bool Runtime::update(core::window::Handle window, float deltaSeconds, flo
     }
     updateScrollMotion(deltaSeconds);
 
+    // bug#659：帧泵（onFrame/onTimer）此前只在指针/手势事件帧经 updateElementTree 推进；
+    // 纯键盘交互帧（打字/快捷键）不产生指针事件 → 依赖帧推进的计时逻辑（防抖/倒计时/
+    // 自动保存/toast 计时）键盘输入后停摆到下一次指针事件。判据统一为「有输入事件的帧」，
+    // 无输入且无动画时仍无帧可派（不进本分支）→ 不引入空转。
+    bool hasTreeEvent = false;
     std::size_t pointerIndex = 0;
     std::size_t gestureIndex = 0;
     while (pointerIndex < pointerEvents.size() || gestureIndex < gestureEvents.size()) {
@@ -189,7 +194,14 @@ inline bool Runtime::update(core::window::Handle window, float deltaSeconds, flo
         const std::string hoverTargetId = resolveHoverTarget(event, dpiScale, inputEnabled);
         const float eventDeltaSeconds = pointerIndex + 1 == pointerEvents.size() ? deltaSeconds : 0.0f;
         updateElementTree(event, eventDeltaSeconds, dpiScale, hoverTargetId);
+        lastPointerEvent_ = event;
+        hasTreeEvent = true;
         ++pointerIndex;
+    }
+    if (!hasTreeEvent && (!keyEvents.empty() || textInputEvent.hasInput())) {
+        // 合成帧沿用上一枚真实指针事件与 hover 缓存：灌默认 Move(0,0)+空 hover id 会让
+        // 所有元素 topmostHover=false → 打字期间真实悬停被清零，直到鼠标再动才恢复。
+        updateElementTree(lastPointerEvent_, deltaSeconds, dpiScale, hoverTargetCacheId_);
     }
     for (const PointerEvent& event : pointerEvents) {
         if (event.touch && (event.action == PointerAction::Release || event.action == PointerAction::Cancel)) {

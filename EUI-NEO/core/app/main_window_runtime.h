@@ -55,7 +55,10 @@ public:
             updateRequested ||
             frameWakeRequested ||
             runner_.anyAnimating(childAnimating()) ||
-            core::hasPendingPointerInput(window, readMetrics().pointerScale);
+            // bug#659：键盘/文本输入同样要唤醒一帧——否则纯打字期无指针事件，帧泵停摆。
+            core::hasPendingPointerInput(window, readMetrics().pointerScale) ||
+            core::hasPendingKeyInput(window) ||
+            core::hasPendingTextInput(window);
         while (frameRequested) {
             const double remaining = runner_.nextFrameTime - core::window::timeSeconds();
             if (remaining <= 0.0) {

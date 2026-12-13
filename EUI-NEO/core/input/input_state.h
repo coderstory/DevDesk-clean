@@ -467,7 +467,17 @@ inline bool hasPendingPointerInput(window::Handle window, float = 1.0f) {
     const auto state = detail::pointerStates().find(window);
     return state != detail::pointerStates().end() && !state->second.events.empty();
 }
+inline bool hasPendingKeyInput(window::Handle window) {
+    const auto iterator = detail::inputQueues().find(window);
+    return iterator != detail::inputQueues().end() && !iterator->second.keys.empty();
+}
 
+inline bool hasPendingTextInput(window::Handle window) {
+    const auto iterator = detail::inputQueues().find(window);
+    return iterator != detail::inputQueues().end() &&
+           (!iterator->second.text.empty() || !iterator->second.pasteText.empty() ||
+            iterator->second.compositionChanged);
+}
 inline void releaseInputQueue(window::Handle window) {
     window::uninstallInputCallbacks(window);
     detail::inputQueues().erase(window);

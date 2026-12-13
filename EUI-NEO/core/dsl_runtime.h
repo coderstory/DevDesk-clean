@@ -316,6 +316,7 @@ private:
     bool previousFrameAnimating_ = false;
     bool hoverTargetCacheValid_ = false;
     PointerEvent hoverTargetCacheEvent_;
+    PointerEvent lastPointerEvent_;
     float hoverTargetCacheDpiScale_ = 0.0f;
     std::string hoverTargetCacheId_;
     std::string gestureTargetId_;

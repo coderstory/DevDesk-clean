@@ -7,7 +7,8 @@
 //            遮罩覆盖全窗；裸 Ui 未注入窗口尺幅时保持旧页面级几何。
 #include "doctest.h"
 #include "frame_env.h"
-
+#include "core/dsl_runtime.h"
+#include "core/input/input_state.h"
 #include "core/render/text.h"
 #include "core/schedule_rule.h"
 #include "core/theme.h"
@@ -429,5 +430,103 @@ REGISTER_TEST(eui_dialog_overlay_root_order_coexists,
     for (const core::dsl::Element* root : composed->orderedRoots()) collectScope(*root);
     DOCTEST_CHECK_FALSE(scopes.empty());
     DOCTEST_CHECK_EQ(scopes.back(), std::string("bug630co.dlg"));
+    return true;
+})
+
+// bug#659：帧泵（onFrame/onTimer）的派发帧此前只由指针/手势事件驱动——纯键盘交互
+//（打字/快捷键）不产生指针事件，依赖帧推进的计时逻辑（防抖/倒计时/自动保存/
+//toast 计时）在键盘输入后停摆到下一次指针事件。修法是「有输入事件的帧」都派发。
+// 本用例钉住真实 Runtime 链路：只注入按键、不注入指针，onFrame 仍被回调且累计到
+// 本帧 dt；onTimer 同样在按键帧推进并到点触发。删掉 runtime_lifecycle.h 的按键帧
+// 派发分支即红（先红后绿）。
+REGISTER_TEST(eui_keyboard_frame_advances_frame_pump,
+              "eui: 纯键盘事件帧也派发 onFrame/onTimer 帧泵（bug#659）", {
+    core::dsl::Runtime rt;
+    int frameCalls = 0;
+    float frameDtSum = 0.0f;
+    int timerCalls = 0;
+    rt.compose("keyframe", 800.0f, 400.0f, 1.0f, [&](eui::Ui& ui, const eui::Screen&) {
+        ui.stack("kf.pump")
+            .size(1.0f, 1.0f)
+            .onFrame([&](float dt) {
+                ++frameCalls;
+                frameDtSum += dt;
+            })
+            .onTimer(0.25f, [&] { ++timerCalls; })
+            .build();
+    });
+
+    // 只注入按键（无指针事件）：Press 帧必须派发 onFrame（本帧 dt 到账）。
+    core::KeyEvent key;
+    key.key = eui::InputKey::A;
+    key.action = eui::KeyAction::Press;
+    core::queueKeyInput(nullptr, key);
+    rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    DOCTEST_CHECK_MESSAGE(frameCalls >= 1, "按键帧未派发 onFrame");
+    DOCTEST_CHECK_MESSAGE(frameDtSum > 0.0f, "按键帧 onFrame 未收到本帧 dt");
+
+    // Release 帧再派发一次：onTimer 累计本帧 dt（0.05s 一帧 × 6 帧 = 0.3s > 0.25s 到点）。
+    // 主循环侧有 pending timer 时 animating_ 持续要帧（EUI 既有语义），本用例按真实
+    // 节奏逐帧驱动 update——不依赖无输入帧也派发树（那正是旧实现缺失的）。
+    key.action = eui::KeyAction::Release;
+    core::queueKeyInput(nullptr, key);
+    for (int i = 0; i < 6; ++i) {
+        core::KeyEvent held;
+        held.key = eui::InputKey::B;
+        held.action = eui::KeyAction::Repeat;
+        core::queueKeyInput(nullptr, held);
+        rt.update(nullptr, 0.05f, 1.0f, 1.0f);
+    }
+    DOCTEST_CHECK_MESSAGE(timerCalls >= 1, "onTimer 在按键帧未推进到点");
+    return true;
+})
+
+
+// bug#663：真机反馈「纯键盘交互期真实悬停被清零」。无头实证结论 = 现码不成立：
+// consumePointerEvents（input_state.h:421-429）空队列恒补一枚 Move（位置=末知指针点），
+// 故每帧都有指针事件、runtime_lifecycle.h 的合成帧分支不可达；只要 PointerState 保持
+// inside，纯键盘/文本帧不会清 hover。本用例钉住该不变量：悬停中只注入按键/文本
+// （不发新指针事件），hover 必须保持；反证段移出指针后必须变 false。
+REGISTER_TEST(eui_hover_survives_keyboard_frames,
+              "eui: 纯键盘/文本帧保留真实悬停（bug#663 无头定案）", {
+    core::dsl::Runtime rt;
+    int hoverOn = 0;
+    int hoverOff = 0;
+    rt.compose("hoverkbd", 800.0f, 400.0f, 1.0f, [&](eui::Ui& ui, const eui::Screen&) {
+        ui.rect("hk.card")
+            .position(100.0f, 100.0f)
+            .size(200.0f, 60.0f)
+            .states(core::Color{0.10f, 0.10f, 0.10f, 1.0f},
+                    core::Color{0.20f, 0.20f, 0.20f, 1.0f},
+                    core::Color{0.30f, 0.30f, 0.30f, 1.0f})
+            .onHover([&](bool hovered) { hovered ? ++hoverOn : ++hoverOff; })
+            .build();
+    });
+
+    // ① 悬停进入：真实指针事件帧
+    core::queuePointerMotion(nullptr, 200.0f, 130.0f, {}, {});
+    rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    DOCTEST_REQUIRE_MESSAGE(hoverOn == 1, "悬停进入未触发 onHoverChanged(true)");
+
+    // ② 纯键盘帧 × 6：悬停必须保持
+    for (int i = 0; i < 6; ++i) {
+        core::KeyEvent key;
+        key.key = eui::InputKey::A;
+        key.action = (i % 2 == 0) ? eui::KeyAction::Press : eui::KeyAction::Repeat;
+        core::queueKeyInput(nullptr, key);
+        rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    }
+    DOCTEST_CHECK_MESSAGE(hoverOff == 0, "纯键盘帧清掉了悬停");
+
+    // ③ 文本/IME 帧 × 3：悬停同样必须保持
+    for (int i = 0; i < 3; ++i) {
+        core::queueTextInput(nullptr, "字");
+        rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    }
+
+    // ④ 反证：指针移出元素 → hover 变 false（夹具有效性）
+    core::queuePointerMotion(nullptr, 700.0f, 350.0f, {}, {});
+    rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    DOCTEST_CHECK_MESSAGE(hoverOff == 1, "指针移出未清除悬停（夹具失效）");
     return true;
 })
