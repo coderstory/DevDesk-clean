@@ -44,6 +44,11 @@
       "_comment": "切「模块」tab"
     },
     {
+      "type": "wait",
+      "ms": 800,
+      "_comment": "F4（池 #651①）：切 tab 后立即截图会拍到切换前帧；补固定等待再拍"
+    },
+    {
       "type": "screenshot",
       "path": "settings-toggle.png"
     }

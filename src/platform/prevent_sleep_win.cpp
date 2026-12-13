@@ -31,4 +31,11 @@ void setPreventSleep(bool enabled) {
     state = enabled;
 }
 
+bool supported() {
+    if (detail::supportedOverrideSlot().has_value()) {
+        return *detail::supportedOverrideSlot();
+    }
+    return true;
+}
+
 }  // namespace platform::prevent_sleep

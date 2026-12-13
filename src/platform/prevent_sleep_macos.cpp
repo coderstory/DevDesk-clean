@@ -8,4 +8,11 @@ namespace platform::prevent_sleep {
 
 void setPreventSleep(bool enabled) { detail::stateSlot() = enabled; }
 
+bool supported() {
+    if (detail::supportedOverrideSlot().has_value()) {
+        return *detail::supportedOverrideSlot();
+    }
+    return false;
+}
+
 }  // namespace platform::prevent_sleep

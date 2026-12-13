@@ -60,6 +60,19 @@ int logLevelIndex(const std::string& level) {
 // 字号行右侧实时百分比文本盒宽（"130%" fs(13) ≈ 33px，余量防手滑拖出四位数）
 constexpr float kFontScalePctLabelW = 44.0f;
 
+// 端口输入框聚焦 = 全选既有值（池 #652③）：96px 窄框里光标处插入会追加出混值
+//（"8931" 聚焦后打 "9" → "89319"），全选后敲键即替换。EUI input 无
+// selectOnFocus 开关（EUI-NEO 禁碰），经 onFocus 回调直接写 InputState 选区：
+// 回调由 Runtime::setFocusedId 在帧内调用，&ui 是 Runtime 成员（跨帧稳定）。
+void selectPortInputOnFocus(eui::Ui& ui, const std::string& inputId) {
+    using InputState = components::input_detail::InputModel::InputState;
+    auto& st = ui.state<InputState>(inputId);
+    st.selectionStart = 0;
+    st.selectionEnd = static_cast<int>(st.text.size());
+    st.cursor = st.selectionEnd;
+    st.horizontalScroll = 0.0f;
+}
+
 // 卡内标题 / 描述行 helper：左缩进 28、字体与颜色在所有调用点一致；标题字重 600。
 // ⚠️ 入参 y / h / lineHeight 一律是**未缩放字面基准**：本 helper 内部统一走 roundFs
 // （= round(基准 × fontScale)）派生，调用点传 t.sizes.fontSize* 会双乘。
@@ -534,12 +547,15 @@ void drawEditorFontCard(const CardDrawArgs& args) {
             toggleRow(".homeanim", "留白动画", "点阵波纹 + 打字机组合动效；关闭恢复静态",
                       row3Y, in.cfg.homeAnimEnabled,
                       [f = a.applyHomeAnimEnabled](bool v) { f(v); });
-            // 行 5：防系统休眠（need575）：仅 Windows 真实生效，mac 显示 no-op——
-            // 描述标注平台边界，不做行隐藏（need578 滑杆行插入后本行顺移至行 5，
-            // 行底 242 + 16 下边距 ≤ 279，预算取舍见 kEditorFontCardHeight 注释）
-            toggleRow(".sleep", "防止系统休眠", "阻止系统自动休眠（仅 Windows 生效）",
-                      row3Y + rowH + roundFs(6.0f), in.cfg.preventSleepEnabled,
-                      [f = a.applyPreventSleepEnabled](bool v) { f(v); });
+            // 行 5：防系统休眠（need575）：仅 Windows 真实生效——不支持平台整行
+            //不建（与开机自启动行同款策略，池 #652②），卡高不变、阴影留白。
+            if (in.preventSleepSupported) {
+                toggleRow(".sleep", "防止系统休眠",
+                          "阻止系统自动休眠（仅 Windows 生效）",
+                          row3Y + rowH + roundFs(6.0f),
+                          in.cfg.preventSleepEnabled,
+                          [f = a.applyPreventSleepEnabled](bool v) { f(v); });
+            }
         })
         .build();
 }
@@ -1038,14 +1054,24 @@ void drawMcpCard(const CardDrawArgs& args) {
                         .onEnter([f = a.applyMcpPort] { f(); })
                         // Esc = 丢弃草稿（回落已应用端口，不触发提交）
                         .onCancel([f = a.discardMcpPortDraft] { f(); })
+                        // 聚焦 = 全选既有值（池 #652③）
+                        .onFocus([&ui, inputId = id + ".port.input"](bool focused) {
+                            if (focused) selectPortInputOnFocus(ui, inputId);
+                        })
                         .build();
                     components::button(ui, id + ".port.apply")
                         .position(applyX, ctrlY)
                         .size(kPortApplyW, inputH)
                         .text("应用")
                         .fontSize(fs(13.0f))
-                        .theme(compTheme, /*primary=*/true)
+                        // D5：与代理端口「应用」同档（主按钮同视口唯一=github 卡
+                        //「立即同步」）——同职能不得双视觉权重（池 #652①）。
+                        .theme(compTheme, /*primary=*/false)
+                        .colors(t.colors.surfaceElevated, t.colors.hover,
+                                t.colors.active)
+                        .textColor(t.colors.textPrimary)
                         .radius(t.sizes.radiusSmall)
+                        .border(1.0f, t.colors.borderDefault)
                         .onClick([f = a.applyMcpPort] { f(); })
                         .build();
                     // 说明列兼反馈位：红字错误 / 三级「端口未变化」，直接由卡片状态渲染

@@ -3,7 +3,8 @@
 //  不阻息屏，关闭 = ES_CONTINUOUS 恢复默认；_macos = no-op，电源管理留给系统
 //  与用户——需求仅 Windows 生效）。
 // 消费方：设置-通用「防止系统休眠」开关（need575，拨动即时生效）+
-// main.cpp 启动按 cfg 应用一次。
+// main.cpp 启动按 cfg 应用一次。设置页经 supported() 决定该行整行是否建
+//（池 #652②：不支持的平台不给一个点了也没用的开关）。
 #pragma once
 
 #include <optional>
@@ -15,6 +16,10 @@ namespace platform::prevent_sleep {
 //（SetThreadExecutionState 是线程级连续请求）。失败不记状态——同值下次仍会
 // 真下发，不自欺已生效。
 void setPreventSleep(bool enabled);
+
+// 平台能力：Windows 真实生效；macOS / 其他 POSIX 恒 false（no-op 实现）。
+// 设置页据此整行不建（与 autostart 行同款策略，UAT6 家族）。
+bool supported();
 
 // 当前已下发的请求态（nullopt = 从未成功下发）。生产代码不读；单测经它断言
 //「设置 apply 回调 / 启动应用 → 本接口」调用链（状态断言，全平台可测）。
@@ -31,6 +36,21 @@ inline std::optional<bool>& stateSlot() {
     return slot;
 }
 }  // namespace detail
+
+// ── 测试缝（同 reduced_motion::overrideSlot 手法）─────────────────────────
+// supported() 在单测里不可控（CI 机器平台固定）：override 只供测试钉住；
+// 生产路径不设置 = 走真实平台实现。
+namespace detail {
+inline std::optional<bool>& supportedOverrideSlot() {
+    static std::optional<bool> slot;
+    return slot;
+}
+}  // namespace detail
+
+inline void setSupportedOverride(std::optional<bool> v) {
+    detail::supportedOverrideSlot() = v;
+}
+inline void clearSupportedOverride() { detail::supportedOverrideSlot().reset(); }
 
 inline std::optional<bool> preventSleepRequested() {
     return detail::stateSlot();

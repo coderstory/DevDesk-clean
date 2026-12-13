@@ -511,13 +511,15 @@ REGISTER_TEST(mcp_card_port_feedback_four_states_and_persist_gate,
     clickApply("mcp_fb_a4");
     DOCTEST_CHECK(feedbackText("mcp_fb_v4").find("端口未变化") != std::string::npos);
     DOCTEST_CHECK_EQ(store.load().mcpPort, 8931);
-    // ⑤ 合法且变化 → 落库 + 反馈清空 + 桥 applyPort 收到新端口
+    // ⑤ 合法且变化 → 落库 + 反馈位显式确认（池 #652④：旧断「反馈清空」已随
+    // 「成功静默=无确认」修复作废）+ 桥 applyPort 收到新端口
     app::mcp::setHandlers(&mcpRecStart, &mcpRecStop, &mcpRecApplyPort,
                           &mcpRecStatus);
     g_mcpBridge.running = true;  // 运行中改端口 = 桥内重启
     typeDraft("mcp_fb_t5", "9000");
     clickApply("mcp_fb_a5");
-    DOCTEST_CHECK(feedbackText("mcp_fb_v5").empty());
+    DOCTEST_CHECK(feedbackText("mcp_fb_v5").find("已保存并重启，端口 9000") !=
+                  std::string::npos);
     DOCTEST_CHECK_EQ(store.load().mcpPort, 9000);
     DOCTEST_CHECK_EQ(g_mcpBridge.applyCalls, 1);
     DOCTEST_CHECK_EQ(g_mcpBridge.lastApplyPort, 9000);

@@ -41,6 +41,10 @@ struct SettingsCardsIn {
     bool autostartSupported = true;
     bool autostartRegistered = false;
 
+    // 防止系统休眠（need575）：仅 Windows 真实生效 → 平台不支持时整行不建
+    //（与开机自启动行同款策略，池 #652②：不显示点了也没用的开关）
+    bool preventSleepSupported = true;
+
     // GitHub Sync 快照
     bool githubSyncEnabled = false;
     std::string githubSyncRepoUrl;

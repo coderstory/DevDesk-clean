@@ -4094,6 +4094,28 @@ REGISTER_TEST(settings_editor_card_toggle_rows,
                       nullptr);  // 动态背景行不受影响（152 迁入本卡，POSIX 行 1 位）
     }
 
+    // 池 #652②：防休眠行平台门控——不支持平台整行不建（与自启动行同款策略）
+    {
+        ms::SettingsConfig cfg;
+        cfg.preventSleepEnabled = true;
+        std::string draft;
+        std::vector<std::string> tail;
+        ms::SettingsCardsIn in{cfg, draft, tail};
+        in.autostartSupported = true;
+        in.preventSleepSupported = false;
+        ms::SettingsCardActions a;
+        eui::Ui ui;
+        ui.begin("sleepnosupport");
+        ms::CardDrawArgs args{ui, "settings.card.editor", 416.0f,
+                              ms::roundFs(ms::kEditorFontCardHeight),
+                              ::core::theme::current(), 0.0f, 1000.0f, in, a};
+        ms::drawEditorFontCard(args);
+        ui.end();
+        DOCTEST_CHECK(ui.find("settings.card.editor.sleep.sw.track") == nullptr);
+        DOCTEST_CHECK(ui.find("settings.card.editor.sleep.label") == nullptr);
+        DOCTEST_CHECK(ui.find("settings.card.editor.homeanim.sw.track") != nullptr);
+    }
+
     // cfg 驱动 checked（防休眠行）：cfg 开 → 首次点击回调送 false（关方向）
     {
         ms::SettingsConfig cfg;
@@ -4254,6 +4276,10 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
               "settings: 防系统休眠生效链——点开关 → platform 请求态 + cfg 落库同步翻转", {
     namespace ms = module::settings;
     platform::prevent_sleep::resetForTest();
+    // supported() 平台门控：mac（本机）恒 false → 行整行不建，用例找不到 track。
+    // 经测试缝强制走 Windows 档（同 reduced_motion override 口径），行即可建、
+    // 接线可断言；尾步必须清 override（进程级单例，不污染后续用例）。
+    platform::prevent_sleep::setSupportedOverride(true);
     test_support::TestEnv env(kCfgPrefix, "sleepchain", true);
     test_support::ScopedConfigPath cfgEnv(
         test_support::tempConfigFile(kCfgPrefix, "sleepchain_cfg"));
@@ -4297,6 +4323,7 @@ REGISTER_TEST(settings_prevent_sleep_apply_chain,
         mod->onStop();
     }
     platform::prevent_sleep::resetForTest();
+    platform::prevent_sleep::clearSupportedOverride();
     return true;
 })
 
@@ -5668,5 +5695,42 @@ REGISTER_TEST(settings_backup_label_box_fits_text,
     DOCTEST_CHECK(std::fabs(label->frame.height - ms::roundFs(28.0f)) < 0.5f);
     DOCTEST_CHECK(label->verticalAlign == core::VerticalAlign::Center);
     DOCTEST_CHECK_FALSE(label->clip);
+    return true;
+})
+
+// bug#648（P0）：persist 失败零提示——磁盘满/权限坏时静默 = 用户以为已保存，
+// 重启回退旧值。走「库未就绪」文档语义注入真实失败（TestEnv 不注册 appDatabase
+// → appDatabase() 为 null → SettingsStore::save 按契约返回 fail），断言失败后
+// toast 弹出、标题「设置保存失败」、原因透传。
+REGISTER_TEST(settings_persist_failure_toast,
+              "settings: persist 失败走 toast（库未就绪注入真实失败，bug#648）", {
+    namespace ms = module::settings;
+    // TestEnv 第三参缺省 false = 不注册 appDatabase——null 库即 save 的失败注入面。
+    test_support::TestEnv env(kCfgPrefix, "persistfail");
+
+    eui::Screen screen = test_support::screen1600();
+    auto mod = test_support::startModule(create_settings_module);
+    DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, ms::kTabModules));
+    eui::Ui ui;
+    ui.begin("pf_before");
+    mod->compose(ui, screen);
+    ui.end();
+    // bug246 同款驱动：开关锚 = 模块 id，点击真走 applyModuleEnabled → persist
+    const auto* track = ui.find("settings.card.modules.sw.terminal.track");
+    DOCTEST_REQUIRE(track != nullptr);
+    DOCTEST_REQUIRE(track->onClick != nullptr);
+    track->onClick();
+
+    eui::Ui ui2;
+    ui2.begin("pf_after");
+    mod->compose(ui2, screen);
+    ui2.end();
+    DOCTEST_REQUIRE_FIND(toast, ui2.find("settings.toast"));
+    DOCTEST_CHECK_EQ(toast->opacity, 1.0f);
+    DOCTEST_REQUIRE_FIND(toastTitle, ui2.find("settings.toast.title"));
+    DOCTEST_CHECK(toastTitle->text.find("设置保存失败") != std::string::npos);
+    DOCTEST_REQUIRE_FIND(toastBody, ui2.find("settings.toast.message"));
+    DOCTEST_CHECK(toastBody->text.find("数据库未就绪") != std::string::npos);
+    mod->onStop();
     return true;
 })

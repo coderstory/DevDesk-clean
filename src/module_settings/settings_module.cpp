@@ -48,6 +48,7 @@
 // MCP 服务桥（app 层缝，模式同 module_toggle_bridge）：设置卡只经此读状态/发指令，
 // 不 include module_mcp（module_settings 与 module_mcp 互不依赖）。
 #include "mcp_service_bridge.h"
+#include "core/router.h"  // need#597 #640①：消费 MCP 页「启动服务」payload
 
 #include <ui_kit/columns.h>
 #include <ui_kit/dialog_form.h>  // 155 批：同步说明弹窗正文（drawDialogText）
@@ -741,8 +742,11 @@ public:
         cfg_.mcpPort = port;
         persist();
         mcpPortDraft_ = std::to_string(port);   // 规范化显示（"08931" → "8931"）
-        // 成功 → 反馈位回静态提示；生效语义：运行中桥内 restart，未运行下次启动生效
-        mcpPortFeedback_.clear();
+        // 成功 → 反馈位给显式确认（池 #652④：此前成功静默 = 无确认）；生效语义：
+        // 运行中桥内 restart，未运行下次启动生效。
+        mcpPortFeedback_ = mcpRunning_ ? "已保存并重启，端口 " + std::to_string(port)
+                                        : "已保存，端口 " + std::to_string(port) +
+                                              "（服务未运行：下次启动生效）";
         mcpPortFeedbackError_ = false;
         if (mcpRunning_) {
             auto r = app::mcp::applyPort(port);
@@ -1047,6 +1051,9 @@ public:
         if (r.isFail()) {
             setStatus("配置保存失败：" + r.errorMessage(), true);
             LOG_ERROR("Settings: 配置保存失败: " + r.errorMessage());
+            // bug#648：status 无渲染面（:2284 注释），失败必须走 toast 才可见——
+            // 磁盘满/权限坏时静默 = 用户以为已保存，重启回退旧值。
+            showToast("设置保存失败", r.errorMessage(), true);
         }
     }
 
@@ -1651,6 +1658,22 @@ public:
         maybeAutoGithubSync();
         // 本地 git 探测收割/重探：非阻塞，结果驱动卡片灰字。
         maybeRefreshLocalGitProbe();
+        // need#597 #640①：MCP 页「启动服务」入口的落地页——消费 Router payload
+        //（"action:mcp_start"）启动服务；失败 toast 回执（跨页可见）。桥未装配
+        //（设置页自身不存在时）只留痕，不制造假成功。
+        if (auto* router = ::core::appRouter(); router != nullptr) {
+            if (router->consumePendingPayload(::core::PageId::Settings) ==
+                "action:mcp_start") {
+                const auto r = app::mcp::start(cfg_.mcpPort);
+                if (r.isFail()) {
+                    showToast("MCP 服务未启动", r.errorMessage(), true);
+                    LOG_ERROR("MCP 页请求启动失败: " + r.errorMessage());
+                } else {
+                    showToast("MCP 服务已启动",
+                              "127.0.0.1:" + std::to_string(cfg_.mcpPort));
+                }
+            }
+        }
         // need534：页级内边距改走平台密度档（mac 32 不变 / Windows 24 紧凑）。
         const float pad = ui_kit::density::pageInsetV();
         const float contentW = screen.width - pad * 2.0f;   // 宽 = 窗口宽 − 双侧内边距
@@ -2112,6 +2135,8 @@ private:
         in.proxyPortFeedbackError = proxyPortFeedbackError_;
         // 开机自启动（UAT6）：注册真值快照（POSIX 兜底 false → 行整行不建）
         in.autostartSupported = autostartSupported_;
+        // 防止系统休眠行：仅 Windows 真实生效 → 不支持平台整行不建（池 #652②）
+        in.preventSleepSupported = platform::prevent_sleep::supported();
         in.autostartRegistered = autostartRegistered_;
         // GitHub Sync 快照
         in.githubSyncEnabled = githubSyncCfg_.enabled;
