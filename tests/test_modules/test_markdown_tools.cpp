@@ -19,10 +19,13 @@
 #include "module_markdown/markdown_service.h"
 #include "module_markdown/markdown_tools.h"
 #include "module_mcp/mcp_tool_mirror.h"
+#include "platform/file_trash.h"
 #include "platform/json.h"
 
 #include <fstream>
 #include <system_error>
+
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -321,10 +324,105 @@ REGISTER_TEST(md_create_list_tags_delete_roundtrip,
     DOCTEST_REQUIRE(gone.isOk());
     DOCTEST_CHECK_FALSE(gone.value().isError);
     auto after = env.svc->read(std::filesystem::path("notes/m2.md"));
-    DOCTEST_CHECK(after.isFail());                           // 磁盘已删
+    DOCTEST_CHECK(after.isFail());                           // 已移出笔记目录（废纸篓口径）
     auto escape = runTool("md.delete", R"({"path":"../../etc/passwd"})");
     DOCTEST_REQUIRE(escape.isOk());
     DOCTEST_CHECK(escape.value().isError);                   // resolve 拒绝越界
+    return true;
+})
+
+// need#560 P1②：废纸篓移不走必须整体失败且磁盘/索引原样（镜像 test_wallpaper_delete
+// 注入假 mover 手法）。四档文案各自钉一条，防档位串味（失败被说成成功 / 文案张冠李戴）。
+// setTrashMoverForTest 注入缝在 markdown 侧的首批使用者。
+REGISTER_TEST(md_tools_trash_move_failure_matrix,
+              "md_tools: 移废纸篓四档失败 → 删失败 + 磁盘/索引原样 + 文案不串味", {
+    const struct Case {
+        platform::file_trash::TrashFailure failure;
+        const char* expectText;
+    } cases[] = {
+        {platform::file_trash::TrashFailure::NotFound, "文件已不存在"},
+        {platform::file_trash::TrashFailure::PermissionDenied, "没有权限移入废纸篓"},
+        {platform::file_trash::TrashFailure::TrashUnavailable, "当前平台不支持删除"},
+        {platform::file_trash::TrashFailure::Busy, "文件被占用，稍后再试"},
+    };
+    for (const auto& c : cases) {
+        ToolEnv env("trashfail");
+        DOCTEST_REQUIRE(seedNotes(*env.svc));
+        int moverCalls = 0;
+        env.svc->setTrashMoverForTest(
+            [&moverCalls, c](const std::string&) {
+                ++moverCalls;
+                return platform::file_trash::TrashOutcome{c.failure};
+            });
+
+        const auto r = env.svc->remove(std::filesystem::path("notes/a.md"));
+        DOCTEST_CHECK(r.isFail());
+        DOCTEST_CHECK_EQ(moverCalls, 1);
+        DOCTEST_CHECK(r.errorMessage().find(c.expectText) != std::string::npos);
+        // 磁盘原样 + 索引原样：移不走即整体失败，不静默丢索引（文件仍在但列表消失）
+        std::error_code ec;
+        DOCTEST_CHECK(fs::is_regular_file(env.env.dir / "notes" / "a.md", ec));
+        auto list = env.svc->listAll();
+        DOCTEST_REQUIRE(list.isOk());
+        bool stillIndexed = false;
+        for (const auto& n : list.value()) {
+            if (n.relativePath.generic_string() == "notes/a.md") stillIndexed = true;
+        }
+        DOCTEST_CHECK(stillIndexed);
+    }
+    // 第五档 None = 成功，文案必须为空（调用方只在失败档取文案）
+    DOCTEST_CHECK(module::markdown::MarkdownService::trashFailureMessage(
+                      platform::file_trash::TrashFailure::None)
+                      .empty());
+    return true;
+})
+
+// 成功档：mover 真被调用，文件从笔记目录消失（索引随之清）。
+REGISTER_TEST(md_tools_trash_move_success,
+              "md_tools: 移废纸篓成功 → mover 被调 + 文件离开笔记目录 + 索引清", {
+    ToolEnv env("trashok");
+    DOCTEST_REQUIRE(seedNotes(*env.svc));
+    std::string movedPath;
+    env.svc->setTrashMoverForTest(
+        [&movedPath](const std::string& path) {
+            movedPath = path;
+            std::error_code ec;
+            fs::remove(path, ec);   // 假 mover 替真实现：文件确实离开磁盘
+            return platform::file_trash::TrashOutcome{};
+        });
+
+    auto r = env.svc->remove(std::filesystem::path("notes/a.md"));
+    DOCTEST_REQUIRE(r.isOk());
+    DOCTEST_CHECK(!movedPath.empty());
+    std::error_code ec;
+    DOCTEST_CHECK_FALSE(fs::exists(env.env.dir / "notes" / "a.md", ec));
+    auto readBack = env.svc->read(std::filesystem::path("notes/a.md"));
+    DOCTEST_CHECK(readBack.isFail());   // 磁盘已删
+    auto list = env.svc->listAll();
+    DOCTEST_REQUIRE(list.isOk());
+    for (const auto& n : list.value()) {
+        DOCTEST_CHECK_FALSE(n.relativePath.generic_string() == "notes/a.md");
+    }
+    return true;
+})
+
+// 文件夹同款契约：移不走 → 文件夹与内含文件磁盘原样（非空闸门失败档已另有用例）。
+REGISTER_TEST(md_tools_delete_folder_trash_failure_keeps_tree,
+              "md_tools: 空文件夹移废纸篓失败 → 磁盘原样", {
+    ToolEnv env("delfolder");
+    DOCTEST_REQUIRE(seedNotes(*env.svc));
+    std::error_code ec;
+    fs::create_directories(env.env.dir / "空夹", ec);
+    env.svc->setTrashMoverForTest(
+        [](const std::string&) {
+            return platform::file_trash::TrashOutcome{
+                platform::file_trash::TrashFailure::PermissionDenied};
+        });
+
+    auto r = env.svc->deleteFolder(std::filesystem::path("空夹"));
+    DOCTEST_CHECK(r.isFail());
+    DOCTEST_CHECK(r.errorMessage().find("没有权限移入废纸篓") != std::string::npos);
+    DOCTEST_CHECK(fs::is_directory(env.env.dir / "空夹", ec));
     return true;
 })
 

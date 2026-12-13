@@ -695,7 +695,7 @@ void MarkdownModule::doDeleteNote() {
     auto r = service_->remove(path);
     if (r.isFail()) {
         LOG_ERROR("删除笔记失败 " + path + ": " + r.errorMessage());
-        showToast("删除失败", "「" + path + "」" + r.errorMessage(), true);
+        showToast("删除失败", r.errorMessage(), true);
         return;
     }
     // bug605③：wasCurrent / idx 必须在「清空 currentPath_ + erase」之前取——
@@ -888,7 +888,7 @@ void MarkdownModule::doDeleteFolder() {
     auto r = service_->deleteFolder(path);
     if (r.isFail()) {
         LOG_ERROR("删除文件夹失败 " + path + ": " + r.errorMessage());
-        showToast("删除失败", "「" + path + "」" + r.errorMessage(), true);
+        showToast("删除失败", r.errorMessage(), true);
         return;
     }
     // 选中目录/新建落点若在被删子树内 → 复位到根目录（落点保持有效）。

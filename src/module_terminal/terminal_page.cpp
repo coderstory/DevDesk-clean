@@ -48,7 +48,6 @@
 #include <components/switch.h>
 #include "ui_kit/button.h"
 #include "ui_kit/card.h"
-#include "ui_kit/glass.h"
 #include "ui_kit/text_metrics.h"  // need:296 D2：textWidth 归一（helper 补字重维度）
 
 namespace terminal {
@@ -1134,13 +1133,13 @@ GridLayout TerminalPage::compose(
                 .color(Color{t.colors.surface.r, t.colors.surface.g, t.colors.surface.b,
                              1.0f});
 
-            // 层 0.5：网格底 = 卡面同色实底（独立色板走色板实底）。
-            ui.rect("term.gridbg")
-                .position(0.0f, gridTop)
-                .size(screen.width, bodyH)
-                .color(indep ? paletteDefaultBg(gridDark)
-                             : Color{t.colors.surface.r, t.colors.surface.g,
-                                     t.colors.surface.b, 1.0f});
+            // 层 0.5：独立色板底 = 色板实底；跟随应用档与 term.bg 同色 → 不重复绘制。
+            if (indep) {
+                ui.rect("term.gridbg")
+                    .position(0.0f, gridTop)
+                    .size(screen.width, bodyH)
+                    .color(paletteDefaultBg(gridDark));
+            }
 
             // 层 0.6：TAB 栏带/网格区分割线
             ui.rect("term.divider")

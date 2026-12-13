@@ -1,8 +1,7 @@
-// 页面构图 v2（need241）：单根 stack 绝对坐标——容器卡 glassFill（TAB 栏带 44 + 网格区
-// 两段式）+ 多会话 TAB 栏（状态点/关闭钮独立命中）+ 右动作组（分隔线/设置/全屏或退出
-// 胶囊/+新建）+ 逐 run 网格 + 选区/IME/光标（真实 cell 度量）+ 覆盖卡 + 空态。
-// 全屏 = 侧栏 0 宽全隐（TAB 栏保留，gridTop 恒 44）；拖选→Ctrl/Cmd+C（F-04）；IBeam 光标
-//（bug243）；IME 锚光标 cell（bug245）；block 字符逐列定位（bug244）。
+// 页面构图 v2（need241）：单根 stack 绝对坐标——容器卡实色卡面（need#664 去玻璃半透，
+// 不再用 glassFill）+ TAB 栏带 44 + 网格区两段式 + 多会话 TAB 栏（状态点/关闭钮独立
+// 命中）+ 右动作组（分隔线/设置/全屏或退出胶囊/+新建）+ 逐 run 网格 + 选区/IME/光标
+//（真实 cell 度量）+ 覆盖卡 + 空态。
 #pragma once
 
 #include <algorithm>
@@ -139,7 +138,7 @@ public:
                        const std::function<void(const std::string&)>& onCopyText,
                        TerminalSettings& settings);
 
-    // 设置面板开合（齿轮钮 / Esc / × / 完成 三通道关闭；点 scrim 不关，设计 §2.1）
+    // 设置面板开合（齿轮钮 / Esc / × / 应用 三通道关闭；点 scrim 不关，设计 §2.1）
     void openSettings() { settingsOpen_ = true; panelScroll_ = 0.0f; }
     void closeSettings() { settingsOpen_ = false; }
     bool settingsOpen() const { return settingsOpen_; }
@@ -250,7 +249,7 @@ private:
     bool pendingScrollToDirs_ = false; // need#452：管理入口跳转——下帧滚到「常用目录」组头
     bool dirMenuOpen_ = false;       // need#452 目录点选弹层
     ui_kit::ToastState toast_;       // need#452 删除/添加/失效反馈（单实例，既有能力）
-    std::function<void(bool)> onPanelResult_;  // bug278④ 面板结果通道（完成/×）
+    std::function<void(bool)> onPanelResult_;  // bug278④ 面板结果通道（应用/×）
     std::function<void(int)> onFontSize_;      // M2：Cmd/Ctrl +/−/0 字号通道
     ConfirmKind confirmKind_ = ConfirmKind::None;
     int confirmIndex_ = -1;

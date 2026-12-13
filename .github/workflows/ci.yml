@@ -93,7 +93,12 @@ jobs:
       # 故这里预期脚本打印 E2E_SKIP_NO_DISPLAY 退 0（显式标记，不静默绿）；真跑在本机
       # `bash tests/e2e/run-e2e.sh`（build/ Debug 产物 + Playwright 浏览器）。
       # Windows 侧同入口见下方 windows job（同一 tests/e2e/run-e2e.sh，同理）。
-      - name: Playwright 依赖 + 网页终端 E2E（need#661）
+      - name: Playwright 依赖缓存（need#661）
+        uses: actions/cache@v6
+        with:
+          path: DevDesk/tests/e2e/node_modules
+          key: playwright-macos-${{ hashFiles('DevDesk/tests/e2e/package-lock.json') }}
+      - name: Playwright 依赖 + 网页终端 E2E（need#661，expected-skip）
         working-directory: DevDesk/tests/e2e
         env:
           DEVDESK_E2E_ALLOW_SKIP: "1"
@@ -241,7 +246,12 @@ jobs:
       # need#661：Windows 侧同一 E2E 入口（同理）。Release 二进制无 debug-only 自启入口，
       # 预期脚本打印 E2E_SKIP_NO_DISPLAY 退 0（显式标记，不静默绿）；真跑在本机
       # `bash tests/e2e/run-e2e.sh`（build/ Debug 产物）。
-      - name: Playwright 依赖 + 网页终端 E2E（need#661，Windows）
+      - name: Playwright 依赖缓存（need#661，Windows）
+        uses: actions/cache@v6
+        with:
+          path: DevDesk/tests/e2e/node_modules
+          key: playwright-windows-${{ hashFiles('DevDesk/tests/e2e/package-lock.json') }}
+      - name: Playwright 依赖 + 网页终端 E2E（need#661，Windows，expected-skip）
         shell: msys2 {0}
         env:
           DEVDESK_E2E_ALLOW_SKIP: "1"

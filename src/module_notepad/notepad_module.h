@@ -98,7 +98,7 @@ std::string notepadSessionPageIdForTest(size_t index);
 // 清空 session 注册表（不触窗口销毁——测试进程无主循环；用例间隔离）。
 void resetNotepadSessionsForTest();
 
-// quit guard 本体（app_assembly 装配期 app::setQuitGuard 挂载，F-05/D-3）：
+// quit guard 本体（main.cpp 装配期 app::setQuitGuard 挂载，F-05/D-3）：
 // 按注册表创建序逐窗检查 dirty，弹首个待决脏窗的三选并返回 false 阻止本次
 // 退出；全干净/全豁免/空注册表返回 true 放行。实现与纯判定面在
 // notepad_protect.{h,cpp}（clue #269 三条穷尽路径约束）。

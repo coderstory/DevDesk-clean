@@ -39,7 +39,7 @@ TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend)
     // C-4（need380）：目录/回滚 UI 已砍，固定默认（空=主目录 / 1000 行）
     settings_ = loadTerminalSettings(::core::appDatabase());
     controller_.setNewSessionOptions(settings_.shell, settings_.startupDir, kScrollbackDefault);
-    // bug278④：面板结果通道装配（完成/× 由页面转发到 finishSettingsPanel）
+    // bug278④：面板结果通道装配（应用/× 由页面转发到 finishSettingsPanel）
     page_.setPanelResultHandler([this](bool commit) { finishSettingsPanel(commit); });
     // M2：Cmd/Ctrl + = / - / 0 字号快捷缩放——delta=0 回默认；改值即持久化并下发网页
     g_terminalModule = this;
@@ -161,7 +161,7 @@ void TerminalModule::stopWebService() {
 
 core::Result<void> TerminalModule::persistWebSettings(
     const core::TerminalSettingsPatch& patch) {
-    // 网页 settings.set 与桌面面板「完成」落到同一 store：以库内已存值为基底打补丁，
+    // 网页 settings.set 与桌面面板「应用」落到同一 store：以库内已存值为基底打补丁，
     // 避免把打开中的桌面草稿写进库。端口为服务级配置（不进 terminal_settings）。
     TerminalSettings next = loadTerminalSettings(::core::appDatabase());
     if (patch.fontFamily) next.fontFamily = *patch.fontFamily;
@@ -319,7 +319,7 @@ void TerminalModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     (void)layout;
 }
 
-// bug278④：面板结果落地（老板口径：持久化/生效只在「完成」）。commit=草稿即终态
+// bug278④：面板结果落地（老板口径：持久化/生效只在「应用」）。commit=草稿即终态
 // （新会话参数同步 + 落库；db 未就绪 save fail 只记日志不阻断）；取消=回滚打开时刻
 // 快照（草稿丢弃，live preview 的改动下一帧随 settings_ 还原）。
 void TerminalModule::finishSettingsPanel(bool commit) {

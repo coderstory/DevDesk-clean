@@ -39,7 +39,8 @@ struct DialogShellSpec {
     std::string id;
     DialogWidth width = DialogWidth::Standard;
     float height = 0.0f;  // 请求高；低于 dialogMinH() 抬到下限（框架再做视口 clamp）
-    // 定宽档：> 0 时覆盖 width（DialogWidth::Custom 用；既有调用点不传即走 width）
+    // 定宽档：> 0 时覆盖 width（DialogWidth::Custom 用；既有调用点不传即走 width）。
+    // Custom + widthPx<=0 → 壳内回退 Standard（否则静默 0 宽弹窗）。
     float widthPx = 0.0f;
     bool open = false;
     int zIndex = kDialogZIndexUnset;  // kDialogZIndexUnset = 不调 .zIndex()（默认 1000）

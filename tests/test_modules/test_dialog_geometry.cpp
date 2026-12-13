@@ -287,3 +287,33 @@ REGISTER_TEST(dialog_geometry_auto_height_no_blank,
     DOCTEST_CHECK(expectTotal < 240.0f);
     return true;
 });
+
+// 防：迁移脚枪（width=Custom 但漏传 widthPx）造出 0 宽弹窗——宽度不可为 0/负，
+// 且必须回退到 Standard 档（不是静默 0 宽）。
+REGISTER_TEST(dialog_geometry_custom_without_widthpx_falls_back,
+              "弹窗几何：Custom 缺 widthPx → 回退 Standard 宽（不出现 0 宽）", {
+    ui_kit::DialogShellSpec spec;
+    spec.id = "geom.customfallback";
+    spec.width = ui_kit::DialogWidth::Custom;
+    spec.widthPx = 0.0f;
+    spec.height = 400.0f;
+    spec.open = true;
+    spec.title = "标题";
+    spec.cancel = {"取消", {}};
+    spec.confirm = {"确定", {}};
+
+    eui::Ui ui;
+    const auto cap = drawShellOnce(spec, 1.0f, ui);
+    DOCTEST_REQUIRE(cap.called);
+
+    auto* panel = ui.find("geom.customfallback.panel");
+    DOCTEST_REQUIRE(panel != nullptr);
+    // 面板 frame 宽（根是全窗 backdrop 容器，面板宽在 .panel 子节点），回退后应 = Standard 460
+    DOCTEST_CHECK(panel->frame.width > 0.0f);
+    DOCTEST_CHECK_MESSAGE(std::fabs(panel->frame.width - 460.0f) < 0.5f,
+                          std::string("宽度 ") + std::to_string(panel->frame.width));
+    // 内容区宽同步 = 460 − 48（护栏生效的旁证，不静默 0 宽）
+    DOCTEST_CHECK_MESSAGE(std::fabs(cap.area.w - (460.0f - ui_kit::kDialogBodyInsetX)) < 0.5f,
+                          std::string("内容宽 ") + std::to_string(cap.area.w));
+    return true;
+})

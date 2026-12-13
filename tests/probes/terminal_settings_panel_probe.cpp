@@ -11,7 +11,7 @@
 //
 // 红绿约定：③④断言改前跑=红（提示行存在 / reset·onChange 都触发 persist），
 // 改后跑=绿（提示行不存在 / persist 恒 0、落库只在应用）。Q-06：提交钮文案断言=「应用」。
-// #664：term.bg / term.gridbg alpha==1 + 跟随应用底色=主题 surface。
+// #664：term.bg alpha==1；gridbg 只在独立色板绘制（跟随应用档与卡面同色不重复绘制）。
 #include "probes/probe_harness.h"
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（链接需要）
 #include "test_support.h"
@@ -278,21 +278,21 @@ int main(int argc, char* argv[]) {
                   gridbg->frame.height > 0.0f,
               "gridbg: 铺满网格区（x=0 / 宽=屏宽 / 高>0）");
     }
-    // ── E2. need#664：容器卡 + 网格底去半透（不透明实色、按主题忠实） ──
+    // ── E2. need#664：容器卡实色；跟随应用档 gridbg 不再重复绘制（与 term.bg 同色） ──
     settings.colorMode = terminal::TerminalColorMode::FollowApp;
     const core::dsl::Element* gridbgFollow = composeGridFrame();
-    check(gridbgFollow != nullptr && approxEq(gridbgFollow->color.a, 1.0f, 0.002f),
-          "#664 gridbg: 跟随应用 alpha==1（实色，不透底/不漏壁纸）");
-    if (gridbgFollow != nullptr) {
-        const core::theme::Tokens& tt = core::theme::current();
-        check(approxEq(gridbgFollow->color.r, tt.colors.surface.r, 0.002f) &&
-                  approxEq(gridbgFollow->color.g, tt.colors.surface.g, 0.002f) &&
-                  approxEq(gridbgFollow->color.b, tt.colors.surface.b, 0.002f),
-              "#664 gridbg: 跟随应用底色=主题 surface 原色（忠实）");
-    }
+    check(gridbgFollow == nullptr,
+          "#664 gridbg: 跟随应用档不绘制（与 term.bg 同色，无双重填充）");
     const core::dsl::Element* termBg = uiPtr->find("term.bg");
     check(termBg != nullptr && approxEq(termBg->color.a, 1.0f, 0.002f),
           "#664 term.bg: 容器卡 alpha==1（去 glassFill 半透）");
+    if (termBg != nullptr) {
+        const core::theme::Tokens& tt = core::theme::current();
+        check(approxEq(termBg->color.r, tt.colors.surface.r, 0.002f) &&
+                  approxEq(termBg->color.g, tt.colors.surface.g, 0.002f) &&
+                  approxEq(termBg->color.b, tt.colors.surface.b, 0.002f),
+              "#664 term.bg: 跟随应用底色=主题 surface 原色（忠实）");
+    }
 
     // ── F. 字体表：内置 + 系统等宽；表外已存字体回退显示内置等宽 ──
     page.openSettings();

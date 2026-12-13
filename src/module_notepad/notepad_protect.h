@@ -54,7 +54,7 @@ struct NotepadQuitScan {
 };
 NotepadQuitScan notepadQuitScan(const std::vector<NotepadSession*>& ordered);
 
-// quit guard 本体（app::setQuitGuard 唯一消费点，app_assembly 装配期挂）：
+// quit guard 本体（app::setQuitGuard 唯一消费点，main.cpp 装配期挂）：
 // 按 notepadQuitScan 扫注册表创建序；AskAt → 对该窗置 protectOpen +
 // protectQuitContext=true（弹窗渲染在该窗自己的 Ui 树内）并返回 false 阻止
 // 本次退出；Allow → true 放行（穷尽路径：全干净/全豁免/注册表空）。
