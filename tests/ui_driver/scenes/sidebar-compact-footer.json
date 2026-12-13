@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "settings": { "defaultWaitTimeoutMs": 8000, "window": { "width": 1000, "height": 641 } },
+  "steps": [
+    { "type": "wait", "until": "exists", "id": "app.sidebar.item.Settings.hit", "timeoutMs": 10000,
+      "_comment": "bug#649：矮窗档（641 逻辑高，界于极紧档）系统组必须仍在窗口内" },
+    { "type": "assert", "check": "geometry", "op": "within-window", "id": "app.sidebar.item.Settings.hit" },
+    { "type": "assert", "check": "geometry", "op": "within-window", "id": "app.sidebar.item.About.hit" },
+    { "type": "screenshot", "path": "out/sidebar-compact-footer.png" },
+    { "type": "quit" }
+  ]
+}

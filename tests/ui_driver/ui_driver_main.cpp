@@ -307,8 +307,12 @@ int main(int argc, char* argv[]) {
     app::requestUpdate();
     app::requestShow();
 
-    const float w = static_cast<float>(windowW);
-    const float h = static_cast<float>(windowH);
+    // bug#662：compose 尺寸跟随真实表面——makeWindow 按工作区收缩后请求值≠实际值
+    //（本机 833−32=801），按请求值 compose 会让元素树底部越出实际窗（bug#185 白帧 /
+    // bug#649 几何伪影同族）。尺得不可用（<=1）时退回请求值。
+    const auto [actualW, actualH] = probe::windowLogicalSize(window);
+    const float w = actualW > 1.0f ? actualW : static_cast<float>(windowW);
+    const float h = actualH > 1.0f ? actualH : static_cast<float>(windowH);
     core::dsl::Ui* ui = nullptr;
     auto composeFn = [&](eui::Ui& u, const eui::Screen& screen) {
         ui = &u;

@@ -5605,6 +5605,127 @@ REGISTER_TEST(todo_ui_need169_column_toggle,
     return true;
 })
 
+// bug#345 回归：普通列折叠态必须**每列独立**——折叠第二列不得把第一列展开，
+// 展开一列不得影响其它列；归档列 H20 整宽折叠口径不因普通列操作漂移。
+// 既有 need#169 用例只覆盖单列折叠，钉不住「互斥」这条边界。
+REGISTER_TEST(todo_ui_bug345_multi_column_fold_independent,
+              "todo_ui: bug#345 多列独立折叠（折叠新列不展开旧列 / 展开一列不动其它列）", {
+    TestEnv env;
+    DOCTEST_REQUIRE(env.ready);
+    auto cols = env.svc->listColumns();
+    DOCTEST_REQUIRE(cols.isOk());
+    DOCTEST_REQUIRE_EQ(cols.value().size(), static_cast<size_t>(4));
+    int archiveIndex = -1;
+    std::vector<int> normalIdx;
+    for (size_t i = 0; i < cols.value().size(); ++i) {
+        if (cols.value()[i].kind == "archive") {
+            archiveIndex = static_cast<int>(i);
+        } else {
+            normalIdx.push_back(static_cast<int>(i));
+        }
+    }
+    DOCTEST_REQUIRE(archiveIndex >= 0);
+    DOCTEST_REQUIRE_EQ(normalIdx.size(), static_cast<size_t>(3));
+    const int a = normalIdx[0];
+    const int b = normalIdx[1];
+    const int c = normalIdx[2];
+
+    auto mod = test_support::startModule(create_todo_module);
+    eui::Ui ui;
+    eui::Screen screen = test_support::screen1600();
+    auto layoutFrame = [&]() {
+        ui.begin("todo_bug345_frame");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen);
+    };
+    auto fold = [&](int idx) {
+        DOCTEST_REQUIRE_FIND(arrow, ui.find("todo.col." + std::to_string(idx) +
+                                             ".collapsetoggle.bg"));
+        DOCTEST_REQUIRE(arrow->onClick != nullptr);
+        arrow->onClick();
+        mod->onPageEnter();   // 无头不补播动画：直接落目标态
+        layoutFrame();
+        return true;
+    };
+    layoutFrame();
+    const auto& t = core::theme::current();
+    const float pad = ui_kit::density::pageInsetV();
+    const float contentW = 1600.0f - pad * 2.0f;
+    const float gap = t.sizes.spacingLarge;
+
+    // 缺省：普通列全展开，归档列折叠（H20 口径）
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".title") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(archiveIndex) + ".expand.bg") != nullptr);
+
+    // 折叠 a → a 收窄；再折叠 b → **a 必须仍折叠**（互斥回归点）
+    fold(a);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".expand.bg") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".title") == nullptr);
+    fold(b);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(b) + ".expand.bg") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(b) + ".title") == nullptr);
+    DOCTEST_CHECK_MESSAGE(ui.find("todo.col." + std::to_string(a) + ".expand.bg") != nullptr,
+                          "折叠第二列把第一列展开了（bug#345 互斥）");
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".title") == nullptr);
+
+    // 几何：两列折叠 + c 展开 + 归档折叠，宽度取生产公式；x 连续无缝、右缘贴 pad
+    std::vector<float> ts(4, 1.0f);
+    ts[static_cast<size_t>(archiveIndex)] = 0.0f;
+    ts[static_cast<size_t>(a)] = 0.0f;
+    ts[static_cast<size_t>(b)] = 0.0f;
+    const auto ws = module::todo::ui::boardColumnWidthsFlex(
+        contentW, gap, 4, archiveIndex, 0.0f, ts);
+    float prevRight = -1.0f;
+    for (size_t i = 0; i < 4; ++i) {
+        DOCTEST_REQUIRE_FIND(bg, ui.find("todo.col." + std::to_string(i) + ".bg"));
+        DOCTEST_CHECK(std::fabs(bg->frame.width - ws[i]) < 0.5f);
+        if (prevRight >= 0.0f) {
+            DOCTEST_CHECK(std::fabs(bg->frame.x - (prevRight + gap)) < 0.5f);
+        }
+        prevRight = bg->frame.x + bg->frame.width;
+    }
+    DOCTEST_CHECK(std::fabs(prevRight - (1600.0f - pad)) < 0.5f);
+
+    // 展开 a → b 必须仍折叠（展开一列不影响其它列）
+    DOCTEST_REQUIRE_FIND(reExpand, ui.find("todo.col." + std::to_string(a) + ".expand.bg"));
+    DOCTEST_REQUIRE(reExpand->onClick != nullptr);
+    reExpand->onClick();
+    mod->onPageEnter();
+    layoutFrame();
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".title") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".expand.bg") == nullptr);
+    DOCTEST_CHECK_MESSAGE(ui.find("todo.col." + std::to_string(b) + ".expand.bg") != nullptr,
+                          "展开一列把另一列也展开了（bug#345）");
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(b) + ".title") == nullptr);
+
+    // 归档列整宽折叠口径不回归：点窄态条展开 → 列头出现；再点列头收起 → 窄态条回来
+    DOCTEST_REQUIRE_FIND(archExpand,
+                         ui.find("todo.col." + std::to_string(archiveIndex) + ".expand.bg"));
+    DOCTEST_REQUIRE(archExpand->onClick != nullptr);
+    archExpand->onClick();
+    mod->onPageEnter();
+    layoutFrame();
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(archiveIndex) + ".title") != nullptr);
+    // 归档展开不得影响普通列（a 展开 / b 折叠保持）
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".title") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(b) + ".expand.bg") != nullptr);
+
+    // c 列折叠后展开，c 之外不动（第三列同样独立）
+    fold(c);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(c) + ".expand.bg") != nullptr);
+    DOCTEST_REQUIRE_FIND(reExpandC, ui.find("todo.col." + std::to_string(c) + ".expand.bg"));
+    reExpandC->onClick();
+    mod->onPageEnter();
+    layoutFrame();
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(c) + ".title") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(a) + ".title") != nullptr);
+    DOCTEST_CHECK(ui.find("todo.col." + std::to_string(b) + ".expand.bg") != nullptr);
+
+    mod->onStop();
+    return true;
+})
+
 // 逾期弹窗行标题省略号三件套
 REGISTER_TEST(todo_ui_overdue_row_ellipsis,
               "todo_ui: 逾期弹窗行标题省略号三件套（headless）", {
