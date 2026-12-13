@@ -78,8 +78,12 @@ public:
         onOpenChange([&signal](bool value) { signal.set(value); });
         return *this;
     }
-    /** @brief 提供屏幕逻辑宽高，用于把浮层约束在窗口内。 */
+    /** @brief 提供屏幕逻辑宽高（页面区尺幅），用于把浮层约束在页面区内。 */
     DialogBuilder& screen(float width, float height) { screenWidth_ = width; screenHeight_ = height; return *this; }
+    /** @brief 覆盖页面区原点在窗口坐标中的偏移（缺省 = 窗口尺幅 − 页面尺幅，
+     *  即「页面区锚窗口右下角」的宿主布局）。宿主布局不同（如页面区锚窗口左上）
+     *  时必须显式传，否则遮罩/面板静默错位。 */
+    DialogBuilder& origin(float x, float y) { originX_ = x; originY_ = y; return *this; }
     /** @brief 指定宽高；UI 几何尺寸使用逻辑单位。 */
     DialogBuilder& size(float width, float height) { width_ = width; height_ = height; return *this; }
     /** @brief 设置窗口或组件标题文本。 */
@@ -118,6 +122,16 @@ public:
         const float height = std::min(height_, std::max(0.0f, screenHeight_ - metrics_.spacing.overlay));
         const float x = std::max(metrics_.spacing.panel, (screenWidth_ - width) * 0.5f);
         const float y = std::max(metrics_.spacing.panel, (screenHeight_ - height) * 0.5f);
+        // 窗口级提升：用宿主（Runtime）注入的窗口尺幅把遮罩与面板提升到窗口级；
+        // 未注入 = 旧行为（遮罩与页面同尺寸，仍被 app.page clip 到页面区）。
+        const core::dsl::Screen& windowScreen = ui_.windowScreen();
+        const bool windowLevel = windowScreen.width > 0.0f && windowScreen.height > 0.0f;
+        const float windowW = windowScreen.width;
+        const float windowH = windowScreen.height;
+        // 页面区原点在窗口坐标中的偏移：缺省反推（页面区锚窗口右下角），
+        // 可用 origin() 显式覆盖（见 origin 契约注释）。
+        const float originX = windowLevel ? (originX_ >= 0.0f ? originX_ : std::max(0.0f, windowW - screenWidth_)) : 0.0f;
+        const float originY = windowLevel ? (originY_ >= 0.0f ? originY_ : std::max(0.0f, windowH - screenHeight_)) : 0.0f;
         const float contentWidth = std::max(0.0f, width - metrics_.spacing.overlay);
         const float buttonGap = metrics_.spacing.content;
         const float buttonWidth = std::max(96.0f, std::min(150.0f, (contentWidth - buttonGap) * 0.5f));
@@ -129,17 +143,22 @@ public:
         const std::function<void()> onPrimary = onPrimary_;
         const std::function<void()> onSecondary = onSecondary_ ? onSecondary_ : requestClose;
 
-        ui_.stack(id_)
-            .stackingContext()
-            .accessible(core::AccessibleRole::Dialog, title_)
+        // 窗口级外框锚在窗口原点、尺寸=窗口尺幅：遮罩与命中区覆盖全窗（含侧栏/
+        // 标题条），面板仍在页面区居中（下面 x/y 补 origin）。锚在 (0,0) 而非
+        // (originX,originY) 是刻意的：外框不 clip，遮罩要越出页面区。
+        auto outer = windowLevel ? ui_.rootStack(id_) : ui_.stack(id_);
+        outer.accessible(core::AccessibleRole::Dialog, title_)
             .accessibleHidden(!open_)
             .focusScope(open_)
             .onDismiss(requestClose)
-            .size(screenWidth_, screenHeight_)
+            .size(windowLevel ? windowW : screenWidth_,
+                  windowLevel ? windowH : screenHeight_)
             .zIndex(zIndex_)
             .content([&] {
                 ui_.rect(id_ + ".backdrop")
-                    .size(screenWidth_, screenHeight_)
+                    .position(0.0f, 0.0f)
+                    .size(windowLevel ? windowW : screenWidth_,
+                          windowLevel ? windowH : screenHeight_)
                     .states(style_.backdrop, style_.backdrop, style_.backdrop)
                     .opacity(visible)
                     .transition(transition_)
@@ -152,8 +171,8 @@ public:
                     .build();
 
                 ui_.stack(id_ + ".panel")
-                    .x(x)
-                    .y(y)
+                    .x(windowLevel ? originX + x : x)
+                    .y(windowLevel ? originY + y : y)
                     .size(width, height)
                     .opacity(visible)
                     .translateY(panelOffsetY)
@@ -277,6 +296,8 @@ private:
     bool open_ = false;
     float screenWidth_ = 800.0f;
     float screenHeight_ = 600.0f;
+    float originX_ = -1.0f;   // <0 = 缺省反推（窗口尺幅 − 页面尺幅）
+    float originY_ = -1.0f;
     float width_ = 420.0f;
     float height_ = 220.0f;
     int zIndex_ = layer::Dialog;

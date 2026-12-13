@@ -87,15 +87,19 @@ inline float menuHeight(std::size_t itemCount, float itemHeight, float inset) {
     return itemHeight * static_cast<float>(itemCount) + inset * 2.0f;
 }
 
-// U2（2026-09-28 DevDesk UI 现代化）：菜单树最深一层的最宽文本实宽
-inline float measureWidestText(const std::vector<ContextMenuItem>& items,
-                               const theme::ThemeMetricTokens& metrics) {
+// U2（2026-09-28 DevDesk UI 现代化）：菜单树最宽项所需宽度 = 文本实宽 + 该项
+// 尾部预留（级联箭头 control.control / 叶子面板 spacing.panel）。与 label 盒宽
+// 公式（width - inset*2 - 预留）严格对齐，autoWidth 反算面板宽不再二次内缩。
+inline float measureWidestItemWidth(const std::vector<ContextMenuItem>& items,
+                                    const theme::ThemeMetricTokens& metrics) {
     float widest = 0.0f;
     for (const ContextMenuItem& item : items) {
+        const float reserve = item.hasChildren() ? metrics.control.control
+                                                 : metrics.spacing.panel;
         const float textW = core::TextPrimitive::measureTextWidth(
             item.text, {}, metrics.typography.option);
-        widest = std::max(widest, textW);
-        widest = std::max(widest, measureWidestText(item.children, metrics));
+        widest = std::max(widest, textW + reserve);
+        widest = std::max(widest, measureWidestItemWidth(item.children, metrics));
     }
     return widest;
 }
@@ -148,10 +152,10 @@ public:
     /** @brief 设置菜单面板宽度和单项逻辑高度，不是整个菜单高度。 */
     ContextMenuBuilder& size(float width, float itemHeight) { width_ = width; itemHeight_ = itemHeight; return *this; }
     /** @brief 提供选项或卡片数据；容器内容被保存供本次构建使用。 */
-    /** @brief 宽度自适应（2026-09-28 DevDesk UI 现代化 U2）：按菜单树
-     *  最长项文本实宽（measureTextWidth，text.cpp:2197）+ 双侧 inset +
-     *  级联箭头预留区计算宽度，再走既有 X 钳兜底截断；默认关 = 行为与
-     *  未开启时完全一致（向后兼容）。 */
+    /** @brief 宽度自适应（2026-09-28 DevDesk UI 现代化 U2）：按菜单树最宽项
+     *  文本实宽（measureTextWidth，text.cpp:2197）+ 该项尾部预留（级联箭头 /
+     *  面板内边距）+ 双侧 inset 计算宽度，再走既有 X 钳兜底截断；默认关 =
+     *  行为与未开启时完全一致（向后兼容）。 */
     ContextMenuBuilder& autoWidth(bool value = true) {
         autoWidth_ = value;
         return *this;
@@ -197,14 +201,13 @@ public:
 
         const float inset = metrics_.spacing.small;
         const float itemHeight = resolvedItemHeight();
-        // U2 宽度自适应：autoWidth 时按最宽文本项实宽 + 双侧 inset +
-        // 级联箭头预留区（移植 styledmenu.h showStyledMenu 的 measureTextWidth
-        // 口径）；单行超长项交给下方既有 X 钳截断兜底
+        // U2 宽度自适应：autoWidth 时按最宽项（文本实宽 + 该项尾部预留）+ 双侧
+        // inset 反算面板宽，与 label 盒宽口径一致；单行超长项交给下方既有 X 钳
+        // 截断兜底
         float targetWidth = width_;
         if (autoWidth_) {
             targetWidth = inset * 2.0f +
-                          context_menu_detail::measureWidestText(items_, metrics_) +
-                          metrics_.spacing.section;
+                          context_menu_detail::measureWidestItemWidth(items_, metrics_);
         }
         const float width = std::min(targetWidth, std::max(0.0f, screenWidth_ - metrics_.spacing.section));
         const float xInset = metrics_.spacing.compact;
@@ -219,7 +222,7 @@ public:
             cascade->openPath.clear();
         }
 
-        ui_.stack(id_)
+        ui_.overlayStack(id_, screenWidth_, screenHeight_)
             .accessibleHidden(!open_).focusScope(open_).onDismiss(requestDismiss)
             .size(screenWidth_, screenHeight_)
             .zIndex(zIndex_)

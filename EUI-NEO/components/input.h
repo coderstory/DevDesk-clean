@@ -267,6 +267,8 @@ public:
         if (hasY_) {
             root.y(y_);
         }
+        // 点击聚焦判据用：Ui 生命周期跨帧长于本 builder（回调跨帧存活），只能捕指针
+        core::dsl::Ui* const uiPtr = &ui_;
         root.content([&] {
                 auto hit = ui_.rect(hitId)
                     .accessible(core::AccessibleRole::TextInput, accessibleName_.empty() ? placeholder_ : accessibleName_, password_ ? std::string{} : state.text)
@@ -278,11 +280,16 @@ public:
                     .transition(transition_)
                     .focusable()
                     .imeRect(caretX, layout.cursorY + caretYOffset, 1.5f, caretHeight)  // need378：与 caret 同几何（IME 候选窗贴光标）
-                    .onPress([&state, controlWidth, inset, layout, documentIndex](const core::PointerEvent& event, const core::Rect& bounds) {
+                    .onPress([&state, uiPtr, hitId, controlWidth, inset, layout, documentIndex](const core::PointerEvent& event, const core::Rect& bounds) {
                         state.lastBounds = bounds;
                         state.cursor = InputModel::clampUtf8Boundary(state.text, documentIndex(layout.cursorFromPointer(event.x, event.y, bounds, controlWidth, inset)));
                         state.hasPreferredCursorX = false;
-                        InputModel::clearSelection(state);
+                        // 点击聚焦不清选区：本次点击恰使本输入框获得焦点（onFocus 回调
+                        // 已在本帧先写全选选区）时，落光标会把选区冲掉——标准文本框
+                        // 行为是「点击聚焦保留全选，点击已聚焦框内才清选区落光标」。
+                        if (!uiPtr->isFocused(hitId)) {
+                            InputModel::clearSelection(state);
+                        }
                         state.dragAnchor = state.cursor;
                         state.selecting = true;
                     })
@@ -676,7 +683,7 @@ private:
     std::function<void(const core::PointerEvent&, const core::Rect&)> onContextMenu_;
     input_detail::LineStylesProvider lineStyles_;
     std::string text_;
-    std::string placeholder_ = "Hello EUI-NEO 😉";
+    std::string placeholder_;
     bool multiline_ = false;
     bool password_ = false;
     bool scrollbar_ = false;

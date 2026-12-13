@@ -33,6 +33,7 @@ public:
         scopeStack_.clear();
         index_.clear();
         generatedId_ = 0;
+        windowScreen_ = Screen{};
     }
 
     void end() {
@@ -45,6 +46,16 @@ public:
     LayoutBuilder column(const std::string& id = "");
     LayoutBuilder flow(const std::string& id = "");
     LayoutBuilder stack(const std::string& id = "");
+    // 根级 stack：在嵌套 content 里声明也挂到窗口根（不受任一祖先 clip 约束），
+    // 供模态浮层逃逸页面裁剪用。
+    LayoutBuilder rootStack(const std::string& id = "");
+    // 窗口级浮层根（contextmenu/toast/datepicker 等）：宿主注入了窗口尺幅时挂到
+    // 窗口根、并把页面原点偏移（窗口尺幅 − 页面尺幅）锚好，子节点继续用页面相对
+    // 坐标；x/y = 浮层自身在页面坐标里的位置（已并入原点偏移）。未注入窗口尺幅
+    // 时退回普通 stack（旧行为）。浮层因此与页面根同层排序，不被页面子树吸收的
+    // z 上界顶到弹窗之上。
+    LayoutBuilder overlayStack(const std::string& id, float pageWidth, float pageHeight,
+                               float x = 0.0f, float y = 0.0f);
     LoaderBuilder loader(const std::string& id);
     RectBuilder rect(const std::string& id);
     ShadertoyBuilder shadertoy(const std::string& id);
@@ -70,6 +81,11 @@ public:
     void layout(const Screen& screen) {
         layout(screen.width, screen.height);
     }
+
+    // 本帧窗口逻辑尺幅（Runtime 每次 compose 注入）：嵌套组件据此把浮层提升到
+    // 窗口级，缺省 0 = 宿主未提供，组件退回自身 screen 语义。
+    void setWindowScreen(const Screen& value) { windowScreen_ = value; }
+    const Screen& windowScreen() const { return windowScreen_; }
 
     // 本帧元素总数（index_ 即当帧元素集合，O(1)）。性能诊断用（bug259 每帧建元数
     // 取证），也为后续布局告警/容量画像留通用缝。
@@ -181,13 +197,16 @@ private:
         return scopes;
     }
 
-    Element* addElement(ElementKind kind, const std::string& id) {
+    Element* addElement(ElementKind kind, const std::string& id, bool root = false) {
         auto element = std::make_unique<Element>();
         element->kind = kind;
         element->id = id.empty() ? makeGeneratedId(kind) : resolveId(id);
         Element* raw = element.get();
 
-        if (stack_.empty()) {
+        if (root || stack_.empty()) {
+            // 根层即堆叠上下文：根元素的子树 z 上界不外泄到根层兄弟排序，
+            // 否则页面里任一高 z 浮层会把整棵页面根顶到弹窗根之上（z 序反转）。
+            raw->stackingContext = true;
             roots_.push_back(std::move(element));
         } else {
             stack_.back()->children.push_back(std::move(element));
@@ -358,7 +377,10 @@ private:
         element.subtreeHasDependentVisuals = elementHasDependentVisuals(element);
         element.subtreeHasBackdropBlur = elementHasBackdropBlur(element);
         element.subtreeBlocksRetainedLayer = elementBlocksRetainedLayer(element);
-        // 自身 zIndex 起步，逐子树取上界（子树已先算好——递归在后序完成）
+        // 自身 zIndex 起步，逐子树取上界（子树已先算好——递归在后序完成）。
+        // stackingContext = 子树 z 上界到此为止（不外泄到父的兄弟排序）；根层
+        // 恒为堆叠上下文（见 addElement），故页面内高 z 浮层只抬页面子树内部，
+        // 不抬整棵页面根。
         element.subtreeMaxZIndex = element.zIndex;
         for (const auto& child : element.children) {
             element.orderedChildren.push_back(child.get());
@@ -370,7 +392,6 @@ private:
             element.subtreeHasDependentVisuals = element.subtreeHasDependentVisuals || child->subtreeHasDependentVisuals;
             element.subtreeHasBackdropBlur = element.subtreeHasBackdropBlur || child->subtreeHasBackdropBlur;
             element.subtreeBlocksRetainedLayer = element.subtreeBlocksRetainedLayer || child->subtreeBlocksRetainedLayer;
-            element.subtreeMaxZIndex = std::max(element.subtreeMaxZIndex, child->subtreeMaxZIndex);
         }
         // 兄弟排序用子树上界（弹层逃逸）；稳定排序保持 DOM 顺序平局语义
         std::stable_sort(element.orderedChildren.begin(), element.orderedChildren.end(), [](const Element* a, const Element* b) {
@@ -463,6 +484,7 @@ private:
     }
 
     std::string pageId_;
+    Screen windowScreen_;
     std::vector<std::string> scopeStack_;
     std::vector<std::unique_ptr<Element>> roots_;
     std::vector<const Element*> orderedRoots_;

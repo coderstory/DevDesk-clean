@@ -116,7 +116,7 @@ public:
         DateDraft* draft = &ui_.state<DateDraft>(id_ + ".draft");
         syncDraft(*draft, open_, year_, month_, day_);
 
-        ui_.stack(id_)
+        ui_.overlayStack(id_, screenWidth_, screenHeight_)
             .accessible(core::AccessibleRole::Dialog, "Date picker").accessibleHidden(!open_).focusScope(open_)
             .onDismiss([onOpenChange] { if (onOpenChange) onOpenChange(false); })
             .size(screenWidth_, screenHeight_)

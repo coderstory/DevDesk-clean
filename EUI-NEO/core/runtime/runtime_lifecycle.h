@@ -31,6 +31,10 @@ inline void Runtime::compose(const std::string& pageId, float logicalWidth, floa
     // U1 尺度契约第一版：Screen::scale = 本帧内容缩放系数（物理 = 逻辑 * scale）。
     const Screen screen{logicalWidth, logicalHeight, contentScale};
     ui_.begin(pageId);
+    // 注入窗口尺幅（本 Runtime 所属窗口的完整逻辑尺幅，不是页面区尺幅）：嵌套
+    // 组件据此把浮层提升到窗口级、逃逸页面裁剪；页面区尺幅由宿主另行传给页面
+    // compose。
+    ui_.setWindowScreen(screen);
     ui_.setFocusedId(focusedId_);
     ui_.setFocusVisible(focusVisible_);
     composeFn(ui_, screen);

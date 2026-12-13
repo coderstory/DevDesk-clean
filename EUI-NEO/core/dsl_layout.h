@@ -32,4 +32,22 @@ inline LayoutBuilder Ui::stack(const std::string& id) {
     return LayoutBuilder(*this, addElement(ElementKind::Stack, id));
 }
 
+inline LayoutBuilder Ui::rootStack(const std::string& id) {
+    return LayoutBuilder(*this, addElement(ElementKind::Stack, id, true));
+}
+
+inline LayoutBuilder Ui::overlayStack(const std::string& id, float pageWidth, float pageHeight,
+                                      float x, float y) {
+    const Screen& windowScreen = windowScreen_;
+    if (!(windowScreen.width > 0.0f && windowScreen.height > 0.0f)) {
+        return stack(id);
+    }
+    Element* element = addElement(ElementKind::Stack, id, true);
+    element->hasX = true;
+    element->hasY = true;
+    element->x = std::max(0.0f, windowScreen.width - pageWidth) + std::max(0.0f, x);
+    element->y = std::max(0.0f, windowScreen.height - pageHeight) + std::max(0.0f, y);
+    return LayoutBuilder(*this, element);
+}
+
 } // namespace core::dsl

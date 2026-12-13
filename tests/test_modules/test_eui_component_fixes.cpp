@@ -1,0 +1,433 @@
+// EUI-NEO 组件层缺陷回归（vendor 目录，改一处全站受益）：
+//   bug#606：右键菜单 autoWidth 面板宽按「文本实宽 + 尾部预留」反算，最宽一级项
+//            不再被省略号截断（原口径少算预留 → 级联项截断）。
+//   bug#618：input缺省 placeholder 改为空串（根因），schedule×3 + notepad×1
+//            补业务占位文案；无头 compose 断言无框架演示文案泄漏。
+//   bug#630：页面级弹窗遮罩只盖内容区（不盖侧栏）——dialog 提升到窗口级，
+//            遮罩覆盖全窗；裸 Ui 未注入窗口尺幅时保持旧页面级几何。
+#include "doctest.h"
+#include "frame_env.h"
+
+#include "core/render/text.h"
+#include "core/schedule_rule.h"
+#include "core/theme.h"
+#include "core/time.h"
+#include "module_notepad/notepad_module.h"
+#include "module_notepad/notepad_session.h"
+#include "module_schedule/schedule_ui_edit.h"
+
+#include <components/contextmenu.h>
+#include <components/dialog.h>
+#include <components/input.h>
+#include <components/toast.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <functional>
+#include <vector>
+
+namespace {
+
+bool floatNear(float a, float b) { return std::fabs(a - b) < 0.01f; }
+
+// 递归收集整棵 Ui 树文本（断言无框架演示文案泄漏）。
+void collectTexts(const core::dsl::Element* el, std::vector<std::string>& out) {
+    if (el == nullptr) return;
+    if (!el->text.empty()) out.push_back(el->text);
+    for (const auto& child : el->children) collectTexts(child.get(), out);
+}
+
+bool treeHasText(const eui::Ui& ui, const std::string& needle) {
+    std::vector<std::string> texts;
+    for (const auto& root : ui.roots()) collectTexts(root.get(), texts);
+    for (const std::string& t : texts) {
+        if (t.find(needle) != std::string::npos) return true;
+    }
+    return false;
+}
+
+core::schedule::FireContext makeCtx() {
+    core::schedule::FireContext ctx;
+    ctx.nowUnix = 1790000000;  // 2026-09 量级，仅驱动预览迭代，不参与断言
+    core::time::localTime(static_cast<std::time_t>(ctx.nowUnix), &ctx.localNow);
+    ctx.lastEvalAt = ctx.nowUnix;
+    return ctx;
+}
+
+}  // namespace
+
+// bug#606：autoWidth 面板宽 = 双侧 inset + 最宽项（文本实宽 + 该项尾部预留）。
+// 断言面板宽与 label 盒宽同时成立——label 盒宽 ≥ 文本实宽即视觉不截断。
+REGISTER_TEST(eui_contextmenu_no_truncate,
+              "eui: 右键菜单 autoWidth 最宽一级项不截断（bug#606）", {
+    const auto tokens = components::theme::dark();
+    const float option = tokens.metrics.typography.option;
+    const float inset = tokens.metrics.spacing.small;
+    const float reserveCascade = tokens.metrics.control.control;
+    const float reserveLeaf = tokens.metrics.spacing.panel;
+
+    std::vector<components::ContextMenuItem> children;
+    children.emplace_back("1 行");
+    children.emplace_back("2 行");
+    std::vector<components::ContextMenuItem> items;
+    items.emplace_back("插入表格", std::move(children));  // 级联项 = 最宽
+    items.emplace_back("删除笔记");                        // 叶子同宽
+
+    test_support::HeadlessFrame hf("eui_ctx_no_trunc");
+    hf.frame([&](eui::Ui& ui) {
+        components::contextMenu(ui, "eui.ctx")
+            .open(true)
+            .screen(1600.0f, 1000.0f)
+            .position(100.0f, 100.0f)
+            .autoWidth()
+            .items(std::move(items))
+            .theme(tokens)
+            .build();
+    });
+
+    const float cascadeTextW = core::TextPrimitive::measureTextWidth("插入表格", {}, option);
+    const float leafTextW = core::TextPrimitive::measureTextWidth("删除笔记", {}, option);
+    const float expectPanel = inset * 2.0f +
+        std::max(cascadeTextW + reserveCascade, leafTextW + reserveLeaf);
+
+    DOCTEST_REQUIRE_FIND(panel, hf.ui->find("eui.ctx.level.0"));
+    DOCTEST_CHECK_MESSAGE(floatNear(panel->frame.width, expectPanel),
+                          "面板宽应按最宽项文本实宽+尾部预留反算");
+    DOCTEST_REQUIRE_FIND(cascadeLabel, hf.ui->find("eui.ctx.level.0.label.0"));
+    DOCTEST_REQUIRE_FIND(leafLabel, hf.ui->find("eui.ctx.level.0.label.1"));
+    DOCTEST_CHECK_MESSAGE(cascadeLabel->frame.width >= cascadeTextW - 0.01f,
+                          "级联项 label 盒宽不得小于文本实宽");
+    DOCTEST_CHECK_MESSAGE(leafLabel->frame.width >= leafTextW - 0.01f,
+                          "叶子项 label 盒宽不得小于文本实宽");
+    DOCTEST_CHECK_EQ(cascadeLabel->text, std::string("插入表格"));
+    DOCTEST_CHECK_EQ(leafLabel->text, std::string("删除笔记"));
+    return true;
+})
+
+// bug#618：缺省 placeholder 为空（根因）+ 4 处业务占位文案在场、全站树无泄漏。
+REGISTER_TEST(eui_input_placeholder_default,
+              "eui: input 缺省 placeholder 为空且 schedule/notepad 四处占位文案在场（bug#618）", {
+    // ① 未显式设 placeholder 的 input：空态渲染空串，不再泄漏框架演示文案
+    {
+        eui::Ui ui;
+        ui.begin("eui_ph_default");
+        components::input(ui, "probe.input").value("").build();
+        ui.end();
+        DOCTEST_REQUIRE_FIND(txt, ui.find("probe.input.text"));
+        DOCTEST_CHECK_EQ(txt->text, std::string());
+        DOCTEST_CHECK_FALSE(treeHasText(ui, "Hello EUI-NEO"));
+    }
+
+    const auto& t = core::theme::current();
+    const eui::Screen screen{1280.0f, 800.0f};
+    const auto ctx = makeCtx();
+
+    // ② schedule 仅提醒：提醒标题 + 提醒内容
+    {
+        eui::Ui ui;
+        ui.begin("eui_ph_sched_remind");
+        module::schedule::ui::EditDialogState st;
+        st.open = true;
+        st.form.actionKind = "remind";
+        module::schedule::ui::EditDialogHost host;
+        module::schedule::ui::drawEditDialog(ui, screen, t, st, host, ctx);
+        ui.end();
+        DOCTEST_REQUIRE_FIND(title, ui.find("schedule.edit.action.title.text"));
+        DOCTEST_REQUIRE_FIND(body, ui.find("schedule.edit.action.body.text"));
+        DOCTEST_CHECK_EQ(title->text, std::string("留空则用规则名"));
+        DOCTEST_CHECK_EQ(body->text, std::string("如 该开周会了"));
+        DOCTEST_CHECK_FALSE(treeHasText(ui, "Hello EUI-NEO"));
+    }
+
+    // ③ schedule 闹钟：提示文本
+    {
+        eui::Ui ui;
+        ui.begin("eui_ph_sched_alarm");
+        module::schedule::ui::EditDialogState st;
+        st.open = true;
+        st.form.actionKind = "alarm";
+        module::schedule::ui::EditDialogHost host;
+        module::schedule::ui::drawEditDialog(ui, screen, t, st, host, ctx);
+        ui.end();
+        DOCTEST_REQUIRE_FIND(txt, ui.find("schedule.edit.action.alarm.body.text"));
+        DOCTEST_CHECK_EQ(txt->text, std::string("留空则显示「到点提醒：规则名」"));
+        DOCTEST_CHECK_FALSE(treeHasText(ui, "Hello EUI-NEO"));
+    }
+
+    // ④ notepad 编辑器
+    {
+        module::notepad::NotepadSession s;
+        s.path = "/tmp/eui_placeholder_probe.txt";
+        s.normKey = s.path;
+        s.title = "eui_placeholder_probe.txt";
+        s.pageId = "notepad.1";
+        s.editText.clear();
+        s.loadText.clear();
+        eui::Ui ui;
+        ui.begin("eui_ph_notepad");
+        module::notepad::notepadComposeSession(s, ui, screen);
+        ui.end();
+        DOCTEST_REQUIRE_FIND(txt, ui.find(std::string(module::notepad::kNotepadEditorInputId) + ".text"));
+        DOCTEST_CHECK_EQ(txt->text, std::string("开始记录…"));
+        DOCTEST_CHECK_FALSE(treeHasText(ui, "Hello EUI-NEO"));
+    }
+    return true;
+})
+
+// bug#630：页面级弹窗遮罩只盖内容区、不盖侧栏。根因 = dialog 在 app.page
+//（页面 stack，clip）内 compose，backdrop 尺寸 = pageScreen；页面区之外的
+//侧栏/标题条永远压不暗。修法 = dialog 用 Ui 携带的窗口尺幅把遮罩与外框提升到
+//窗口根（逃逸 app.page clip），遮罩覆盖全窗 [0,0,windowW,windowH]，面板仍在
+//页面区居中（外框锚窗口原点 + 面板坐标补 origin）。
+//
+// 断言用真实链路：Runtime::compose 以窗口尺幅 1200x800 组合 → app 层页面区
+// 1000x760 起于 (侧栏 200, 标题条 40) → 页面内 dialog 的 backdrop 必须覆盖
+// 全窗。这同时钉住「窗口尺幅由 Runtime 注入」这条契约：若注入退化成页面
+// 尺幅，originX 归零、backdrop 只剩 [200,1200]，本用例红。
+REGISTER_TEST(eui_dialog_backdrop_window_level,
+              "eui: 弹窗遮罩覆盖全窗含侧栏（窗口级 backdrop，bug#630）", {
+    core::dsl::Runtime rt;
+    eui::Ui* composed = nullptr;
+    float seenScreenW = -1.0f;
+    float seenWindowW = -1.0f;
+    float seenWindowH = -1.0f;
+    rt.compose("bug630win", 1200.0f, 800.0f, 1.0f,
+               [&](eui::Ui& ui, const eui::Screen& screen) {
+                   composed = &ui;
+                   seenScreenW = screen.width;
+                   seenWindowW = ui.windowScreen().width;
+                   seenWindowH = ui.windowScreen().height;
+                   ui.row("app.root")
+                       .position(0.0f, 40.0f)
+                       .size(1200.0f, 760.0f)
+                       .content([&] {
+                           ui.rect("app.sidebar").size(200.0f, 760.0f).build();
+                           ui.stack("app.page")
+                               .size(1000.0f, 760.0f)
+                               .clip()
+                               .content([&] {
+                                   components::dialog(ui, "dlg")
+                                       .open(true)
+                                       .screen(1000.0f, 760.0f)
+                                       .size(400.0f, 220.0f)
+                                       .build();
+                               })
+                               .build();
+                       })
+                       .build();
+               });
+    DOCTEST_REQUIRE(composed != nullptr);
+    DOCTEST_CHECK(floatNear(seenScreenW, 1200.0f));
+    DOCTEST_CHECK(floatNear(seenWindowW, 1200.0f));
+    DOCTEST_CHECK(floatNear(seenWindowH, 800.0f));
+
+    // 页面态：app.root + 逃逸到窗口根的弹窗外框（不再挂在 app.page 下）
+    DOCTEST_CHECK_EQ(composed->roots().size(), std::size_t{2});
+    DOCTEST_REQUIRE_FIND(page, composed->find("app.page"));
+    DOCTEST_CHECK(page->children.empty());
+
+    DOCTEST_REQUIRE_FIND(backdrop, composed->find("dlg.backdrop"));
+    DOCTEST_CHECK_MESSAGE(floatNear(backdrop->frame.x, 0.0f),
+                          "遮罩左缘必须到窗口 x=0（盖住侧栏）");
+    DOCTEST_CHECK_MESSAGE(floatNear(backdrop->frame.width, 1200.0f),
+                          "遮罩宽必须等于窗口宽");
+    DOCTEST_CHECK_MESSAGE(floatNear(backdrop->frame.y, 0.0f),
+                          "遮罩上缘到窗口 y=0（标题条一并压暗）");
+    DOCTEST_CHECK(floatNear(backdrop->frame.height, 800.0f));
+
+    // 面板位置不变（页面区居中）：坐标已补 origin（outerX=0 → x=200+300）
+    DOCTEST_REQUIRE_FIND(panel, composed->find("dlg.panel"));
+    DOCTEST_CHECK(floatNear(panel->frame.x, 500.0f));
+    DOCTEST_CHECK(floatNear(panel->frame.y, 310.0f));
+
+    // 焦点/层级语义随外框一起搬到窗口根：modal 仍是顶层焦点域
+    const auto& roots = composed->roots();
+    DOCTEST_CHECK_EQ(roots.back()->id, std::string("bug630win.dlg"));
+    DOCTEST_CHECK(roots.back()->focusScope);
+    DOCTEST_CHECK_EQ(roots.back()->zIndex, 1000);
+
+    // 点侧栏区域（x=100 < 侧栏 200）先命中遮罩 → 点外部关闭模态
+    DOCTEST_CHECK_EQ(rt.hitTestInteractiveAt(100.0, 400.0, 1.0f),
+                     std::string("bug630win.dlg.backdrop"));
+    DOCTEST_CHECK_EQ(rt.hitTestInteractiveAt(700.0, 700.0, 1.0f),
+                     std::string("bug630win.dlg.backdrop"));
+    return true;
+})
+
+// bug#646④：点击聚焦不清选区。事件序 = 本帧 setFocusedId（先跑 onFocus 写全选）
+// → updateElementTree 分发 onPress（旧实现无条件 clearSelection 冲掉全选）。
+// 断言真实 Runtime 链路：点击未聚焦输入框后 InputState 选区仍是全选。
+REGISTER_TEST(eui_input_click_focus_keeps_selection,
+              "eui: 点击聚焦输入框不清选区（点击已聚焦框内才清，bug#646④）", {
+    core::dsl::Runtime rt;
+    rt.compose("clickfocus", 800.0f, 400.0f, 1.0f, [&](eui::Ui& ui, const eui::Screen&) {
+        components::input(ui, "probe.input")
+            .position(100.0f, 100.0f)
+            .size(200.0f, 40.0f)
+            .value("8931")
+            .onFocus([&ui](bool focused) {
+                if (focused) {
+                    auto& st = ui.state<components::input_detail::InputModel::InputState>(
+                        "clickfocus.probe.input");
+                    st.selectionStart = 0;
+                    st.selectionEnd = static_cast<int>(st.text.size());
+                    st.cursor = st.selectionEnd;
+                }
+            })
+            .build();
+    });
+    // 真实点击（press + release 同一帧）：setFocusedId 先于 onPress
+    core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                             core::PointerAction::Press, {});
+    core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                             core::PointerAction::Release, {});
+    rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+    rt.compose("clickfocus_after", 800.0f, 400.0f, 1.0f,
+               [&](eui::Ui& ui, const eui::Screen&) {
+                   components::input(ui, "probe.input")
+                       .position(100.0f, 100.0f)
+                       .size(200.0f, 40.0f)
+                       .value("8931")
+                       .build();
+                   auto& st = ui.state<components::input_detail::InputModel::InputState>(
+                       "clickfocus_after.probe.input");
+                   const bool selected =
+                       st.selectionStart == 0 &&
+                       st.selectionEnd == static_cast<int>(st.text.size());
+                   DOCTEST_CHECK_MESSAGE(selected,
+                                         "点击聚焦后选区被清（selection=" +
+                                             std::to_string(st.selectionStart) +
+                                             "," +
+                                             std::to_string(st.selectionEnd) +
+                                             "）");
+                   return true;
+               });
+    return true;
+})
+
+// 兼容旧路径：宿主（裸 Ui）没给窗口尺幅 = dialog 保持页面级几何，外框仍挂在
+// 页面 stack 里（被页面 clip），backdrop = pageScreen。子窗/自绘页沿用此路径。
+REGISTER_TEST(eui_dialog_backdrop_page_level_legacy,
+              "eui: 未注入窗口尺幅时弹窗保持页面级几何（旧路径不回归）", {
+    eui::Ui ui;
+    ui.begin("bug630legacy");
+    DOCTEST_CHECK(floatNear(ui.windowScreen().width, 0.0f));
+    ui.stack("page")
+        .position(200.0f, 40.0f)
+        .size(1000.0f, 760.0f)
+        .clip()
+        .content([&] {
+            components::dialog(ui, "dlg")
+                .open(true)
+                .screen(1000.0f, 760.0f)
+                .size(400.0f, 220.0f)
+                .build();
+        })
+        .build();
+    ui.end();
+    ui.layout(1200.0f, 800.0f);
+
+    DOCTEST_CHECK_EQ(ui.roots().size(), std::size_t{1});
+    DOCTEST_REQUIRE_FIND(page, ui.find("page"));
+    DOCTEST_CHECK_EQ(page->children.size(), std::size_t{1});
+
+    DOCTEST_REQUIRE_FIND(backdrop, ui.find("dlg.backdrop"));
+    DOCTEST_CHECK(floatNear(backdrop->frame.x, 200.0f));
+    DOCTEST_CHECK(floatNear(backdrop->frame.width, 1000.0f));
+    DOCTEST_CHECK(floatNear(backdrop->frame.y, 40.0f));
+    DOCTEST_CHECK(floatNear(backdrop->frame.height, 760.0f));
+
+    DOCTEST_REQUIRE_FIND(panel, ui.find("dlg.panel"));
+    DOCTEST_CHECK(floatNear(panel->frame.x, 500.0f));
+    DOCTEST_CHECK(floatNear(panel->frame.y, 310.0f));
+    return true;
+})
+
+// bug#630 P0 共存：页面内含 z1100 页级 toast 时，弹窗根不得被页面根顶下去。
+// 根层是堆叠上下文（addElement），页面内高 z 浮层不再外泄成页面根的子树 z
+// 上界；toast 自身升根（overlayStack）后与弹窗同层排序：页面根(0) < 弹窗(1000)
+// < toast(1100)。命中降序遍历 → 遮罩拦住 toast 下方的页面按钮（不穿透），
+// 焦点解析仍落在模态内。若根序翻转（页面根吸收 1100），绘制序会让整棵页面
+// 盖在弹窗上、命中先落页面元素，本用例红。
+REGISTER_TEST(eui_dialog_overlay_root_order_coexists,
+              "eui: 弹窗与页级高 z 浮层共存的根序/命中/焦点（bug#630 P0）", {
+    core::dsl::Runtime rt;
+    eui::Ui* composed = nullptr;
+    rt.compose("bug630co", 1200.0f, 800.0f, 1.0f,
+               [&](eui::Ui& ui, const eui::Screen&) {
+                   composed = &ui;
+                   ui.row("app.root")
+                       .position(0.0f, 40.0f)
+                       .size(1200.0f, 760.0f)
+                       .content([&] {
+                           ui.rect("app.sidebar").size(200.0f, 760.0f).build();
+                           ui.stack("app.page")
+                               .size(1000.0f, 760.0f)
+                               .clip()
+                               .content([&] {
+                                   // 页面按钮：位于 toast 下方，用于穿透断言
+                                   ui.rect("app.page.btn")
+                                       .position(300.0f, 200.0f)
+                                       .size(120.0f, 40.0f)
+                                       .onClick([] {})
+                                       .build();
+                                   components::dialog(ui, "dlg")
+                                       .open(true)
+                                       .screen(1000.0f, 760.0f)
+                                       .size(400.0f, 220.0f)
+                                       .build();
+                                   components::toast(ui, "page.toast")
+                                       .screen(1000.0f, 760.0f)
+                                       .visible(true)
+                                       .title("提示")
+                                       .message("共存用例")
+                                       .build();
+                               })
+                               .build();
+                       })
+                       .build();
+               });
+    DOCTEST_REQUIRE(composed != nullptr);
+
+    // 根层堆叠上下文：页面根不外泄子树 z 上界（app.root 上界 = 0）
+    DOCTEST_REQUIRE_FIND(appRoot, composed->find("app.root"));
+    DOCTEST_CHECK_EQ(appRoot->subtreeMaxZIndex, 0);
+
+    // 根序 = 页面根(0) < 弹窗(1000) < toast(1100)
+    const auto& roots = composed->orderedRoots();
+    DOCTEST_CHECK_EQ(roots.size(), std::size_t{3});
+    DOCTEST_CHECK_EQ(roots[0]->id, std::string("bug630co.app.root"));
+    DOCTEST_CHECK_EQ(roots[1]->id, std::string("bug630co.dlg"));
+    DOCTEST_CHECK_EQ(roots[2]->id, std::string("bug630co.page.toast"));
+    DOCTEST_CHECK(roots[1]->zIndex < roots[2]->zIndex);
+
+    // toast 升根后原点已并入：根 x/y = 页面原点(200,40) + 自身页面内位置（>0）
+    DOCTEST_REQUIRE_FIND(toast, composed->find("page.toast"));
+    DOCTEST_CHECK(toast->frame.x >= 200.0f);
+    DOCTEST_CHECK(toast->frame.y >= 40.0f);
+
+    // 遮罩拦住 toast 下方页面按钮的点击（不穿透到 app.page.btn）
+    DOCTEST_CHECK_EQ(rt.hitTestInteractiveAt(700.0, 700.0, 1.0f),
+                     std::string("bug630co.dlg.backdrop"));
+    // 点页面按钮（页面坐标 300,200 → 窗口 500,240）同样被遮罩拦
+    DOCTEST_CHECK_EQ(rt.hitTestInteractiveAt(500.0, 240.0, 1.0f),
+                     std::string("bug630co.dlg.backdrop"));
+
+    // 焦点域仍属模态：按框架 synchronizeFocusScope 同口径（orderedRoots 顺序
+    // 走查，取最后一个 focusScope）——顶层焦点域必须是弹窗，不是页面内容
+    std::vector<std::string> scopes;
+    std::function<void(const core::dsl::Element&)> collectScope =
+        [&](const core::dsl::Element& e) {
+            if (e.focusScope && e.opacity > 0.0f && !e.accessibleHidden) {
+                scopes.push_back(e.id);
+            }
+            for (const core::dsl::Element* child : e.orderedChildren) {
+                collectScope(*child);
+            }
+        };
+    for (const core::dsl::Element* root : composed->orderedRoots()) collectScope(*root);
+    DOCTEST_CHECK_FALSE(scopes.empty());
+    DOCTEST_CHECK_EQ(scopes.back(), std::string("bug630co.dlg"));
+    return true;
+})

@@ -124,9 +124,7 @@ public:
             : 0.0f;
         const std::function<void()> onAction = onAction_;
 
-        ui_.stack(id_)
-            .x(x)
-            .y(y)
+        ui_.overlayStack(id_, screenWidth_, screenHeight_, x, y)
             .size(width, height)
             .zIndex(zIndex_)
             .opacity(visible)
