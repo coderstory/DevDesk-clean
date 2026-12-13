@@ -766,13 +766,15 @@ GridLayout TerminalPage::compose(
     const float cellH = metrics_.cellH;
     // ANSI 色板取哪套（跟随应用/独立锁定，§4.2③）：渲染面零新增，仅选表
     const bool gridDark = gridPaletteDark(t.isDark, settings.colorMode, settings.colorPalette);
-    // 独立色板：默认字色/画布底随色板走（FollowApp 仍用主题 textPrimary + 透出卡面）
+    // 独立色板：默认字色/画布底随色板走；跟随应用：卡面实色（need#664 去半透）。
     const bool indep = settings.colorMode == TerminalColorMode::Independent;
     const core::Color gridFg = indep ? paletteDefaultFg(gridDark) : t.colors.textPrimary;
     // 回滚历史行：独立色板走色板 dim（render.js 同值），跟随应用仍用主题次要字色。
     const core::Color gridDim = indep ? paletteDim(gridDark) : t.colors.textSecondary;
-    // 反显字形的「背景」侧 = 网格可视图层实际底色（独立=色板实底；跟随=玻璃卡面）。
-    const core::Color gridCanvas = indep ? paletteDefaultBg(gridDark) : ui_kit::glassFill(t);
+    // 反显字形的「背景」侧 = 网格可视图层实际底色（独立=色板实底；跟随=卡面实色）。
+    const core::Color gridCanvas = indep ? paletteDefaultBg(gridDark)
+                                         : Color{t.colors.surface.r, t.colors.surface.g,
+                                                 t.colors.surface.b, 1.0f};
 
     const auto pollT0 = std::chrono::steady_clock::now();
     controller.pollAll();
@@ -1125,19 +1127,20 @@ GridLayout TerminalPage::compose(
     ui.stack("term.root")
         .size(screen.width, screen.height)
         .content([&] {
-            // 层 0：容器卡（唯一卡面，glassFill 单一来源；TAB 栏带=卡的上段，§3 一张卡两段式）
+            // 层 0：容器卡（唯一卡面；need#664 老板令去半透——实色不透底、不漏壁纸。
+            // alpha 恒 1，fluid/窗口纱不再透进内容区）。
             ui.rect("term.bg")
                 .size(screen.width, screen.height)
-                .color(ui_kit::glassFill(t));
+                .color(Color{t.colors.surface.r, t.colors.surface.g, t.colors.surface.b,
+                             1.0f});
 
-            // 层 0.5：网格底。FollowApp 保持透明——网格区直接承接 term.bg 半透卡面（与
-            // home/git 等模块卡片同材质，文字可读性由 glassFill 近实体 alpha 承担）。
-            // 独立色板：画布走色板实底（ANSI 明暗与卡面解耦，否则浅底灰白字不可读）。
+            // 层 0.5：网格底 = 卡面同色实底（独立色板走色板实底）。
             ui.rect("term.gridbg")
                 .position(0.0f, gridTop)
                 .size(screen.width, bodyH)
                 .color(indep ? paletteDefaultBg(gridDark)
-                             : eui::Color{0.0f, 0.0f, 0.0f, 0.0f});
+                             : Color{t.colors.surface.r, t.colors.surface.g,
+                                     t.colors.surface.b, 1.0f});
 
             // 层 0.6：TAB 栏带/网格区分割线
             ui.rect("term.divider")
@@ -3440,8 +3443,8 @@ GridLayout TerminalPage::compose(
 
             // 层 9：终端设置面板（need250 页内模态；设计 §2/§4）。scrim α0.35 盖整页面区
             // 含 TAB 栏；点 scrim 不关（无 onClick = 纯 hit 隔离）；关闭通道 Esc（module
-            // 级 onKeyEvent）/ × / 完成。会话照常 poll——字体/配色即时生效透过半透 scrim
-            // 可感知（§2.1）。
+            // 级 onKeyEvent）/ × / 应用。会话照常 poll——字体/配色即时生效透过半透 scrim
+            // 可感知（§2.1）。Q-06：提交钮文案「应用」，语义同设置页端口卡。
             if (settingsOpen_) {
                 const float cardW = std::min(kPanelW, std::max(320.0f, screen.width - 32.0f));
                 const bool narrowPanel = screen.width < 600.0f;
@@ -4038,7 +4041,7 @@ GridLayout TerminalPage::compose(
                     })
                     .build();
 
-                // 底部行（sticky：卡外固定，不随内滚 §6）：分隔线 + 恢复默认 + 完成
+                // 底部行（sticky：卡外固定，不随内滚 §6）：分隔线 + 恢复默认 + 应用
                 const float footerY = cardY + cardH - kPanelPad - 32.0f;
                 ui.rect("term.set.sep")
                     .position(cardX + kPanelPad, footerY - 12.0f - 1.0f)
@@ -4061,21 +4064,21 @@ GridLayout TerminalPage::compose(
                     .color(t.colors.textSecondary)
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center);
-                const float doneW = ui_kit::cachedTextWidth("完成", core::theme::scaled(14.0f), 400) + 40.0f;
+                const float doneW = ui_kit::cachedTextWidth("应用", core::theme::scaled(14.0f), 400) + 40.0f;
                 ui.rect("term.set.done")
                     .position(cardX + cardW - kPanelPad - doneW, footerY)
                     .size(doneW, 32.0f)
                     .radius(6.0f)
                     .states(doneBg, doneHover, doneHover)
                     .onClick([this]() {
-                        // bug278④：完成 = 提交通道（module 落库+新会话参数生效）
+                        // Q-06：应用 = 提交通道（module 落库+新会话参数生效；与设置页端口卡同名语义）
                         if (onPanelResult_) onPanelResult_(true);
                         else closeSettings();
                     });
                 ui.text("term.set.done.label")
                     .position(cardX + cardW - kPanelPad - doneW, footerY)
                     .size(doneW, 32.0f)
-                    .text("完成")
+                    .text("应用")
                     .fontSize(core::theme::scaled(14.0f))
                     .color(t.colors.textPrimary)
                     .horizontalAlign(eui::HorizontalAlign::Center)

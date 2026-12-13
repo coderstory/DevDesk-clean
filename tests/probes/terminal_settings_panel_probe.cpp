@@ -4,13 +4,14 @@
 // 队列注入，不依赖 OS 指针——clue168/170 沙箱不可注入真指针）。覆盖：
 //   ① PRD §4.1 面板几何守卫（卡居中/分组头/行/label 定宽/控件对齐/底部行，wide 档）
 //   ③ 「对新会话生效」提示行删除后不存在（老板令：整行去掉）且行布局不塌
-//   ④ 弹窗内改动（含恢复默认）不得触发 persist（落库回调）——落库只在「完成」
+//   ④ 弹窗内改动（含恢复默认）不得触发 persist（落库回调）——落库只在「应用」
 //   ② 说明：segmented（分段标签）label 为 EUI-NEO 组件内部绘制（Top 对齐紧盒，
 //     components/segmented.h:69-122），盒级几何本探针断言，墨迹级居中归框架侧
 //     （终报另述）。
 //
 // 红绿约定：③④断言改前跑=红（提示行存在 / reset·onChange 都触发 persist），
-// 改后跑=绿（提示行不存在 / persist 恒 0、落库只在完成）。
+// 改后跑=绿（提示行不存在 / persist 恒 0、落库只在应用）。Q-06：提交钮文案断言=「应用」。
+// #664：term.bg / term.gridbg alpha==1 + 跟随应用底色=主题 surface。
 #include "probes/probe_harness.h"
 #include <eui/detail/dsl_app_impl.h>  // app:: 层内联实现自给（链接需要）
 #include "test_support.h"
@@ -157,17 +158,20 @@ int main(int argc, char* argv[]) {
               "③ shell 行 label 仍定宽 128（布局口径不变）");
     }
 
-    // 底部行（sticky）：分隔线 + 恢复默认 + 完成
+    // 底部行（sticky）：分隔线 + 恢复默认 + 应用（Q-06：草稿+应用，与其他卡一致）
     const core::dsl::Element* sep = uiPtr->find("term.set.sep");
     const core::dsl::Element* reset = uiPtr->find("term.set.reset");
     const core::dsl::Element* done = uiPtr->find("term.set.done");
     check(sep != nullptr && reset != nullptr && done != nullptr,
-          "① 底部行三件套存在（分隔线/恢复默认/完成）");
+          "① 底部行三件套存在（分隔线/恢复默认/应用）");
+    const core::dsl::Element* doneLabel = uiPtr->find("term.set.done.label");
+    check(doneLabel != nullptr && doneLabel->text == "应用",
+          "Q-06 提交钮文案=应用（与设置页端口卡同名语义，非「完成」）");
     if (done != nullptr && card != nullptr) {
         check(approxEq(done->frame.height, 32.0f, 0.5f) &&
                   approxEq(done->frame.x + done->frame.width,
                        card->frame.x + card->frame.width - 16.0f, 0.5f),
-              "① 完成钮高 32、右缘钉卡内边距（PRD §4.1 底部行）");
+              "① 应用钮高 32、右缘钉卡内边距（PRD §4.1 底部行）");
     }
 
     // ④ 控件改动（草稿态）不触发落库回调：点配色「跟随应用|独立」第二段
@@ -244,7 +248,7 @@ int main(int argc, char* argv[]) {
     check(savedAfterCancel.colorMode == terminal::TerminalColorMode::FollowApp,
           "④ 取消不改库（库值保持上次完成值）");
 
-    // ── E. 独立色板 = 网格实底；跟随应用 = 透出卡面（UI 级几何/颜色断言） ──
+    // ── E. 网格底颜色（UI 级断言）：独立色板=色板实底；跟随应用=卡面同色实底 ──
     const auto composeGridFrame = [&] {
         probe::composeModuleFrame(runtime, window, "probe", kW, kH,
                                   [&](eui::Ui& ui, const eui::Screen& screen) {
@@ -274,10 +278,21 @@ int main(int argc, char* argv[]) {
                   gridbg->frame.height > 0.0f,
               "gridbg: 铺满网格区（x=0 / 宽=屏宽 / 高>0）");
     }
+    // ── E2. need#664：容器卡 + 网格底去半透（不透明实色、按主题忠实） ──
     settings.colorMode = terminal::TerminalColorMode::FollowApp;
     const core::dsl::Element* gridbgFollow = composeGridFrame();
-    check(gridbgFollow != nullptr && approxEq(gridbgFollow->color.a, 0.0f, 0.002f),
-          "gridbg: 跟随应用 alpha==0（透出卡面）");
+    check(gridbgFollow != nullptr && approxEq(gridbgFollow->color.a, 1.0f, 0.002f),
+          "#664 gridbg: 跟随应用 alpha==1（实色，不透底/不漏壁纸）");
+    if (gridbgFollow != nullptr) {
+        const core::theme::Tokens& tt = core::theme::current();
+        check(approxEq(gridbgFollow->color.r, tt.colors.surface.r, 0.002f) &&
+                  approxEq(gridbgFollow->color.g, tt.colors.surface.g, 0.002f) &&
+                  approxEq(gridbgFollow->color.b, tt.colors.surface.b, 0.002f),
+              "#664 gridbg: 跟随应用底色=主题 surface 原色（忠实）");
+    }
+    const core::dsl::Element* termBg = uiPtr->find("term.bg");
+    check(termBg != nullptr && approxEq(termBg->color.a, 1.0f, 0.002f),
+          "#664 term.bg: 容器卡 alpha==1（去 glassFill 半透）");
 
     // ── F. 字体表：内置 + 系统等宽；表外已存字体回退显示内置等宽 ──
     page.openSettings();

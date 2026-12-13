@@ -23,7 +23,7 @@ TerminalModule* g_terminalModule = nullptr;
 } // namespace
 
 TerminalModule::TerminalModule(platform::TerminalBackend* injectedBackend)
-    // 设置单一真源经桥收口：网页与桌面「完成」都走 bridge_.writeSettings；重绘用
+    // 设置单一真源经桥收口：网页与桌面「应用」都走 bridge_.writeSettings；重绘用
     // requestUiUpdate 与 bug249 同一出口。
     : bridge_(controller_, &settings_,
               [](const TerminalSettings& s) {
@@ -298,8 +298,8 @@ void TerminalModule::compose(eui::Ui& ui, const eui::Screen& screen) {
             platform::clipboardCopyText(reinterpret_cast<const uint8_t*>(text.data()),
                                         static_cast<int32_t>(text.size()));
         },
-        // bug278④：settings_=草稿态单一数据源——改动直写即 live preview；落库与
-        // 生效只在「完成」（finishSettingsPanel），×/Esc 回滚快照（无逐改动回调）
+        // bug278④/Q-06：settings_=草稿态单一数据源——编辑期只更草稿即 live preview；
+        // 落库与生效只在「应用」（finishSettingsPanel），×/Esc 回滚快照（无逐改动回调）
         settings_);
     // 全屏态变化 → 侧栏全隐缝（F-05；v2 终裁 clue92：全屏=侧栏 0 宽全隐、不画 logo，
     // 「折叠 72px 非隐藏」方案已作废）。主通道 = TerminalPage::toggleFullscreen 内的

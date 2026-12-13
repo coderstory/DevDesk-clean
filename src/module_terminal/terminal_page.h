@@ -129,9 +129,9 @@ bool commandFailMarkY(int64_t docRow, int64_t totalDocLines, float trackH, float
 class TerminalPage {
 public:
     // 装配整页。onKeyBytes=键编码产物；onTextInput=IME 提交/粘贴；onCopyText=选区文本
-    //（Ctrl/Cmd+C 复制时回调，module 接剪贴板）。settings=面板单一数据源（module 持有；
-    // bug278④ 草稿语义：面板改动直写 settings_ 即 live preview，无逐改动持久化通道，
-    // 落库/生效只在「完成」→ setPanelResultHandler(commit=true)）。设置钮 = 页内模态
+    //（Ctrl/Cmd+C 复制时回调，module 接剪贴板）。settings=面板草稿态单一数据源
+    //（module 持有；bug278④ + Q-06：编辑期只更草稿，落库/生效只在「应用」→
+    // setPanelResultHandler(commit=true)；×/Esc 回滚打开时刻快照）。设置钮 = 页内模态
     // 面板（openSettings），不再外跳导航。
     GridLayout compose(eui::Ui& ui, const eui::Screen& screen, SessionController& controller,
                        const std::function<void(const uint8_t*, int32_t)>& onKeyBytes,
@@ -162,8 +162,8 @@ public:
     // need#511：⌘T / 空态主按钮共用的新建闸（目录失效 → toast + 弹层，不建会话）。
     bool startNewSession(SessionController& controller, const TerminalSettings& settings);
 
-    // bug278④：面板结果通道——完成=true（提交：落库+新会话参数生效）、×=false
-    // （丢弃：回滚打开时刻快照）。未接线时回落旧行为（仅关闭）；装配方注入见
+    // bug278④/Q-06：面板结果通道——应用=true（提交：落库+新会话参数生效）、×=false
+    //（丢弃：回滚打开时刻快照）。未接线时回落旧行为（仅关闭）；装配方注入见
     // module_terminal.cpp。openSettings 同步清 panelScroll_：复开不得残留上次
     // 内滚偏移（bug278①布局异常候选之一）。
     void setPanelResultHandler(std::function<void(bool commit)> h) {

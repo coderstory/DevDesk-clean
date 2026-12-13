@@ -409,3 +409,27 @@ REGISTER_TEST(terminalPathElide,
     DOCTEST_CHECK_EQ(elidedPathForDisplay("", "", 10.0f, m), std::string(""));
     return true;
 })
+
+// Q-06：草稿态与已应用态的落库口径分离（编辑期只更草稿，应用才落盘）。
+// 落点 = saveTerminalSettings（既有通道）；语义镜像 module finishSettingsPanel。
+REGISTER_TEST(terminalSettingsDraftVsApplied,
+              "terminal settings: 草稿不落盘 / 应用落盘 / 往返一致（Q-06）", {
+    using namespace terminal;
+    test_support::TestDb env("devdesk_test_terminal_settings_", "draft");
+    core::data::SqliteDb& db = env.handle();
+
+    TerminalSettings draft;            // 打开时刻的草稿（默认值）
+    const TerminalSettings applied = loadTerminalSettings(&db);  // 已应用值
+    draft.fontSize = 20;               // 编辑期只更草稿
+    DOCTEST_CHECK_EQ(loadTerminalSettings(&db).fontSize, applied.fontSize);
+    DOCTEST_CHECK_EQ(draft.fontSize, 20);          // 草稿本身已变（live preview）
+    DOCTEST_CHECK(applied.fontSize != 20);         // 库仍未被草稿污染
+
+    DOCTEST_CHECK(saveTerminalSettings(&db, draft).isOk());  // 应用 = 唯一落盘时机
+    const TerminalSettings after = loadTerminalSettings(&db);
+    DOCTEST_CHECK_EQ(after.fontSize, 20);          // 往返一致
+
+    draft.fontSize = 24;               // 再改草稿未应用 → 库保持上次应用值
+    DOCTEST_CHECK_EQ(loadTerminalSettings(&db).fontSize, 20);
+    return true;
+})
