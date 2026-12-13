@@ -37,6 +37,14 @@ void MarkdownModule::drawNewNoteDialog(eui::Ui& ui,
     shell.cancel = {"取消", [this] { newNoteOpen_ = false; }};
     shell.confirm = {"创建", [this, &ui] { commitNewNote(ui); }};
 
+    // bug604：开弹窗当帧聚焦名字框（requestFocus 帧末消费，目标须已在当帧树中）；
+    // 关窗复位，重开再聚焦。只发一次，避免抢走用户移到别处的焦点。
+    if (newNoteOpen_ && !newNoteFocusSeeded_) {
+        newNoteFocusSeeded_ = true;
+        ui.requestFocus("md.dialog.new.input.hit");
+    }
+    if (!newNoteOpen_) newNoteFocusSeeded_ = false;
+
     ui_kit::drawDialogShell(ui, screen, shell, t, wcTheme,
                             [&](const ui_kit::DialogContentArea& area) {
             const float x0 = area.x;      // 24：内容区内边距（规范 §3.2）
@@ -108,6 +116,13 @@ void MarkdownModule::drawNewFolderDialog(eui::Ui& ui,
         newFolderOpen_ = v;
         if (!v) newFolderParentOpen_ = false;  // 关弹窗顺手收下拉
     };
+
+    // bug604：同新建笔记弹窗——开当帧聚焦文件夹名框，关窗复位
+    if (newFolderOpen_ && !newFolderFocusSeeded_) {
+        newFolderFocusSeeded_ = true;
+        ui.requestFocus("md.dialog.newfolder.input.hit");
+    }
+    if (!newFolderOpen_) newFolderFocusSeeded_ = false;
 
     ui_kit::drawDialogShell(ui, screen, shell, t, wcTheme,
                             [&](const ui_kit::DialogContentArea& area) {
@@ -488,16 +503,28 @@ void MarkdownModule::drawEditorContextMenu(eui::Ui& ui,
     const auto wcTheme = core::theme::componentTokensWeChat(t);
     // 只在打开时构建（关闭态无覆盖层残留）
     if (!editorCtxOpen_) return;
+    // bug605②：标准文本编辑动作 + 分隔线 + 插入表格级联。文本动作的 action
+    // 自带 &ui 捕获（item.action 在 onClick 时同步调用，与 onSelectPath 同帧）。
+    std::vector<components::ContextMenuItem> items;
+    const char* labels[] = {"全选", "剪切", "复制", "粘贴"};
+    for (int i = 0; i < 4; ++i) {
+        items.emplace_back(labels[i],
+                           [this, &ui, i] { editorClipboardAction(ui, i); });
+    }
+    items.emplace_back(components::ContextMenuItem::separatorItem());
+    auto tableItems = buildTableMenuItems();
+    items.insert(items.end(), std::make_move_iterator(tableItems.begin()),
+                 std::make_move_iterator(tableItems.end()));
     components::contextMenu(ui, "md.editor.ctx")
         .open(editorCtxOpen_)
         .screen(screen.width, screen.height)
         .position(editorCtxX_, editorCtxY_)
         .autoWidth()  // 宽度按最宽项自适应
-        .items(buildTableMenuItems())
+        .items(std::move(items))
         .theme(wcTheme)
         .onSelectPath([this, &ui](const std::vector<int>& path) {
-            // path = [0(插入表格), 行下标, 列下标]
-            if (path.size() == 3 && path[0] == 0) {
+            // path = [5(插入表格), 行下标, 列下标]（0-3 文本 + 4 分隔 → 表格在 5）
+            if (path.size() == 3 && path[0] == 5) {
                 insertTableAtCursor(ui, path[1] + 1, path[2] + 1);
             }
         })
@@ -620,6 +647,13 @@ void MarkdownModule::drawRenameDialog(eui::Ui& ui,
     shell.confirm = {"重命名", [this] { commitRenameNote(); }};
     shell.onOpenChange = [this](bool v) { renameOpen_ = v; };
 
+    // bug604：开弹窗当帧聚焦重命名输入框，关窗复位
+    if (renameOpen_ && !renameFocusSeeded_) {
+        renameFocusSeeded_ = true;
+        ui.requestFocus("md.dialog.rename.input.hit");
+    }
+    if (!renameOpen_) renameFocusSeeded_ = false;
+
     ui_kit::drawDialogShell(ui, screen, shell, t, wcTheme,
                             [&](const ui_kit::DialogContentArea& area) {
             // 文本行沿用 drawDialogText 的 dialogWidth 口径：宽 = 传入值 − 48 = area.w
@@ -663,9 +697,17 @@ void MarkdownModule::doDeleteNote() {
         showToast("删除失败", "「" + path + "」" + r.errorMessage(), true);
         return;
     }
+    // bug605③：wasCurrent / idx 必须在「清空 currentPath_ + erase」之前取——
+    // 清空后再比 `currentPath_ == path` 恒 false，邻 tab 永不激活（编辑区留空态）。
+    const bool wasCurrent = (currentPath_ == path);
+    const auto it = std::find(openNotes_.begin(), openNotes_.end(), path);
+    const size_t idx =
+        it != openNotes_.end()
+            ? static_cast<size_t>(std::distance(openNotes_.begin(), it))
+            : 0;
     // 删的是当前笔记 → 清空编辑器并清 dirty：文件已不存在，未保存编辑作废，
     // 不做「删了又写回去」的复活。
-    if (currentPath_ == path) {
+    if (wasCurrent) {
         currentPath_.clear();
         setEditorText(std::string());
         lastSavedText_.clear();
@@ -679,9 +721,13 @@ void MarkdownModule::doDeleteNote() {
         lastKnownMtime_ = 0;
         conflictOpen_ = false;
     }
-    // 方案 A：从标签页列表中移除已删除笔记
-    auto it = std::find(openNotes_.begin(), openNotes_.end(), path);
+    // 删的是当前笔记且还有别的 tab 时，按 closeTab 同款规则激活邻 tab
+    //（同下标 = 原右邻；右缘 = 末个 = 原左邻）。否则 tab 条还在、编辑区却回空态，
+    // 呈「有 tab 没打开」的矛盾态。
     if (it != openNotes_.end()) openNotes_.erase(it);
+    if (wasCurrent && !openNotes_.empty()) {
+        openNote(openNotes_[std::min(idx, openNotes_.size() - 1)]);
+    }
     refreshList();
     showToast("已删除笔记", fs::path(path).filename().string(), false);
     LOG_INFO("已删除笔记: " + path);
@@ -794,6 +840,13 @@ void MarkdownModule::drawFolderRenameDialog(eui::Ui& ui,
     shell.cancel = {"取消", [this] { dirRenameOpen_ = false; }};
     shell.confirm = {"重命名", [this] { commitRenameFolder(); }};
     shell.onOpenChange = [this](bool v) { dirRenameOpen_ = v; };
+
+    // bug604：开弹窗当帧聚焦文件夹重命名输入框，关窗复位
+    if (dirRenameOpen_ && !dirRenameFocusSeeded_) {
+        dirRenameFocusSeeded_ = true;
+        ui.requestFocus("md.dialog.renamedir.input.hit");
+    }
+    if (!dirRenameOpen_) dirRenameFocusSeeded_ = false;
 
     ui_kit::drawDialogShell(ui, screen, shell, t, wcTheme,
                             [&](const ui_kit::DialogContentArea& area) {

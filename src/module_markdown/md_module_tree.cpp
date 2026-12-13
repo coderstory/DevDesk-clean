@@ -99,9 +99,11 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                     float x,
                     float y,
                     float w,
+                    const eui::Screen& screen,
                     const core::theme::Tokens& t,
                     const components::theme::ThemeColorTokens& componentTheme) {
     if (openNotes_.empty()) return;  // 无标签时不创建元素（池130：带高恒 kNoteTabBarH）
+    if (!(w > 0.0f)) return;         // 极窄窗：无有效带宽，不建条带元素
     // 常规 tab：tab 边贴边成条带，相邻 1px 分隔线；选中 = 底部 2px 指示条
     // + 600 字重，底板与未选一致（统一浅底，无描边 / 圆角）。
     constexpr float kTabMinW = 96.0f;      // need501 §3.4 tab 宽档
@@ -113,24 +115,80 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
     constexpr float kDivInset = 8.0f;
     constexpr float kCloseVisual = 16.0f;  // 关闭钮视觉区（need501 §3.4）
     constexpr float kCloseHot = 24.0f;     // 关闭钮热区 > 视觉区
+    // bug601：溢出收纳触发器宽。多 tab 装不下时末尾「»」菜单接管被收纳 tab，
+    // 避免 tab 与关闭钮跑出 band（实测关闭钮 x 超窗宽不可点）。
+    constexpr float kOverflowW = 32.0f;
+
+    const size_t n = openNotes_.size();
+    const float nameFont = core::theme::scaled(13.0f);
+    auto displayName = [](const std::string& path) {
+        fs::path p(path);
+        std::string name = p.filename().replace_extension("").string();
+        if (name.empty()) name = path;
+        return name;
+    };
+    // 自然宽：与既有口径一致（min(max(名字宽 + 42, kTabMinW), kTabMaxW)）。
+    std::vector<float> natural(n);
+    float sumNatural = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const float nameW = estimateTextWidth(displayName(openNotes_[i]), nameFont);
+        natural[i] = std::min(kTabMaxW, std::max(kTabMinW, nameW + 42.0f));
+        sumNatural += natural[i];
+    }
+    // bug601 收纳判据：先等分压缩（下限 kTabMinW）；等分仍低于下限 = 真装不下，
+    // 末尾「»」收纳尾部 tab。仅 sumNatural > w 才压缩，常规少量 tab 保持自然宽。
+    bool overflow = false;
+    size_t visible = n;
+    if (sumNatural > w) {
+        if (w / static_cast<float>(n) >= kTabMinW) {
+            visible = n;
+        } else {
+            overflow = true;
+            const float budget = std::max(0.0f, w - kOverflowW);
+            size_t maxVisible = static_cast<size_t>(budget / kTabMinW);
+            if (maxVisible < 1) maxVisible = 1;
+            if (maxVisible > n) maxVisible = n;
+            visible = maxVisible;
+        }
+    }
+    // 可见窗口跟随激活 tab：激活项被收纳时窗口平移，使其激活后必进可见区
+    //（bug601 语义：菜单激活被收纳 tab 后关闭钮可达）。
+    size_t activeIdx = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (openNotes_[i] == currentPath_) {
+            activeIdx = i;
+            break;
+        }
+    }
+    size_t start = 0;
+    if (overflow && activeIdx >= visible) {
+        start = activeIdx + 1 - visible;
+        if (start > n - visible) start = n - visible;
+    }
+    auto visibleWidth = [&](size_t i) -> float {
+        if (overflow) return std::max(0.0f, w - kOverflowW) / static_cast<float>(visible);
+        if (sumNatural <= w) return natural[i];
+        return w / static_cast<float>(n);
+    };
+
     ui.row("md.note.tabs")
         .position(x, y)
         .size(w, kNoteTabBarH)
         .gap(0.0f)  // 条带：tab 边贴边
         .content([&] {
-            for (size_t i = 0; i < openNotes_.size(); ++i) {
+            float cursor = 0.0f;  // 可见 tab 依次贴边累加的条带内 x
+            // bug605①：截断 tab 的 tooltip 待条带作用域统一挂（坐标空间见下）
+            std::vector<std::pair<size_t, float>> tips;
+            for (size_t k = 0; k < visible; ++k) {
+                const size_t i = start + k;
                 const auto& path = openNotes_[i];
                 bool active = (path == currentPath_);
                 // 从路径取无扩展名的短名作 tab 标签
-                fs::path p(path);
-                std::string name = p.filename().replace_extension("").string();
-                if (name.empty()) name = path;
+                const std::string name = displayName(path);
                 // 估宽后钳位 + 超长省略号截断（need501 §3.4 label 截断）。
                 // F3：估宽与渲染同基准 scaled(13)（曾 12 vs 13 失配，130% 档
                 // 截断阈值失效压关闭钮——bug150 同坑）。
-                const float nameFont = core::theme::scaled(13.0f);
-                const float nameW = estimateTextWidth(name, nameFont);
-                const float tabW = std::min(kTabMaxW, std::max(kTabMinW, nameW + 42.0f));
+                const float tabW = visibleWidth(i);
                 const std::string label =
                     truncateNoteLabel(name, tabW - 42.0f, nameFont);
                 ui.stack("md.note.tab." + std::to_string(i))
@@ -176,20 +234,10 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                                           : t.colors.textSecondary)
                             .fontWeight(active ? 600 : 400)
                             .build();
-                        // 截断时挂 tooltip（need501 §3.4：省略号 + tooltip）
+                        // 截断时挂 tooltip（need501 §3.4：省略号 + tooltip）。
+                        // bug605①：挂条带作用域（见本闭包尾部），坐标空间同条带
                         if (label != name) {
-                            const std::string nameId =
-                                "md.note.tab." + std::to_string(i) + ".name";
-                            components::tooltip(ui, nameId + ".tip")
-                                .theme(componentTheme)
-                                .source(nameId)
-                                .value(name)
-                                .anchor(x + tabW * 0.5f, y + kNoteTabBarH * 0.5f)
-                                .bounds(w, kNoteTabBarH)
-                                .minWidth(120.0f)
-                                .maxWidth(std::max(160.0f, w * 0.6f))
-                                .zIndex(40)
-                                .build();
+                            tips.emplace_back(i, cursor + tabW * 0.5f);
                         }
                         // 关闭钮：热区 24×24 > 视觉区 16×16（need501 §3.4），
                         // 点击只关 tab 不切换激活（need501 §3.5 独立 hit）
@@ -225,9 +273,82 @@ void MarkdownModule::drawNoteTabBar(eui::Ui& ui,
                             .build();
                     })
                     .build();
+                cursor += tabW;
+            }
+            if (overflow) {
+                ui.stack("md.note.tabs.overflow")
+                    .size(kOverflowW, kNoteTabBarH)
+                    .content([&] {
+                        ui.rect("md.note.tabs.overflow.bg")
+                            .size(kOverflowW, kNoteTabBarH)
+                            .color(t.colors.surfaceElevated)
+                            .hoverColor(t.colors.hover)
+                            .onClick([this, bx = x + cursor, by = y] {
+                                tabOverflowX_ = bx;
+                                tabOverflowY_ = by + kNoteTabBarH + 4.0f;
+                                tabOverflowOpen_ = true;
+                            })
+                            .build();
+                        ui.text("md.note.tabs.overflow.icon")
+                            .size(kOverflowW, kNoteTabBarH)
+                            .text("\xC2\xBB")  // »
+                            .fontSize(core::theme::scaled(13.0f))
+                            .lineHeight(kNoteTabBarH)
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .color(t.colors.textTertiary)
+                            .build();
+                    })
+                    .build();
+            }
+            // bug605①：tooltip 必须在条带（md.note.tabs）作用域构建——它是普通
+            // in-flow stack，挂进单个 tab 的 stack 后 frame 会再叠一层 tab 自身
+            // 偏移（实测两长名 tab 的 tip 都按「band 宽钳到右缘 + tab 局部偏移」
+            // 落位，指针尖不落悬停 tab）。挂条带层后 anchor/bounds 同为条带坐标，
+            // tooltipX 直接是条带局部 x，指针尖 = anchor 落回该 tab 中心。
+            for (const auto& [tabIdx, center] : tips) {
+                const std::string tipName = displayName(openNotes_[tabIdx]);
+                const std::string nameId =
+                    "md.note.tab." + std::to_string(tabIdx) + ".name";
+                components::tooltip(ui, nameId + ".tip")
+                    .theme(componentTheme)
+                    .source(nameId)
+                    .value(tipName)
+                    .anchor(center, kNoteTabBarH * 0.5f)
+                    .bounds(w, kNoteTabBarH)
+                    .minWidth(120.0f)
+                    // 240 上限：两条长名 tip 同时悬停时，按 anchor 居中会把 tip 左缘
+                    // 钳出首 tab 左界（中心落进邻 tab）——收窄即可各自落回本 tab。
+                    .maxWidth(std::min(240.0f, std::max(160.0f, w * 0.6f)))
+                    .zIndex(40)
+                    .build();
             }
         })
         .build();
+
+    // bug601：被收纳 tab 的溢出菜单（EUI-NEO contextmenu，非自研弹层）。
+    // 菜单项点击 = openNote(path)（与点 tab 底板同链路）；选中后窗口跟随激活
+    // 项平移，该 tab 必进可见区。无溢出时强制关菜单。
+    if (overflow) {
+        std::vector<components::ContextMenuItem> items;
+        for (size_t i = 0; i < n; ++i) {
+            if (i < start || i >= start + visible) {
+                items.emplace_back(displayName(openNotes_[i]),
+                                   [this, path = openNotes_[i]] { openNote(path); });
+            }
+        }
+        components::contextMenu(ui, "md.tabs.overflow.menu")
+            .open(tabOverflowOpen_)
+            .screen(screen.width, screen.height)
+            .position(tabOverflowX_, tabOverflowY_)
+            .autoWidth()
+            .items(std::move(items))
+            .theme(componentTheme)
+            .onOpenChange([this](bool v) { tabOverflowOpen_ = v; })
+            .build();
+    } else {
+        tabOverflowOpen_ = false;
+    }
 }
 
 void MarkdownModule::closeTab(const std::string& path) {

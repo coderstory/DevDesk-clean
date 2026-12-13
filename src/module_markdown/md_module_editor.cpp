@@ -117,6 +117,7 @@ bool MarkdownModule::handleEditorKey(eui::Ui& ui, const eui::KeyEvent& event) {
         if (event.key == eui::InputKey::F) {
             findOpen_ = true;
             findReplaceMode_ = false;
+            findFocusPending_ = true;
             refreshFindHits();
             ::core::platform::requestUiUpdate();
             return true;
@@ -124,6 +125,7 @@ bool MarkdownModule::handleEditorKey(eui::Ui& ui, const eui::KeyEvent& event) {
         if (event.key == eui::InputKey::H) {
             findOpen_ = true;
             findReplaceMode_ = true;
+            findFocusPending_ = true;
             refreshFindHits();
             ::core::platform::requestUiUpdate();
             return true;
@@ -133,6 +135,8 @@ bool MarkdownModule::handleEditorKey(eui::Ui& ui, const eui::KeyEvent& event) {
         findOpen_ = false;
         findHits_.clear();
         findCur_ = ui_kit::text_find::kFindNoHit;
+        findFocusPending_ = false;
+        ui.requestFocus(kEditorInputHitId);  // bug603：关条还焦编辑器
         ::core::platform::requestUiUpdate();
         return true;
     }
@@ -185,6 +189,53 @@ void MarkdownModule::commitEditBuffer(eui::Ui& ui, EditBuffer& buf) {
     st.hasPreferredCursorX = false;
     st.followCaret = true;  // 编辑后滚到光标（同内置行为）
     onEditorTextChanged(st.text);
+}
+
+// bug605②：编辑器右键「全选 / 剪切 / 复制 / 粘贴」。写回走 commitEditBuffer
+// 同一条链（undo 栈 / textRevision / onChange → onEditorTextChanged 打脏）。
+// 只在 buf 快照上改文本：直接改 st 会让 commitEditBuffer 走「纯选区移动」快路
+//（buf.text == st.text）→ onChange 不触发 → editorText_ 不更新，下一帧受控
+// .value() 把文本改回原样。
+void MarkdownModule::editorClipboardAction(eui::Ui& ui, int action) {
+    using InputState = components::input_detail::InputModel::InputState;
+    auto& st = ui.state<InputState>(kEditorInputId);
+    if (action == 0) {  // 全选
+        EditBuffer buf{st.text, st.cursor, st.selectionStart, st.selectionEnd};
+        buf.selStart = 0;
+        buf.selEnd = buf.cursor = static_cast<int>(buf.text.size());
+        commitEditBuffer(ui, buf);
+        return;
+    }
+    if (action == 1 || action == 2) {  // 剪切 / 复制
+        if (st.selectionStart == st.selectionEnd) return;
+        const auto range = components::input_detail::InputModel::selectionRange(st);
+        core::window::setClipboardText(
+            st.text.substr(static_cast<size_t>(range.first),
+                           static_cast<size_t>(range.second - range.first)));
+        if (action == 2) return;  // 复制不动文本
+        EditBuffer buf{st.text, st.cursor, st.selectionStart, st.selectionEnd};
+        buf.text.erase(static_cast<size_t>(range.first),
+                       static_cast<size_t>(range.second - range.first));
+        buf.cursor = range.first;
+        buf.selStart = buf.selEnd = range.first;
+        commitEditBuffer(ui, buf);
+        return;
+    }
+    if (action == 3) {  // 粘贴
+        const std::string clip = core::window::clipboardText(nullptr);
+        if (clip.empty()) return;
+        EditBuffer buf{st.text, st.cursor, st.selectionStart, st.selectionEnd};
+        const auto range = components::input_detail::InputModel::selectionRange(st);
+        if (range.first != range.second) {
+            buf.text.erase(static_cast<size_t>(range.first),
+                           static_cast<size_t>(range.second - range.first));
+        }
+        const int at = range.first != range.second ? range.first : buf.cursor;
+        buf.text.insert(static_cast<size_t>(at), clip);
+        buf.cursor = at + static_cast<int>(clip.size());
+        buf.selStart = buf.selEnd = buf.cursor;
+        commitEditBuffer(ui, buf);
+    }
 }
 
 void MarkdownModule::onEditorTextChanged(const std::string& v) {
@@ -321,28 +372,6 @@ void MarkdownModule::drawStatusBar(eui::Ui& ui, float x, float y, float w,
             leftColor = t.colors.primary;  // 保存成功 = 绿
         }
     }
-    // 左框右缘 = 右串左缘留 24px 间距。右端预算 = 24(边距) + 字号控件区
-    // (30 label + 6 + dd 96) + 8 + 右串 220（池163：右端加字号设置后左框收口，
-    // 极窄列钳 0 防负宽文本盒）。
-    // 右端保留 = 字号步进块 120（label30+gap6+A-24+gap4+值28+gap4+A+24，need161）
-    const float statusLeftW = std::max(0.0f, w - 24.0f - 220.0f - 8.0f -
-                                                 120.0f - 24.0f);
-    ui.text("md.status.save")
-        .position(x + 24.0f, y)
-        .size(statusLeftW, core::theme::scaled(22.0f))
-        // 超长文件名用单行省略号；显式 maxWidth 是生效前提（==0 时 runtime 回退
-        // frame.width，DSL 按 maxWidth 走，两条路会分叉）；clip 兜底绘制范围。
-        .maxWidth(statusLeftW)
-        .overflow(core::TextOverflow::Ellipsis)
-        .clip()
-        .text(left)
-        .fontSize(core::theme::scaled(12.0f))
-        .lineHeight(core::theme::scaled(22.0f))
-        // 文本盒 == 状态栏底高，须显式垂直居中
-        .verticalAlign(eui::VerticalAlign::Center)
-        .color(leftColor)
-        .build();
-
     // 行:列 · N 字 · N 篇笔记（列/字数按 UTF-8 码点计）
     std::string right;
     if (!currentPath_.empty()) {
@@ -377,67 +406,167 @@ void MarkdownModule::drawStatusBar(eui::Ui& ui, float x, float y, float w,
         if (!right.empty()) right += " · ";
         right += std::to_string(notes_.size()) + " 篇笔记";
     }
-    ui.text("md.status.pos")
-        .position(x + w - 24.0f - 220.0f - 8.0f - 30.0f - 6.0f - 96.0f, y)
-        .size(220.0f, core::theme::scaled(22.0f))
-        .text(right)
-        .fontSize(core::theme::scaled(12.0f))
-        .lineHeight(core::theme::scaled(22.0f))
-        .horizontalAlign(eui::HorizontalAlign::Right)
-        // 文本盒 == 状态栏底高，须显式垂直居中
-        .verticalAlign(eui::VerticalAlign::Center)
-        .color(t.colors.textTertiary)
+    const int curPx = static_cast<int>(core::theme::editorFontSize() + 0.5f);
+
+    // bug602：窄列两段降级（判据 = 列宽 w）。约束：保存态三态在任意 >= 最小窗宽
+    // 1000 的布局下必须可见（节点在、宽 >0、落列内）。
+    const bool fontFolded = w < kStatusFontFoldW;
+    const bool posFolded = w < kStatusPosFoldW;
+    if (!fontFolded) editorFontDdOpen_ = false;
+
+    if (!fontFolded) {
+        // 档位1：现状布局——左框右缘 = 右串左缘留 24px 间距。右端预算 = 24(边距)
+        // + 字号控件区(30 label + 6 + dd 96) + 8 + 右串 220（池163：右端加字号
+        // 设置后左框收口，极窄列钳 0 防负宽文本盒）。
+        const float statusLeftW = std::max(0.0f, w - 24.0f - 220.0f - 8.0f -
+                                                     120.0f - 24.0f);
+        drawStatusSaveText(ui, x + 24.0f, y, statusLeftW, left, leftColor, t);
+        ui.text("md.status.pos")
+            .position(x + w - 24.0f - 220.0f - 8.0f - 30.0f - 6.0f - 96.0f, y)
+            .size(220.0f, core::theme::scaled(22.0f))
+            .text(right)
+            .fontSize(core::theme::scaled(12.0f))
+            .lineHeight(core::theme::scaled(22.0f))
+            .horizontalAlign(eui::HorizontalAlign::Right)
+            // 文本盒 == 状态栏底高，须显式垂直居中
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary)
+            .build();
+        // 字号步进（need161）：右端「字号 label + A- / 当前px / A+」，复用池163 的
+        // editorFontSize 通道与落库键；步长 1px，域 [12,24]，边界按钮 disabled。
+        const bool atMin = curPx <= kEditorFontMinPx;
+        const bool atMax = curPx >= kEditorFontMaxPx;
+        constexpr float kStepBtnW = 24.0f;
+        constexpr float kStepValW = 28.0f;
+        // 右缘排布（右→左）：margin24 | A+ 24 | gap4 | 值 28 | gap4 | A- 24 | gap6 | label 30
+        const float plusX = x + w - 24.0f - kStepBtnW;
+        const float valX = plusX - 4.0f - kStepValW;
+        const float minusX = valX - 4.0f - kStepBtnW;
+        const float labelW = 30.0f;
+        ui.text("md.status.font.label")
+            .position(minusX - 6.0f - labelW, y)
+            .size(labelW, core::theme::scaled(22.0f))
+            .text("字号")
+            .fontSize(core::theme::scaled(12.0f))
+            .lineHeight(core::theme::scaled(22.0f))
+            .horizontalAlign(eui::HorizontalAlign::Right)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary)
+            .build();
+        components::button(ui, "md.status.fontminus")
+            .position(minusX, y)
+            .size(kStepBtnW, 22.0f)
+            .text("A-")
+            .fontSize(core::theme::scaled(12.0f))
+            .theme(componentTheme, components::ButtonVariant::Ghost)
+            .disabled(atMin)
+            .onClick([this] { stepEditorFontSize(-1); })
+            .build();
+        ui.text("md.status.fontval")
+            .position(valX, y)
+            .size(kStepValW, core::theme::scaled(22.0f))
+            .text(std::to_string(curPx))
+            .fontSize(core::theme::scaled(12.0f))
+            .lineHeight(core::theme::scaled(22.0f))
+            .horizontalAlign(eui::HorizontalAlign::Center)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary)
+            .build();
+        components::button(ui, "md.status.fontplus")
+            .position(plusX, y)
+            .size(kStepBtnW, 22.0f)
+            .text("A+")
+            .fontSize(core::theme::scaled(12.0f))
+            .theme(componentTheme, components::ButtonVariant::Ghost)
+            .disabled(atMax)
+            .onClick([this] { stepEditorFontSize(+1); })
+            .build();
+        return;
+    }
+
+    // 档位2/3：右端「Aa」字号弹层（既有 dropdown 组件，openUp 防窗口底缘裁切）。
+    constexpr float kMargin = 8.0f;
+    constexpr float kFontDdW = 96.0f;
+    const float ddX = x + w - kMargin - kFontDdW;
+    ui.stack("md.status.fontdd.wrap")
+        .position(ddX, y)
+        .size(kFontDdW, core::theme::scaled(22.0f))
+        .content([&] {
+            components::dropdown(ui, "md.status.fontdd")
+                .size(kFontDdW, core::theme::scaled(22.0f))
+                .items(mdFontSizeItems())
+                .selected(curPx - kEditorFontMinPx)
+                .placeholder("Aa")
+                .theme(componentTheme)
+                .openUp(true)
+                .open(editorFontDdOpen_)
+                .onOpenChange([this](bool v) { editorFontDdOpen_ = v; })
+                .onChange([this](int idx) {
+                    if (idx < 0) return;
+                    applyEditorFontSizePx(kEditorFontMinPx + idx,
+                                          "（页内弹层直选）");
+                })
+                .build();
+        })
         .build();
 
-    // 字号步进（need161）：右端「字号 label + A- / 当前px / A+」，复用池163 的
-    // editorFontSize 通道与落库键；步长 1px，域 [12,24]，边界按钮 disabled。
-    const int curPx = static_cast<int>(core::theme::editorFontSize() + 0.5f);
-    const bool atMin = curPx <= kEditorFontMinPx;
-    const bool atMax = curPx >= kEditorFontMaxPx;
-    constexpr float kStepBtnW = 24.0f;
-    constexpr float kStepValW = 28.0f;
-    // 右缘排布（右→左）：margin24 | A+ 24 | gap4 | 值 28 | gap4 | A- 24 | gap6 | label 30
-    const float plusX = x + w - 24.0f - kStepBtnW;
-    const float valX = plusX - 4.0f - kStepValW;
-    const float minusX = valX - 4.0f - kStepBtnW;
-    const float labelW = 30.0f;
-    ui.text("md.status.font.label")
-        .position(minusX - 6.0f - labelW, y)
-        .size(labelW, core::theme::scaled(22.0f))
-        .text("字号")
+    if (!posFolded) {
+        // 档位2：保存 + 行:列 + Aa 弹层（行:列仍并列，仅字号块收折）。
+        constexpr float kPosW = 180.0f;
+        const float posX = ddX - kMargin - kPosW;
+        const float saveL = x + kMargin;
+        const float saveW = std::max(0.0f, posX - kMargin - saveL);
+        drawStatusSaveText(ui, saveL, y, saveW, left, leftColor, t);
+        ui.text("md.status.pos")
+            .position(posX, y)
+            .size(kPosW, core::theme::scaled(22.0f))
+            .text(right)
+            .fontSize(core::theme::scaled(12.0f))
+            .lineHeight(core::theme::scaled(22.0f))
+            .horizontalAlign(eui::HorizontalAlign::Right)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary)
+            .build();
+        return;
+    }
+
+    // 档位3：只留保存态单行，行:列进保存态 tooltip（hover 可见，不建 pos 节点）。
+    const float saveL = x + kMargin;
+    const float saveW = std::max(0.0f, ddX - kMargin - saveL);
+    drawStatusSaveText(ui, saveL, y, saveW, left, leftColor, t);
+    if (!right.empty()) {
+        components::tooltip(ui, "md.status.save.tip")
+            .theme(componentTheme)
+            .source("md.status.save")
+            .value(right)
+            .anchor(saveL + saveW * 0.5f, y + core::theme::scaled(11.0f))
+            .bounds(w, core::theme::scaled(22.0f))
+            .minWidth(120.0f)
+            .maxWidth(240.0f)
+            .zIndex(40)
+            .build();
+    }
+}
+
+// 保存态文本（bug602 三档布局共用）：超长文件名单行省略号；显式 maxWidth 是
+// 生效前提（==0 时 runtime 回退 frame.width，DSL 按 maxWidth 走，两条路会分叉）；
+// clip 兜底绘制范围。
+void MarkdownModule::drawStatusSaveText(eui::Ui& ui, float x, float y, float w,
+                                        const std::string& text,
+                                        const eui::Color& color,
+                                        const core::theme::Tokens& t) {
+    ui.text("md.status.save")
+        .position(x, y)
+        .size(w, core::theme::scaled(22.0f))
+        .maxWidth(w)
+        .overflow(core::TextOverflow::Ellipsis)
+        .clip()
+        .text(text)
         .fontSize(core::theme::scaled(12.0f))
         .lineHeight(core::theme::scaled(22.0f))
-        .horizontalAlign(eui::HorizontalAlign::Right)
+        // 文本盒 == 状态栏底高，须显式垂直居中
         .verticalAlign(eui::VerticalAlign::Center)
-        .color(t.colors.textTertiary)
-        .build();
-    components::button(ui, "md.status.fontminus")
-        .position(minusX, y)
-        .size(kStepBtnW, 22.0f)
-        .text("A-")
-        .fontSize(core::theme::scaled(12.0f))
-        .theme(componentTheme, components::ButtonVariant::Ghost)
-        .disabled(atMin)
-        .onClick([this] { stepEditorFontSize(-1); })
-        .build();
-    ui.text("md.status.fontval")
-        .position(valX, y)
-        .size(kStepValW, core::theme::scaled(22.0f))
-        .text(std::to_string(curPx))
-        .fontSize(core::theme::scaled(12.0f))
-        .lineHeight(core::theme::scaled(22.0f))
-        .horizontalAlign(eui::HorizontalAlign::Center)
-        .verticalAlign(eui::VerticalAlign::Center)
-        .color(t.colors.textTertiary)
-        .build();
-    components::button(ui, "md.status.fontplus")
-        .position(plusX, y)
-        .size(kStepBtnW, 22.0f)
-        .text("A+")
-        .fontSize(core::theme::scaled(12.0f))
-        .theme(componentTheme, components::ButtonVariant::Ghost)
-        .disabled(atMax)
-        .onClick([this] { stepEditorFontSize(+1); })
+        .color(color)
         .build();
 }
 
@@ -447,15 +576,20 @@ void MarkdownModule::drawStatusBar(eui::Ui& ui, float x, float y, float w,
 // 边界处重复步进（按钮已 disabled，此为兜底）零写入零落库零日志。
 void MarkdownModule::stepEditorFontSize(int delta) {
     const int cur = static_cast<int>(core::theme::editorFontSize() + 0.5f);
-    int next = cur + delta;
-    if (next < kEditorFontMinPx) next = kEditorFontMinPx;
-    if (next > kEditorFontMaxPx) next = kEditorFontMaxPx;
-    if (next == cur) return;
-    ::core::theme::setEditorFontSize(static_cast<float>(next));
-    if (auto r = saveEditorFontSizePref(::core::appDatabase(), next); r.isFail()) {
+    applyEditorFontSizePx(cur + delta, "（页内步进）");
+}
+
+// bug602：绝对值设字号（弹层直选档）。与步进同一条写通道 + 落库链，等值早退。
+void MarkdownModule::applyEditorFontSizePx(int px, const char* reason) {
+    if (px < kEditorFontMinPx) px = kEditorFontMinPx;
+    if (px > kEditorFontMaxPx) px = kEditorFontMaxPx;
+    const int cur = static_cast<int>(core::theme::editorFontSize() + 0.5f);
+    if (px == cur) return;
+    ::core::theme::setEditorFontSize(static_cast<float>(px));
+    if (auto r = saveEditorFontSizePref(::core::appDatabase(), px); r.isFail()) {
         LOG_ERROR(std::string("Markdown: 字号偏好落库失败: ") + r.errorMessage());
     }
-    LOG_INFO("Markdown: 编辑器字号 → " + std::to_string(next) + "px（页内步进）");
+    LOG_INFO("Markdown: 编辑器字号 → " + std::to_string(px) + "px" + reason);
 }
 
 void MarkdownModule::refreshTags() {
@@ -674,6 +808,11 @@ void MarkdownModule::replaceFindAllNow(eui::Ui& ui)  {
 void MarkdownModule::drawFindBar(
     eui::Ui& ui, const TextColumnGeometry& g, const core::theme::Tokens& t,
     const components::theme::ThemeColorTokens& comp)  {
+    // bug603：开条当帧聚焦查找框（Ctrl+F/H 置位，帧末消费，须与开条同帧）
+    if (findFocusPending_) {
+        findFocusPending_ = false;
+        ui.requestFocus("md.find.query.hit");
+    }
     const float barH = findReplaceMode_ ? 72.0f : 38.0f;
     ui.rect("md.find.bar")
         .position(g.x, g.y)
@@ -690,10 +829,12 @@ void MarkdownModule::drawFindBar(
     style.radius = 6.0f;
     style.shadow = core::Shadow{};
 
-    const auto closeFind = [this]() {
+    const auto closeFind = [this, &ui]() {
         findOpen_ = false;
         findHits_.clear();
         findCur_ = ui_kit::text_find::kFindNoHit;
+        findFocusPending_ = false;
+        ui.requestFocus(kEditorInputHitId);  // bug603：关条还焦编辑器
         ::core::platform::requestUiUpdate();
     };
 

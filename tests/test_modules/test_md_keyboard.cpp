@@ -11,6 +11,7 @@
 #include "module_markdown/md_ids.h"
 
 using module::markdown::kEditorInputId;
+using module::markdown::kEditorInputHitId;
 
 #include <components/input.h>
 
@@ -480,14 +481,15 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
     frame();
 
     // 级联三级：插入表格 → 3 行 → 5 列。每点开一级子菜单都要等下一帧才渲染出下一级
-    DOCTEST_REQUIRE_FIND_MUT(root, ui.find("md.editor.ctx.level.0.item.0"));
+    // #605② 文本动作插入后「插入表格」从 item.0 移到 item.5（4 文本 + 1 分隔）
+    DOCTEST_REQUIRE_FIND_MUT(root, ui.find("md.editor.ctx.level.0.item.5"));
     root->onClick();
     frame();
     DOCTEST_REQUIRE_FIND_MUT(rowItem, ui.find("md.editor.ctx.level.1.item.2"));
     rowItem->onClick();
     frame();
     DOCTEST_REQUIRE_FIND_MUT(colItem, ui.find("md.editor.ctx.level.2.item.4"));
-    colItem->onClick();  // 叶子 → onSelectPath([0,2,4]) → 插 3 行 × 5 列
+    colItem->onClick();  // 叶子 → onSelectPath([4,2,4]) → 插 3 行 × 5 列
     frame();
 
     {
@@ -503,7 +505,94 @@ REGISTER_TEST(md_kbd_wiring_table_insert_menu,
         DOCTEST_CHECK(save->text.find("未保存") != std::string::npos);  // 插入算编辑
     }
     // 选完即收起：onOpenChange(false) 后下一帧不再构建菜单项
-    DOCTEST_CHECK(ui.find("md.editor.ctx.level.0.item.0") == nullptr);
+    DOCTEST_CHECK(ui.find("md.editor.ctx.level.0.item.5") == nullptr);
+
+    mod->onStop();
+    return true;
+})
+
+// bug603：Ctrl+F/H 开查找条当帧聚焦查找框；关条（Esc / ×）焦点回编辑器。
+// requestFocus 的帧末消费端在 Runtime::compose，必须用 HeadlessFrame 逐帧驱动
+//（core/runtime/runtime_lifecycle.h:38-42），plain Ui 不消费挂起请求。
+REGISTER_TEST(md_find_focus, "md_keyboard: Ctrl+F/H 开条聚焦查找框、关条回编辑器（headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "findfocus", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "find.md", "# T\n\nhello world\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen = test_support::screen1600();
+    test_support::HeadlessFrame hf("mdfind");
+    auto frame = [&] { hf.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
+
+    auto press = [](eui::InputKey key, bool ctrl, bool shift = false) {
+        eui::KeyEvent ev;
+        ev.key = key;
+        ev.action = eui::KeyAction::Press;
+        test_support::setShortcutModifier(ev.modifiers, ctrl);
+        ev.modifiers.shift = shift;
+        return ev;
+    };
+
+    frame();
+    const auto* fileRow = hf.ui->find("md.tree.node.1.row");
+    DOCTEST_REQUIRE(fileRow != nullptr);
+    DOCTEST_REQUIRE(fileRow->onClick != nullptr);
+    fileRow->onClick();
+    frame();
+
+    // Ctrl+F：编辑器 hit 的 onKeyEvent 开条 + 置 pending；下一帧当帧聚焦查找框
+    const auto* editorHit = hf.ui->find(kEditorInputHitId);
+    DOCTEST_REQUIRE(editorHit != nullptr);
+    DOCTEST_REQUIRE(editorHit->onKeyEvent != nullptr);
+    DOCTEST_CHECK(editorHit->onKeyEvent(press(eui::InputKey::F, true)));
+    frame();
+    DOCTEST_CHECK(hf.ui->isFocused("md.find.query.hit"));
+
+    // 关条走查找框自己的 Esc（真实焦点在查找框时的路径）→ 还焦编辑器
+    const auto* queryHit = hf.ui->find("md.find.query.hit");
+    DOCTEST_REQUIRE(queryHit != nullptr);
+    DOCTEST_REQUIRE(queryHit->onKeyEvent != nullptr);
+    DOCTEST_CHECK(queryHit->onKeyEvent(press(eui::InputKey::Escape, false)));
+    frame();
+    DOCTEST_CHECK(hf.ui->isFocused(kEditorInputHitId));
+
+    // Ctrl+H（替换模式）同路径：开条聚焦查找框，关条回编辑器
+    const auto* editorHit2 = hf.ui->find(kEditorInputHitId);
+    DOCTEST_REQUIRE(editorHit2 != nullptr);
+    DOCTEST_REQUIRE(editorHit2->onKeyEvent != nullptr);
+    DOCTEST_CHECK(editorHit2->onKeyEvent(press(eui::InputKey::H, true)));
+    frame();
+    DOCTEST_CHECK(hf.ui->isFocused("md.find.query.hit"));
+    const auto* editorHit3 = hf.ui->find(kEditorInputHitId);
+    DOCTEST_REQUIRE(editorHit3 != nullptr);
+    DOCTEST_REQUIRE(editorHit3->onKeyEvent != nullptr);
+    DOCTEST_CHECK(editorHit3->onKeyEvent(press(eui::InputKey::Escape, false)));
+    frame();
+    DOCTEST_CHECK(hf.ui->isFocused(kEditorInputHitId));
+
+    mod->onStop();
+    return true;
+})
+
+// bug604：新建笔记弹窗由关到开那一帧聚焦名字输入框（requestFocus 帧末消费）。
+REGISTER_TEST(md_dialog_focus, "md_keyboard: 新建笔记弹窗开帧聚焦名字输入框（headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "dlgfocus", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen = test_support::screen1600();
+    test_support::HeadlessFrame hf("mddlg");
+    auto frame = [&] { hf.frame([&](eui::Ui& u) { mod->compose(u, screen); }); };
+
+    frame();
+    const auto* newBtn = hf.ui->find("md.tree.new.bg");
+    DOCTEST_REQUIRE(newBtn != nullptr);
+    DOCTEST_REQUIRE(newBtn->onClick != nullptr);
+    newBtn->onClick();
+    frame();  // 开弹窗当帧：requestFocus 帧末消费 → 名字框获焦
+    DOCTEST_CHECK(hf.ui->isFocused("md.dialog.new.input.hit"));
 
     mod->onStop();
     return true;

@@ -275,7 +275,25 @@ inline ViewMode nextMode(ViewMode m) {
 [[maybe_unused]] constexpr float kDefaultEditorFontSize = 15.0f;
 constexpr float kTextColumnInsetX = 8.0f;
 [[maybe_unused]] constexpr float kStatusBarH = 22.0f;
+// bug602：状态栏窄列两段降级阈值（判据 = 文本列宽，非窗口宽）。
+// 列宽 < 520：字号步进块收进「Aa」弹层（md.status.fontdd）；
+// 列宽 < 420：行:列收进保存态 tooltip，只留保存态单行。
+constexpr float kStatusFontFoldW = 520.0f;
+constexpr float kStatusPosFoldW = 420.0f;
 // kPreviewColumnWidth(760) 已废（池 bug#4：预览列宽改随窗宽自适应，2026-11-11 拍板）
+
+// bug602：「Aa」字号弹层的选项（12-24 连续档，与 kEditorFontMinPx/MaxPx 同源）。
+// 函数局部 static：弹层每帧重建但选项恒定，避免逐帧构造 13 个字符串。
+inline const std::vector<std::string>& mdFontSizeItems() {
+    static const std::vector<std::string> items = [] {
+        std::vector<std::string> v;
+        for (int px = kEditorFontMinPx; px <= kEditorFontMaxPx; ++px) {
+            v.push_back(std::to_string(px));
+        }
+        return v;
+    }();
+    return items;
+}
 
 // bug514：预览单次物化预算（治 ≥7MB 笔记预览后 RSS 244MB 平台期）。
 // 根因不是堆泄漏而是「整篇 MarkdownDocument 展开体」反复 malloc/free 后大块不归还
@@ -577,6 +595,7 @@ private:
                         float x,
                         float y,
                         float w,
+                        const eui::Screen& screen,
                         const core::theme::Tokens& t,
                         const components::theme::ThemeColorTokens& componentTheme) ;
 
@@ -658,11 +677,30 @@ private:
 
             float colX = kTextColumnInsetX;
             float colW = midW - kTextColumnInsetX * 2.0f;
-            // TODO(面包屑)：展示 currentPath_ 路径（§3.2.4 补充项，签认可划）。
-            // 数据链待核——审计未覆盖路径读取链，暂不硬做。
-            drawTagBar(ui, colX, topInset + kTextColumnInsetX, colW, t, componentTheme);
+            // bug605⑥：只读面包屑（当前笔记相对路径）——同名笔记分处两个文件夹
+            // 时 tab / 状态栏只有文件名无法区分。与标签行同排右对齐，窄列让位
+            //（标签行是主内容，不能因面包屑被挤没）。
+            float crumbW = 0.0f;
+            // 门槛 340 = 双栏最小窗 1000 的列宽 324 让位（标签行独占），
+            // 单栏同宽仍画。crumbW 再按列宽收，保证与标签行同排不叠字。
+            if (colW >= 340.0f) {
+                crumbW = std::min(140.0f, colW - 180.0f);
+                ui.text("md.crumb")
+                    .position(colX + colW - crumbW, topInset + kTextColumnInsetX)
+                    .size(crumbW, 24.0f)
+                    .text(currentPath_)
+                    .fontSize(11.0f)
+                    .lineHeight(24.0f)
+                    .horizontalAlign(eui::HorizontalAlign::Right)
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.textTertiary)
+                    .build();
+            }
             // chip 栏含内置「添加标签」输入（md.tags.add 120×24，无标签也恒绘制），
             // 顶距对齐 kTextColumnInsetX：8 顶距 + 24 chip 行 + 8 间距 = 40。
+            // 与面包屑同排共存：可用宽让出面包屑区（8 间隔）。
+            drawTagBar(ui, colX, topInset + kTextColumnInsetX,
+                        std::max(0.0f, colW - crumbW - 8.0f), t, componentTheme);
             const float colY = topInset + 40.0f;
             const float colH =
                 std::max(0.0f, bodyH - colY - kStatusBarH - kTextColumnInsetX);
@@ -711,9 +749,17 @@ private:
                        const core::theme::Tokens& t,
                        const components::theme::ThemeColorTokens& componentTheme);
 
+    // 状态栏保存态文本（bug602 三档布局共用同一段绘制，避免复制）。
+    void drawStatusSaveText(eui::Ui& ui, float x, float y, float w,
+                            const std::string& text, const eui::Color& color,
+                            const core::theme::Tokens& t);
+
     // 页内字号步进（need161）：±1px 写入 core::theme 通道 + 落库复用 settings 的
     // editorFontSize 键（saveEditorFontSizePref，md_view_state）；钳 [12,24]。
     void stepEditorFontSize(int delta);
+
+    // 绝对值设字号（bug602 弹层直选）：钳 [12,24]，等值早退（零写零落库零日志）。
+    void applyEditorFontSizePx(int px, const char* reason);
 
     // 右栏：预览（components::markdown 渲染成 eui 节点树）
     // 双栏态：编辑器单向驱动预览滚动；仅预览态：手动滚动，进入时对齐编辑器位置。
@@ -1002,6 +1048,8 @@ private:
     std::string findReplaceText_;
     std::vector<ui_kit::text_find::FindHit> findHits_;
     size_t findCur_ = ui_kit::text_find::kFindNoHit;
+    // bug603：Ctrl+F/H 开条当帧补发 requestFocus（帧末消费，须与开条同帧）
+    bool findFocusPending_ = false;
 
     // 文件变化自动感知：索引同步在 MarkdownService 后台线程（bug402/403），
     // 本帧入口只消费「有变化」标记 + 节流做当前笔记外部修改检测。
@@ -1130,6 +1178,9 @@ private:
     // 光标处插表格模板（与键盘流同一写回：可 undo、走脏标记链路）
     void insertTableAtCursor(eui::Ui& ui, int rows, int cols) ;
 
+    // bug605②：编辑器右键标准文本动作（0 全选 / 1 剪切 / 2 复制 / 3 粘贴）。
+    // 写回统一走 commitEditBuffer（undo / 脏标记 / onChange 同一条链）。
+    void editorClipboardAction(eui::Ui& ui, int action) ;
     // 删除确认弹窗（不可恢复文案）
     void drawDeleteDialog(eui::Ui& ui,
                           const eui::Screen& screen,
@@ -1173,6 +1224,13 @@ private:
     std::string currentPath_;          // 打开的笔记（POSIX 相对路径）
     // 方案 A：笔记标签页列表（会话内存态，顺序 = tab 顺序；持久化仅记 lastPath）
     std::vector<std::string> openNotes_;
+    // bug601：tab 溢出收纳菜单（末尾「»」触发）状态；菜单锚点 = 触发器右下（窗口坐标）。
+    bool tabOverflowOpen_ = false;
+    float tabOverflowX_ = 0.0f;
+    float tabOverflowY_ = 0.0f;
+    // bug602：窄列「Aa」字号弹层展开态（列宽回到 >= 520 时复位，避免再收窄时
+    // 直接弹出）。受控模式：每帧 open() 从本值取值，onOpenChange 回写。
+    bool editorFontDdOpen_ = false;
     std::string editorText_;           // 编辑器缓冲
     // 内容修订号（唯一写点 = setEditorText），下游缓存以它为键跨帧复用
     uint64_t editorTextRev_ = 0;
@@ -1196,10 +1254,13 @@ private:
     int64_t saveBackoffMs_ = 0;        // 0 = 无退避；失败后指数增长
     std::string listError_;            // 左栏错误态（空 = 正常）
     bool newNoteOpen_ = false;
+    // bug604：开弹窗当帧聚焦名字框，关窗复位（只发一次，不抢用户焦点）
+    bool newNoteFocusSeeded_ = false;
     std::string newNoteName_;
     // 弹窗内嵌红字错误行（校验/创建失败不走 toast）
     std::string newNoteError_;
     bool newFolderOpen_ = false;
+    bool newFolderFocusSeeded_ = false;  // bug604：同 newNoteFocusSeeded_
     std::string newFolderName_;
     std::string newFolderError_;       // 内嵌错误行
     // 新建文件夹的「上级目录」（POSIX 相对路径；"" = 根目录）。
@@ -1243,6 +1304,7 @@ private:
     bool deleteConfirmOpen_ = false;
     std::string deleteTargetPath_;   // 待删笔记（确认弹窗展示 + 删除目标）
     bool renameOpen_ = false;
+    bool renameFocusSeeded_ = false;  // bug604：开弹窗当帧聚焦输入框
     std::string renameTargetPath_;   // 重命名原路径
     std::string renameInput_;        // 重命名输入框内容
     std::string renameError_;        // 弹窗内嵌红字错误行
@@ -1253,6 +1315,7 @@ private:
     bool dirDeleteConfirmOpen_ = false;
     std::string dirDeleteTargetPath_;   // 待删目录（确认弹窗展示 + 删除目标）
     bool dirRenameOpen_ = false;
+    bool dirRenameFocusSeeded_ = false;  // bug604：开弹窗当帧聚焦输入框
     std::string dirRenameTargetPath_;   // 重命名原目录路径
     std::string dirRenameInput_;        // 重命名输入框内容（同级新名）
     std::string dirRenameError_;        // 弹窗内嵌红字错误行

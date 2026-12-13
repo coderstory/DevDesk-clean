@@ -266,7 +266,8 @@ void MarkdownModule::compose(eui::Ui& ui, const eui::Screen& screen)  {
     if (!openNotes_.empty()) {
         const float tabW = contentW - sideW - gap;
         drawNoteTabBar(ui, pad + sideW + gap,
-                       ui_kit::density::headerH() + kHeaderGap, tabW, t, componentTheme);
+                       ui_kit::density::headerH() + kHeaderGap, tabW, screen, t,
+                       componentTheme);
     }
 
     // 方案 A 边界把手：一颗把手管两端，取代旧 drawTreeExpandFab + md.tree.collapse
@@ -324,6 +325,18 @@ void MarkdownModule::compose(eui::Ui& ui, const eui::Screen& screen)  {
     // 的旁路持续 compose（fluid 开关关闭时树折叠动画因此逐输入步进）。
     if (std::fabs(treeTargetW - treePanelWidth_) >= kTreePanelSnapEps) {
         ui.stack("md.tree.anim.driver")
+            .size(1.0f, 1.0f)
+            .onFrame([](float) {})
+            .build();
+    }
+
+    // bug605⑤：自动保存（400ms 防抖）只在 compose 里推进，而真机主循环事件驱动
+    //——无输入即睡，编辑后没有帧推进 = 防抖窗口永远不到期（崩溃即丢最近一段）。
+    // 照 md.tree.anim.driver 收敛泵同款：dirty 期间挂 1×1 空 onFrame，runtime
+    // 每帧回调它并置 animating → 主循环持续出帧，compose 首步 flushEditorIfIdle
+    // 到点落盘；dirty 清零后元素不再挂载，循环回睡，零常驻功耗。
+    if (editorDirty_ && !conflictOpen_) {
+        ui.stack("md.autosave.driver")
             .size(1.0f, 1.0f)
             .onFrame([](float) {})
             .build();
@@ -537,12 +550,17 @@ void MarkdownModule::drawToast(eui::Ui& ui, const eui::Screen& screen,
     const auto wcTheme =
         core::theme::componentTokensWeChat(core::theme::current());
     if (!conflictOpen_) {
-        ui_kit::drawToast(ui, screen, "md.toast", toast_, wcTheme);
+        // bug605④：toast 抬过状态栏（22 + 8），否则贴右下 bottomInset=0 时
+        // 窄窗整条状态栏右端（字数 / 字号控件）被盖 3.5s。
+        ui_kit::drawToast(ui, screen, "md.toast", toast_, wcTheme,
+                          ui_kit::ToastOptions{.bottomInset = kStatusBarH + 8.0f});
         return;
     }
     components::toast(ui, "md.toast")
         .theme(wcTheme)
-        .screen(screen.width, screen.height)
+        // 冲突 toast 同口径抬高（claude 详情页先例）
+        .screen(screen.width, screen.height - (kStatusBarH + 8.0f))
+
         .visible(true)  // 本分支 conflict 必真
         .size(360.0f, 128.0f)  // 带 action 按钮加高一档
         .duration(0.0f)

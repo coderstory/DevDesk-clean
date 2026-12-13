@@ -29,6 +29,7 @@
 #include "module_markdown/markdown_module_internal.h"    // U2 渲染核直驱（mdDrawBlockFlowCore/区间→rect 查询缝）
 
 using module::markdown::kEditorInputId;
+using module::markdown::kEditorInputHitId;
 
 #include <components/input.h>
 #include <components/markdown.h>   // MarkdownStyle（块间隙/圆角/色表比对口径）
@@ -234,6 +235,125 @@ REGISTER_TEST(md_note_tab_indicator_bottom_regular_tab,
     DOCTEST_CHECK_EQ(bg0r->radius, 0.0f);          // 选中底板无圆角
     DOCTEST_CHECK(bg0r->border.width <= 0.0f);     // 选中底板无描边
     DOCTEST_CHECK(ui.find("md.note.tab.1.ind") == nullptr);  // 未激活无指示条
+    return true;
+})
+
+// bug601：多 tab 溢出收纳。8 tab @1200 宽走等分压缩档，全部关闭钮必须落在
+// band 内，不得跑出窗口（原缺陷：tab/关闭钮无限外扩）。
+REGISTER_TEST(md_tab_overflow_close_within_band,
+              "markdown: 8 tabs @1200 keep every close button inside the tab band", {
+    test_support::MdHeadlessEnv env("devdesk_md_ui_", "tabovf8", "ui_test.db");
+    for (int i = 0; i < 8; ++i) {
+        DOCTEST_REQUIRE(test_support::writeTextFile(
+            env.dir / ("note-" + std::to_string(i) + "-longtitle.md"),
+            "# n" + std::to_string(i) + "\n"));
+    }
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen;
+    screen.width = 1200.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    frame("ov0");
+    for (int i = 1; i <= 8; ++i) {
+        DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node." + std::to_string(i) + ".row"));
+        DOCTEST_REQUIRE(row->onClick != nullptr);
+        row->onClick();
+        frame(("ov" + std::to_string(i)).c_str());
+    }
+
+    const auto* band = ui.find("md.note.tabs");
+    DOCTEST_REQUIRE(band != nullptr);
+    const float bandLeft = band->frame.x;
+    const float bandRight = band->frame.x + band->frame.width;
+    int checked = 0;
+    for (int i = 0; i < 8; ++i) {
+        const auto* close = ui.find("md.note.tab." + std::to_string(i) + ".close");
+        if (close == nullptr) continue;
+        ++checked;
+        DOCTEST_CHECK(close->frame.x >= bandLeft - 0.01f);
+        DOCTEST_CHECK(close->frame.x + close->frame.width <= bandRight + 0.01f);
+    }
+    DOCTEST_CHECK_EQ(checked, 8);
+    DOCTEST_CHECK(ui.find("md.note.tabs.overflow") == nullptr);  // 8 tab 未到收纳档
+    mod->onStop();
+    return true;
+})
+
+// bug601：等分压缩到下限仍装不下时，末尾「»」溢出菜单收纳剩余 tab；菜单项
+// 点击激活被收纳笔记，激活后该 tab 进入可见区（关闭钮可达）。
+REGISTER_TEST(md_tab_overflow_menu_activates_hidden,
+              "markdown: overflow menu activates a hidden tab and brings it into the band", {
+    test_support::MdHeadlessEnv env("devdesk_md_ui_", "tabovf15", "ui_test.db");
+    for (int i = 0; i < 15; ++i) {
+        DOCTEST_REQUIRE(test_support::writeTextFile(
+            env.dir / ("note-" + std::to_string(i) + "-longtitle.md"),
+            "# n" + std::to_string(i) + "\n"));
+    }
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen;
+    screen.width = 1200.0f;
+    screen.height = 1000.0f;
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    frame("om0");
+    for (int i = 1; i <= 15; ++i) {
+        DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node." + std::to_string(i) + ".row"));
+        DOCTEST_REQUIRE(row->onClick != nullptr);
+        row->onClick();
+        frame(("om" + std::to_string(i)).c_str());
+    }
+
+    // 收纳档：出现「»」触发器；激活项（最后打开 = tab.14）必在可见区，
+    // 且所有已建关闭钮都在 band 内；被收纳的 tab.0 不建元素。
+    DOCTEST_REQUIRE(ui.find("md.note.tabs.overflow") != nullptr);
+    DOCTEST_REQUIRE(ui.find("md.note.tab.14") != nullptr);
+    DOCTEST_CHECK(ui.find("md.note.tab.0") == nullptr);
+    const auto* band = ui.find("md.note.tabs");
+    DOCTEST_REQUIRE(band != nullptr);
+    const float bandRight = band->frame.x + band->frame.width;
+    int checked = 0;
+    for (int i = 0; i < 15; ++i) {
+        const auto* close = ui.find("md.note.tab." + std::to_string(i) + ".close");
+        if (close == nullptr) continue;
+        ++checked;
+        DOCTEST_CHECK(close->frame.x + close->frame.width <= bandRight + 0.01f);
+    }
+    DOCTEST_CHECK(checked >= 1);
+
+    // 打开溢出菜单，点第 0 项（= 被收纳的首个笔记）激活
+    DOCTEST_REQUIRE_FIND(bg, ui.find("md.note.tabs.overflow.bg"));
+    DOCTEST_REQUIRE(bg->onClick != nullptr);
+    bg->onClick();
+    frame("omenu");
+    DOCTEST_REQUIRE_FIND(item0, ui.find("md.tabs.overflow.menu.level.0.item.0"));
+    DOCTEST_REQUIRE(item0->onClick != nullptr);
+    item0->onClick();
+    frame("oact");
+
+    // 激活后被收纳 tab 进入可见区：tab.0 出现 + 激活指示条 + 关闭钮在 band 内
+    DOCTEST_REQUIRE(ui.find("md.note.tab.0") != nullptr);
+    DOCTEST_CHECK(ui.find("md.note.tab.0.ind") != nullptr);
+    const auto* band2 = ui.find("md.note.tabs");
+    DOCTEST_REQUIRE(band2 != nullptr);
+    DOCTEST_REQUIRE_FIND(close0, ui.find("md.note.tab.0.close"));
+    DOCTEST_CHECK(close0->frame.x + close0->frame.width <=
+                  band2->frame.x + band2->frame.width + 0.01f);
+    mod->onStop();
     return true;
 })
 
@@ -9937,6 +10057,425 @@ REGISTER_TEST(md_split_column_alignment,
     DOCTEST_CHECK(std::fabs((pvScrollP->frame.x - previewP->frame.x) - edInsetL) <
                   0.01f);
 
+    mod->onStop();
+    return true;
+})
+
+// bug602：读状态栏保存态相对编辑列的几何（列宽 / 保存态左偏移 / 保存态宽）。
+// 返回 false = 节点缺失（调用方 REQUIRE 接住，不在本helper 里断死）。
+static bool statusSaveGeom(eui::Ui& ui, float* colW, float* saveX, float* saveW) {
+    const auto* editor = ui.find("md.editor");
+    const auto* save = ui.find("md.status.save");
+    if (editor == nullptr || save == nullptr) return false;
+    *colW = editor->frame.width;
+    *saveX = save->frame.x - editor->frame.x;
+    *saveW = save->frame.width;
+    return true;
+}
+
+// bug602：状态栏窄列两段降级。判据 = 文本列宽（非窗口宽）：
+//   >= 520   三节点（保存 + 行:列 + 字号步进）
+//   420-519  字号块收进「Aa」弹层（md.status.fontdd），保存 + 行:列并列
+//   < 420    只留保存态单行，行:列进保存态 tooltip（md.status.save.tip）
+// 硬约束：保存态三态在任意 >= 最小窗宽 1000 的布局下可见（节点在、宽 >0、落列内）。
+REGISTER_TEST(md_statusbar_degrade_narrow,
+              "markdown: 状态栏窄列两段降级——520/420 边界三档节点与保存态可见（headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "sbdesc", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "note.md", "# 标题\n正文\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&] {
+        ui.begin("sbd");
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    frame();
+    DOCTEST_REQUIRE(openFirstNote(ui));
+    frame();
+    DOCTEST_REQUIRE(ui.find(kEditorInputId) != nullptr);
+
+    // 编辑态单列：列宽 = 窗口宽 − 2×页边距 − 树板宽 − 列间距（平台密度档）。
+    const float pad = ui_kit::density::pageInsetV();
+    const float gap = core::theme::current().sizes.spacingLarge;
+    const float sideW = module::markdown::kTreePanelWidth;
+    auto winFor = [&](float colW) { return colW + sideW + gap + pad * 2.0f; };
+
+    // 档位1：正常档（1600 窗口 → 列宽 1296）与 520 边界（仍属档位1）。
+    for (float colW : {1296.0f, module::markdown::kStatusFontFoldW}) {
+        screen.width = winFor(colW);
+        frame();
+        float edW = 0.0f, sx = 0.0f, sw = 0.0f;
+        DOCTEST_REQUIRE(statusSaveGeom(ui, &edW, &sx, &sw));
+        DOCTEST_CHECK(std::fabs(edW - colW) < 1.0f);
+        DOCTEST_CHECK(sw > 0.0f);
+        DOCTEST_CHECK(sx >= -0.5f);
+        DOCTEST_CHECK(sx + sw <= edW + 0.5f);
+        DOCTEST_CHECK(ui.find("md.status.pos") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontminus.bg") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontplus.bg") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontval") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.font.label") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontdd") == nullptr);
+    }
+
+    // 档位2：520 边界两侧（519 收折）与 420 边界（420 仍属档位2）。
+    for (float colW : {module::markdown::kStatusFontFoldW - 1.0f,
+                       module::markdown::kStatusPosFoldW}) {
+        screen.width = winFor(colW);
+        frame();
+        float edW = 0.0f, sx = 0.0f, sw = 0.0f;
+        DOCTEST_REQUIRE(statusSaveGeom(ui, &edW, &sx, &sw));
+        DOCTEST_CHECK(std::fabs(edW - colW) < 1.0f);
+        DOCTEST_CHECK(sw > 0.0f);
+        DOCTEST_CHECK(sx >= -0.5f);
+        DOCTEST_CHECK(sx + sw <= edW + 0.5f);
+        DOCTEST_CHECK(ui.find("md.status.pos") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontdd") != nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontminus.bg") == nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontplus.bg") == nullptr);
+        DOCTEST_CHECK(ui.find("md.status.fontval") == nullptr);
+        DOCTEST_CHECK(ui.find("md.status.font.label") == nullptr);
+    }
+
+    // 档位3：420 边界两侧（419 收折）——只留保存态，行:列进 tooltip。
+    const float kNarrow = module::markdown::kStatusPosFoldW - 1.0f;
+    screen.width = winFor(kNarrow);
+    frame();
+    float edW = 0.0f, sx = 0.0f, sw = 0.0f;
+    DOCTEST_REQUIRE(statusSaveGeom(ui, &edW, &sx, &sw));
+    DOCTEST_CHECK(std::fabs(edW - kNarrow) < 1.0f);
+    DOCTEST_CHECK(sw > 0.0f);
+    DOCTEST_CHECK(sx >= -0.5f);
+    DOCTEST_CHECK(sx + sw <= edW + 0.5f);
+    DOCTEST_CHECK(ui.find("md.status.pos") == nullptr);
+    DOCTEST_CHECK(ui.find("md.status.save.tip") != nullptr);
+    DOCTEST_CHECK(ui.find("md.status.fontdd") != nullptr);
+
+    // 复现形态（REPORT-markdown P1-2）：最小窗宽 1000 双栏 → 编辑列 340 < 420，
+    // 档位3 下保存态仍须可见（节点在、宽 >0、落列内）。
+    const auto* splitTab = ui.find("md.mode.2.hit");
+    DOCTEST_REQUIRE(splitTab != nullptr);
+    DOCTEST_REQUIRE(splitTab->onClick != nullptr);
+    splitTab->onClick();
+    screen.width = 1000.0f;
+    frame();
+    float edW2 = 0.0f, sx2 = 0.0f, sw2 = 0.0f;
+    DOCTEST_REQUIRE(statusSaveGeom(ui, &edW2, &sx2, &sw2));
+    DOCTEST_CHECK(edW2 < module::markdown::kStatusPosFoldW);
+    DOCTEST_CHECK(sw2 > 0.0f);
+    DOCTEST_CHECK(sx2 >= -0.5f);
+    DOCTEST_CHECK(sx2 + sw2 <= edW2 + 0.5f);
+    DOCTEST_CHECK(ui.find("md.status.pos") == nullptr);
+    DOCTEST_CHECK(ui.find("md.status.save.tip") != nullptr);
+    DOCTEST_CHECK(ui.find("md.status.fontdd") != nullptr);
+
+    mod->onStop();
+    return true;
+})
+
+// bug605①：两个长名 tab 都被截断时，各自的 tooltip 必须落在自己 tab 的中心上方
+//（旧缺陷：tooltip 挂进单个 tab 的 stack，frame 再叠一层 tab 局部偏移，两个 tip
+// 都按 band 宽钳到右缘 + tab 自身偏移落位，指针尖不落悬停 tab）。
+REGISTER_TEST(md_note_tab_tip_follows_own_tab,
+              "markdown: 两个长名 tab 的截断 tooltip 各落自己 tab 中心（不串位）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "tabtip", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(
+        env.dir / "一个很长的中文笔记标题名称.md", "# A\n"));
+    DOCTEST_REQUIRE(writeTextFile(
+        env.dir / "另一个很长的中文笔记标题名称.md", "# B\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    frame("tt1");
+    for (int i = 1; i <= 2; ++i) {
+        DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node." + std::to_string(i) + ".row"));
+        DOCTEST_REQUIRE(row->onClick != nullptr);
+        row->onClick();
+        frame("ttopen");
+    }
+    DOCTEST_REQUIRE(ui.find("md.note.tab.0.name.tip") != nullptr);
+    DOCTEST_REQUIRE(ui.find("md.note.tab.1.name.tip") != nullptr);
+
+    const auto* tab0 = ui.find("md.note.tab.0");
+    const auto* tab1 = ui.find("md.note.tab.1");
+    const auto* tip0 = ui.find("md.note.tab.0.name.tip");
+    const auto* tip1 = ui.find("md.note.tab.1.name.tip");
+    DOCTEST_REQUIRE(tab0 != nullptr && tab1 != nullptr);
+    DOCTEST_REQUIRE(tip0 != nullptr && tip1 != nullptr);
+    // 每个 tooltip 的中心 x 必须落在自己 tab 的横向范围内（不串到对侧）
+    const float c0 = tip0->frame.x + tip0->frame.width * 0.5f;
+    const float c1 = tip1->frame.x + tip1->frame.width * 0.5f;
+    DOCTEST_CHECK(c0 >= tab0->frame.x && c0 <= tab0->frame.x + tab0->frame.width);
+    DOCTEST_CHECK(c1 >= tab1->frame.x && c1 <= tab1->frame.x + tab1->frame.width);
+    DOCTEST_CHECK_MESSAGE(
+        c0 < c1,
+        "tip0 中心 x=" + std::to_string(c0) + " tip1 中心 x=" +
+            std::to_string(c1) + "（应各自跟随自己 tab）");
+    mod->onStop();
+    return true;
+})
+
+// bug605②：编辑器右键菜单含标准文本动作「全选 / 剪切 / 复制 / 粘贴」，且
+//「全选」真实写回 InputState 选区（Ctrl+A 键流之外的另一条入口）。
+REGISTER_TEST(md_editor_ctx_text_actions,
+              "markdown_module: 编辑器右键含全选/剪切/复制/粘贴 + 全选写回选区（headless）", {
+    using InputState = components::input_detail::InputModel::InputState;
+    test_support::MdHeadlessEnv env(kDirPrefix, "ctxtext", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "n.md", "# T\n\nhello\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+
+    frame("ct1");
+    DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node.1.row"));
+    row->onClick();
+    frame("ct2");
+
+    DOCTEST_REQUIRE_FIND(hit, ui.find(kEditorInputHitId));
+    DOCTEST_REQUIRE(hit->onContextMenu != nullptr);
+    eui::PointerEvent pe;
+    pe.x = 400.0;
+    pe.y = 300.0;
+    pe.button = eui::PointerButton::Right;
+    pe.action = eui::PointerAction::Release;
+    hit->onContextMenu(pe, eui::Rect{});
+    frame("ct3");
+
+    // 四个标准动作 + 分隔线 + 插入表格，共 6 项；文本动作文案固定
+    DOCTEST_REQUIRE_FIND(l0, ui.find("md.editor.ctx.level.0.label.0"));
+    DOCTEST_CHECK_EQ(l0->text, std::string("全选"));
+    DOCTEST_REQUIRE_FIND(l1, ui.find("md.editor.ctx.level.0.label.1"));
+    DOCTEST_CHECK_EQ(l1->text, std::string("剪切"));
+    DOCTEST_REQUIRE_FIND(l2, ui.find("md.editor.ctx.level.0.label.2"));
+    DOCTEST_CHECK_EQ(l2->text, std::string("复制"));
+    DOCTEST_REQUIRE_FIND(l3, ui.find("md.editor.ctx.level.0.label.3"));
+    DOCTEST_CHECK_EQ(l3->text, std::string("粘贴"));
+    DOCTEST_REQUIRE(ui.find("md.editor.ctx.level.0.separator.4") != nullptr);
+    DOCTEST_REQUIRE_FIND(l5, ui.find("md.editor.ctx.level.0.label.5"));
+    DOCTEST_CHECK_EQ(l5->text, std::string("插入表格"));
+
+    // 全选：点击后 InputState 选区覆盖全文
+    DOCTEST_REQUIRE_FIND(item0, ui.find("md.editor.ctx.level.0.item.0"));
+    DOCTEST_REQUIRE(item0->onClick != nullptr);
+    item0->onClick();
+    frame("ct3");  // 同 page 作用域：onClick 在 ct3 作用域写 InputState，换 page 会读到新空态
+    {
+        const auto& st = ui.state<InputState>(kEditorInputId);
+        DOCTEST_CHECK_EQ(st.selectionStart, 0);
+        DOCTEST_CHECK_EQ(st.selectionEnd, static_cast<int>(st.text.size()));
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug605③：删除当前打开的笔记后若还有别的 tab，必须按 closeTab 同款规则激活
+// 邻 tab（旧缺陷：tab 条还在、编辑区却回空态 = 「有 tab 没打开」矛盾态）。
+REGISTER_TEST(md_module_delete_current_activates_neighbor,
+              "markdown_module: 删除当前笔记后激活剩余 tab（不留矛盾空态，headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "delact", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n"));
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "b.md", "# B\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    auto findRow = [&](const std::string& name) -> core::dsl::Element* {
+        for (int i = 0; i < 8; ++i) {
+            const auto* nm = ui.find("md.tree.node." + std::to_string(i) + ".name");
+            if (nm != nullptr && nm->text == name) {
+                return ui.find("md.tree.node." + std::to_string(i) + ".row");
+            }
+        }
+        return nullptr;
+    };
+
+    // 开 a、b 两篇（激活 = b），删当前 b → a 应接棒激活
+    frame("da1");
+    for (const char* n : {"a.md", "b.md"}) {
+        auto* r = findRow(n);
+        DOCTEST_REQUIRE(r != nullptr);
+        DOCTEST_REQUIRE(r->onClick != nullptr);
+        r->onClick();
+        frame("daopen");
+    }
+    DOCTEST_REQUIRE(ui.find("md.note.tab.1.ind") != nullptr);  // 激活 = b
+
+    eui::PointerEvent pe;
+    pe.x = 150.0;
+    pe.y = 230.0;
+    auto* rowB = findRow("b.md");
+    DOCTEST_REQUIRE(rowB != nullptr);
+    rowB->onContextMenu(pe, eui::Rect{});
+    frame("da2");
+    auto* delItem = ui.find("md.ctx.level.0.item.1");
+    DOCTEST_REQUIRE(delItem != nullptr && delItem->onClick != nullptr);
+    delItem->onClick();
+    frame("da3");
+    auto* delBtn = ui.find("md.dialog.del.confirm.bg");
+    DOCTEST_REQUIRE(delBtn != nullptr && delBtn->onClick != nullptr);
+    delBtn->onClick();
+    frame("da4");
+    DOCTEST_CHECK_FALSE(fs::exists(env.dir / "b.md"));
+    // 剩余 tab 激活：编辑区不再是空态，指示条落在剩余 tab
+    DOCTEST_CHECK(ui.find("md.editor.hint") == nullptr);
+    DOCTEST_CHECK(ui.find(kEditorInputId) != nullptr);
+    DOCTEST_CHECK(ui.find("md.note.tab.0.ind") != nullptr);
+
+    mod->onStop();
+    return true;
+})
+
+// bug605④：toast 底沿抬过状态栏（bottomInset = kStatusBarH + 8）——旧缺陷
+// bottomInset=0 贴右下时窄窗整条状态栏右端被 toast 盖 3.5s。
+REGISTER_TEST(md_toast_above_status_bar,
+              "markdown_module: toast 底沿高于状态栏顶（不盖字数/字号，headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "toastgap", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "n.md", "# N\n\n正文\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    frame("tg1");
+    DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node.1.row"));
+    row->onClick();
+    frame("tg2");
+    // 触发一条 toast（显式保存）
+    DOCTEST_CHECK(mod->onKeyEvent(test_support::pressShortcut(eui::InputKey::S)));
+    frame("tg3");
+    const auto* toast = ui.find("md.toast");
+    const auto* divider = ui.find("md.status.divider");
+    DOCTEST_REQUIRE(toast != nullptr);
+    DOCTEST_REQUIRE(divider != nullptr);
+    const float toastBottom = toast->frame.y + toast->frame.height;
+    const float statusTop = divider->frame.y;
+    DOCTEST_CHECK_MESSAGE(
+        toastBottom <= statusTop + 0.5f,
+        "toast 底=" + std::to_string(toastBottom) +
+            " 状态栏顶=" + std::to_string(statusTop));
+    mod->onStop();
+    return true;
+})
+
+// bug605⑤：编辑落盘链的自持帧源——dirty 期间 compose 挂 1×1 onFrame 泵
+//（md.autosave.driver），dirty 清零后不挂（回睡）。防回归：泵被删 → 真机
+// 无输入即无帧，400ms 防抖永远不到期，编辑静默丢失。
+REGISTER_TEST(md_autosave_frame_pump_present,
+              "markdown_module: 编辑期间挂 onFrame 自持帧泵（dirty 期在、干净后无，headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "autosavepump", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "n.md", "# N\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+
+    frame("ap1");
+    DOCTEST_REQUIRE_FIND(row, ui.find("md.tree.node.1.row"));
+    row->onClick();
+    frame("ap2");
+    DOCTEST_CHECK(ui.find("md.autosave.driver") == nullptr);  // 干净态无泵
+    DOCTEST_REQUIRE(typeIntoEditor(ui, "X"));
+    frame("ap3");
+    DOCTEST_CHECK(ui.find("md.autosave.driver") != nullptr);  // dirty 挂泵
+    std::this_thread::sleep_for(std::chrono::milliseconds(520));
+    frame("ap4");
+    DOCTEST_CHECK(ui.find("md.autosave.driver") == nullptr);  // 落盘后回睡
+    std::string doc;
+    DOCTEST_REQUIRE(readFileBytes(env.dir / "n.md", &doc));
+    DOCTEST_CHECK(doc.find("X") != std::string::npos);
+    mod->onStop();
+    return true;
+})
+
+// bug605⑥：打开笔记后文本列顶行出现只读面包屑（当前笔记相对路径），
+// 且与标签 chip 行同排右对齐、不重叠；窄列不画（让位标签行）。
+REGISTER_TEST(md_crumb_shown_and_above_tags,
+              "markdown_module: 面包屑只读显示当前路径（与标签行同排右对齐，headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "crumb", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "工作" / "周报.md", "# 周报\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    auto frame = [&](const char* page) {
+        ui.begin(page);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    frame("cr1");
+    DOCTEST_CHECK(ui.find("md.crumb") == nullptr);  // 空态无面包屑
+    // 打开「工作/周报.md」——嵌套路径才有面包屑区分意义；树行定位用名称遍历
+    std::string weekRow;
+    for (int i = 0; i < 8; ++i) {
+        const auto* nm = ui.find("md.tree.node." + std::to_string(i) + ".name");
+        if (nm != nullptr && nm->text == "周报.md") {
+            weekRow = "md.tree.node." + std::to_string(i) + ".row";
+            break;
+        }
+    }
+    DOCTEST_REQUIRE(!weekRow.empty());
+    DOCTEST_REQUIRE_FIND(row, ui.find(weekRow));
+    DOCTEST_REQUIRE(row->onClick != nullptr);
+    row->onClick();
+    frame("cr2");
+    DOCTEST_REQUIRE_FIND(crumb, ui.find("md.crumb"));
+    DOCTEST_CHECK_EQ(crumb->text, std::string("工作/周报.md"));
+    // 与标签行同排（同 y），横向不重叠（chip 行在左、面包屑在右）
+    DOCTEST_REQUIRE_FIND(tagsAdd, ui.find("md.tags.add.hit"));
+    DOCTEST_CHECK(std::fabs(crumb->frame.y - tagsAdd->frame.y) < 1.0f);
+    DOCTEST_CHECK(crumb->frame.x >= tagsAdd->frame.x + tagsAdd->frame.width - 1.0f);
+
+    // 窄列（双栏最小窗）→ 让位，不画
+    DOCTEST_REQUIRE_FIND(splitTab, ui.find("md.mode.2.hit"));
+    DOCTEST_REQUIRE(splitTab->onClick != nullptr);
+    splitTab->onClick();
+    screen.width = 1000.0f;
+    frame("cr3");
+    DOCTEST_CHECK(ui.find("md.crumb") == nullptr);
     mod->onStop();
     return true;
 })
