@@ -146,8 +146,6 @@ struct SettingsConfig {
     // MCP 服务监听端口：非法值回落默认 8931（与 proxyPort 同口径，不钳边界）；
     // 运行中改端口经桥 restart，未运行则下次启动生效。
     int mcpPort = kDefaultMcpPort;
-    // MCP 页「破坏性工具」开关；默认关 = 服务端一律拒（写文件/执行命令/删除等）。
-    bool mcpAllowDestructive = false;
     // 窗口效果："off"|"translucent"|"frosted"，未知值收敛 off。
     std::string windowEffect = kWindowEffectOff;
     // 两档不透明度滑杆值（%，按档各自持久化，缺省 = 固定值时代终点值）：
@@ -266,9 +264,10 @@ public:
     // 与 load() 同源，但把「库未就绪 / 表不存在 / 单键读失败」如实报出（ErrorCode + 原因）。
     core::Result<SettingsConfig> loadChecked() const;
 
-    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 34 个：
+    // 写入配置：全部顶层键（数量与 topLevelKeyCount() 同一来源，当前 33 个：
     // #532 移除 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2 → 32，
-    // need#575 防休眠开关 +1 → 33，need#578 动态背景浓度滑杆 +1 → 34）
+    // need#575 防休眠开关 +1 → 33，need#578 动态背景浓度滑杆 +1 → 34，
+    // need#617 删破坏性开关 −1 → 33）
     // 在一个事务里 UPSERT，并清掉本轮不再写出的旧键。
     core::Result<void> save(const SettingsConfig& cfg) const;
 

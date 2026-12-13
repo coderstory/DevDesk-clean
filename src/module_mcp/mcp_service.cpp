@@ -37,9 +37,6 @@ core::Result<int> McpService::start(int requestedPort) {
     //（server 最后销毁），失败路径也不会让 server 先于 handler/protocol 消失。
     auto protocol =
         std::make_unique<McpProtocol>(sessions_, tools_, kServerVersion);
-    // 新建协议拿到成员当前值：stop→start / 换端口重启都不丢开关态
-    protocol->setAllowDestructive(
-        allowDestructive_.load(std::memory_order_relaxed));
     auto handler = std::make_unique<McpHttpHandler>(*protocol, mirror_);
     auto server =
         std::make_unique<platform::http::Server>(kBindAddress, requestedPort);
@@ -115,17 +112,6 @@ int McpService::port() const {
 ServiceStatus McpService::status() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return ServiceStatus{state_, port_, lastError_};
-}
-
-void McpService::setAllowDestructive(bool allow) {
-    allowDestructive_.store(allow, std::memory_order_relaxed);
-    // 与 stop() 搬移 protocol_ 互斥：锁内要么打到 live protocol，要么看到空指针
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (protocol_) protocol_->setAllowDestructive(allow);
-}
-
-bool McpService::allowDestructive() const {
-    return allowDestructive_.load(std::memory_order_relaxed);
 }
 
 McpService& globalMcpService() {

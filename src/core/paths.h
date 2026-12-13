@@ -61,6 +61,17 @@ std::filesystem::path claudeManagedSettingsFile();
 // 取 USERPROFILE；macOS/POSIX 取 HOME
 std::filesystem::path zcodeConfigFile();
 
+// omp 用户级 MCP 配置 <home>/.omp/agent/mcp.json（顶层 mcpServers；omp 19.4.11
+// 实测 vr("user") → <configRoot>/agent/mcp.json，configRoot = PI_CONFIG_DIR 或 ~/.omp）。
+// 宿主判定 = agent 目录存在（同 zcodeConfigFile 的 cli 目录口径）。无覆盖 env、
+// 刻意不随 DEVDESK_DATA_ROOT 迁移（改了 omp 读不到）。Windows 取 USERPROFILE
+std::filesystem::path ompConfigFile();
+
+// dsh profile MCP 配置 $DSH_HOME/profiles/<profile>/cordis.patch.yml（loader patch
+// 数组；DSH_HOME 默认 ~/.dsh）。宿主判定 = profile 目录存在。dsh 只读该 profile
+// 的这一个文件，故按 profile 名拼路径（本机 desktop；profile 由 DSH 启动参数定）。
+std::filesystem::path dshConfigFile();
+
 // GitHub Sync 相关路径
 // SQL dump 文件路径（**数据根目录**下的 database.sql，即 `~/DevDesk/database.sql`；
 // 不是同步仓库根目录 —— 仓库里那份由导入/导出方自己决定放哪）

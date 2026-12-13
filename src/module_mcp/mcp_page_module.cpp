@@ -159,7 +159,6 @@ constexpr float kHostRowGap = 8.0f;
 constexpr float kHostLabelH = 18.0f;
 constexpr float kHostBtnW = 160.0f;
 constexpr float kHostBtnH = 32.0f;
-constexpr float kDestrRowH = 64.0f;
 // need#597 #640①：状态行「启动服务」入口尺寸（次级灰钮档，与宿主行安装钮同高）
 constexpr float kStartBtnW = 88.0f;
 constexpr float kStartBtnH = 28.0f;
@@ -276,11 +275,11 @@ McpPageModule::HeadLayout McpPageModule::computeHeadLayout(
     const float hostRowGap = core::theme::scaled(kHostRowGap);
     l.hostRow1Y = l.labelY + l.labelH + hostRowGap;      // 144
     l.hostRow2Y = l.hostRow1Y + l.hostRowH + hostRowGap;  // 188
-    // need#572：破坏性开关行随折叠区（ZCode 行下 + 行距 8 + 行高 64 + 底距 24）
-    l.destrRowY = l.hostRow2Y + l.hostRowH + hostRowGap;  // 232
-    const float destrRowH = core::theme::scaled(kDestrRowH);
+    l.hostRow3Y = l.hostRow2Y + l.hostRowH + hostRowGap;  // 232
+    l.hostRow4Y = l.hostRow3Y + l.hostRowH + hostRowGap;  // 276
+    // need#616：四宿主行随折叠区；折叠区底 = 末行（omp）底 + 底距 24
     const float collapsedCardH = l.statusY + l.statusH + l.pad;                    // 118
-    const float expandedCardH = l.destrRowY + destrRowH + l.pad;                   // 320
+    const float expandedCardH = l.hostRow4Y + l.hostRowH + l.pad;                  // 336
     l.cardH = headExpanded_ ? expandedCardH : collapsedCardH;
     // 固定区 = 页头卡 + 一个 column gap（页头→tab 行）+（tab 行 + gap）。
     // need#572：删底部固定空白——旧公式额外预留 scaled(64+26)+2×gap 给已下沉
@@ -561,11 +560,12 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 drawHostInstallRow(ui, HostKind::Zcode, head.pad,
                                                    head.hostRow2Y, headInnerW, t,
                                                    comp);
-                                // need#572：破坏性工具开关移入折叠卡（原滚动区
-                                // 顶行；zcode 行下 + 行距 8 + 行高 64 + 底距 24）
-                                drawDestructiveModuleRow(
-                                    ui, head.pad, head.destrRowY, headInnerW, t,
-                                    comp);
+                                drawHostInstallRow(ui, HostKind::Dsh, head.pad,
+                                                   head.hostRow3Y, headInnerW, t,
+                                                   comp);
+                                drawHostInstallRow(ui, HostKind::Omp, head.pad,
+                                                   head.hostRow4Y, headInnerW, t,
+                                                   comp);
                             }
                         })
                         .build();
@@ -891,114 +891,7 @@ void McpPageModule::drawToolCard(eui::Ui& ui,
         .build();
 }
 
-// 「模块行」通用体：全宽轻量行卡（状态行同构；不用 340 网格卡，为后续模块行
-// 自然堆叠留形）。开关态每帧由调用方从桥读——set fail 时注册态未变，下一帧自动
-// 回弹，无需额外状态回写；反馈红字占用说明行槽位，行盒几何不变。
-void McpPageModule::drawToolSwitchRow(
-    eui::Ui& ui, float x, float y, float contentW,
-    const core::theme::Tokens& t,
-    const components::theme::ThemeColorTokens& comp, const char* idPrefix,
-    const char* title, const char* desc, uint32_t iconCodepoint,
-    const eui::Color& iconColor, bool checked, std::string& errorSlot,
-    std::function<::core::Result<void>(bool)> onToggle) {
-    const std::string id = idPrefix;
-    // B6/F-69-2：行高与文字行盒随字号派生——放大档字变大而 64 行高不变时，
-    // 标题（scaled 18）与描述行叠字、描述底越出卡外。
-    const float kRowH = core::theme::scaled(kDestrRowH);
-    constexpr float kPad = 12.0f;
-    constexpr float kIconSize = 40.0f;
-    constexpr float kSwitchW = 44.0f;
-    constexpr float kSwitchH = 24.0f;
-    // 说明/标题区：图标右侧到开关左侧（130% 字号档靠 Ellipsis 兜底）
-    const float textW = std::max(
-        0.0f, contentW - kPad - kIconSize - 12.0f - kSwitchW - kPad);
 
-    ui.stack(id)
-        .position(x, y)
-        .size(contentW, kRowH)
-        .content([&] {
-            ui.rect(id + ".bg")
-                .size(contentW, kRowH)
-                // 玻璃三件套（need:296 D5；池235/need219 §5.2-1）：对齐同页工具卡
-                //（drawToolCard 同款 itemSurface + glassBorder + glassShadowColor，
-                // 24 模糊 / 8 偏移）——原 surface+borderDefault 无影掉出玻璃语言
-                .color(ui_kit::itemSurface(t))
-                .radius(t.sizes.radiusLarge)
-                .shadow(core::Shadow{true, {0.0f, 8.0f}, 24.0f, 0.0f,
-                                     ui_kit::glassShadowColor(t), false})
-                .border(1.0f, ui_kit::glassBorder(t))
-                .build();
-            ui.rect(id + ".icon.bg")
-                .position(kPad, kPad)
-                .size(kIconSize, kIconSize)
-                .radius(t.sizes.radius)
-                .color(t.colors.primarySoftBg)
-                .build();
-            ui.text(id + ".icon")
-                .position(kPad, kPad)
-                .size(kIconSize, kIconSize)
-                .icon(iconCodepoint)
-                .fontSize(core::theme::scaled(16.0f))
-                .color(iconColor)
-                .horizontalAlign(eui::HorizontalAlign::Center)
-                .verticalAlign(eui::VerticalAlign::Center)
-                .build();
-            ui.text(id + ".title")
-                .position(kPad + kIconSize + 12.0f, kPad)
-                .size(textW, core::theme::scaled(18.0f))
-                .text(title)
-                .fontSize(core::theme::scaled(14.0f))
-                .fontWeight(600)
-                .color(t.colors.textPrimary)
-                .build();
-            const bool hasError = !errorSlot.empty();
-            // 描述行顶 = 标题行底 + 4（100% = 12+18+4 = 34，与原字面 22 偏移等价）
-            ui.text(id + ".desc")
-                .position(kPad + kIconSize + 12.0f,
-                          kPad + core::theme::scaled(18.0f) +
-                              core::theme::scaled(4.0f))
-                .size(textW, core::theme::scaled(16.0f))
-                .text(hasError ? "保存失败：" + errorSlot : std::string(desc))
-                .fontSize(core::theme::scaled(12.0f))
-                .color(hasError ? t.colors.errorText : t.colors.textTertiary)
-                .maxWidth(textW)
-                .wrap(false)
-                .overflow(core::TextOverflow::Ellipsis)
-                .build();
-            components::toggleSwitch(ui, id + ".toggle")
-                .position(contentW - kPad - kSwitchW, (kRowH - kSwitchH) * 0.5f)
-                .size(kSwitchW, kSwitchH)
-                .checked(checked)
-                .theme(comp)
-                .onChange([onToggle = std::move(onToggle),
-                           this, &errorSlot](bool on) {
-                    const auto r = onToggle(on);
-                    errorSlot = r.isFail() ? r.errorMessage() : std::string();
-                    // #641⑤：失败红字 8s 自动回退静态说明；重新展开页头时计时归零
-                    if (r.isFail()) {
-                        destructiveSaveElapsed_ = 0.0f;
-                        core::platform::requestUiUpdate();
-                    }
-                })
-                .build();
-        })
-        .build();
-}
-
-// 「破坏性工具」开关：默认关（fail-closed），开启后协议闸放行会写入/删除
-// 本机数据或配置的工具（闸在服务侧，本页只做开关与人可见的失败反馈）。
-// need#572：迁入页头卡折叠区（x/y 显式定位，见 compose 调用处）。
-void McpPageModule::drawDestructiveModuleRow(
-    eui::Ui& ui, float x, float y, float contentW,
-    const core::theme::Tokens& t,
-    const components::theme::ThemeColorTokens& comp) {
-    drawToolSwitchRow(
-        ui, x, y, contentW, t, comp, "mcp.module.destructive", "破坏性工具",
-        "允许 MCP 客户端调用会写入或删除本机数据/配置的工具（默认关闭）",
-        0xF071,  // fa-triangle-exclamation
-        t.colors.warning, app::mcp::allowDestructive(), destructiveSaveError_,
-        [](bool on) { return app::mcp::setAllowDestructive(on); });
-}
 
 // need394：安装态刷新时机 —— 首次进页 / 服务运行态与端口变化（zcode 的
 // installed/conflict 判定依赖 live 端点，端口变必须重判）/ 每次安装卸载后
@@ -1015,6 +908,8 @@ void McpPageModule::refreshInstallStatesIfNeeded() {
     lastInstallPort_ = live.port < 0 ? 0 : live.port;
     refreshClaudeInstallState();
     refreshZcodeInstallState();
+    refreshDshInstallState();
+    refreshOmpInstallState();
 }
 
 // 宿主行镜像（设计 §3.3）：左锚 dot+宿主名+状态词 → 弹性 hint 槽 → 右锚 160×32
@@ -1024,29 +919,77 @@ void McpPageModule::drawHostInstallRow(
     eui::Ui& ui, HostKind kind, float x, float y, float rowW,
     const core::theme::Tokens& t,
     const components::theme::ThemeColorTokens& comp) {
-    const bool isClaude = kind == HostKind::Claude;
-    const std::string id = isClaude ? "mcp.head.host.claude"
-                                    : "mcp.head.host.zcode";
-    const std::string hostName = isClaude ? "Claude Code" : "ZCode";
-    const std::string uninstallText =
-        isClaude ? "从 Claude Code 卸载" : "从 ZCode 卸载";
-    const std::string installText =
-        isClaude ? "安装到 Claude Code" : "安装到 ZCode";
-    const std::string missingText =
-        isClaude ? "未检测到 Claude Code（~/.claude.json 不存在）"
-                 : "未检测到 ZCode（~/.zcode/cli 目录不存在）";
-    // 共同字段显式拆取（两宿主 state 类型不同，三目不可取引用）。
-    // need#572：ZCode 宿主判定改 cli 目录存在性（json 可缺失，安装时补建骨架）；
-    // Claude 仍按 ~/.claude.json 存在性。
-    const bool hostPresent =
-        isClaude ? ccState_.filePresent : zcState_.hostPresent;
-    const bool installed = isClaude ? ccState_.installed : zcState_.installed;
-    const bool serviceRunning =
-        isClaude ? ccState_.serviceRunning : zcState_.serviceRunning;
-    const bool conflict = !isClaude && zcState_.conflict;
+    // 四宿主文案与共同字段（need#616）：id 尾缀 = 宿主名；state 字段从各自
+    // ButtonState 显式拆取（类型不同，三目不可取引用）。
+    std::string id;
+    std::string hostName;
+    std::string uninstallText;
+    std::string installText;
+    std::string missingText;
+    const char* conflictName = "";
+    bool hostPresent = false;
+    bool installed = false;
+    bool serviceRunning = false;
+    bool conflict = false;
+    const std::string* error = nullptr;
+    const std::string* notice = nullptr;
+    switch (kind) {
+        case HostKind::Claude:
+            id = "mcp.head.host.claude";
+            hostName = "Claude Code";
+            installText = "安装到 Claude Code";
+            uninstallText = "从 Claude Code 卸载";
+            missingText = "未检测到 Claude Code（~/.claude.json 不存在）";
+            hostPresent = ccState_.filePresent;
+            installed = ccState_.installed;
+            serviceRunning = ccState_.serviceRunning;
+            error = &ccError_;
+            notice = &ccNotice_;
+            break;
+        case HostKind::Zcode:
+            id = "mcp.head.host.zcode";
+            hostName = "ZCode";
+            installText = "安装到 ZCode";
+            uninstallText = "从 ZCode 卸载";
+            missingText = "未检测到 ZCode（~/.zcode/cli 目录不存在）";
+            conflictName = "ZCode";
+            hostPresent = zcState_.hostPresent;
+            installed = zcState_.installed;
+            serviceRunning = zcState_.serviceRunning;
+            conflict = zcState_.conflict;
+            error = &zcError_;
+            notice = &zcNotice_;
+            break;
+        case HostKind::Dsh:
+            id = "mcp.head.host.dsh";
+            hostName = "dsh";
+            installText = "安装到 dsh";
+            uninstallText = "从 dsh 卸载";
+            missingText = "未检测到 dsh（profile 目录不存在）";
+            conflictName = "dsh";
+            hostPresent = dshState_.hostPresent;
+            installed = dshState_.installed;
+            serviceRunning = dshState_.serviceRunning;
+            conflict = dshState_.conflict;
+            error = &dshError_;
+            notice = &dshNotice_;
+            break;
+        case HostKind::Omp:
+            id = "mcp.head.host.omp";
+            hostName = "omp";
+            installText = "安装到 omp";
+            uninstallText = "从 omp 卸载";
+            missingText = "未检测到 omp（~/.omp/agent 目录不存在）";
+            conflictName = "omp";
+            hostPresent = ompState_.hostPresent;
+            installed = ompState_.installed;
+            serviceRunning = ompState_.serviceRunning;
+            conflict = ompState_.conflict;
+            error = &ompError_;
+            notice = &ompNotice_;
+            break;
+    }
     const bool actionable = hostPresent && serviceRunning && !conflict;
-    const std::string& error = isClaude ? ccError_ : zcError_;
-    const std::string& notice = isClaude ? ccNotice_ : zcNotice_;
 
     const float rowH = core::theme::scaled(kHostRowH);
     const float dotY = y + core::theme::scaled(14.0f);
@@ -1096,19 +1039,19 @@ void McpPageModule::drawHostInstallRow(
     if (!hostPresent) {
         hint = missingText;
         // #641③：宿主缺失态给可执行补救指引（此前只有「文件不存在」即终点）
-        hint += isClaude ? "；安装 Claude Code 后会自动出现"
-                        : "；安装 ZCode 后会自动出现";
+        hint += "；安装 " + hostName + " 后会自动出现";
     } else if (conflict) {
-        hint = "ZCode 配置已有同名 devdesk 条目且地址不同，"
-               "请先在 ZCode 配置中移除该条目后再安装";
+        hint = std::string(conflictName) +
+               " 配置已有同名 devdesk 条目且地址不同，请先在 " + conflictName +
+               " 配置中移除该条目后再安装";
         hintIsError = true;
     } else if (!serviceRunning) {
         hint = "请先启动 MCP 服务（状态行右侧「启动服务」）";
-    } else if (!error.empty()) {
-        hint = error;
+    } else if (!error->empty()) {
+        hint = *error;
         hintIsError = true;
-    } else if (!notice.empty()) {
-        hint = notice;
+    } else if (!notice->empty()) {
+        hint = *notice;
     }
 
     const float btnW = core::theme::scaled(kHostBtnW);
@@ -1154,11 +1097,12 @@ void McpPageModule::drawHostInstallRow(
         .text(installed ? uninstallText : installText)
         .fontSize(core::theme::scaled(12.0f))
         .disabled(!actionable)
-        .onClick([this, isClaude] {
-            if (isClaude) {
-                toggleClaudeInstall();
-            } else {
-                toggleZcodeInstall();
+        .onClick([this, kind] {
+            switch (kind) {
+                case HostKind::Claude: toggleClaudeInstall(); break;
+                case HostKind::Zcode: toggleZcodeInstall(); break;
+                case HostKind::Dsh: toggleDshInstall(); break;
+                case HostKind::Omp: toggleOmpInstall(); break;
             }
         })
         .build();
@@ -1247,6 +1191,87 @@ void McpPageModule::toggleZcodeInstall() {
         zcNotice_.clear();
     }
     refreshZcodeInstallState();  // 立即重读，按钮态与文件同步
+    core::platform::requestUiUpdate();
+}
+
+// ── 「安装到 dsh / omp」（need#616）——与 ZCode 行同构（冲突判据 + 重启提示）──
+void McpPageModule::refreshDshInstallState() {
+    const dsh::ConfigState st = dsh::readConfigState(core::paths::dshConfigFile());
+    dshState_.hostPresent = st.profileDirPresent;
+    const auto live = app::mcp::status();
+    dshState_.serviceRunning = live.running && live.port > 0;
+    dshState_.installed = false;
+    dshState_.conflict = false;
+    if (st.installed) {
+        const std::string endpoint =
+            "http://127.0.0.1:" + std::to_string(live.port) + "/mcp";
+        dshState_.installed = !st.installedUrl.empty() && st.installedUrl == endpoint;
+        dshState_.conflict = !dshState_.installed;
+    }
+    if (!st.error.empty()) dshError_ = st.error;
+}
+
+void McpPageModule::toggleDshInstall() {
+    if (!dshState_.actionable()) return;
+    const auto file = core::paths::dshConfigFile();
+    core::Result<void> r;
+    if (dshState_.installed) {
+        r = dsh::removeServerFile(file);
+    } else {
+        const auto live = app::mcp::status();
+        r = dsh::installServerFile(
+            file, "http://127.0.0.1:" + std::to_string(live.port) + "/mcp");
+    }
+    dshError_ = r.isFail() ? r.errorMessage() : std::string();
+    if (r.isFail()) {
+        LOG_WARN("MCP: 向 dsh 安装/卸载失败: " + dshError_);
+    }
+    if (r.isOk() && !dshState_.installed) {
+        dshNotice_ = "已写入，重启 dsh 后生效";
+    } else {
+        dshNotice_.clear();
+    }
+    refreshDshInstallState();
+    core::platform::requestUiUpdate();
+}
+
+void McpPageModule::refreshOmpInstallState() {
+    const omp::ConfigState st = omp::readConfigState(core::paths::ompConfigFile());
+    ompState_.hostPresent = st.agentDirPresent;
+    const auto live = app::mcp::status();
+    ompState_.serviceRunning = live.running && live.port > 0;
+    ompState_.installed = false;
+    ompState_.conflict = false;
+    if (st.installed) {
+        const std::string endpoint =
+            "http://127.0.0.1:" + std::to_string(live.port) + "/mcp";
+        ompState_.installed = !st.installedUrl.empty() && st.installedUrl == endpoint;
+        ompState_.conflict = !ompState_.installed;
+    }
+    if (!st.error.empty()) ompError_ = st.error;
+}
+
+void McpPageModule::toggleOmpInstall() {
+    if (!ompState_.actionable()) return;
+    const auto file = core::paths::ompConfigFile();
+    core::Result<void> r;
+    if (ompState_.installed) {
+        r = omp::removeServerFile(file);
+    } else {
+        const auto live = app::mcp::status();
+        r = omp::installServerFile(
+            file, "http://127.0.0.1:" + std::to_string(live.port) + "/mcp");
+    }
+    ompError_ = r.isFail() ? r.errorMessage() : std::string();
+    if (r.isFail()) {
+        LOG_WARN("MCP: 向 omp 安装/卸载失败: " + ompError_);
+    }
+    if (r.isOk() && !ompState_.installed) {
+        ompNotice_ = "已写入，重启 omp 后生效";
+    } else {
+        ompNotice_.clear();
+    }
+    refreshOmpInstallState();
     core::platform::requestUiUpdate();
 }
 
@@ -1590,22 +1615,6 @@ void McpPageModule::onStart() {
     headExpanded_ = false;
     // 宿主安装态下一帧进页时重读（模块重入 / off→on 后文件可能变）
     installStatesLoaded_ = false;
-    // need#597 #641⑤：开关失败红字 8s 自动回退静态说明（ticker 每帧驱动）。
-    if (switchErrorTick_ == 0) {
-        switchErrorTick_ = core::ticker::subscribe(
-            {"mcp.switch_error_fade",
-             [](core::ticker::Now, void* user) {
-                 const auto self = static_cast<McpPageModule*>(user);
-                 if (self->destructiveSaveError_.empty()) return;
-                 self->destructiveSaveElapsed_ += 1.0f;
-                 if (self->destructiveSaveElapsed_ >= kSwitchErrorSeconds) {
-                     self->destructiveSaveError_.clear();
-                     self->destructiveSaveElapsed_ = 0.0f;
-                     core::platform::requestUiUpdate();
-                 }
-             },
-             this, 0, 1, 0});
-    }
     // mcp.health：只读诊断工具（need 219 F-05），注册跟随模块启停；
     // 注册失败只留痕不中断（agent 模块同口径）
     if (!healthRegistered_) {
@@ -1630,10 +1639,6 @@ void McpPageModule::onStop() {
         healthRegistered_ = false;
     }
     healthTool_.reset();
-    if (switchErrorTick_ != 0) {
-        core::ticker::unsubscribe(switchErrorTick_);
-        switchErrorTick_ = 0;
-    }
 }
 
 // need#597 #640①：页内启动入口。模块页与设置模块互不依赖（模块隔离），改走

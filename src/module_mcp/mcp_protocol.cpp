@@ -169,13 +169,6 @@ McpProtocol::McpProtocol(McpSessionStore& sessions,
       tools_(tools),
       serverVersion_(std::move(serverVersion)) {}
 
-void McpProtocol::setAllowDestructive(bool allow) {
-    allowDestructive_.store(allow, std::memory_order_relaxed);
-}
-
-bool McpProtocol::allowDestructive() const {
-    return allowDestructive_.load(std::memory_order_relaxed);
-}
 
 HttpOutcome McpProtocol::handlePost(const std::string& body,
                                     const std::string& sessionId,
@@ -364,22 +357,6 @@ HttpOutcome McpProtocol::handlePost(const std::string& body,
         }
         // keep-alive：execute 期间即使 registry 里被 unregister 也不悬垂
         const std::shared_ptr<core::mcp::IMcpTool> tool = found.value();
-        if (tool->isDestructive() &&
-            !allowDestructive_.load(std::memory_order_relaxed)) {
-            // 工具级拒绝：让客户端看到「可以开，但现在没开」，而不是协议错误
-            const core::mcp::ToolResult refused{
-                true, "破坏性工具 " + toolName +
-                          " 未授权：MCP 页「破坏性工具」开关为关闭状态"};
-            LOG_INFO("MCP 拒绝破坏性工具调用（开关关闭）: " + toolName);
-            auto refusedJson = parseFragment(toolResultJson(refused));
-            if (refusedJson.isFail() || !refusedJson.value().isObject()) {
-                return HttpOutcome{200, errorResponseText(id, -32603,
-                                                          "拒绝结果构造失败"),
-                                   false};
-            }
-            return HttpOutcome{200,
-                               successResponseText(id, refusedJson.value()), false};
-        }
         // 并发上限：抢占式槽位，超限立刻拒绝（不排队）。占槽前不创建任何
         // 线程，避免拒绝路径留下待回收资源。
         if (!tryAcquireToolCallSlot(maxConcurrentToolCalls())) {

@@ -42,8 +42,6 @@ constexpr const char* kKeyFluidBackgroundIntensity =
 constexpr const char* kKeyHomeAnimEnabled = "homeAnimEnabled";
 constexpr const char* kKeyProxyPort = "claudeProxyPort";
 constexpr const char* kKeyMcpPort = "mcpPort";
-// MCP 页「破坏性工具」开关：bool 直存；键缺失（存量库/旧版本升级）→ 默认关
-constexpr const char* kKeyMcpAllowDestructive = "mcpAllowDestructive";
 constexpr const char* kKeyWindowEffect = "windowEffect";
 // 两档不透明度滑杆（int 百分比直存；键缺失 = 存量库 → 默认值 = 固定值时代终点）
 constexpr const char* kKeyWindowTranslucentOpacity =
@@ -220,9 +218,9 @@ std::string aboutEuiNeoLine() {
 
 SettingsStore::SettingsStore(core::data::SqliteDb* db) : db_(db) {}
 
-// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 34 个；
+// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 33 个；
 // #532 删上线提醒键 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2，
-// need#575 防休眠开关 +1，need#578 动态背景浓度滑杆 +1）。
+// need#575 防休眠开关 +1，need#578 动态背景浓度滑杆 +1，need#617 删破坏性开关 −1）。
 constexpr const char* kTopLevelKeys[] = {
     kKeyTheme,
     kKeyThemeMode,
@@ -240,7 +238,6 @@ constexpr const char* kTopLevelKeys[] = {
     kKeyHomeAnimEnabled,
     kKeyProxyPort,
     kKeyMcpPort,
-    kKeyMcpAllowDestructive,
     kKeyWindowEffect,
     kKeySidebarCollapsed,
     kKeyNotepadAssocEnabled,
@@ -707,10 +704,6 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
     if (auto r = readBool(all, kKeyNotepadAssocEverEnabled, cfg.notepadAssocEverEnabled); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    // MCP 页「破坏性工具」开关：缺键 = 存量库 → 默认关；坏值原样 fail，不静默当 false
-    if (auto r = readBool(all, kKeyMcpAllowDestructive, cfg.mcpAllowDestructive); r.isFail()) {
-        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
-    }
     // 窗体记忆（UAT6）：键缺失（首启动/旧版本升级）→ 默认 0/0/false = 无记录
     if (auto r = readInt(all, kKeyWindowRestoreWidth, cfg.windowRestoreWidth); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
@@ -861,8 +854,6 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyHomeAnimEnabled, platform::json::makeBool(cfg.homeAnimEnabled)},
         {kKeyProxyPort, platform::json::makeInt(cfg.proxyPort)},
         {kKeyMcpPort, platform::json::makeInt(cfg.mcpPort)},
-        {kKeyMcpAllowDestructive,
-         platform::json::makeBool(cfg.mcpAllowDestructive)},
         {kKeyWindowEffect, platform::json::makeString(cfg.windowEffect)},
         {kKeyWindowTranslucentOpacity,
          platform::json::makeInt(cfg.windowTranslucentOpacityPercent)},

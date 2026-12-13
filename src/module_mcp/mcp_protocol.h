@@ -36,16 +36,12 @@ public:
     // DELETE /mcp 的会话语义（§5.2）：已知 → 移除 + 200；未知 → 404；不带 → 200
     HttpOutcome handleDelete(const std::string& sessionId);
 
-    // 页头「破坏性工具」开关的实时值；默认 false = 破坏性工具一律拒。
-    // 原子：UI 线程写，HTTP worker 读。
-    void setAllowDestructive(bool allow);
-    bool allowDestructive() const;
+    // 破坏性工具恒允许（need#617：开关整链移除，协议层直接放行）。
 
 private:
     McpSessionStore& sessions_;
     core::mcp::McpToolRegistry& tools_;
     std::string serverVersion_;
-    std::atomic<bool> allowDestructive_{false};
 };
 
 // need301②（原 bug#28 观测补强）：外层总闸超时后弃置（detach）的 worker

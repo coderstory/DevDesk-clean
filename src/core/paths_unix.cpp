@@ -45,4 +45,28 @@ fs::path zcodeConfigFile() {
     return base / ".zcode" / "cli" / "config.json";
 }
 
+// omp 用户级 MCP 配置。主目录取 HOME（同 zcodeConfigFile 口径）；
+// 刻意不走 DEVDESK_DATA_ROOT / 覆盖 env——omp 按用户主目录定位，改了它读不到
+fs::path ompConfigFile() {
+    const char* home = std::getenv("HOME");
+    fs::path base(home ? home : "");
+    return base / ".omp" / "agent" / "mcp.json";
+}
+
+// dsh profile MCP 配置。dsh 主目录 = DSH_HOME 或 ~/.dsh（同 dsh CLI 口径）；
+// profile 名取 DSH_PROFILE 或 desktop（dsh 默认 profile）
+fs::path dshConfigFile() {
+    fs::path base;
+    if (const char* home = std::getenv("DSH_HOME")) {
+        if (*home != '\0') base = fs::path(home);
+    }
+    if (base.empty()) {
+        const char* home = std::getenv("HOME");
+        base = fs::path(home ? home : "") / ".dsh";
+    }
+    const char* profile = std::getenv("DSH_PROFILE");
+    const std::string name = (profile && *profile != '\0') ? profile : "desktop";
+    return base / "profiles" / name / "cordis.patch.yml";
+}
+
 } // namespace core::paths

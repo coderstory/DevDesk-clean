@@ -6,7 +6,6 @@
 #include "agent_module.h"
 
 #include "agent_section_bridge.h"   // need#533：MCP 页嵌任务区桥（app 层缝）
-#include "mcp_service_bridge.h"     // 破坏性标文案读服务总闸（app::mcp::allowDestructive）
 #include "agent_module_internal.h"   // 拆分共享件：needsClaudePageHint / kModelSlot*（本 TU 消费方）
 
 #include "module_agent/agent_runs_tool.h"
@@ -1055,10 +1054,7 @@ void AgentModule::composeTaskGridContent(::eui::Ui& inner, float cw,
                                     badgeX += textW + core::theme::scaled(10.0f);
                                 };
                                 if (task.allowDestructive) {
-                                    badge(".destructive",
-                                          app::mcp::allowDestructive()
-                                              ? "破坏性"
-                                              : "破坏性·外部已拒",
+                                    badge(".destructive", "破坏性",
                                           t.colors.warningText);
                                 }
                                 // 启用任务不渲染 MCP 暴露徽章（老板令 2026-12-06：卡片不带 MCP 任务标）

@@ -232,11 +232,7 @@ std::string activeWindowEffectTier() {
 
 // ── MCP 装配段桥转发（无捕获函数指针，可安全转 handler 槽；转发 globalMcpService）──
 core::Result<void> mcpStartImpl(int port) {
-    // 启动前置开关：模块开关开启/关闭的启动经此桥；运行中改端口走
-    // mcpApplyPortImpl → restart()；冷启动有独立入口（同样先注入持久化开关）。
-    module::settings::SettingsStore store(::core::appDatabase());
-    module::mcp::globalMcpService().setAllowDestructive(
-        store.load().mcpAllowDestructive);
+    // 模块开关开启/关闭的启动经此桥；运行中改端口走 mcpApplyPortImpl → restart()。
     auto r = module::mcp::globalMcpService().start(port);
     if (r.isFail()) {
         return core::propagate<void>(r);
@@ -264,26 +260,6 @@ app::mcp::LiveStatus mcpStatusImpl() {
     return out;
 }
 
-bool mcpAllowDestructiveImpl() {
-    return module::mcp::globalMcpService().allowDestructive();
-}
-
-// 先落库再改 live 协议：落库失败不动服务，避免「界面开着、重启又关」
-core::Result<void> mcpSetAllowDestructiveImpl(bool on) {
-    module::settings::SettingsStore store(::core::appDatabase());
-    auto cfg = store.load();
-    cfg.mcpAllowDestructive = on;
-    auto saved = store.save(cfg);
-    if (saved.isFail()) return saved;
-    module::mcp::globalMcpService().setAllowDestructive(on);
-    if (on) {
-        // app 层负责用户可见提示：总开关一次放行全部破坏性工具，必须明示
-        app::showAppNotice("破坏性工具已开启",
-                           "MCP 客户端现在可写文件、执行命令、git 提交、"
-                           "切换 Claude 配置、删除待办/笔记");
-    }
-    return core::Result<void>::ok();
-}
 
 
 // ── toast 通知桥转发（无捕获函数指针；转发 app::showAppNotice 应用级单槽
@@ -569,13 +545,9 @@ static void syncAgentLifecycle(::core::Router& router,
         app::setQuitGuard(&app::quit_save::guard);
         app::mcp::setHandlers(&mcpStartImpl, &mcpStopImpl, &mcpApplyPortImpl,
                               &mcpStatusImpl);
-        app::mcp::setDestructiveHandlers(&mcpAllowDestructiveImpl,
-                                         &mcpSetAllowDestructiveImpl);
         if (module::settings::moduleEnabled(gatingConfigSnapshot(),
                                             module::settings::kModuleIdMcp)) {
-            // 冷启动直连（不经 mcpStartImpl）：同样先注入持久化开关
-            module::mcp::globalMcpService().setAllowDestructive(
-                gatingConfigSnapshot().mcpAllowDestructive);
+            // 冷启动直连（不经 mcpStartImpl）
             auto started = module::mcp::globalMcpService().start(
                 gatingConfigSnapshot().mcpPort);
             if (started.isFail()) {
