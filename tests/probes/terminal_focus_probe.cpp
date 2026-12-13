@@ -223,9 +223,18 @@ int main(int argc, char* argv[]) {
         probe::click(window, runtime, x, y);  // onClick → 焦点落按钮
         composeFrame();
         check(inTree("term.search.bar"), "T1 点搜索钮 → 搜索条打开");
+        check(isFocused(kSearchInput), "T1b 开条即聚焦搜索框（bug#644④：否则键入/Esc 仍落网格，条形同虚设）");
+        // bug#644④：搜索条开着时 Esc 收起（焦点可在搜索框或网格任一处，两路都必须能关）
+        probe::queueKey(window, runtime, GLFW_KEY_ESCAPE, core::KeyAction::Press);
+        probe::queueKey(window, runtime, GLFW_KEY_ESCAPE, core::KeyAction::Release);
         composeFrame();
-        check(focused(), "T2 工具栏钮夺焦后焦点回网格");
+        check(!inTree("term.search.bar"), "T2 搜索条开着时 Esc 收起（旧断言「焦点回网格」已随开条即聚焦语义作废）");
+        composeFrame();
+        check(focused(), "T2b 收条后焦点回网格（无文本入口在用）");
 
+        // S 段从「搜索条已开」起（旧序靠 T1 帧顺手开条）：显式重开，不依赖收条后的瞬态
+        probe::click(window, runtime, x, y);
+        composeFrame();
         ok = centerOf(kSearchInput, x, y);
         check(ok, "S0 搜索输入框在位（term.search.input.hit）");
         if (ok) {

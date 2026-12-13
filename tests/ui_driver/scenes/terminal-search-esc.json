@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "settings": {
+    "defaultWaitTimeoutMs": 8000
+  },
+  "steps": [
+    {
+      "type": "click",
+      "id": "app.sidebar.item.Terminal.hit"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.act.new.bg",
+      "timeoutMs": 10000
+    },
+    {
+      "type": "click",
+      "id": "app.term.act.new.bg"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.cursor",
+      "timeoutMs": 60000
+    },
+    {
+      "type": "wait",
+      "until": "text",
+      "op": "nonempty",
+      "timeoutMs": 60000,
+      "skipExit": 77
+    },
+    {
+      "type": "wait",
+      "ms": 1000
+    },
+    {
+      "type": "type",
+      "text": "printf 'selrow-zero\\nselrow-one\\nselrow-two\\n'",
+      "id": "app.term.input"
+    },
+    {
+      "type": "key",
+      "name": "Enter",
+      "id": "app.term.input"
+    },
+    {
+      "type": "wait",
+      "until": "text",
+      "op": "contains",
+      "text": "selrow-two",
+      "timeoutMs": 10000,
+      "skipExit": 77
+    },
+    {
+      "type": "wait",
+      "ms": 600
+    },
+    {
+      "type": "drag",
+      "from": "app.term.grid.row.0",
+      "to": "app.term.grid.row.1",
+      "steps": 12,
+      "_comment": "物理拖选 2 行（press→逐段 move→release）→ 选区带（bug#644② 的误导来源）"
+    },
+    {
+      "type": "wait",
+      "ms": 400
+    },
+    {
+      "type": "key",
+      "name": "Shortcut+F",
+      "id": "app.term.input",
+      "_comment": "开搜索条：bug#644④ 修后焦点交给搜索框"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.search.bar",
+      "timeoutMs": 5000
+    },
+    {
+      "type": "wait",
+      "ms": 400
+    },
+    {
+      "type": "screenshot",
+      "path": "search-01-empty-query.png",
+      "_comment": "空查询 + 选区带：应淡化到读不成「命中行」（bug#644②）"
+    },
+    {
+      "type": "type",
+      "text": "selrow-two",
+      "_comment": "不带 id：开条即接管键入（焦点在搜索框）才可能进查询"
+    },
+    {
+      "type": "key",
+      "name": "Enter"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.search.hit",
+      "timeoutMs": 5000,
+      "_comment": "命中高亮带出现 = 键入真的进了搜索框（bug#644④ 焦点链闭环）"
+    },
+    {
+      "type": "wait",
+      "ms": 300
+    },
+    {
+      "type": "screenshot",
+      "path": "search-02-hit.png"
+    },
+    {
+      "type": "key",
+      "name": "Escape",
+      "id": "app.term.input",
+      "_comment": "变体 A（带 id）：驱动先 requestFocus 到网格再发 Esc——复现 need597 F10 的「焦点被抢走」条件"
+    },
+    {
+      "type": "wait",
+      "ms": 500
+    },
+    {
+      "type": "assert",
+      "check": "missing",
+      "id": "app.term.search.bar",
+      "_comment": "Esc 必须收起搜索条（bug#644④ 主判据 · 网格路径）"
+    },
+    {
+      "type": "key",
+      "name": "Shortcut+F",
+      "_comment": "变体 B 前置：重新开搜索条"
+    },
+    {
+      "type": "wait",
+      "until": "exists",
+      "id": "app.term.search.bar",
+      "timeoutMs": 5000
+    },
+    {
+      "type": "wait",
+      "ms": 300
+    },
+    {
+      "type": "key",
+      "name": "Escape",
+      "_comment": "变体 B（不带 id）：焦点留在搜索框、不经网格——覆盖模块级兜底分支"
+    },
+    {
+      "type": "wait",
+      "ms": 500
+    },
+    {
+      "type": "assert",
+      "check": "missing",
+      "id": "app.term.search.bar",
+      "_comment": "Esc 必须收起搜索条（bug#644④ 主判据 · 模块级兜底路径）"
+    },
+    {
+      "type": "screenshot",
+      "path": "search-03-closed.png"
+    }
+  ]
+}

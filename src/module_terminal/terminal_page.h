@@ -77,6 +77,10 @@ int edgeScrollOffset(int scrollOffset, int maxOffset, int edgeDir);
 // 不得再用 sb（否则回看可越过最后一行/空屏）。
 int maxScrollOffsetFor(int scrollbackCount, int frameRows, int viewRows);
 
+// bug#642 贴底承诺：输出追加时视口回底。用户主动上滚（回看中）→ 保持 scrollOffset；
+// 否则强制 0（距底行数）。任何非用户来源把偏移顶离 0 都被这一条拉回，长短输出同一路。
+int scrollOffsetOnOutput(int scrollOffset, bool userScrolledUp);
+
 // 内联图片放置 → 网格视口矩形（网格局部逻辑像素）。文档行 = base + row；屏上行 =
 // 文档行 − documentTop（documentTop=documentTopLine()）。尺寸优先 columns/rows，
 // 缺省用像素宽高（pixel ÷ cell × cell 等价于像素数，见实现里的 shortcut）。visible=false
@@ -143,6 +147,17 @@ public:
     // need#452：目录点选弹层开合（Esc/外点关闭；点行即建会话并关闭）
     bool dirMenuOpen() const { return dirMenuOpen_; }
     void closeDirMenu() { dirMenuOpen_ = false; }
+
+    // bug#644④：历史搜索条开合（Esc 关闭；模块级兜底与页内键路共用同一收口）
+    bool searchOpen() const { return search_.open; }
+    void closeSearchBar();
+    // 开条并把焦点交给输入框（⌘F / 工具栏钮 / 右键「搜索」三通道共用；单测亦走此口——
+    // 空查询开条正是 #644② 的淡化场景）。不接管焦点的话键入与 Esc 仍落在 shell/网格上，
+    // 搜索条形同虚设。
+    void openSearchBar() {
+        search_.open = true;
+        focusSearch_ = true;
+    }
 
     // need#511：⌘T / 空态主按钮共用的新建闸（目录失效 → toast + 弹层，不建会话）。
     bool startNewSession(SessionController& controller, const TerminalSettings& settings);
@@ -312,6 +327,11 @@ private:
     int lastOutputTitle_ = -1;
     uint64_t lastOutputAtMs_ = 0;
     bool newOutputPending_ = false;
+    // bug#642：用户主动上滚意图（滚轮/翻页/Home/命令跳转置位，回底清除）。输出追加时
+    // 只有它拦得住强制回底——scrollOffset>0 不再单独代表「用户想看历史」。
+    bool userScrolledUp_ = false;
+    // bug#644④：搜索条打开时把焦点交给输入框（否则键流仍进 shell，Esc 关不掉它）。
+    bool focusSearch_ = false;
     int dragEdgeDir_ = 0;
     std::chrono::steady_clock::time_point lastEdgeScrollAt_{};
     uint64_t bellFlashUntilMs_ = 0;

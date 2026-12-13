@@ -435,7 +435,7 @@ void drawTerminalSearchBar(eui::Ui& ui, float pageW, float gridTop,
                 .position(kPad, (kBarH - 28.0f) * 0.5f)
                 .size(kInputW, 28.0f)
                 .value(st.query)
-                .placeholder("搜索历史，Enter/↑↓ 切换")
+                .placeholder("搜索终端内容，Enter/↑↓ 切换")
                 .fontSize(core::theme::scaled(13.0f))
                 .theme(core::theme::componentTokens(t))
                 .onChange([&st, invalidate](const std::string& v) {

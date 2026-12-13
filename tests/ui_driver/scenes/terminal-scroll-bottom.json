@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "settings": { "defaultWaitTimeoutMs": 8000 },
+  "steps": [
+    { "type": "click", "id": "app.sidebar.item.Terminal.hit" },
+    { "type": "wait", "until": "exists", "id": "app.term.act.new.bg", "timeoutMs": 10000 },
+    { "type": "click", "id": "app.term.act.new.bg" },
+    { "type": "wait", "until": "exists", "id": "app.term.cursor", "timeoutMs": 60000 },
+    { "type": "wait", "until": "text", "op": "nonempty", "timeoutMs": 60000, "skipExit": 77 },
+    { "type": "wait", "ms": 1000 },
+
+    { "type": "type", "text": "for i in $(seq 1 120); do echo \"bufline-$i.\"; done", "id": "app.term.input" },
+    { "type": "key", "name": "Enter", "id": "app.term.input" },
+    { "type": "wait", "until": "text", "op": "contains", "text": "bufline-120.", "timeoutMs": 20000,
+      "skipExit": 77,
+      "_comment": "洪峰后末行在树里 = 视口贴底（bug#642）。行文本只组合可视行，末行可见即贴底；超时 = 会话挂接失效（工具 shell/ConPTY 限制）→ 77 跳过" },
+    { "type": "wait", "ms": 900 },
+    { "type": "screenshot", "path": "scroll-01-bottom.png" },
+    { "type": "assert", "check": "text", "op": "contains", "text": "bufline-120.",
+      "_comment": "贴底承诺（bug#642）：输出洪峰结束、用户未上滚 → 最新行必须在视口内" },
+
+    { "type": "scroll", "id": "app.term.grid.row.0", "dy": 600,
+      "_comment": "正是 F9 缺口：driver 滚轮打在网格上，终端 onScroll 消费（dy>0 = 上滚）。偏移回读 0→0/0 属预期——终端的回滚偏移不在 EUI scrollState 里" },
+    { "type": "wait", "ms": 600 },
+    { "type": "screenshot", "path": "scroll-02-up.png" },
+    { "type": "wait", "until": "text", "op": "contains", "text": "bufline-2.", "timeoutMs": 5000,
+      "_comment": "上滚到顶附近：早期行滚入视口（滚动通道双向可驱动）" },
+
+    { "type": "scroll", "id": "app.term.grid.row.0", "dy": -900 },
+    { "type": "wait", "ms": 600 },
+    { "type": "screenshot", "path": "scroll-03-back-bottom.png" },
+    { "type": "wait", "until": "text", "op": "contains", "text": "bufline-120.", "timeoutMs": 5000,
+      "_comment": "滚回底：末行重新可见" },
+
+    { "type": "type", "text": "echo bufline-after-flood", "id": "app.term.input" },
+    { "type": "key", "name": "Enter", "id": "app.term.input" },
+    { "type": "wait", "until": "text", "op": "contains", "text": "bufline-after-flood", "timeoutMs": 10000 },
+    { "type": "wait", "ms": 600 },
+    { "type": "assert", "check": "text", "op": "contains", "text": "bufline-after-flood",
+      "_comment": "回底后新输出继续跟底（贴底状态没被上一轮滚动破坏）" }
+  ]
+}

@@ -132,6 +132,12 @@ bool TerminalModule::onKeyEvent(const eui::KeyEvent& event) {
         page_.closeDirMenu();
         return true;
     }
+    // bug#644④：搜索条 Esc 关闭的模块级兜底——焦点不在网格/搜索框（如刚点了 TAB）时
+    // 仍能收起，且不把 \x1b 漏进 PTY。
+    if (event.isDown() && event.key == eui::InputKey::Escape && page_.searchOpen()) {
+        page_.closeSearchBar();
+        return true;
+    }
     // need#511：⌘T/Ctrl+T = 新建会话；目录失效拦截与工具栏「＋」共用 page 侧同一闸。
     if (event.isDown() && event.modifiers.shortcut() && !event.modifiers.alt &&
         event.key == eui::InputKey::T) {

@@ -307,6 +307,20 @@ std::pair<int, int> hyperlinkRunBounds(const std::vector<uint16_t>& ids, int col
     return {begin, end};
 }
 
+std::vector<std::pair<int, int>> hyperlinkRuns(const std::vector<uint16_t>& ids) {
+    std::vector<std::pair<int, int>> runs;
+    const int n = static_cast<int>(ids.size());
+    int i = 0;
+    while (i < n) {
+        const uint16_t id = ids[static_cast<size_t>(i)];
+        int j = i + 1;
+        while (j < n && ids[static_cast<size_t>(j)] == id) ++j;
+        if (id != 0) runs.emplace_back(i, j);
+        i = j;
+    }
+    return runs;
+}
+
 std::string hyperlinkTooltipText(const std::string& url, std::size_t maxChars) {
     std::size_t bytes = 0;
     std::size_t chars = 0;

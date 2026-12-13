@@ -204,6 +204,10 @@ int maxScrollOffsetFor(int scrollbackCount, int frameRows, int viewRows) {
                            std::max(1, viewRows));
 }
 
+int scrollOffsetOnOutput(int scrollOffset, bool userScrolledUp) {
+    return userScrolledUp ? std::max(0, scrollOffset) : 0;
+}
+
 ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
                                       int64_t documentTop, int viewRows, int viewCols,
                                       float cellW, float cellH) {
@@ -340,7 +344,18 @@ void TerminalPage::jumpToCommand(SessionController& controller, int direction, i
                                          base + totalNow, viewRows, maxOffset);
     if (offset < 0) return;
     s->scrollOffset = offset;
+    userScrolledUp_ = offset > 0;  // bug#642：命令跳转＝用户主动回看
     input_.clear();
+}
+
+void TerminalPage::closeSearchBar() {
+    search_.open = false;
+    search_.matchLine = -1;
+    search_.matchOrdinal = 0;
+    search_.matchCount = 0;
+    search_.searched = false;
+    search_.pendingStep = false;
+    focusSearch_ = false;
 }
 
 void TerminalPage::copyLastCommandOutput(SessionController& controller) {
@@ -786,6 +801,9 @@ GridLayout TerminalPage::compose(
         osc8HoverRow_ = -1;
         osc8HoverCol_ = -1;
         newOutputPending_ = false;
+        // bug#642：回看意图随会话走——新会话自己的 scrollOffset 才是判据
+        userScrolledUp_ = controller.active() != nullptr &&
+                          controller.active()->scrollOffset > 0;
         dragEdgeDir_ = 0;
         lastOutputAtMs_ = 0;
         lastFrameRowsSeen_ = 0;
@@ -821,6 +839,8 @@ GridLayout TerminalPage::compose(
         hoveredTabIndex_ = -1;
         hoveredCloseIndex_ = -1;
         newOutputPending_ = false;
+        userScrolledUp_ = controller.active() != nullptr &&
+                          controller.active()->scrollOffset > 0;
         dragEdgeDir_ = 0;
         lastOutputAtMs_ = 0;
         lastFrameRowsSeen_ = 0;
@@ -952,6 +972,10 @@ GridLayout TerminalPage::compose(
         if (lastOutputTitle_ == act->titleNumber && lastOutputSig_ != sig &&
             !frameReflow) {
             lastOutputAtMs_ = nowMs;
+            // bug#642 贴底承诺：用户没主动上滚就把视口钉回底部。旧逻辑只维护
+            // newOutputPending_ 角标，任何把偏移顶离 0 的来源（滚轮余量、滚动条
+            // 回写、搜索定位残留）都让视口永久停在半空——洪峰后最新提示符不可见。
+            act->scrollOffset = scrollOffsetOnOutput(act->scrollOffset, userScrolledUp_);
             if (act->scrollOffset > 0) newOutputPending_ = true;
         }
         lastOutputSig_ = sig;
@@ -1009,6 +1033,7 @@ GridLayout TerminalPage::compose(
                 edgeScrollOffset(act->scrollOffset, maxScrollOffset, dragEdgeDir_);
             if (next != act->scrollOffset) {
                 act->scrollOffset = next;
+                userScrolledUp_ = next > 0;  // bug#642：拖选越界滚屏＝用户主动回看
                 ::core::platform::requestUiUpdate();
             }
         }
@@ -1090,6 +1115,8 @@ GridLayout TerminalPage::compose(
                 if (act != nullptr) {
                     act->scrollOffset = scrollOffsetToCenter(
                         chosen, totalLines, viewRows, maxScrollOffset);
+                    // bug#642：搜索定位也是回看意图（命中在底则仍算贴底）
+                    userScrolledUp_ = act->scrollOffset > 0;
                 }
             }
         }
@@ -1448,6 +1475,7 @@ GridLayout TerminalPage::compose(
         const char formFeed = '\x0c';
         ctrl->writeToActive(reinterpret_cast<const uint8_t*>(&formFeed), 1);
         s->scrollOffset = 0;
+        userScrolledUp_ = false;  // bug#642：清屏即回底，不再算回看
         input_.clear();
         dragEdgeDir_ = 0;
         newOutputPending_ = false;
@@ -1683,6 +1711,9 @@ GridLayout TerminalPage::compose(
                     s->scrollOffset =
                         input_.scrollBy(static_cast<float>(e.y), s->scrollOffset,
                                         maxScrollOffset);
+                    // bug#642：滚轮是回看意图的唯一直接来源；滚回底即解除，
+                    // 之后新输出重新贴底（不再需要用户手滚）。
+                    userScrolledUp_ = s->scrollOffset > 0;
                 })
                 .onKeyEvent([this, ctrl, onKeyBytes, copySelection, clearScreen, settingsPtr,
                              layout, maxScrollOffset](const eui::KeyEvent& e) {
@@ -1693,6 +1724,12 @@ GridLayout TerminalPage::compose(
                     if (e.key == eui::InputKey::Escape && (ctxMenuOpen_ || ctxTabMenuOpen_)) {
                         ctxMenuOpen_ = false;
                         ctxTabMenuOpen_ = false;
+                        return true;
+                    }
+                    // bug#644④：搜索条开着时 Esc 收起。焦点可在搜索框或网格任一处，
+                    // 两路都必须能关——旧实现只有输入框获焦才收，实际关不掉。
+                    if (e.key == eui::InputKey::Escape && search_.open) {
+                        closeSearchBar();
                         return true;
                     }
                     // M2 Task 2：字号快捷缩放 Cmd/Ctrl + = / - / 0（0=恢复默认）
@@ -1757,6 +1794,7 @@ GridLayout TerminalPage::compose(
                         const int delta = e.key == eui::InputKey::PageUp ? page : -page;
                         s->scrollOffset = std::clamp(s->scrollOffset + delta, 0,
                                                      maxScrollOffset);
+                        userScrolledUp_ = s->scrollOffset > 0;  // bug#642
                         input_.clear();
                         return true;
                     }
@@ -1780,6 +1818,7 @@ GridLayout TerminalPage::compose(
                             s->scrollOffset = e.key == eui::InputKey::Home
                                                   ? maxScrollOffset
                                                   : 0;
+                            userScrolledUp_ = s->scrollOffset > 0;  // bug#642
                             input_.clear();
                             newOutputPending_ = false;
                             return true;
@@ -1788,7 +1827,7 @@ GridLayout TerminalPage::compose(
                     // M2 Task 2：Cmd/Ctrl+F 开搜索条（页面在模块之前收到键；开着的面板里
                     // 不抢 F——输入框自己有文本编辑语义）
                     if (e.modifiers.shortcut() && !e.modifiers.alt && e.key == eui::InputKey::F) {
-                        search_.open = true;
+                        openSearchBar();
                         return true;
                     }
                     // need#511：⌘T/Ctrl+T 必须先吞，否则 encodeKey 会把它变成 \x14 送给 shell
@@ -1853,7 +1892,11 @@ GridLayout TerminalPage::compose(
             if (input_.hasSelection() && act != nullptr && layout.rows > 0) {
                 const int top = std::min(input_.anchor().row, input_.head().row);
                 const int bottom = std::max(input_.anchor().row, input_.head().row);
-                const float selAlpha = t.isDark ? 0.30f : 0.18f;
+                // bug#644②：搜索条开着且查询为空时淡化选区带。原来选区带与搜索命中带
+                // 同色同强，「空查询 + 拖选残留」会被读成两条命中行。
+                const bool searchOpenEmpty = search_.open && search_.query.empty();
+                const float selAlpha = searchOpenEmpty ? (t.isDark ? 0.10f : 0.06f)
+                                                       : (t.isDark ? 0.30f : 0.18f);
                 const int startLine = viewportStartLine(totalLines, layout.rows, act->scrollOffset);
                 for (int r = std::max(top, 0); r <= bottom && r < layout.rows; r++) {
                     const int c0 = (r == top)
@@ -2020,6 +2063,32 @@ GridLayout TerminalPage::compose(
                 }
             }
 
+            // 层 3.75（bug#644①）：OSC 8 链接恒态下划线。链接与正文同色同字重时，
+            // 可点性完全看不出来（hover 手势/tooltip 没人会去试）。屏内每行按 id 掩码
+            // 画 1px 下划线；回滚行无 id（后端只报屏内）。无链接零绘制。
+            // shortcut: 每帧每可见行一次 rowHyperlinkIDs（mac 桥读帧快照，≈40 次边界
+            // 调用/帧）；要省就等后端出整屏批量接口再换，别在页面里加帧内缓存。
+            if (act != nullptr && act->handle && layout.rows > 0) {
+                for (int r = 0; r < layout.rows; r++) {
+                    const int fr = frameRowAtVisibleRow(r);
+                    if (fr < 0 || !act->handle->rowHyperlinkIDs(fr, hyperlinkIdScratch_)) {
+                        continue;
+                    }
+                    const auto runs = hyperlinkRuns(hyperlinkIdScratch_);
+                    for (size_t k = 0; k < runs.size(); k++) {
+                        const int begin = std::max(0, runs[k].first);
+                        const int end = std::min(layout.cols, runs[k].second);
+                        if (end <= begin) continue;
+                        ui.rect("term.link.band." + std::to_string(r) + "_" +
+                                std::to_string(k))
+                            .position(gridCellX(static_cast<float>(begin) * cellW),
+                                      gridTop + static_cast<float>(r) * cellH + cellH - 1.0f)
+                            .size(static_cast<float>(end - begin) * cellW, 1.0f)
+                            .color(gridFg);
+                    }
+                }
+            }
+
             // 层 3.8：悬停链接下划线（1px，链接色）。OSC 8 命中优先，下划线盖整个 run；
             // 无 OSC8 回落文本扫描（命中区按当前帧文本重算——内容变了就自然不画）。
             // OSC8 命中每帧重验：滚动/原地重绘后 URL 或 run 变了立即更新或清除。
@@ -2129,6 +2198,7 @@ GridLayout TerminalPage::compose(
                     .onClick([this, ctrlBadge]() {
                         if (Session* s = ctrlBadge->active()) s->scrollOffset = 0;
                         newOutputPending_ = false;
+                        userScrolledUp_ = false;  // bug#642：角标点击＝回看结束
                         ::core::platform::requestUiUpdate();
                     });
                 ui.text("term.newoutput.label")
@@ -2178,11 +2248,12 @@ GridLayout TerminalPage::compose(
                     .offset(euiOffset)
                     .step(cellH * kWheelLinesPerNotch)
                     .theme(core::theme::componentTokens(t))
-                    .onChange([ctrlBar, maxEui, cellH, maxOff](float v) {
+                    .onChange([ctrlBar, maxEui, cellH, maxOff, this](float v) {
                         Session* s = ctrlBar->active();
                         if (s == nullptr) return;
                         s->scrollOffset = std::clamp(
                             static_cast<int>((maxEui - v) / cellH + 0.5f), 0, maxOff);
+                        userScrolledUp_ = s->scrollOffset > 0;  // bug#642：拖 thumb＝回看
                     })
                     .build();
 
@@ -2240,7 +2311,13 @@ GridLayout TerminalPage::compose(
                     .radius(6.0f)
                     .states(search_.open ? t.colors.primarySoftBg : kTransparent,
                             t.colors.hover, t.colors.primarySoftBg)
-                    .onClick([this]() { search_.open = !search_.open; });
+                    .onClick([this]() {
+                        if (search_.open) {
+                            closeSearchBar();
+                        } else {
+                            openSearchBar();
+                        }
+                    });
                 ui.text("term.act.search.icon")
                     .position(searchX, (kToolbarH - 32.0f) * 0.5f)
                     .size(32.0f, 32.0f)
@@ -2648,7 +2725,8 @@ GridLayout TerminalPage::compose(
                                {.onClick = [this, ctrl, settingsPtr] {
                                    (void)startNewSession(*ctrl, *settingsPtr); }});
                 if (n == 0) {  // 变体①：主按钮 + 教育入口，无目录段/页脚
-                    T("term.empty.caption", 24, 192, 392, 16, "主目录会话与其他目录行为一致",
+                    T("term.empty.caption", 24, 192, 392, 16,
+                      "新会话默认在主目录打开；常用目录可一键切换",
                       12, 400, &t.colors.textTertiary, eui::HorizontalAlign::Center);
                     R("term.empty.addDir.hit", 140, 216, 160, 28, t.sizes.radiusSmall, goManage);
                     T("term.empty.addDir", 140, 216, 160, 28, "添加常用目录…", 13, 400, nullptr,
@@ -2845,15 +2923,15 @@ GridLayout TerminalPage::compose(
 
             // 层 8.5（池#365）：历史搜索条（右上悬浮，盖网格顶不占布局；设置面板
             //（层 9）之后绘制盖其上）。关闭清命中态、保留查询（重开续搜）。
-            drawTerminalSearchBar(ui, screen.width, gridTop, t, search_,
-                                  [this]() {
-                                      search_.open = false;
-                                      search_.matchLine = -1;
-                                      search_.matchOrdinal = 0;
-                                      search_.matchCount = 0;
-                                      search_.searched = false;
-                                      search_.pendingStep = false;
-                                  });
+            drawTerminalSearchBar(ui, screen.width, gridTop, t, search_, [this]() {
+                closeSearchBar();
+            });
+            // bug#644④：开条当帧把焦点交给搜索框（帧末统一消费 pendingFocusId）。
+            // 否则键入与 Esc 仍落在 shell/网格上，搜索条形同虚设。
+            if (focusSearch_ && search_.open) {
+                focusSearch_ = false;
+                ui.requestFocus("term.search.input.hit");
+            }
 
             // 层 8.7（need#452）：目录点选弹层（§4.3/§5）。0 条不出现；外点/Esc 关闭；
             // 点行即建会话并关闭。面板打开时弹层已强制关闭（compose 开头）。
@@ -3143,7 +3221,7 @@ GridLayout TerminalPage::compose(
                             clearScreen();
                             break;
                         case TerminalCtxAction::Search:
-                            search_.open = true;
+                            openSearchBar();
                             break;
                         case TerminalCtxAction::JumpPrevCommand:
                             jumpToCommand(*ctrl, -1, layout.rows, maxScrollOffset);

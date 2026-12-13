@@ -1,8 +1,10 @@
 // 终端页纯函数单测（P0/P1 治理）：视口顶行公式、可视行→历史/屏幕两段映射、
 // 搜索命中行增长重基准、按显示列裁文本。均为无 UI 依赖的纯逻辑。
 #include "doctest.h"
+#include <cstdio>
 #include <memory>
-
+#include <string>
+#include <vector>
 #include "module_terminal/terminal_context_menu.h"
 #include "module_terminal/terminal_page.h"
 
@@ -593,5 +595,235 @@ REGISTER_TEST(terminalPageCommandMenuEntries,
     DOCTEST_CHECK_EQ(static_cast<int>(noCmds.size()), 9);
     DOCTEST_CHECK_FALSE(
         has(noCmds, TerminalCtxAction::JumpPrevCommand, "跳上一条命令"));
+    return true;
+})
+
+REGISTER_TEST(terminalPageScrollOnOutput,
+              "terminal page: 输出追加回底策略（未上滚强制贴底 / 上滚保位 / 负数钳 0）", {
+    using terminal::scrollOffsetOnOutput;
+    // bug#642：任何非用户来源把偏移顶离 0（洪峰/滚动条回写/搜索残留）都被拉回底部
+    DOCTEST_CHECK_EQ(scrollOffsetOnOutput(19, false), 0);
+    DOCTEST_CHECK_EQ(scrollOffsetOnOutput(0, false), 0);
+    // 用户主动上滚（回看中）→ 不抢位置，新输出只亮角标
+    DOCTEST_CHECK_EQ(scrollOffsetOnOutput(19, true), 19);
+    DOCTEST_CHECK_EQ(scrollOffsetOnOutput(0, true), 0);
+    // 越界偏移同样收敛（距底行数不存在负数）
+    DOCTEST_CHECK_EQ(scrollOffsetOnOutput(-3, true), 0);
+    DOCTEST_CHECK_EQ(scrollOffsetOnOutput(-3, false), 0);
+    return true;
+})
+
+// ---- bug#642：长输出洪峰后视口回底（贴底承诺端到端，不是只测纯函数）----
+namespace {
+
+class FollowFakeHandle : public platform::TerminalSessionHandle {
+public:
+    core::Result<void> write(const uint8_t*, int32_t, bool) override {
+        return core::Result<void>::ok();
+    }
+    core::Result<void> resize(const platform::TerminalSize&) override {
+        return core::Result<void>::ok();
+    }
+    void terminate() override {}
+    bool exited(int32_t*) override { return false; }
+    platform::TerminalFrame poll() override { return frame; }
+    int pendingGeneration() override { return generation; }
+    int scrollbackCount() override { return scrollbackN; }
+    std::uint64_t scrollbackTotalPushed() const override { return totalPushed; }
+    bool scrollbackLine(int index, std::string& out) override {
+        if (index < 0 || index >= scrollbackN) return false;
+        out.assign(lines[static_cast<size_t>(index)]);
+        return true;
+    }
+    bool scrollbackCells(int index, std::vector<platform::TerminalCell>& out) override {
+        return false;  // 本用例只断言行文本，走 .sb 纯文本路径
+    }
+    bool selectionText(int, int, int, int, std::string&) override { return false; }
+
+    platform::TerminalFrame frame;
+    int generation = 1;
+    int scrollbackN = 0;
+    std::uint64_t totalPushed = 0;
+    std::vector<std::string> lines;  // 洪峰内容（line-1..line-N）
+};
+
+class FollowFakeBackend : public platform::TerminalBackend {
+public:
+    core::Result<std::unique_ptr<platform::TerminalSessionHandle>> spawn(
+        const std::string&, const platform::TerminalSize&, const std::string&) override {
+        auto h = std::make_unique<FollowFakeHandle>();
+        h->frame.rows = 24;
+        h->frame.cols = 80;
+        h->frame.cells.assign(static_cast<size_t>(24) * 80,
+                              platform::TerminalCell{'x', 0, 0, 0, 1});
+        last = h.get();
+        return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(
+            std::move(h));
+    }
+    bool available() const override { return true; }
+    const char* unavailableReason() const override { return ""; }
+
+    FollowFakeHandle* last = nullptr;
+};
+
+void emitFlood(terminal::SessionController& ctrl, FollowFakeHandle* h, int n) {
+    h->lines.clear();
+    for (int i = 1; i <= n; ++i) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "line-%d", i);
+        h->lines.emplace_back(buf);
+    }
+    h->scrollbackN = n;
+    h->totalPushed = static_cast<std::uint64_t>(n);
+    ++h->generation;
+    (void)ctrl;
+}
+
+} // namespace
+
+REGISTER_TEST(terminal_output_follow_bottom,
+              "terminal output: 长输出洪峰后视口回底（未上滚贴底 / 上滚保位不抢）", {
+    FollowFakeBackend backend;
+    terminal::SessionController ctrl;
+    ctrl.setBackend(&backend);
+    DOCTEST_REQUIRE(ctrl.startSession() == 0);
+    FollowFakeHandle* h = backend.last;
+    terminal::TerminalSettings settings;
+    terminal::TerminalPage page;
+    eui::Screen screen;
+    screen.width = 960.0f;
+    screen.height = 640.0f;
+
+    terminal::GridLayout layout{};
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        layout = page.compose(
+            ui, screen, ctrl, [](const uint8_t*, int32_t) {},
+            [](const std::string&, bool) {}, [](const std::string&) {}, settings);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+
+    // 首帧基线（空回滚）
+    eui::Ui ui0;
+    compose(ui0, "follow_0");
+    DOCTEST_REQUIRE(ctrl.active() != nullptr);
+    DOCTEST_REQUIRE(layout.rows > 0);
+    const int viewRows = layout.rows;
+
+    // 120 行洪峰（屏 24 行）：视口必须停在贴底，最新行在视口内
+    emitFlood(ctrl, h, 120);
+    eui::Ui ui1;
+    compose(ui1, "follow_flood");
+    terminal::Session* s = ctrl.active();
+    DOCTEST_CHECK_EQ(s->scrollOffset, 0);
+    const core::dsl::Element* row0 = ui1.find("term.grid.row.0.sb");
+    DOCTEST_REQUIRE(row0 != nullptr);
+    // 视口底 = 最后一行（贴底判据）。fake 屏恒 24 行（内容 'x'）：视口高于 24 行时
+    // 只有底部 histRows 行是 .sb 回滚行，屏内行没有 .sb 后缀。
+    const int histRows = viewRows - 24;
+    DOCTEST_REQUIRE(histRows > 0);
+    const core::dsl::Element* lastRow =
+        ui1.find("term.grid.row." + std::to_string(histRows - 1) + ".sb");
+    DOCTEST_REQUIRE(lastRow != nullptr);
+    DOCTEST_CHECK_EQ(lastRow->text, std::string("line-120"));
+    DOCTEST_CHECK_EQ(row0->text, h->lines[static_cast<size_t>(120 - histRows)]);
+
+    // 洪峰途中被非用户来源顶离底（旧缺陷形态：滚动条回写/搜索残留）→ 新输出拉回
+    s->scrollOffset = 19;
+    emitFlood(ctrl, h, 121);
+    eui::Ui ui2;
+    compose(ui2, "follow_pull");
+    DOCTEST_CHECK_EQ(s->scrollOffset, 0);
+
+    // 用户主动上滚：新输出不抢位置（只亮角标），视口留在原处
+    eui::Ui ui3;
+    compose(ui3, "follow_base2");
+    // 意图必须走真实滚轮路由（直接写 scrollOffset 属「非用户来源」，会被贴底承诺拉回）
+    const core::dsl::Element* gridInput = ui3.find("term.input");
+    DOCTEST_REQUIRE(gridInput != nullptr);
+    DOCTEST_REQUIRE(gridInput->onScroll != nullptr);
+    core::ScrollEvent wheel{};
+    wheel.y = 2.0;  // 上滚 2 档 = 6 行（kWheelLinesPerNotch=3）
+    gridInput->onScroll(wheel);
+    DOCTEST_REQUIRE(s->scrollOffset > 0);
+    const int upOffset = s->scrollOffset;
+    emitFlood(ctrl, h, 122);
+    eui::Ui ui4;
+    compose(ui4, "follow_user");
+    DOCTEST_CHECK(s->scrollOffset > 0);          // 没被拉回底（用户上滚意图保位）
+    DOCTEST_CHECK_EQ(s->scrollOffset, upOffset + 1);  // 回看锚定：洪峰恰 +1 行，视口随内容上移
+    DOCTEST_CHECK(ui4.find("term.newoutput.bg") != nullptr);
+    return true;
+})
+
+// ---- bug#644②：空查询时残留选区带淡化（与搜索命中带明显区分）----
+REGISTER_TEST(terminal_search_empty_query_dim,
+              "terminal search: 开搜索条且空查询时选区带淡化（非空查询恢复全强）", {
+    FollowFakeBackend backend;
+    terminal::SessionController ctrl;
+    ctrl.setBackend(&backend);
+    DOCTEST_REQUIRE(ctrl.startSession() == 0);
+    FollowFakeHandle* h = backend.last;
+    h->lines.assign(4, "plain history");
+    h->scrollbackN = 4;
+    h->totalPushed = 4;
+    ++h->generation;
+    terminal::TerminalSettings settings;
+    terminal::TerminalPage page;
+    eui::Screen screen;
+    screen.width = 960.0f;
+    screen.height = 640.0f;
+
+    terminal::GridLayout layout{};
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        layout = page.compose(
+            ui, screen, ctrl, [](const uint8_t*, int32_t) {},
+            [](const std::string&, bool) {}, [](const std::string&) {}, settings);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+    const auto inputOf = [](eui::Ui& ui) { return ui.find("term.input"); };
+    const auto rectOf = [](const core::dsl::Element* e) {
+        return eui::Rect{e->frame.x, e->frame.y, e->frame.width, e->frame.height};
+    };
+
+    eui::Ui ui0;
+    compose(ui0, "dim_base");
+    const core::dsl::Element* input = inputOf(ui0);
+    DOCTEST_REQUIRE(input != nullptr);
+    DOCTEST_REQUIRE(input->onPress != nullptr);
+    DOCTEST_REQUIRE(input->onMove != nullptr);
+    DOCTEST_REQUIRE(layout.cellW > 0.0f && layout.cellH > 0.0f && layout.rows > 2);
+    const float padL = static_cast<float>(terminal::kTerminalGridPadLeft);
+    const eui::Rect rect = rectOf(input);
+    eui::PointerEvent ev{};
+    ev.space = eui::PointerSpace::Logical;
+    ev.scale = 1.0f;
+    ev.button = eui::PointerButton::Left;
+    ev.x = padL + 0.5f * layout.cellW;
+    ev.y = rect.y + 0.5f * layout.cellH;
+    input->onPress(ev, rect);
+    ev.x = padL + 5.5f * layout.cellW;
+    ev.buttons = eui::PointerButtons(eui::PointerButton::Left);
+    input->onMove(ev, rect);
+    DOCTEST_CHECK(page.hasSelection());
+
+    eui::Ui ui1;
+    compose(ui1, "dim_sel");
+    const core::dsl::Element* plain = ui1.find("term.sel.0");
+    DOCTEST_REQUIRE(plain != nullptr);
+    const float plainAlpha = plain->color.a;
+
+    // 开搜索条、查询为空 → 选区带淡化
+    page.openSearchBar();
+    eui::Ui ui2;
+    compose(ui2, "dim_open_empty");
+    const core::dsl::Element* dimmed = ui2.find("term.sel.0");
+    DOCTEST_REQUIRE(dimmed != nullptr);
+    DOCTEST_CHECK(dimmed->color.a < plainAlpha - 0.05f);
+    // 空查询不产生任何搜索命中带
+    DOCTEST_CHECK(ui2.find("term.search.hit") == nullptr);
     return true;
 })

@@ -308,9 +308,18 @@ int main(int argc, char* argv[]) {
         settings.cursorStyle = terminal::TerminalCursorStyle::Block;
         resizeFrame(80);
         composeFrame();
-        s->scrollOffset = 5;
-        composeFrame();  // 基线签名（maxOffset=10+80-59=31，5 合法）
-        check(s->scrollOffset == 5, "C0 精确上界下 offset=5 合法（内容 90 行 > 视口）");
+        // bug#642：回看意图位（userScrolledUp_）的唯一直接来源是滚轮，直写
+        // scrollOffset 不置位 → 新输出被贴底承诺拉回底、角标永不出现。本段必须
+        // 经真滚轮通道注入才代表「用户回看」。TUI 鼠标上报开着时滚轮走应用上报，
+        // 故先关上报；hitTestScrollable 需要指针在网格上。
+        fake->reporting = false;
+        core::queuePointerMotion(window, kW * 0.5f, kH * 0.5f, core::PointerButtons{},
+                                 core::KeyModifiers{});
+        probe::queueScroll(window, runtime, 0.0, 5.0);  // 5 档 × 3 行 = 15 行回看
+        composeFrame();  // 基线签名（maxOffset=10+80-59=31，15 合法）
+        check(s->scrollOffset == 15,
+              "C0 滚轮上滚后 offset=15 合法（内容 90 行 > 视口；实际=" +
+                  std::to_string(s->scrollOffset) + "）");
         touchOutput();
         composeFrame();  // 回看中新输出
         const core::dsl::Element* badge = find(uiPtr, "term.newoutput.bg");
@@ -326,8 +335,8 @@ int main(int argc, char* argv[]) {
                   "C2 点击角标回底且角标消失");
         }
 
-        // ── C3. reflow：帧行数变化不挪 offset / 不平移选区 ──
-        fake->reporting = false;
+        // C3. reflow：帧行数变化不挪 offset / 不平移选区。回看意图位经 C0 段已置真，
+        // 这里直写偏移只造「选区已建在目标偏移」的前置态。
         s->scrollOffset = 5;  // 先在目标偏移建选区：避免「设偏移」本身触发文档锚定平移
         composeFrame();
         probe::drag(window, runtime, 200.0 + terminal::kTerminalGridPadLeft + 0.5,

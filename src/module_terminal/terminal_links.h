@@ -38,6 +38,10 @@ const LinkSpan* linkAtColumn(const std::vector<LinkSpan>& links, int col);
 // col 越界 / ids[col]==0 → {0,0}（无链接）。跨行不合并（调用方按屏上行传入）。
 std::pair<int, int> hyperlinkRunBounds(const std::vector<uint16_t>& ids, int col);
 
+// 整行 id 数组 → 全部非零 run（升序、互不重叠、左闭右开）。供恒态下划线一次画完
+// 一行（bug#644①）；0 段跳过，相邻同 id 合并。
+std::vector<std::pair<int, int>> hyperlinkRuns(const std::vector<uint16_t>& ids);
+
 // 悬停提示文本：超 maxChars 个 UTF-8 码点即截断并追加 "…"（不切断多字节序列）。
 std::string hyperlinkTooltipText(const std::string& url, std::size_t maxChars = 60);
 

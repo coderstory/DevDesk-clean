@@ -342,3 +342,41 @@ REGISTER_TEST(terminalHyperlinkTooltipText,
     DOCTEST_CHECK_EQ(cjkCut.substr(0, 60 * 3), cjk.substr(0, 60 * 3));
     return true;
 })
+
+REGISTER_TEST(terminalHyperlinkRuns,
+              "terminal links: 整行 id 掩码 → 非零 run 列表（跳过 0 段/相邻同 id 合并/边界）", {
+    using terminal::hyperlinkRuns;
+    using Runs = std::vector<std::pair<int, int>>;
+    // 空行 / 全无链接 → 零 run（不画任何下划线）
+    DOCTEST_CHECK(hyperlinkRuns({}) == Runs{});
+    DOCTEST_CHECK(hyperlinkRuns({0, 0, 0}) == Runs{});
+    // 单链接：左闭右开
+    DOCTEST_CHECK(hyperlinkRuns({0, 7, 7, 7, 0}) == (Runs{{1, 4}}));
+    // 两个不同链接之间隔 0：两段
+    DOCTEST_CHECK(hyperlinkRuns({3, 3, 0, 5, 5}) == (Runs{{0, 2}, {3, 5}}));
+    // 相邻不同 id 不合并（视觉上两条下划线仍然相邻，但语义两个链接）
+    DOCTEST_CHECK(hyperlinkRuns({1, 2, 2, 1}) == (Runs{{0, 1}, {1, 3}, {3, 4}}));
+    // 行首行尾贴边
+    DOCTEST_CHECK(hyperlinkRuns({9}) == (Runs{{0, 1}}));
+    DOCTEST_CHECK(hyperlinkRuns({9, 0}) == (Runs{{0, 1}}));
+    return true;
+})
+
+// bug#644①：恒态下划线由 hyperlinkRuns 驱动——链接段出带、非链接段零带、多链接各一段。
+// 渲染层按 run 画 1px 带（terminal_page.cpp 层 3.75），本用例钉 run 划分口径。
+REGISTER_TEST(terminal_link_static_underline_runs,
+              "terminal links: 恒态下划线 run 划分（链接段出带/非链接段零带/多链接各一段）", {
+    using terminal::hyperlinkRuns;
+    const auto runs = hyperlinkRuns({0, 7, 7, 7, 0});
+    DOCTEST_REQUIRE(runs.size() == 1);
+    DOCTEST_CHECK_EQ(runs[0].first, 1);
+    DOCTEST_CHECK_EQ(runs[0].second, 4);
+    DOCTEST_CHECK(hyperlinkRuns({0, 0, 0, 0}).empty());
+    const auto two = hyperlinkRuns({0, 7, 7, 0, 9, 9, 0});
+    DOCTEST_REQUIRE(two.size() == 2);
+    DOCTEST_CHECK_EQ(two[0].first, 1);
+    DOCTEST_CHECK_EQ(two[0].second, 3);
+    DOCTEST_CHECK_EQ(two[1].first, 4);
+    DOCTEST_CHECK_EQ(two[1].second, 6);
+    return true;
+})
