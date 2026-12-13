@@ -1844,3 +1844,71 @@ REGISTER_TEST(sidebar_nav_auto_scroll_into_view,
     app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
     return true;
 })
+
+// bug#649 复核缝：侧栏底部系统组「设置/关于」必须完整落在实窗内且可点击。
+// 几何口径：frame = 窗口绝对坐标（含 bodyTop），判据 = frame 底 ≤ 实窗高。
+// 复核结论（2026-12-12）：走查报障的 1200×1000 dump 是 ui_driver 伪影——driver
+// 按请求高 1000 compose，而 probe::makeWindow 传 FrameInsets{} 把窗体钳到工作区
+// 801（833−32 呼吸边距），截图 2400×1602 px = 1200×801 点即此错位；真 app
+// compose 恒随 framebuffer，且底部组底 = availH − toggleZoneH（锚底），任何实窗
+// 高下都不越出侧栏。本用例把「≥最小窗底部组在窗内且可点击」钉成回归缝。
+REGISTER_TEST(app_sidebar_short_window_visible,
+              "sidebar: 底部设置/关于在实窗内且可点击（1000x640 / 1200x1000 / 1200x801）", {
+    app::setCustomTitlebarMode(false);
+    RecordingModule home(::core::PageId::Home, "首页");
+    RecordingModule md(::core::PageId::Markdown, "笔记");
+    RecordingModule mcp(::core::PageId::Mcp, "MCP");
+    RecordingModule settings(::core::PageId::Settings, "设置");
+    RecordingModule about(::core::PageId::About, "关于");
+    ::core::Router router;
+    router.registerModule(&home);
+    router.registerModule(&md);
+    router.registerModule(&mcp);
+    router.registerModule(&settings);
+    router.registerModule(&about);
+    test_support::ScopedAppRouter scoped(&router);
+
+    // 三档实窗：最小窗 1000×640 / 正常 1200×1000 / 走查错位档的实表面 1200×801。
+    // compose 树高 = 实窗高（真 app 口径），故 frame 判据即「落实窗内」。
+    const struct {
+        float width;
+        float windowH;
+    } kGeom[] = {{1000.0f, 640.0f}, {1200.0f, 1000.0f}, {1200.0f, 801.0f}};
+    for (const auto& geom : kGeom) {
+        app::resetSidebarGlobals();
+        eui::Screen screen;
+        screen.width = geom.width;
+        screen.height = geom.windowH + kExpectedBodyTop;  // 侧栏局部高 = 实窗高
+        eui::Ui ui;
+        ui.begin("sidebar_short_window_" +
+                 std::to_string(static_cast<int>(geom.windowH)));
+        app::compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+
+        const auto* settingsHit = ui.find("app.sidebar.item.Settings.hit");
+        const auto* aboutHit = ui.find("app.sidebar.item.About.hit");
+        DOCTEST_REQUIRE(settingsHit != nullptr);
+        DOCTEST_REQUIRE(aboutHit != nullptr);
+        // 可点击：命中区存在且挂了 onClick（frame 被裁不影响命中区声明，故单测
+        // 用 onClick 判「可点击态」；「像素可见」由下方 frame 判据钉）
+        DOCTEST_CHECK(settingsHit->onClick != nullptr);
+        DOCTEST_CHECK(aboutHit->onClick != nullptr);
+        // 完整落实窗内（frame = 窗口绝对坐标，含标题栏让位）
+        DOCTEST_CHECK(settingsHit->y >= 0.0f);
+        DOCTEST_CHECK(settingsHit->y + settingsHit->frame.height <=
+                      geom.windowH + 0.01f);
+        DOCTEST_CHECK(aboutHit->y >= 0.0f);
+        DOCTEST_CHECK(aboutHit->y + aboutHit->frame.height <=
+                      geom.windowH + 0.01f);
+        // 锚底不变量：底部组底 = availH − toggleZoneH，恒在侧栏内
+        const auto* sidebar = ui.find("app.sidebar");
+        DOCTEST_REQUIRE(sidebar != nullptr);
+        DOCTEST_CHECK(aboutHit->y + aboutHit->frame.height <=
+                      sidebar->frame.y + sidebar->frame.height + 0.01f);
+    }
+
+    app::resetSidebarGlobals();
+    app::setCustomTitlebarMode(std::nullopt);  // 复位：跟平台走
+    return true;
+})
