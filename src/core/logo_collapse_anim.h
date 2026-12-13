@@ -33,6 +33,10 @@ Point collapseAnchor(const Point& liveWindowPos, const Rect& tile, double scale)
 // 拖动移窗目标 = 按下时窗位 + 累计拖动位移（同物理空间；用累计量不用逐帧 delta，
 // 免窗随光标移动后相对坐标反馈漂移）
 Point dragTarget(const Point& windowPosAtPress, const Point& totalDelta);
+// 展开起步矩形 = 当前活窗位置 + 逻辑尺寸×窗口单位比（bug#562：稳态窗被拖走后，
+// 仍从收起前原锚起算会先瞬移回原位）。livePos/windowUnitsPerLogical 同口径。
+Rect expandStartRect(const Point& livePos, double logicalW, double logicalH,
+                      double windowUnitsPerLogical);
 Rect clampInto(const Rect& r, const core::window_layout::WorkArea& area);
 // 过渡 logo 矩形（返回逻辑坐标，边长恒 kLogoTile、与动画进度无关）：中心钉在收起态
 // 窗（logoWindow）的屏幕中心，随当前窗逐帧换算——窗矩形每帧在变，取窗心会让 logo

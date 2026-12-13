@@ -32,6 +32,10 @@ Point collapseAnchor(const Point& liveWindowPos, const Rect& tile, double scale)
 Point dragTarget(const Point& windowPosAtPress, const Point& totalDelta) {
     return Point{windowPosAtPress.x + totalDelta.x, windowPosAtPress.y + totalDelta.y};
 }
+
+Rect expandStartRect(const Point& p, double w, double h, double u) {
+    return Rect{p.x, p.y, w * u, h * u};
+}
 bool platePress(Animator& animator, DoubleClick& clicks, const Point& physical, double scale,
                 double nowMs) {
     if (animator.state() != State::Logo) return false;

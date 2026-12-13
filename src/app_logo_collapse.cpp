@@ -145,6 +145,11 @@ void startAnimation() {
         const int tile = units(kLogoWindow * u);
         core::window::setWindowSizeLimits(g_handle, tile, tile, 0, 0);
     } else {
+        // 展开起步锚定活窗矩形：稳态窗被拖走后仍从收起前原 g_logoRect 起算会先瞬移
+        // 回原位；重锚后第一帧 = 当前活窗，平滑放大回快照还原尺寸（bug#562）
+        int wx = 0, wy = 0;
+        core::window::getWindowPos(g_handle, wx, wy);
+        g_logoRect = expandStartRect(Point{double(wx), double(wy)}, g_logicalW, g_logicalH, u);
         // 展开前放开 min=max：锁定态下每帧目标尺寸都会被钳回 logo 尺寸
         core::window::setWindowSizeLimits(g_handle, 0, 0, 0, 0);
     }

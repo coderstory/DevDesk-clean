@@ -321,3 +321,20 @@ REGISTER_TEST(logo_plate_drag_slop_guard, "plate 拖动：微抖动≤slop 不 c
     DoubleClick dc4(500.0, 4.0);
     return !plateDrag(d, dc4, Point{100.0, 100.0}, 1.0);
 })
+
+// bug#562：展开目标 = 活窗位置 + 逻辑尺寸×单位比；稳态窗被拖走后不得沿用收起前原锚。
+// 覆盖「拖动后展开起步矩形 = 当前窗矩形」——旧实现直接用 g_logoRect（收起前原值）必红。
+REGISTER_TEST(logo_expand_target_anchors_live_window, "展开目标：重锚到活窗位置+逻辑尺寸×单位比", {
+    const Point live{400.0, 120.0};
+    const Rect t = core::logo_collapse::expandStartRect(live, 1200.0, 800.0, 1.0);
+    DOCTEST_CHECK(near(t.x, 400.0));
+    DOCTEST_CHECK(near(t.y, 120.0));
+    DOCTEST_CHECK(near(t.w, 1200.0));
+    DOCTEST_CHECK(near(t.h, 800.0));
+    // 125% DPI：尺寸按单位比放大，位置不缩放
+    const Rect d = core::logo_collapse::expandStartRect(live, 1200.0, 800.0, 1.25);
+    DOCTEST_CHECK(near(d.x, 400.0));
+    DOCTEST_CHECK(near(d.w, 1500.0));
+    DOCTEST_CHECK(near(d.h, 1000.0));
+    return true;
+})
