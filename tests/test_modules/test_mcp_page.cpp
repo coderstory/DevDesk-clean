@@ -234,7 +234,7 @@ REGISTER_TEST(mcp_page_grid_cards,
     // 2026-11-01 F-13：卡宽不再定死 340，改为随内容宽自适应（区间 340–420）
     DOCTEST_CHECK((card->width.value >= 340.0f));
     DOCTEST_CHECK((card->width.value <= 420.0f));
-    DOCTEST_REQUIRE_FIND(count, ui.find("mcp.section.count"));
+    DOCTEST_REQUIRE_FIND(count, ui.find("mcp.section.count.text"));
     DOCTEST_CHECK_EQ(count->text, std::string("2"));
     return true;
 })
@@ -340,7 +340,7 @@ REGISTER_TEST(mcp_page_card_no_right_track_or_arrow,
 // 防：F-13 计数 chip 离标题太远（曾相距 700px，等于两处独立信息）。
 // 判据：计数 chip 左缘紧跟标题右缘（间距 ≤ 24px）。
 REGISTER_TEST(mcp_page_count_chip_near_title,
-              "mcp_page: 计数 chip 紧跟区标题，间距 ≤24px", {
+              "mcp_page: 计数 chip 叠放（bg 与文字同盒）且紧跟区标题", {
     core::mcp::McpToolRegistry reg;
     std::shared_ptr<FakeTool> alpha, beta;
     seedTwoTools(reg, alpha, beta);
@@ -351,11 +351,18 @@ REGISTER_TEST(mcp_page_count_chip_near_title,
 
     const auto* title = ui.find("mcp.section.title");
     const auto* chip = ui.find("mcp.section.count.bg");
+    const auto* chipText = ui.find("mcp.section.count.text");
     DOCTEST_REQUIRE(title != nullptr);
     DOCTEST_REQUIRE(chip != nullptr);
+    DOCTEST_REQUIRE(chipText != nullptr);
     const float titleRight = title->frame.x + title->frame.width;
     DOCTEST_CHECK((chip->frame.x - titleRight <= 24.0f));
     DOCTEST_CHECK((chip->frame.x - titleRight >= 0.0f));
+    // need#597 #640②：文字必须叠在胶囊底上（同盒同尺寸，不再右偏成孤儿）
+    DOCTEST_CHECK_EQ(chipText->frame.x, chip->frame.x);
+    DOCTEST_CHECK_EQ(chipText->frame.y, chip->frame.y);
+    DOCTEST_CHECK_EQ(chipText->frame.width, chip->frame.width);
+    DOCTEST_CHECK_EQ(chipText->frame.height, chip->frame.height);
     return true;
 })
 
@@ -383,7 +390,7 @@ REGISTER_TEST(mcp_page_no_purple_tag,
 
 // 防：空注册表白页（无任何提示、计数残留旧值）。
 REGISTER_TEST(mcp_page_empty_state,
-              "mcp_page: 空注册表 → 统一空态在、无卡片、计数 0", {
+              "mcp_page: 空注册表 → 统一空态（含打开设置钮）+ 无卡片 + 计数 0", {
     core::mcp::McpToolRegistry reg;
     McpPageModule mod(reg);
     const eui::Screen screen = makeScreen();
@@ -392,8 +399,10 @@ REGISTER_TEST(mcp_page_empty_state,
 
     DOCTEST_REQUIRE_NE(ui.find("mcp.empty.message"), nullptr);
     DOCTEST_REQUIRE_NE(ui.find("mcp.empty.guide"), nullptr);
+    // need#597 #641②：引导句提「设置」→ 就近行动钮（组件原生 action 槽）
+    DOCTEST_REQUIRE_NE(ui.find("mcp.empty.action.bg"), nullptr);
     DOCTEST_CHECK_EQ(ui.find("mcp.card.test_alpha_tool"), nullptr);
-    DOCTEST_REQUIRE_FIND(count, ui.find("mcp.section.count"));
+    DOCTEST_REQUIRE_FIND(count, ui.find("mcp.section.count.text"));
     DOCTEST_CHECK_EQ(count->text, std::string("0"));
     return true;
 })
@@ -717,6 +726,50 @@ REGISTER_TEST(mcp_page_onstop_joins_running_try,
     return true;
 })
 
+// 防：#640①「请先启动服务」死胡同——未运行态状态行必须出现「启动服务」入口；
+// #640③ 回退形态（无表单）必须明示空参调用；#641⑦ 截断文案挂 tooltip 承载全文。
+REGISTER_TEST(mcp_page_ux_polish_640_641,
+              "mcp_page: 启动服务入口/空参明示/状态截断 tooltip（need#597 走查三项）", {
+    core::mcp::McpToolRegistry reg;
+    auto fallback = std::make_shared<FakeTool>(
+        "test_fallback_tool", "嵌套 schema 工具",
+        R"({"type":"object","properties":{"filter":{"type":"object"}}})");
+    (void)reg.registerTool(fallback);
+    McpPageModule mod(reg);
+    const eui::Screen screen = makeScreen();
+    BridgeGuard bridge;
+    g_bridge = BridgeState{};  // running=false
+    eui::Ui ui;
+    composeFrame(mod, ui, screen, "mcp_ux_1");
+
+    // ① 未运行 → 「启动服务」入口在场（死胡同消除）
+    DOCTEST_REQUIRE_NE(ui.find("mcp.status.start.bg"), nullptr);
+    DOCTEST_REQUIRE(ui.find("mcp.status.start.bg")->onClick != nullptr);
+
+    // ③ 回退形态：点卡开弹窗 → 空参调用明示在场
+    ui.find("mcp.card.test_fallback_tool.hit")->onClick();
+    composeFrame(mod, ui, screen, "mcp_ux_2");
+    DOCTEST_REQUIRE_NE(ui.find("mcp.dialog.detail.schema.hint"), nullptr);
+    DOCTEST_CHECK(ui.find("mcp.dialog.detail.schema.hint")->text.find("空参数") !=
+                  std::string::npos);
+    ui.find("mcp.dialog.detail.btn.close.bg")->onClick();
+
+    // ⑦ 截断文案 tooltip：构造超长 lastError → 状态文案截断、tooltip 节点在。
+    // 窄屏（800）下文案必截断（1000+ 最小窗内「已停止·短错误」不截断，tooltip
+    // 只在真截断时挂——与生产行为一致）。
+    g_bridge.lastError = "端口 8931 被占用或无法监听（详见 DevDesk 日志与系统占用排查，"
+                         "可换端口后重试；本提示刻意超长以触发截断路径）";
+    eui::Screen narrow = screen;
+    narrow.width = 800.0f;
+    composeFrame(mod, ui, narrow, "mcp_ux_3");
+    DOCTEST_REQUIRE_NE(ui.find("mcp.status.text"), nullptr);
+    DOCTEST_REQUIRE_NE(ui.find("mcp.status.text.tip"), nullptr);
+    DOCTEST_REQUIRE_NE(ui.find("mcp.status.text.tip.text"), nullptr);
+    DOCTEST_CHECK_EQ(ui.find("mcp.status.text.tip.text")->text,
+                     std::string("已停止 · ") + g_bridge.lastError);
+    return true;
+})
+
 // 防：状态行不读桥或文案不带端点。
 REGISTER_TEST(mcp_page_status_line,
               "mcp_page: 状态行默认「已停止」；桥运行态 → 「运行中 · 127.0.0.1:端口」且状态点为 success", {
@@ -1018,7 +1071,8 @@ void openDetailOf(McpPageModule& mod, eui::Ui& ui, const eui::Screen& screen,
 } // namespace
 
 // 页头卡默认折叠（收起宿主安装区+破坏性开关）；点折叠区展开、再点收起；
-// 固定区高与列表滚动区高随折叠态同步派生；onPageEnter 复位为默认收起。
+// 固定区高与列表滚动区高随折叠态同步派生；切页重进（onPageEnter）**保持**展开态
+//（need#597 #641⑥ 走查项：旧口径每次进页复位，频繁切页每次重新展开）。
 // need#572：整卡可点（hit = 全卡透明 rect）；箭头 fa-chevron-right 14px
 // 真居中（行高 = fs×1.15），展开旋 90°；破坏性开关行收在折叠区内。
 REGISTER_TEST(mcp_page_head_collapse_toggle,
@@ -1102,14 +1156,13 @@ REGISTER_TEST(mcp_page_head_collapse_toggle,
     DOCTEST_REQUIRE_FIND(listClosedAgain, ui.find("mcp.list.scroll"));
     DOCTEST_CHECK_EQ(listClosedAgain->frame.height, expectedCollapsedListH);
 
-    // 4. 展开后重新进页（onPageEnter）复位为收起态
+    // 4. need#597 #641⑥：展开后切页重进**保持**展开（冷启折叠由构造/onStart 保证）
     DOCTEST_REQUIRE(clickHeadCollapse(mod, ui, screen, "mcp_head_col_4"));
     DOCTEST_CHECK_EQ(ui.find("mcp.head")->frame.height, hostDesign::kCardH);
     mod.onPageEnter();
     composeFrame(mod, ui, screen, "mcp_head_col_5");
-    DOCTEST_CHECK_EQ(ui.find("mcp.head")->frame.height,
-                     hostDesign::kCollapsedCardH);
-    DOCTEST_CHECK(ui.find("mcp.head.divider") == nullptr);
+    DOCTEST_CHECK_EQ(ui.find("mcp.head")->frame.height, hostDesign::kCardH);
+    DOCTEST_CHECK_NE(ui.find("mcp.head.divider"), nullptr);
     return true;
 })
 
@@ -1236,6 +1289,8 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg")->disabled);
         DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.claude.hint"));
         DOCTEST_CHECK(hint->text.find("请先启动 MCP 服务") != std::string::npos);
+        // need#597 #641①：服务未启提示点名页内入口（死胡同消除）
+        DOCTEST_CHECK(hint->text.find("启动服务") != std::string::npos);
         // 两宿主各有一行提示槽（文案随宿主文件存在性而变化，只验在场）
         DOCTEST_CHECK_NE(ui.find("mcp.head.host.zcode.hint"), nullptr);
     }
@@ -1252,6 +1307,8 @@ REGISTER_TEST(mcp_page_host_btn_gating,
         DOCTEST_CHECK(ui.find("mcp.head.host.claude.btn.bg")->disabled);
         DOCTEST_REQUIRE_FIND(hint, ui.find("mcp.head.host.claude.hint"));
         DOCTEST_CHECK(hint->text.find("未检测到 Claude Code") != std::string::npos);
+        // need#597 #641③：宿主缺失态给可执行补救指引
+        DOCTEST_CHECK(hint->text.find("安装 Claude Code") != std::string::npos);
         // 禁自动创建
         DOCTEST_CHECK_FALSE(std::filesystem::exists(cfg.configFile()));
     }

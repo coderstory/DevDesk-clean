@@ -18,12 +18,15 @@
 
 #include <core/platform/platform.h>  // core::platform::requestUiUpdate（唤醒主循环）
 
+#include "core/router.h"
+#include "core/ticker.h"
 #include <components/button.h>
 #include <components/dialog.h>
 #include <components/input.h>
 #include <components/scrollview.h>
 #include <components/switch.h>
 #include <components/theme.h>
+#include <components/tooltip.h>  // need#597 #641⑦⑧：截断文案 hover 承载全文
 
 #include <core/render/text.h>  // core::TextPrimitive::measureTextWidth
 #include <ui_kit/text_metrics.h>  // need:296 D2：估宽缓存归一
@@ -45,7 +48,6 @@
 #include <algorithm>
 #include <cstdlib>  // strtoll / strtod（不抛异常的数字解析）
 #include <utility>
-
 namespace module::mcp {
 
 namespace {
@@ -157,8 +159,10 @@ constexpr float kHostRowGap = 8.0f;
 constexpr float kHostLabelH = 18.0f;
 constexpr float kHostBtnW = 160.0f;
 constexpr float kHostBtnH = 32.0f;
-// 破坏性开关行高（drawToolSwitchRow 同源；折叠区末行占位用）
 constexpr float kDestrRowH = 64.0f;
+// need#597 #640①：状态行「启动服务」入口尺寸（次级灰钮档，与宿主行安装钮同高）
+constexpr float kStartBtnW = 88.0f;
+constexpr float kStartBtnH = 28.0f;
 
 constexpr float kCardMinW = 340.0f;
 constexpr float kCardMaxW = 420.0f;
@@ -332,6 +336,15 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
         .height(core::SizeValue::wrapContent())
         .padding(pad, 0.0f, pad, 0.0f)
         .gap(t.sizes.spacingLarge)
+        // need#597 #640①/⑥：启动回执 8s 驻留计时（本帧秒数累计，离页即停）。
+        .onFrame([this](float dt) {
+            if (serviceStartFailed_) {
+                serviceStartElapsed_ += dt;
+                if (serviceStartElapsed_ >= kServiceErrorSeconds) {
+                    serviceStartElapsed_ = kServiceErrorSeconds;
+                }
+            }
+        })
         .content([&] {
                     // 页头卡：标题/说明/状态行常驻，分隔线以下宿主安装区+破坏性
                     // 工具开关默认折叠（need#572：整卡可点开合）。
@@ -408,6 +421,14 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 .build();
 
                             // 服务状态行：静态状态点（pulse 动画明确不做）
+                            const std::string statusText =
+                                svc.running
+                                    ? "运行中 · 127.0.0.1:" +
+                                          std::to_string(svc.port)
+                                    : (svc.lastError.empty()
+                                           ? "已停止"
+                                           : "已停止 · " + svc.lastError);
+                            const float startBtnW = core::theme::scaled(kStartBtnW);
                             ui.row("mcp.status")
                                 .position(head.pad, head.statusY)
                                 .size(headInnerW, head.statusH)
@@ -420,23 +441,82 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                         .color(svc.running ? t.colors.success
                                                            : t.colors.textDisabled)
                                         .build();
-                                    const std::string statusText =
-                                        svc.running
-                                            ? "运行中 · 127.0.0.1:" +
-                                                  std::to_string(svc.port)
-                                            : (svc.lastError.empty()
-                                                   ? "已停止"
-                                                   : "已停止 · " + svc.lastError);
+                                    // need#597 #640①：状态文案可截断（行尾恒给
+                                    // 「启动服务」入口，未运行时）；截断全文经
+                                    // tooltip 承载（#641⑦）。
                                     ui.text("mcp.status.text")
-                                        .size(std::max(0.0f, headInnerW - 16.0f),
+                                        .size(std::max(0.0f, headInnerW - 16.0f -
+                                                                    startBtnW),
                                               head.statusH)
                                         .text(statusText)
                                         .fontSize(core::theme::scaled(12.5f))
                                         .color(svc.running ? t.colors.textSecondary
                                                            : t.colors.textTertiary)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .maxWidth(std::max(0.0f, headInnerW - 16.0f -
+                                                                        startBtnW))
+                                        .overflow(core::TextOverflow::Ellipsis)
                                         .build();
+                                    if (!svc.running) {
+                                        components::button(ui, "mcp.status.start")
+                                            .theme(comp, false)
+                                            .position(head.pad + headInnerW - startBtnW,
+                                                      head.statusY +
+                                                          (head.statusH -
+                                                           core::theme::scaled(kStartBtnH)) *
+                                                              0.5f)
+                                            .size(startBtnW,
+                                                  core::theme::scaled(kStartBtnH))
+                                            .text("启动服务")
+                                            .fontSize(core::theme::scaled(12.0f))
+                                            .onClick([this] { requestServiceStart(); })
+                                            .build();
+                                    }
                                 })
                                 .build();
+                            // need#597 #641⑦：状态文案截断时 hover 承载全文
+                            // （宿主页 hint 槽同款口径；只在真截断时挂）。
+                            const float statusTextW =
+                                std::max(0.0f, headInnerW - 16.0f - startBtnW);
+                            if (core::TextPrimitive::measureTextWidth(
+                                    statusText, {}, core::theme::scaled(12.5f), 400) >
+                                statusTextW) {
+                                components::tooltip(ui, "mcp.status.text.tip")
+                                    .theme(comp)
+                                    .source("mcp.status.text")
+                                    .value(statusText)
+                                    .anchor(head.pad + 16.0f +
+                                                std::max(0.0f, headInnerW - 16.0f -
+                                                                     startBtnW) *
+                                                    0.5f,
+                                            head.statusY + head.statusH * 0.5f)
+                                    .bounds(contentW, head.cardH)
+                                    .minWidth(160.0f)
+                                    .maxWidth(std::max(240.0f, contentW * 0.6f))
+                                    .zIndex(40)
+                                    .build();
+                            }
+                            // need#597 #640①：启动回执——失败原因就地显示，
+                            // 成功/超时回退（serviceStartFailed_ 与计时器驱动）。
+                            if (!svc.running) {
+                                const std::string line = serviceStartLine();
+                                if (!line.empty()) {
+                                    ui.text("mcp.status.start.feedback")
+                                        .position(head.pad,
+                                                  head.statusY + head.statusH +
+                                                      core::theme::scaled(2.0f))
+                                        .size(headInnerW, core::theme::scaled(14.0f))
+                                        .text(line)
+                                        .fontSize(core::theme::scaled(11.0f))
+                                        .color(serviceStartFailed_
+                                                   ? t.colors.errorText
+                                                   : t.colors.textTertiary)
+                                        .maxWidth(headInnerW)
+                                        .overflow(core::TextOverflow::Ellipsis)
+                                        .clip()
+                                        .build();
+                                }
+                            }
 
                             if (headExpanded_) {
                                 ui.rect("mcp.head.divider")
@@ -523,7 +603,7 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                         .size(contentW, listH)
                         .theme(comp)
                         .content([&](eui::Ui& listUi, float listW, float listVh) {
-                            (void)listVh;
+                            // listVh = 滚动区可视高：空态按此盒高垂直居中（#641④）
                             listUi.column("mcp.scroll.content")
                                 .width(listW)
                                 .content([&] {
@@ -572,35 +652,48 @@ void McpPageModule::compose(eui::Ui& ui, const eui::Screen& screen) {
                                 .fontWeight(600)
                                 .color(t.colors.textPrimary)
                                 .build();
-                            listUi.rect("mcp.section.count.bg")
+                            // need#597 #640②：chip 底与文字必须**叠放**——row
+                            // 流式会把两个子元素左右排开（实测 bg x=335 / text
+                            // x=363 右偏 28px，胶囊空、计数成孤儿）。改 stack
+                            // 叠放，同卡片 chips（:747 段）口径。
+                            listUi.stack("mcp.section.count")
                                 .size(countW, core::theme::scaled(18.0f))
-                                .radius(t.sizes.radiusPill)
-                                .color(t.colors.primarySoftBg)
-                                .build();
-                            listUi.text("mcp.section.count")
-                                .size(countW, core::theme::scaled(18.0f))
-                                .text(countText)
-                                .fontSize(core::theme::scaled(11.0f))
-                                .color(t.colors.primaryText)
-                                .horizontalAlign(eui::HorizontalAlign::Center)
-                                .verticalAlign(eui::VerticalAlign::Center)
+                                .content([&] {
+                                    listUi.rect("mcp.section.count.bg")
+                                        .size(countW, core::theme::scaled(18.0f))
+                                        .radius(t.sizes.radiusPill)
+                                        .color(t.colors.primarySoftBg)
+                                        .build();
+                                    listUi.text("mcp.section.count.text")
+                                        .size(countW, core::theme::scaled(18.0f))
+                                        .text(countText)
+                                        .fontSize(core::theme::scaled(11.0f))
+                                        .color(t.colors.primaryText)
+                                        .horizontalAlign(eui::HorizontalAlign::Center)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .build();
+                                })
                                 .build();
                         })
                         .build();
                     }  // 降级区头（!taskSectionAvailable）终
 
                             if (tools.empty()) {
-                                // 空态：走全站统一组件（图标 + 主句 + 引导句 + 居中）
-                                // 2026-11-01 F-14：原为单行居中文字，无图标无引导。
+                                // 空态：走全站统一组件（图标 + 主句 + 引导句 + 居中）。
+                                // need#597 #641②：引导句提「设置」→ 就近给「打开
+                                // 设置」行动钮（组件原生 action 槽，§4.12 就近原则）；
+                                // #641④：盒高用**列表可视高**（原写死 220 → 高窗
+                                // 下内容挤上半、下方 45% 空）。
                                 ui_kit::EmptyStateOptions emptyOpts;
                                 emptyOpts.message = "暂无已注册的 MCP 工具";
                                 emptyOpts.guide =
                                     "工具由各模块在启动时自动注册；想看到更多工具，"
                                     "可在「设置」里打开对应模块。";
                                 emptyOpts.icon = 0xF1B2;  // fa-cube
+                                emptyOpts.action.emplace(
+                                    "打开设置", [this] { openSettings(); });
                                 ui_kit::emptyState(listUi, "mcp.empty", emptyOpts,
-                                                   0.0f, 0.0f, listW,
-                                                   core::theme::scaled(220.0f), t);
+                                                   0.0f, 0.0f, listW, listVh, t);
                                 return;
                             }
                             // 网格：列宽随内容宽自适应（340–420），填满可用宽度，
@@ -878,9 +971,14 @@ void McpPageModule::drawToolSwitchRow(
                 .checked(checked)
                 .theme(comp)
                 .onChange([onToggle = std::move(onToggle),
-                           &errorSlot](bool on) {
+                           this, &errorSlot](bool on) {
                     const auto r = onToggle(on);
                     errorSlot = r.isFail() ? r.errorMessage() : std::string();
+                    // #641⑤：失败红字 8s 自动回退静态说明；重新展开页头时计时归零
+                    if (r.isFail()) {
+                        destructiveSaveElapsed_ = 0.0f;
+                        core::platform::requestUiUpdate();
+                    }
                 })
                 .build();
         })
@@ -920,8 +1018,8 @@ void McpPageModule::refreshInstallStatesIfNeeded() {
 }
 
 // 宿主行镜像（设计 §3.3）：左锚 dot+宿主名+状态词 → 弹性 hint 槽 → 右锚 160×32
-// 次级灰双态钮。hint 优先级链同原弹窗（设计 §3.4，零语义漂移）；空 hint 不建
-// 元素，弹性区被右锚组自然压回。
+// 次级灰双态钮。hint 优先级链（#641①②）：宿主缺失 → 服务未启 → 冲突（含
+// 服务未启时不再用「请先启动」压住冲突处置说明）→ 写/备份失败 → 成功待重启。
 void McpPageModule::drawHostInstallRow(
     eui::Ui& ui, HostKind kind, float x, float y, float rowW,
     const core::theme::Tokens& t,
@@ -990,18 +1088,22 @@ void McpPageModule::drawHostInstallRow(
         .verticalAlign(eui::VerticalAlign::Center)
         .build();
 
-    // hint 优先级链（设计 §3.4）：宿主缺失（Claude 无 json / ZCode 无 cli 目录）
-    // → 服务未启 → 冲突 → 写/备份失败 → 成功待重启
+    // hint 优先级链（#641①②）：宿主缺失 → 冲突（不再被「请先启动」压住）→
+    // 服务未启 → 写/备份失败 → 成功待重启。服务未启且冲突时先给冲突处置说明
+    //（红字），服务态另在状态行有「启动服务」入口（#640①）。
     std::string hint;
     bool hintIsError = false;
     if (!hostPresent) {
         hint = missingText;
-    } else if (!serviceRunning) {
-        hint = "请先启动 MCP 服务";
+        // #641③：宿主缺失态给可执行补救指引（此前只有「文件不存在」即终点）
+        hint += isClaude ? "；安装 Claude Code 后会自动出现"
+                        : "；安装 ZCode 后会自动出现";
     } else if (conflict) {
         hint = "ZCode 配置已有同名 devdesk 条目且地址不同，"
                "请先在 ZCode 配置中移除该条目后再安装";
         hintIsError = true;
+    } else if (!serviceRunning) {
+        hint = "请先启动 MCP 服务（状态行右侧「启动服务」）";
     } else if (!error.empty()) {
         hint = error;
         hintIsError = true;
@@ -1027,6 +1129,21 @@ void McpPageModule::drawHostInstallRow(
             .overflow(core::TextOverflow::Ellipsis)
             .clip()
             .build();
+        // #641⑦：hint 窄槽 Ellipsis 必丢含路径的错误全文 → hover tooltip
+        // 承载（debt250-5 已补 LOG_WARN，这里补 UI 通道）。
+        if (core::TextPrimitive::measureTextWidth(
+                hint, {}, core::theme::scaled(11.0f), 400) > hintW) {
+            components::tooltip(ui, id + ".hint.tip")
+                .theme(comp)
+                .source(id + ".hint")
+                .value(hint)
+                .anchor(hintX + hintW * 0.5f, y + rowH * 0.5f)
+                .bounds(rowW, kHostRowH)
+                .minWidth(160.0f)
+                .maxWidth(std::max(280.0f, rowW * 0.6f))
+                .zIndex(40)
+                .build();
+        }
     }
     // 双态钮：未装=安装文案 / 已装=卸载文案；冲突态置灰且不提供卸载入口
     //（N6 防误删用户条目）；服务未启/文件缺失 → 置灰（D-4，语义文案保留）
@@ -1274,6 +1391,22 @@ void McpPageModule::drawDetailDialog(
                         .overflow(core::TextOverflow::Ellipsis)
                         .clip()
                         .build();
+                    // #641⑧：label 定宽截断 → hover 承载完整参数名。
+                    if (core::TextPrimitive::measureTextWidth(
+                            spec.name, "monospace",
+                            core::theme::scaled(11.0f), 400) > kParamLabelW) {
+                        components::tooltip(ui, baseId + ".label.tip")
+                            .theme(comp)
+                            .source(baseId + ".label")
+                            .value(spec.name)
+                            .anchor(colX + kParamLabelW * 0.5f,
+                                    rowY + kParamRowH * 0.5f)
+                            .bounds(kDialogW, kDialogH)
+                            .minWidth(120.0f)
+                            .maxWidth(kDialogW - 40.0f)
+                            .zIndex(40)
+                            .build();
+                    }
                     if (spec.kind == ParamSpec::Kind::Bool) {
                         // 开关贴半列右缘（44×24 字面口径）；未拨动过不写入参数 JSON
                         ui_kit::wswitch(
@@ -1322,6 +1455,20 @@ void McpPageModule::drawDetailDialog(
                     .fontSize(core::theme::scaled(11.0f))
                     .color(t.colors.textTertiary)
                     .build();
+                // #640③：回退形态无表单 →「试一下」以空参 {} 执行；执行前必须
+                // 有明示（此前静默空参，带副作用工具有误跑风险）。
+                ui.text("mcp.dialog.detail.schema.hint")
+                    .position(20.0f, 162.0f)
+                    .size(w - 40.0f, core::theme::scaled(14.0f))
+                    .text("该工具参数为嵌套结构或超过 6 项，无参数表单；"
+                          "点「试一下」将按空参数 {} 调用。")
+                    .fontSize(core::theme::scaled(11.0f))
+                    .color(t.colors.warningText)
+                    .maxWidth(w - 40.0f)
+                    .wrap(false)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
                 ui.rect("mcp.dialog.detail.schema.box")
                     .position(20.0f, 168.0f)
                     .size(w - 40.0f, 118.0f)
@@ -1331,8 +1478,8 @@ void McpPageModule::drawDetailDialog(
                     .build();
                 // 不变量：schema 文本按节点框 clip，折行溢出不越 schema.box 压「运行结果」标题。
                 ui.text("mcp.dialog.detail.schema.text")
-                    .position(28.0f, 176.0f)
-                    .size(w - 56.0f, core::theme::scaled(102.0f))
+                    .position(28.0f, 190.0f)
+                    .size(w - 56.0f, core::theme::scaled(88.0f))
                     .text(tool->inputSchemaJson())
                     .fontFamily("monospace")
                     .fontSize(core::theme::scaled(12.0f))
@@ -1435,12 +1582,30 @@ bool McpPageModule::onKeyEvent(const eui::KeyEvent& event) {
     return app::agent_section::onSectionKey(event);
 }
 
-void McpPageModule::onPageEnter() { headExpanded_ = false; }
+// need#597 #641⑥：切页重进不再复位折叠态（need#572 已裁决默认折叠 = 冷启口径，
+// 由构造/onStart 保证；会话内保持展开是本次走查打磨项）。
+void McpPageModule::onPageEnter() {}
 
 void McpPageModule::onStart() {
     headExpanded_ = false;
     // 宿主安装态下一帧进页时重读（模块重入 / off→on 后文件可能变）
     installStatesLoaded_ = false;
+    // need#597 #641⑤：开关失败红字 8s 自动回退静态说明（ticker 每帧驱动）。
+    if (switchErrorTick_ == 0) {
+        switchErrorTick_ = core::ticker::subscribe(
+            {"mcp.switch_error_fade",
+             [](core::ticker::Now, void* user) {
+                 const auto self = static_cast<McpPageModule*>(user);
+                 if (self->destructiveSaveError_.empty()) return;
+                 self->destructiveSaveElapsed_ += 1.0f;
+                 if (self->destructiveSaveElapsed_ >= kSwitchErrorSeconds) {
+                     self->destructiveSaveError_.clear();
+                     self->destructiveSaveElapsed_ = 0.0f;
+                     core::platform::requestUiUpdate();
+                 }
+             },
+             this, 0, 1, 0});
+    }
     // mcp.health：只读诊断工具（need 219 F-05），注册跟随模块启停；
     // 注册失败只留痕不中断（agent 模块同口径）
     if (!healthRegistered_) {
@@ -1465,6 +1630,43 @@ void McpPageModule::onStop() {
         healthRegistered_ = false;
     }
     healthTool_.reset();
+    if (switchErrorTick_ != 0) {
+        core::ticker::unsubscribe(switchErrorTick_);
+        switchErrorTick_ = 0;
+    }
+}
+
+// need#597 #640①：页内启动入口。模块页与设置模块互不依赖（模块隔离），改走
+// Router payload 请设置页执行——设置页 compose 消费 "action:mcp_start"，从
+// 配置读端口并启服务，失败经 toast 回执（跨页可见）。端口不在此处硬编码。
+void McpPageModule::requestServiceStart() {
+    auto* router = ::core::appRouter();
+    if (router == nullptr) {
+        serviceStartFailed_ = true;
+        serviceStartError_ = "路由未装配，无法启动服务";
+        serviceStartElapsed_ = 0.0f;
+        return;
+    }
+    // 先假设成功；失败回执由设置页经 toast 投递（本行只承载路由不可达的兜底）。
+    serviceStartFailed_ = false;
+    serviceStartError_.clear();
+    serviceStartElapsed_ = 0.0f;
+    router->navigateTo(::core::PageId::Settings, "action:mcp_start");
+}
+
+// 启动回执行（8s 驻留）：失败原因红字；无消息 = 空（不占位）。计时走 compose
+// 的 onFrame 秒数累计（测试不装 ticker 也能驱动）。
+std::string McpPageModule::serviceStartLine() const {
+    if (!serviceStartFailed_ || serviceStartElapsed_ >= kServiceErrorSeconds) {
+        return std::string();
+    }
+    return "启动失败：" + serviceStartError_;
+}
+
+void McpPageModule::openSettings() const {
+    if (auto* router = ::core::appRouter(); router != nullptr) {
+        router->navigateTo(::core::PageId::Settings);
+    }
 }
 
 void McpPageModule::openDetail(const std::string& name) {

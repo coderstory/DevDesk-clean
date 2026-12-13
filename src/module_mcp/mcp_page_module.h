@@ -26,6 +26,7 @@
 #include "core/mcp_tool.h"
 #include "core/module_interface.h"
 #include "core/theme.h"
+#include "core/ticker.h"
 #include "core/tool.h"
 #include "claude_mcp_config.h"
 #include "zcode_mcp_config.h"
@@ -51,7 +52,8 @@ public:
     // Esc 关闭详情弹窗（与弹窗「关闭」按钮 + backdrop 点击三通道并存）
     bool onKeyEvent(const eui::KeyEvent& event) override;
 
-    // 页面进入（导航切入/重入）：页头卡复位为默认折叠
+    // 页面进入（导航切入/重入）：页头卡**不**复位（need#597 #641⑥ 走查项：
+    // 切页重进折叠态复位，频繁切页每次要重新展开；冷启折叠由构造/onStart 保证）。
     void onPageEnter() override;
 
     // 页面注销（模块开关关）时收割在途「试一下」线程：先停后注销的 join 收束点
@@ -224,7 +226,26 @@ private:
     std::map<std::string, bool> boolTouched_;
     std::string paramsError_;  // 校验失败就近红字（表单下方），点击「试一下」时重验
 
+
     void joinTryThread();
+
+    // ── need#597 #640①/⑥：页内「启动服务」──
+    // 模块页拿不到设置模块实例，改经 Router payload 请设置页执行
+    //（"action:mcp_start"，端口由设置页从配置读）；回执 = 失败原因就地显示
+    // 8s 后回退（计时走 onFrame 累计）。
+    void requestServiceStart();
+    std::string serviceStartLine() const;
+    void openSettings() const;
+    std::string serviceStartError_;
+    bool serviceStartFailed_ = false;
+    float serviceStartElapsed_ = 0.0f;
+    static constexpr float kServiceErrorSeconds = 8.0f;
+
+    // ── need#597 #641⑤：破坏性开关失败红字 8s 自动回退静态说明（ticker 每秒
+    // 驱动；句柄 0 = 未订阅，onStart 订阅 / onStop 注销）。
+    core::ticker::Handle switchErrorTick_ = 0;
+    float destructiveSaveElapsed_ = 0.0f;
+    static constexpr float kSwitchErrorSeconds = 8.0f;
 };
 
 } // namespace module::mcp
