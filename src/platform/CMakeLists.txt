@@ -52,6 +52,7 @@ if(WIN32)
         file_association_win.cpp        # .md 文件关联：HKCU ProgId 登记写/查/清（F-06，注入缝见 file_association.h）
         open_settings_win.cpp           # 系统默认应用设置页一键直达：ms-settings:defaultapps（F-10 引导）
         file_trash_win.cpp              # 移入回收站：IFileOperation + 自建 STA 线程（need356，含 initguid.h）
+        fs_volume_win.cpp                # 卷大小写敏感性：FILE_ATTRIBUTE_CASE_SENSITIVE 直读（normKey 折叠前提）
     )
     # ConPTY 后端的 libvterm 转译层（目标定义在根 CMakeLists，platform 之前）
     target_link_libraries(devdesk_platform PRIVATE devdesk_terminal_vterm)
@@ -80,6 +81,7 @@ elseif(APPLE)
         file_association_macos.mm      # .md 文件关联：LS/NSWorkspace 双路径（F-09，版本分支收敛单文件；ObjC++ 落点偏差见文件头）
         open_settings_macos.cpp         # 无按类型默认页直达：恒 false，UI 走文字指引（F-10）
         file_trash_macos.mm             # 移入废纸篓：NSFileManager trashItemAtURL:（need356，ARC）
+        fs_volume_posix.cpp              # 卷大小写敏感性：fs::equivalent 实测（POSIX 无卷属性 API）
     )
 else()
     target_sources(devdesk_platform PRIVATE
@@ -108,6 +110,7 @@ else()
         prevent_sleep_macos.cpp         # POSIX 兜底：no-op（无 objc 依赖，macos 文件直接复用）
         open_settings_posix.cpp         # POSIX 兜底：恒不支持（F-10）
         file_trash_posix.cpp            # 移入废纸篓兜底：诚实 TrashUnavailable，不直删（need356）
+        fs_volume_posix.cpp              # 卷大小写敏感性兜底：同 _posix（fs::equivalent 实测）
     )
 endif()
 

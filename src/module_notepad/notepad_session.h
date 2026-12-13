@@ -24,6 +24,7 @@
 #include <eui/dsl_base.h>
 #include <eui/types.h>
 #include <components/markdown.h>  // MarkdownStyle（need345 预览选区样式快照字段）
+#include <components/input.h>  // InputState（notepadReplaceOne 签名；无头直测同引）
 
 namespace module::notepad {
 
@@ -54,7 +55,11 @@ struct NotepadSession {
     std::string editText;    // 当前编辑缓冲（LF 域镜像；文本本体托管在 InputState）
     std::filesystem::file_time_type loadMtime{};
     bool hasMtime = false;   // mtime 取到才启用保存前拦截
+    bool findRecomputeBlocked = false;  // 大文件档查找重算门控（need#654 FL-1）
     bool seeded = false;     // InputState 首帧播种旗标（每窗一次）
+    bool conflictOpen = false;  // 外部改动/源文件消失三选待决（覆盖/另存为/取消）
+    bool statusOverflowOpen = false;  // 窄窗编码/行尾「…」溢出开合（need#654 UI-2）
+    bool pendingRetry = false;  // 错误占位窗重试请求位（compose 消费，need#654 UX-9）
     int editorFontSize = 14; // 编辑字号（开窗时从 notepad_prefs 取，批 3 接 A-/A+）
     std::string fontFamily;  // 编辑字体族（空 = 系统默认；F-09，开窗从 prefs 取）
     bool wrapOn = true;      // 自动换行偏好（F-19；渲染级 = EUI InputBuilder.softWrap
@@ -147,7 +152,7 @@ struct NotepadSession {
         bool visible = false;             // 查找条开（M+F 开 / Esc 关）
         std::string query;                // 输入框实时词（关条不清）
         std::string appliedQuery;         // 已应用词（输入即重算门控；关条清空 → 重开强制重算）
-        bool caseSensitive = false;       // 大小写开关（批 2 默认关；UI 切换批 3 收敛）
+        bool caseSensitive = false;       // 大小写开关（F-06 全链已接；UI 切换钮批 3）
         bool wholeWord = false;           // 全词开关（同上）
         bool replaceOpen = false;         // 替换行展开
         std::string replaceWith;          // 替换输入框实时词
@@ -165,6 +170,8 @@ struct NotepadSession {
         bool pendingFocusEditor = false;  // 关条焦点回收（P2-3）：开条有播种聚焦，
                                           // 关条对称回归编辑器（notepadFindClose 置位，
                                           // compose 编辑分支消费——键处理器无 Ui 访问权）
+        bool pendingReplaceAll = false;  // 替换输入框 Enter 语义（need#654 OP-2）：
+                                         // 键处理器置位，compose 消费
     };
     NotepadFindState find;
 
@@ -194,16 +201,19 @@ std::string notepadNormKeyFor(const std::string& path);
 // 窗口标题 = 文件名含扩展名（路径永不出现在标题）；超长中段省略号截断
 //（保头尾 2/3+1/3，截断点回退 UTF-8 码点边界——查看器窗同规则）。
 std::string notepadWindowTitleFor(const std::string& path, size_t maxBytes = 96);
-
-// 保存单点（mtime 拦截 + 干净直通/脏重编码；实现单点在 notepad_file_io.cpp，
-// 三选「覆盖/另存为/取消」对话框批 4 接管）。
-void notepadSaveSession(NotepadSession& s);
+// 保存单点（mtime 拦截 + 干净直通/脏重编码；实现单点在 notepad_file_io.cpp）。
+// 外部改动/源文件消失被拦时置 conflictOpen 弹三选（覆盖=force=true / 另存为 /
+// 取消）；force 仅供「覆盖」路径重入，调用方恒传 false。
+void notepadSaveSession(NotepadSession& s, bool force = false);
 
 // F-04 另存为完整链（need289 修复棒 1；实现单点在 notepad_file_io.cpp）：OS
 // 保存对话框（默认名 = 当前文件名，覆盖确认由对话框承担，PRD F-04）→ 取消
 // 零副作用（保持编辑态）→ notepadSaveSessionAsTo 落地。错误占位/只读/二进制
 // 窗无另存为语义（钮禁用 + M+Shift+S 同口径拦截）。
 void notepadSaveSessionAs(NotepadSession& s);
+
+// 错误占位窗重试（need#654 UX-9）：清占位态重跑载入链，成功则迁回正常会话。
+void notepadRetryLoad(NotepadSession& s);
 
 // 另存为落地单点（对话框取消之后的写盘 + session 全量迁移步骤；独立成函数 =
 // 无头单测直调，对话框面不可无头化）。写失败 → 返回 fail 且 session 未落
@@ -245,8 +255,11 @@ struct NotepadToolbarMatrix {
 NotepadToolbarMatrix notepadToolbarMatrixFor(const NotepadSession& s);
 
 // ── 窗口装配面（notepad_window.cpp 实现）────────────────────────────
-// compose（工具条 44 / 提示条 32 条件 / 编辑区 flex / 状态栏 28，设计稿 §1.2）。
 void notepadComposeSession(NotepadSession& s, eui::Ui& ui, const eui::Screen& screen);
+// 「替换一处」单点（大文件档 cur 越界零动作；compose 替换行与 Enter 语义共用）。
+// 独立成函数 = 无头直驱面：文本入参 = InputState.text，光标/选区同域。
+void notepadReplaceOne(NotepadSession& s,
+                       components::input_detail::InputModel::InputState& st);
 // 窗口级键路由（M+O 打开 / M+S 保存 / M+Shift+S 另存为 / M+F 查找 / M+H 替换
 // 直开 / M+Shift+F 格式化 / M+P·M+Shift+V 预览 / M+W 关窗 / M±= 字号；不进主
 // 窗 Router；shift 组合单独判定——shortcut() 显式排除 shift）。

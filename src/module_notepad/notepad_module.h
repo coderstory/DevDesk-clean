@@ -11,6 +11,8 @@
 #include <cstddef>
 #include <string>
 
+#include "core/result.h"  // core::ErrorCode（纯映射入参；同 core 层，合法依赖）
+
 namespace module::notepad {
 
 // 窗内元素 id（探针 / 无头 compose 断言共用锚；notepad.* 前缀，设计稿 §4.2）。
@@ -33,6 +35,8 @@ inline constexpr const char* kNotepadSearchCloseId = "notepad.search.close";
 inline constexpr const char* kNotepadSearchReplaceInputId = "notepad.search.replace";
 inline constexpr const char* kNotepadBtnReplaceOneId = "notepad.search.replaceOne";
 inline constexpr const char* kNotepadBtnReplaceAllId = "notepad.search.replaceAll";
+inline constexpr const char* kNotepadSearchCaseId = "notepad.search.case";
+inline constexpr const char* kNotepadSearchWordId = "notepad.search.word";
 
 // 批 3 工具条/状态栏（设计稿 §4.2/§4.7；F-09 字体下拉 / F-10 字号步进 /
 // F-15 编码·行尾点切段——探针与无头断言锚）。
@@ -41,6 +45,16 @@ inline constexpr const char* kNotepadStepperFontMinusId = "notepad.stepperFont.m
 inline constexpr const char* kNotepadStepperFontPlusId = "notepad.stepperFont.plus";
 inline constexpr const char* kNotepadStatusEncodingId = "notepad.status.encoding";
 inline constexpr const char* kNotepadStatusEolId = "notepad.status.eol";
+inline constexpr const char* kNotepadStatusOverflowId = "notepad.status.overflow";
+inline constexpr const char* kNotepadLoadErrorRetryId = "notepad.loaderror.retry";
+// 外部改动/源文件消失三选弹窗（need#654 UX-2/3）：覆盖 / 另存为 / 取消。
+inline constexpr const char* kNotepadConflictDialogId = "notepad.conflictDialog";
+inline constexpr const char* kNotepadConflictBtnOverwriteId =
+    "notepad.conflictDialog.btn.overwrite";
+inline constexpr const char* kNotepadConflictBtnSaveAsId =
+    "notepad.conflictDialog.btn.saveAs";
+inline constexpr const char* kNotepadConflictBtnCancelId =
+    "notepad.conflictDialog.btn.cancel";
 
 // F-19 自动换行开关钮（棒 C 接线；选中态高亮 + largeFile 禁用）。
 inline constexpr const char* kNotepadBtnWrapId = "notepad.btnWrap";
@@ -70,6 +84,10 @@ inline constexpr const char* kNotepadPreviewEmptyId = "notepad.preview.empty";
 // OS 送达 / 窗内打开的唯一开窗入口：扩展名已由漏斗判定，本函数只负责
 // 「查重聚焦或新窗」。仅主线程调用（OS 漏斗 / Apple Event / 键路由同域）。
 void openNotepadWindow(const std::string& path);
+
+// 载入失败 → 用户文案（错误占位窗；首次开窗 / 重试共用单点）。
+// 纯映射、无 I/O：入参为错误码 + 原始消息（调用方持 Result）。
+std::string notepadLoadFailureMessage(core::ErrorCode code);
 
 // ── 测试缝（照抄查看器同名缝，D-6 随迁）──────────────────────────────
 

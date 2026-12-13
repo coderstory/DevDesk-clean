@@ -26,13 +26,22 @@ core::Result<NotepadLoadedFile> notepadLoadFile(const std::string& path) {
         return core::Result<NotepadLoadedFile>::fail(
             core::ErrorCode::FileNotFound, "文件不存在或已被移动: " + path);
     }
+    // 体积预检先于整读（need#654 FL-2）：超限直接错误占位，不产 rawBytes/editText
+    // /loadText 三份副本（500MB 级 = 开窗长冻结）。
+    if (static_cast<size_t>(size) > kNotepadLoadLimitBytes) {
+        return core::Result<NotepadLoadedFile>::fail(
+            core::ErrorCode::FileReadFailed,
+            "文件超过 50MB，不支持打开: " + path);
+    }
     NotepadLoadedFile out;
     out.byteCount = static_cast<size_t>(size);
     bool readFailed = false;
     out.rawBytes = core::readTextFile(p, &readFailed);
     if (readFailed) {
+        // 读失败与「超 50MB 预检」必须分码：用户文案映射按码判定（不做
+        // errorMessage 字符串匹配——路径含「50MB」会误报）。
         return core::Result<NotepadLoadedFile>::fail(
-            core::ErrorCode::FileReadFailed, "无读取权限或打开失败: " + path);
+            core::ErrorCode::FilePermissionDenied, "无读取权限或打开失败: " + path);
     }
     out.enc = notepadProbeEncoding(out.rawBytes);
     out.hasBom = (out.enc.bom == NotepadBom::Utf8);
@@ -64,7 +73,7 @@ core::Result<void> notepadWriteFile(const std::string& path,
     return core::atomicWriteFile(std::filesystem::path(path), content, "记事本保存");
 }
 
-void notepadSaveSession(NotepadSession& s) {
+void notepadSaveSession(NotepadSession& s, bool force) {
     // 错误占位窗 / 只读降级 / 二进制拒编：无保存语义（保存钮已禁用，M+S 同口径拦截）
     if (!s.loadError.empty() || s.readonly || s.binarySuspect) return;
     // 干净短路（F-03）：无改动不落盘——「打开不擅自转换」的落盘侧，混合 EOL
@@ -74,13 +83,21 @@ void notepadSaveSession(NotepadSession& s) {
         return;
     }
     const std::filesystem::path p(s.path);  // fs::path 宽路径纪律
-    // mtime 拦截（F-03）：载入后被外部改动 → 拦截覆盖（三选「覆盖/另存为/取消」
-    // 对话框批 4 接管，本批安全侧=不写）。载入时没取到 mtime 则无从比对，放行
-    if (s.hasMtime) {
+    // mtime 拦截（F-03）：载入后被外部改动 → 拦截覆盖。ec（文件已不在）与 mtime
+    // 不等（被改）分叉：前者文案指明「已删除，请另存为」并给出另存为入口，后者
+    // 弹三选（覆盖=更新 mtime 基线强写 / 另存为 / 取消）。载入时没取到 mtime
+    // 则无从比对，放行。force = 用户在冲突三选里选了「覆盖」。
+    if (s.hasMtime && !force) {
         std::error_code ec;
         const auto mtime = std::filesystem::last_write_time(p, ec);
-        if (ec || mtime != s.loadMtime) {
-            sessionToast(s, "文件已被其他程序修改，已拦截保存");
+        if (ec) {
+            s.conflictOpen = true;
+            sessionToast(s, "文件已被删除，请另存为保存你的修改");
+            LOG_WARN("记事本保存时源文件已消失: " + s.path);
+            return;
+        }
+        if (mtime != s.loadMtime) {
+            s.conflictOpen = true;
             LOG_WARN("记事本 mtime 拦截: " + s.path);
             return;
         }
@@ -160,10 +177,14 @@ void notepadSaveSessionAs(NotepadSession& s) {
     if (!s.loadError.empty() || s.readonly || s.binarySuspect) return;
     eui::platform::SaveFileDialogOptions options;
     options.prompt = "另存为";
-    options.defaultName = s.title;  // 默认文件名 = 当前文件名（PRD F-04）
-    const size_t dot = s.title.find_last_of('.');
+    // 默认名取未截断文件末段（need#654 UX-8）：s.title 对超长名已中段截断，
+    // 直接回车会存出「头…尾」截断名文件。
+    const size_t sep = s.path.find_last_of("/\\");
+    const std::string name = sep == std::string::npos ? s.path : s.path.substr(sep + 1);
+    options.defaultName = name;
+    const size_t dot = name.find_last_of('.');
     if (dot != std::string::npos && dot > 0) {
-        options.defaultExtension = s.title.substr(dot + 1);
+        options.defaultExtension = name.substr(dot + 1);
     }
     options.filterName = "文本与代码文件";
     for (const std::string_view ext : core::notepad::notepadExtensions()) {

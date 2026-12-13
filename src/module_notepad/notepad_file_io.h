@@ -18,6 +18,9 @@ namespace module::notepad {
 // docs/research/2026-11-16-word-wrap-poc.md §1（shaping ≈0.6ms/KB）。
 inline constexpr size_t kNotepadLargeFileBytes = 1024 * 1024;
 inline constexpr size_t kNotepadHugeFileBytes = 10 * 1024 * 1024;
+// 载入拒绝上限（need#654 FL-2）：file_size 预检，超限直接错误占位——先全量读再
+// 判 >10MB 只读会让 500MB 级文件在开窗时整读 + 归一 + 校验（3 份内存副本）。
+inline constexpr size_t kNotepadLoadLimitBytes = 50 * 1024 * 1024;
 
 // 载入结果：rawBytes=原始字节（干净直通保证）；text=剥 BOM+LF 归一后的编辑初值。
 struct NotepadLoadedFile {

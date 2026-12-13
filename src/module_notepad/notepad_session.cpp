@@ -10,6 +10,7 @@
 
 #include "core/logging.h"
 #include "core/notepad_file_types.h"  // notepadAsciiLower（扩展名大小写折叠）
+#include "platform/fs_volume.h"  // 卷大小写敏感性（normKey 折叠前提）
 #include "core/window/window_backend.h"  // setWindowTitle（脏态前缀）/ getWindowPos（关窗记忆）
 #include "notepad_module.h"
 #include "notepad_prefs.h"
@@ -68,9 +69,21 @@ std::string notepadNormKeyFor(const std::string& path) {
     std::error_code ec;
     const std::filesystem::path p(path);
     auto canon = std::filesystem::weakly_canonical(p, ec);
-    if (!ec) return canon.string();
+    if (!ec) {
+        // ASCII 大小写折叠（need#654 UX-4）：仅大小写不敏感卷成立（APFS 默认 /
+        // NTFS）；敏感卷上两个不同文件折叠同窗 = 双窗互覆，不可折叠。
+        std::string key = canon.string();
+        if (platform::fs_volume::caseInsensitive(p)) {
+            for (char& c : key) c = core::notepad::notepadAsciiLower(c);
+        }
+        return key;
+    }
     canon = std::filesystem::absolute(p, ec);  // 文件不存在也查重（错误占位窗）
-    return canon.lexically_normal().string();
+    std::string key = canon.lexically_normal().string();
+    if (platform::fs_volume::caseInsensitive(p)) {
+        for (char& c : key) c = core::notepad::notepadAsciiLower(c);
+    }
+    return key;
 }
 
 NotepadSession* findSessionByNormKey(const std::string& normKey) {

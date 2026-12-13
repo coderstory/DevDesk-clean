@@ -99,7 +99,7 @@ void toolbarButton(eui::Ui& ui, const char* id, const char* label, float x,
 // 查找条小钮（24×24 图标钮 / 替换行文本钮共用；toolbarButton 同款视觉语言）。
 void barButton(eui::Ui& ui, const char* id, const char* label, float x, float y,
                float w, float h, const core::theme::Tokens& t, bool enabled,
-               std::function<void()> onClick) {
+               std::function<void()> onClick, bool active = false) {
     const std::string base(id);
     ui.stack(base)
         .position(x, y)
@@ -108,10 +108,12 @@ void barButton(eui::Ui& ui, const char* id, const char* label, float x, float y,
         .content([&] {
             ui.rect(base + ".bg")
                 .size(w, h)
-                .color(enabled ? t.colors.surface : t.colors.background)
+                .color(active ? components::theme::withAlpha(t.colors.primary, 0.16f)
+                              : (enabled ? t.colors.surface : t.colors.background))
                 .radius(6.0f)
-                .border(1.0f, enabled ? t.colors.borderDefault
-                                      : t.colors.borderMuted)
+                .border(1.0f, !enabled ? t.colors.borderMuted
+                                       : (active ? components::theme::withAlpha(t.colors.primary, 0.60f)
+                                                 : t.colors.borderDefault))
                 .build();
             ui.text(base + ".label")
                 .position(0.0f, 0.0f)
@@ -308,6 +310,16 @@ void notepadFindClose(NotepadSession& s) {
     f.pendingFocusEditor = true;  // P2-3：关条焦点回归编辑器（开条播种对称）
 }
 
+// 大文件档重算门控（need#654 FL-1）：largeFile=true 时查找命中重算整段跳过——
+// 命中显示层早已同档关闭（notepadEditorLineRuns），只剩计数；1MB+ 文件每键全文
+// findAll 是主线程卡顿源。
+void notepadFindBlockRecompute(NotepadSession& s) {
+    if (!s.largeFile || !s.find.visible) return;
+    s.find.hits.clear();
+    s.find.cur = kFindNoHit;
+    s.findRecomputeBlocked = true;
+}
+
 void notepadFindToggle(NotepadSession& s) {
     if (s.find.visible) {
         notepadFindClose(s);
@@ -317,6 +329,19 @@ void notepadFindToggle(NotepadSession& s) {
     s.find.pendingSeed = true;    // compose 播种输入框 + 全选 + 聚焦（再唤起保留词全选）
     s.find.appliedQuery.clear();  // 强制重算（重开即恢复高亮）
     s.find.pendingJump = 0;
+    s.find.styleDirty = true;
+    s.findRecomputeBlocked = false;  // 关条即解门控（大文件档 FL-1）
+    app::requestUpdate();
+}
+
+void notepadToggleFindCase(NotepadSession& s) {
+    s.find.caseSensitive = !s.find.caseSensitive;
+    s.find.styleDirty = true;
+    app::requestUpdate();
+}
+
+void notepadToggleFindWord(NotepadSession& s) {
+    s.find.wholeWord = !s.find.wholeWord;
     s.find.styleDirty = true;
     app::requestUpdate();
 }
@@ -387,6 +412,7 @@ void notepadFindTick(NotepadSession& s,
         f.cur < f.hits.size()
             ? f.hits[f.cur].start
             : static_cast<size_t>(st.cursor < 0 ? 0 : st.cursor);
+    if (s.findRecomputeBlocked) return;  // 大文件档重算门控（FL-1）
     f.hits = findAll(st.text, f.appliedQuery,
                      FindOptions{f.caseSensitive, f.wholeWord});
     f.cur = kFindNoHit;
@@ -462,6 +488,7 @@ void notepadPreviewFindTick(NotepadSession& s,
     }
     // 当前序号尽量邻近（与编辑态同口径：锚之后首个命中，无则末命中）
     const size_t anchor = f.cur < f.hits.size() ? f.hits[f.cur].start : 0;
+    if (s.findRecomputeBlocked) return;  // 大文件档重算门控（FL-1）
     f.hits = findAll(display, f.appliedQuery,
                      FindOptions{f.caseSensitive, f.wholeWord});
     f.cur = kFindNoHit;
@@ -492,18 +519,6 @@ void notepadCommitText(NotepadSession& s,
     s.editText = text;
     notepadRecomputeDirty(s);  // 编码/行尾点切脏态不因文本提交回翻被吞（F-15）
     app::requestUpdate();
-}
-
-void notepadReplaceOne(NotepadSession& s,
-                       components::input_detail::InputModel::InputState& st) {
-    NotepadSession::NotepadFindState& f = s.find;
-    if (f.cur >= f.hits.size()) return;  // 无当前命中 → 零动作
-    const FindHit hit = f.hits[f.cur];
-    const ReplaceOneResult r =
-        replaceOneAt(st.text, hit, f.replaceWith, f.appliedQuery,
-                     FindOptions{f.caseSensitive, f.wholeWord});
-    notepadCommitText(s, st, r.text, static_cast<int>(r.cursor),
-                      static_cast<int>(r.selStart), static_cast<int>(r.selEnd));
 }
 
 void notepadReplaceAll(NotepadSession& s,
@@ -711,8 +726,9 @@ void drawSearchBar(NotepadSession& s, eui::Ui& ui, float w, float editorTop,
     const float barH = f.replaceOpen ? 74.0f : 40.0f;
     const float bx = w - 16.0f - barW;
     const float by = editorTop + 12.0f;
-    // need400：预览态只读——替换面（展开/替换/全部替换）禁用，查找面照常
-    const bool canReplace = editable && !s.previewOn;
+    // need400：预览态只读——替换面（展开/替换/全部替换）禁用，查找面照常。
+    // need#654：大文件档命中集被门控清空 → 「替换一处」无落点；整档只吃全部替换。
+    const bool canReplace = editable && !s.previewOn && !s.largeFile;
 
     ui.rect(kNotepadSearchBarId)
         .position(bx, by)
@@ -766,9 +782,14 @@ void drawSearchBar(NotepadSession& s, eui::Ui& ui, float w, float editorTop,
         })
         .build();
 
-    // 行 1：计数 n/m（无命中 0/0＋「无匹配」textTertiary）
+    // 行 1：计数 n/m（无命中 0/0＋「无匹配」；未输入词 = 「—」，大文件档重算
+    // 门控 = 「大文件已省略计数」，均 textTertiary）
     char countBuf[40];
-    if (f.hits.empty()) {
+    if (f.query.empty()) {
+        std::snprintf(countBuf, sizeof countBuf, "—");
+    } else if (s.findRecomputeBlocked) {
+        std::snprintf(countBuf, sizeof countBuf, "大文件已省略计数");
+    } else if (f.hits.empty()) {
         std::snprintf(countBuf, sizeof countBuf, "0/0 无匹配");
     } else {
         std::snprintf(countBuf, sizeof countBuf, "%zu/%zu",
@@ -784,14 +805,20 @@ void drawSearchBar(NotepadSession& s, eui::Ui& ui, float w, float editorTop,
         .color(f.hits.empty() ? t.colors.textTertiary : t.colors.textSecondary)
         .build();
 
-    // 行 1：↑ / ↓ / 替换展开 / ×
+    // 行 1：Aa / 整词 / ↑ / ↓ / 替换展开 / ×
+    barButton(ui, kNotepadSearchCaseId, "Aa", bx + 6.0f, by + 8.0f, 24.0f,
+              24.0f, t, true, [&s] { notepadToggleFindCase(s); },
+              f.caseSensitive);
+    barButton(ui, kNotepadSearchWordId, "整词", bx + 34.0f, by + 8.0f, 34.0f,
+              24.0f, t, true, [&s] { notepadToggleFindWord(s); }, f.wholeWord);
+    const bool hasHits = !f.hits.empty();
     barButton(ui, kNotepadSearchPrevId, "↑", bx + 298.0f, by + 8.0f, 24.0f,
-              24.0f, t, true, [&s] {
+              24.0f, t, hasHits, [&s] {
                   s.find.pendingJump = -1;
                   app::requestUpdate();
               });
     barButton(ui, kNotepadSearchNextId, "↓", bx + 326.0f, by + 8.0f, 24.0f,
-              24.0f, t, true, [&s] {
+              24.0f, t, hasHits, [&s] {
                   s.find.pendingJump = 1;
                   app::requestUpdate();
               });
@@ -819,6 +846,18 @@ void drawSearchBar(NotepadSession& s, eui::Ui& ui, float w, float editorTop,
             .onChange([&s](const std::string& v) {
                 s.find.replaceWith = v;
                 app::requestUpdate();
+            })
+            .onKeyEvent([&s, &ui](const core::KeyEvent& ev) {
+                // Enter = 替换一处；Ctrl/Cmd+Enter = 全部替换（need#654 OP-2）
+                if (!ev.isDown() || ev.key != core::InputKey::Enter) return false;
+                if (ev.modifiers.shortcut()) {
+                    notepadReplaceAll(
+                        s, ui.state<InputState>(kNotepadEditorInputId));
+                } else {
+                    s.find.pendingReplaceAll = true;  // compose 消费（pendingJump 同模式）
+                }
+                app::requestUpdate();
+                return true;
             })
             .build();
         barButton(ui, kNotepadBtnReplaceOneId, "替换", bx + 234.0f, by + 42.0f,
@@ -1420,6 +1459,17 @@ void drawPreviewSlot(
 }
 
 }  // namespace
+void notepadReplaceOne(NotepadSession& s,
+                       components::input_detail::InputModel::InputState& st) {
+    NotepadSession::NotepadFindState& f = s.find;
+    if (f.cur >= f.hits.size()) return;  // 无当前命中 → 零动作
+    const FindHit hit = f.hits[f.cur];
+    const ReplaceOneResult r =
+        replaceOneAt(st.text, hit, f.replaceWith, f.appliedQuery,
+                     FindOptions{f.caseSensitive, f.wholeWord});
+    notepadCommitText(s, st, r.text, static_cast<int>(r.cursor),
+                      static_cast<int>(r.selStart), static_cast<int>(r.selEnd));
+}
 
 // debt398 测试缝（声明见 notepad_session.h）：同步把活动段表全部段精测到底。
 int notepadPreviewWarmForTest(NotepadSession& s) {
@@ -1576,6 +1626,108 @@ void drawProtectDialog(NotepadSession& s, eui::Ui& ui, float w, float h,
                                 core::window::requestWindowClose(
                                     static_cast<core::window::Handle>(s.handle));
                             }
+                        })
+                        .build();
+                })
+                .build();
+        })
+        .build();
+}
+
+// 外部改动 / 源文件消失三选（need#654 UX-2/3）：覆盖 = force=true 重入保存；
+// 另存为 = 走 OS 保存对话框（原路径已不可写时唯一出路）；取消 = 留窗。渲染在
+// 该窗 Ui 树内（与保护三选同模式）。
+void drawConflictDialog(NotepadSession& s, eui::Ui& ui, float w, float h,
+                        const components::theme::ThemeColorTokens& tokens) {
+    using components::button;
+    const components::DialogStyle style(tokens);
+    const auto& m = tokens.metrics;
+    constexpr float kDialogW = 420.0f;
+    constexpr float kDialogH = 200.0f;
+    const float inset = m.spacing.panel;
+    const float contentWidth = kDialogW - 2.0f * inset;
+    const float gap = m.spacing.content;
+    const float btnW = (contentWidth - 2.0f * gap) / 3.0f;
+    const float rowY = std::max(120.0f, kDialogH - m.control.control - inset);
+    NotepadSession* raw = &s;
+
+    components::dialog(ui, kNotepadConflictDialogId)
+        .open(s.conflictOpen)
+        .screen(w, h)
+        .size(kDialogW, kDialogH)
+        .theme(tokens)
+        .onOpenChange([raw](bool open) {
+            if (!open) raw->conflictOpen = false;
+        })
+        .content([&] {
+            ui.text(std::string(kNotepadConflictDialogId) + ".title")
+                .position(inset, 16.0f)
+                .size(contentWidth, m.typography.subtitle + m.typography.lineGapLoose)
+                .text("文件已被改动")
+                .fontSize(m.typography.subtitle)
+                .fontWeight(600)
+                .lineHeight(m.typography.subtitle + m.typography.lineGapLoose)
+                .color(style.title)
+                .build();
+            ui.text(std::string(kNotepadConflictDialogId) + ".message")
+                .position(inset, 52.0f)
+                .size(contentWidth, 64.0f)
+                .text("“" + s.title + "”在磁盘上已被其他程序改动，要保存你的版本吗？")
+                .fontSize(m.typography.label)
+                .lineHeight(m.typography.label + m.typography.lineGapComfortable)
+                .maxWidth(contentWidth)
+                .wrap(true)
+                .color(style.message)
+                .build();
+            ui.row(std::string(kNotepadConflictDialogId) + ".actions")
+                .position(inset, rowY)
+                .size(contentWidth, m.control.control)
+                .gap(gap)
+                .content([raw, btnW, &ui, &m, &tokens, &style] {
+                    const float h = m.control.control;
+                    button(ui, kNotepadConflictBtnCancelId)
+                        .theme(tokens, false)
+                        .size(btnW, h)
+                        .text("取消")
+                        .fontSize(m.typography.option)
+                        .colors(style.secondary, style.secondaryHover,
+                                style.secondaryPressed)
+                        .textColor(style.title)
+                        .iconColor(style.title)
+                        .radius(m.radius.popup)
+                        .border(m.spacing.hairline, style.border)
+                        .disabled(!raw->conflictOpen)
+                        .onClick([raw] { raw->conflictOpen = false; })
+                        .build();
+                    button(ui, kNotepadConflictBtnSaveAsId)
+                        .theme(tokens, false)
+                        .size(btnW, h)
+                        .text("另存为")
+                        .fontSize(m.typography.option)
+                        .colors(style.secondary, style.secondaryHover,
+                                style.secondaryPressed)
+                        .textColor(style.title)
+                        .iconColor(style.title)
+                        .radius(m.radius.popup)
+                        .border(m.spacing.hairline, style.border)
+                        .disabled(!raw->conflictOpen)
+                        .onClick([raw] {
+                            raw->conflictOpen = false;
+                            notepadSaveSessionAs(*raw);
+                        })
+                        .build();
+                    button(ui, kNotepadConflictBtnOverwriteId)
+                        .theme(tokens, true)
+                        .size(btnW, h)
+                        .text("覆盖")
+                        .fontSize(m.typography.option)
+                        .colors(style.primary, style.primaryHover,
+                                style.primaryPressed)
+                        .radius(m.radius.popup)
+                        .disabled(!raw->conflictOpen)
+                        .onClick([raw] {
+                            raw->conflictOpen = false;
+                            notepadSaveSession(*raw, true);  // 覆盖 = 跳过 mtime 比对
                         })
                         .build();
                 })
@@ -1757,6 +1909,17 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
             .horizontalAlign(eui::HorizontalAlign::Center)
             .color(t.colors.textSecondary)
             .build();
+        // 重试钮（need#654 UX-9）：错误占位窗原只有一行文案，无恢复动作。
+        barButton(ui, kNotepadLoadErrorRetryId, "重试", w / 2.0f - 40.0f,
+                  editorTop + (h - editorTop - kStatusH) / 2.0f + 28.0f, 80.0f,
+                  28.0f, t, true, [&s] {
+                      s.pendingRetry = true;
+                      app::requestUpdate();
+                  });
+        if (s.pendingRetry) {
+            s.pendingRetry = false;
+            notepadRetryLoad(s);
+        }
     } else {
         auto& st = ui.state<InputState>(kNotepadEditorInputId);
         if (!s.seeded) {
@@ -1796,6 +1959,13 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
             // 查找态 tick：待跳转消费 + 输入即重算 + 文本编辑重算（见函数注）
             notepadFindTick(s, st);
         }
+        // 替换输入框 Enter 语义（need#654 OP-2）：pendingReplaceAll = 替换一处
+        if (s.find.pendingReplaceAll) {
+            s.find.pendingReplaceAll = false;
+            if (s.find.replaceOpen && editable && !s.previewOn && !s.largeFile) {
+                notepadReplaceOne(s, st);
+            }
+        }
         if (!s.previewOn) {
         // 命中层合成色（need377：kFindHit* 常量档，随主题明暗取档）
         const eui::Color hitBg = components::theme::withAlpha(
@@ -1808,6 +1978,7 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
                           .position(0.0f, editorTop)
                           .size(w, h - editorTop - kStatusH)
                           .value(s.editText)
+                          .placeholder("开始记录…")
                           .multiline(true)
                           // bug478：只读降级 / 二进制 suspect 态由框架层拦截文本变更
                           //（下方 onChange 守卫保留为双保险）
@@ -1864,10 +2035,13 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
         .color(t.colors.textSecondary)
         .build();
     if (s.dirty) {
-        // x 随标题估宽：CJK/其余分档（notepadTitleEstWidth，P3-1 走查）
+        // x 随标题估宽，并钳到不撞右侧「行:列」段（need#654 UI-1）：标题估宽无
+        // 上限，96 字节 CJK 名在窄窗会与行:列重叠。
         const float titleW = notepadTitleEstWidth(s.title);
+        const float maxDirtyX = w - 300.0f - 90.0f - 8.0f;  // 行:列段左缘 - 余量
+        const float dirtyX = std::min(16.0f + titleW, std::max(16.0f, maxDirtyX));
         ui.text("notepad.status.dirty")
-            .position(16.0f + titleW, h - kStatusH)
+            .position(dirtyX, h - kStatusH)
             .size(90.0f, kStatusH)
             .text("●未保存")
             .fontSize(12.0f)
@@ -1876,6 +2050,9 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
             .color(t.colors.warning)
             .build();
     }
+    // 大文件档查找重算门控（FL-1）：largeFile 会话开条即挡全文 findAll
+    notepadFindBlockRecompute(s);
+
     if (!errorState) {
         // 行:列 / 字符数（P2-5 缓存门控）：键 = (textRevision, cursor)，未变帧
         // 零扫描（原每帧 3×全文遍历，10MB 只读窗约 3-5ms/帧）
@@ -1979,8 +2156,72 @@ void notepadComposeSession(NotepadSession& s, eui::Ui& ui,
                         .build();
                 })
                 .build();
+        } else {
+            // 窄窗 <900：编码/行尾收进「…」溢出而非整体消失（need#654 UI-2），
+            // 否则子窗无菜单栏兜底 = 功能不可达。
+            barButton(ui, "notepad.status.overflow", "…", w - 364.0f,
+                      h - kStatusH + 2.0f, 24.0f, 24.0f, t, true, [&s] {
+                          s.statusOverflowOpen = !s.statusOverflowOpen;
+                          app::requestUpdate();
+                      });
+            if (s.statusOverflowOpen) {
+                const bool canToggle = editable;
+                ui.stack(kNotepadStatusEncodingId)
+                    .position(w - 200.0f, h - kStatusH - 40.0f)
+                    .size(128.0f, kStatusH)
+                    .disabled(!canToggle)
+                    .onClick([&s] { notepadToggleBom(s); })
+                    .content([&] {
+                        ui.rect(kNotepadStatusEncodingId + std::string(".hover"))
+                            .size(128.0f, kStatusH)
+                            .states(eui::Color{0.0f, 0.0f, 0.0f, 0.0f},
+                                    t.colors.hover, t.colors.hover)
+                            .radius(4.0f)
+                            .instantStates()
+                            .build();
+                        ui.text(kNotepadStatusEncodingId + std::string(".label"))
+                            .size(128.0f, kStatusH)
+                            .text(notepadEncodingLabel(s))
+                            .fontSize(12.0f)
+                            .lineHeight(kStatusH)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .color(canToggle ? t.colors.textSecondary
+                                             : t.colors.textDisabled)
+                            .build();
+                    })
+                    .build();
+                ui.stack(kNotepadStatusEolId)
+                    .position(w - 200.0f + 132.0f, h - kStatusH - 40.0f)
+                    .size(60.0f, kStatusH)
+                    .disabled(!canToggle)
+                    .onClick([&s] { notepadToggleEol(s); })
+                    .content([&] {
+                        ui.rect(kNotepadStatusEolId + std::string(".hover"))
+                            .size(60.0f, kStatusH)
+                            .states(eui::Color{0.0f, 0.0f, 0.0f, 0.0f},
+                                    t.colors.hover, t.colors.hover)
+                            .radius(4.0f)
+                            .instantStates()
+                            .build();
+                        ui.text(kNotepadStatusEolId + std::string(".label"))
+                            .size(60.0f, kStatusH)
+                            .text(notepadEolLabel(s))
+                            .fontSize(12.0f)
+                            .lineHeight(kStatusH)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .color(canToggle ? t.colors.textSecondary
+                                             : t.colors.textDisabled)
+                            .build();
+                    })
+                    .build();
+            }
         }
     }
+
+    // ── 外部改动 / 源文件消失三选（need#654 UX-2/3；z 序最上）──
+    drawConflictDialog(s, ui, w, h, componentTheme);
 
     // ── 查找条浮层（z 序最上，锚编辑区右上；错误态无编辑器不渲染；need400
     // 预览态同样渲染——查找/跳转作用于预览显示域，替换面禁用）──

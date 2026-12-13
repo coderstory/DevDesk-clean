@@ -24,15 +24,46 @@ namespace {
 
 // 记忆位置越界（屏外/换屏）拉回主屏工作区：窗口整体钳回可视区（留 8px 余量）。
 void clampIntoWorkArea(int& x, int& y, int w, int h) {
-    int ax = 0;
-    int ay = 0;
-    int aw = 0;
-    int ah = 0;
-    core::window::getPrimaryMonitorWorkArea(ax, ay, aw, ah);
-    if (aw <= 0 || ah <= 0) return;  // 工作区取不到（后端降级）→ 保持原值
+    // 按记忆点落点显示器取工作区（need#654 UX-5）：恒钳主屏会把副屏关窗位置
+    // 拉回主屏。枚举失败 / 落点不在任何屏 → 退主屏（原行为）。
+    const auto areas = core::window::getMonitorWorkAreas();
+    if (areas.empty()) {
+        int ax = 0;
+        int ay = 0;
+        int aw = 0;
+        int ah = 0;
+        core::window::getPrimaryMonitorWorkArea(ax, ay, aw, ah);
+        if (aw <= 0 || ah <= 0) return;  // 工作区取不到（后端降级）→ 保持原值
+        constexpr int kMargin = 8;
+        x = std::max(ax + kMargin, std::min(x, ax + aw - w - kMargin));
+        y = std::max(ay + kMargin, std::min(y, ay + ah - h - kMargin));
+        return;
+    }
+    const core::window::MonitorWorkArea* hit = nullptr;
+    for (const auto& a : areas) {
+        if (x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height) {
+            hit = &a;
+            break;
+        }
+    }
+    const core::window::MonitorWorkArea& a =
+        hit != nullptr ? *hit : areas.front();  // 主显示器必在枚举内
+    if (a.width <= 0 || a.height <= 0) return;
     constexpr int kMargin = 8;
-    x = std::max(ax + kMargin, std::min(x, ax + aw - w - kMargin));
-    y = std::max(ay + kMargin, std::min(y, ay + ah - h - kMargin));
+    x = std::max(a.x + kMargin, std::min(x, a.x + a.width - w - kMargin));
+    y = std::max(a.y + kMargin, std::min(y, a.y + a.height - h - kMargin));
+}
+
+}  // namespace
+
+// 载入失败 → 用户文案（错误占位窗）。按错误码判定，禁 errorMessage 字符串
+// 匹配（路径含「50MB」会误报）。首次开窗与重试共用单点。
+std::string notepadLoadFailureMessage(core::ErrorCode code) {
+    switch (code) {
+        case core::ErrorCode::FileNotFound: return "文件不存在或已被移动";
+        case core::ErrorCode::FileReadFailed: return "文件超过 50MB，不支持打开";
+        default: return "无读取权限或打开失败";
+    }
 }
 
 // 载入结果 → session 状态裁决（只读降级矩阵；F-14「仍要打开」三选批 4）。
@@ -82,8 +113,6 @@ void applyLoadedState(NotepadSession& s, NotepadLoadedFile& loaded) {
     if (s.largeFile) s.wrapOn = false;  // F-19：大文件模式强制关软换行（>1MB 可编辑档）
 }
 
-}  // namespace
-
 void openNotepadWindow(const std::string& path) {
     if (path.empty()) return;
     const std::string norm = notepadNormKeyFor(path);
@@ -113,9 +142,7 @@ void openNotepadWindow(const std::string& path) {
     // 流程 A2 异常分支：读失败仍开窗，窗内错误占位；窗口照开照关
     auto loaded = notepadLoadFile(path);
     if (loaded.isFail()) {
-        s.loadError = loaded.errorCode() == core::ErrorCode::FileNotFound
-                          ? "文件不存在或已被移动"
-                          : "无读取权限或打开失败";
+        s.loadError = notepadLoadFailureMessage(loaded.errorCode());
         LOG_WARN("记事本载入失败（错误占位开窗）: " + path + " — " +
                  loaded.errorMessage());
     } else {
@@ -176,6 +203,27 @@ void openNotepadWindow(const std::string& path) {
     });
     LOG_INFO("记事本开窗: " + path + "（pageId=" + raw->pageId +
              "，readonly=" + (raw->readonly ? "1" : "0") + "）");
+}
+
+// 错误占位窗重试（need#654 UX-9）：清空占位态重跑载入链；成功即把该窗从
+// 错误占位迁回正常会话（窗照开，不新开第二窗）。
+void notepadRetryLoad(NotepadSession& s) {
+    if (s.loadError.empty()) return;
+    const bool prefWrap = notepadLoadPrefs().wrap;  // 用户「不自动换行」偏好不因重试丢失
+    s.loadError.clear();
+    s.readonly = false;
+    s.binarySuspect = false;
+    s.hugeFile = false;
+    s.largeFile = false;
+    s.wrapOn = prefWrap;
+    auto loaded = notepadLoadFile(s.path);
+    if (loaded.isFail()) {
+        s.loadError = notepadLoadFailureMessage(loaded.errorCode());
+        LOG_WARN("记事本重试载入仍失败: " + s.path + " — " + loaded.errorMessage());
+        return;
+    }
+    applyLoadedState(s, loaded.value());
+    LOG_INFO("记事本重试载入成功: " + s.path);
 }
 
 }  // namespace module::notepad
