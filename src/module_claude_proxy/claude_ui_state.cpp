@@ -43,7 +43,13 @@ void applyDataRefresh(ProfileListState& st, DataRefresh r) {
         if (r.profilesError.empty()) {
             st.cachedProfiles_ = std::move(r.profiles);
             st.cachedProfilesError_.clear();
-            st.dataDirty_ = false;   // list 查询成功才清脏（失败保持脏下帧重试）
+            // 仅当带回代号 == 当前代号才清脏（bug623）：在途期间又标脏（代号自增）
+            // 说明本轮查询不含那次写，保留脏并清节流窗口，下一帧立即重查。
+            if (r.revision == st.dataRevision_) {
+                st.dataDirty_ = false;
+            } else {
+                st.lastRefreshPost_ = {};
+            }
             st.dataLoaded_ = true;   // 快照已装载：此后刷新全走后台
         } else {
             st.cachedProfiles_.clear();
@@ -86,6 +92,8 @@ void refreshDataCache(ProfileListState& st, ClaudeService* svc) {
         return;   // 节流窗口内：下帧再判（可见最多晚一个节流 tick + 1 帧）
     }
     st.lastRefreshPost_ = std::chrono::steady_clock::now();
+    // 派发时代号快照（bug623）：结果带回此值，harvest 据比对决定是否清脏
+    const uint64_t revision = st.dataRevision_;
     // 后台刷新：**先就绪、后唤醒**。次序不能反：
     // async 在 callable 返回后才发布值，任务内先唤醒会让 UI 抢跑（结果没人上屏）。
     auto promise = std::make_shared<std::promise<DataRefresh>>();
@@ -93,12 +101,13 @@ void refreshDataCache(ProfileListState& st, ClaudeService* svc) {
     st.refreshFuture_ = published;
     st.refreshWorker_ = std::async(
         std::launch::async,
-        [svc, wantProfiles, promise, published]() {
+        [svc, wantProfiles, promise, published, revision]() {
             // 次序缝复位：本轮没探到「已就绪才唤醒」即判红
             g_dataRefreshWakeSawReady.store(false, std::memory_order_relaxed);
             try {
-                promise->set_value(
-                    runDataRefresh(svc, wantProfiles));  // ① 就绪
+                DataRefresh r = runDataRefresh(svc, wantProfiles);
+                r.revision = revision;   // ① 就绪（带回发起代号）
+                promise->set_value(std::move(r));
             } catch (...) {
                 promise->set_exception(std::current_exception());
             }

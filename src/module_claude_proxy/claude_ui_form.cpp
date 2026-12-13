@@ -526,8 +526,11 @@ const float h = 540.0f;
     shell.open = f.formOpen_;
     shell.title = isEdit ? "编辑 Profile" : "新建 Profile";
     shell.cancel = {"取消", [fp = &f] { fp->formOpen_ = false; }};
+    // bug624：预检期间确认钮禁用（壳按 enabled 决定挂不挂 onClick），文案同步为
+    // 「验证中…」——原态可点但 submitForm 静默 return，慢网络下感知卡死。
     shell.confirm.label =
-        isEdit ? "保存" : (f.formPrechecking_ ? "预检中…" : "创建");
+        isEdit ? "保存" : (f.formPrechecking_ ? "验证中…" : "创建");
+    shell.confirm.enabled = !f.formPrechecking_;
     shell.confirm.onClick = [fp = &f, hooks] { submitForm(*fp, hooks); };
     shell.onOpenChange = [fp = &f](bool v) { fp->formOpen_ = v; };
 

@@ -3311,3 +3311,98 @@ REGISTER_TEST(claude_import_precheck_form_interception,
 
     return true;
 })
+
+// bug623：后台刷新在途时又标脏，harvest 带回的旧结果不得把新标脏清掉（否则本轮
+// 新建不被重查，须离开再回页才刷新）。修法：标脏自增 dataRevision_，派发时快照
+// 代号，harvest 只认「带回代号 == 当前代号」才清脏；不匹配则保留脏并清节流窗口。
+REGISTER_TEST(claude_refresh_dirty_revision,
+              "claude_ui: 在途 harvest 代号不匹配保留脏并重查 / 匹配清脏", {
+    module::claude::ProfileListState st;
+    st.dataDirty_ = true;
+    st.dataLoaded_ = true;
+    st.dataRevision_ = 7;
+
+    // ① 代号匹配：harvest 带回发起时代号 → 照常清脏
+    module::claude::DataRefresh matched;
+    matched.wantProfiles = true;
+    matched.revision = 7;
+    module::claude::applyDataRefresh(st, matched);
+    DOCTEST_CHECK_FALSE(st.dataDirty_);
+
+    // ② 代号不匹配：发起后又有写标脏（代号自增）→ 保留脏 + 清节流窗口立即重查
+    st.dataDirty_ = true;
+    st.dataRevision_ = 8;
+    st.lastRefreshPost_ = std::chrono::steady_clock::now();
+    module::claude::DataRefresh stale;
+    stale.wantProfiles = true;
+    stale.revision = 7;   // 旧发起
+    module::claude::applyDataRefresh(st, stale);
+    DOCTEST_CHECK(st.dataDirty_);                    // 新写没被旧结果清掉
+    DOCTEST_CHECK(module::claude::refreshDue(st));   // 下一帧立即重查
+    return true;
+})
+
+// bug624：预检（后台最长 5s）期间创建钮必须不可点（壳按 enabled 决定挂不挂
+// onClick）且文案「验证中…」；预检结束恢复「创建」可点。原态可点但 submitForm
+// 静默 return，慢网络下感知卡死。
+REGISTER_TEST(claude_precheck_button_state,
+              "claude_ui: 预检态创建钮禁用（无 onClick）+ 文案「验证中…」，结束恢复", {
+    const auto& t = core::theme::current();
+    const auto themeTokens = core::theme::componentTokensWeChat(t);
+    eui::Screen screen = test_support::screen1600();
+
+    module::claude::FormState f;
+    module::claude::openCreateForm(f);
+    f.formOpen_ = true;
+    module::claude::FormSubmitHooks hooks;
+    hooks.toast = [](const std::string&, const std::string&, bool) {};
+    hooks.markDataDirty = [] {};
+    hooks.selectProfile = [](int64_t) {};
+    hooks.importPrecheck = [](module::claude::FormState&) { return false; };
+
+    const char* kConfirmBg = "claude.dialog.form.confirm.bg";
+    // 逐态文字挂 .text.normal，否则单节点 .text（见 EUI-NEO/components/button.h）
+    auto labelOf = [](const eui::Ui& ui) -> std::string {
+        if (const auto* n = ui.find("claude.dialog.form.confirm.text.normal")) {
+            return n->text;
+        }
+        if (const auto* n = ui.find("claude.dialog.form.confirm.text")) {
+            return n->text;
+        }
+        return {};
+    };
+
+    {   // 空闲：启用（有 onClick）+ 「创建」
+        eui::Ui ui;
+        ui.begin("claude_precheck_btn_idle");
+        module::claude::drawProfileFormDialog(ui, screen, t, themeTokens, f, hooks);
+        ui.end();
+        const auto* bg = ui.find(kConfirmBg);
+        DOCTEST_REQUIRE(bg != nullptr);
+        DOCTEST_REQUIRE(bg->onClick != nullptr);
+        DOCTEST_CHECK_EQ(labelOf(ui), std::string("创建"));
+    }
+    {   // 预检中：禁用（无 onClick）+ 「验证中…」
+        f.formPrechecking_ = true;
+        eui::Ui ui;
+        ui.begin("claude_precheck_btn_busy");
+        module::claude::drawProfileFormDialog(ui, screen, t, themeTokens, f, hooks);
+        ui.end();
+        const auto* bg = ui.find(kConfirmBg);
+        DOCTEST_REQUIRE(bg != nullptr);
+        DOCTEST_CHECK(bg->onClick == nullptr);
+        DOCTEST_CHECK_EQ(labelOf(ui), std::string("验证中…"));
+    }
+    {   // 结束：恢复启用 + 「创建」
+        f.formPrechecking_ = false;
+        eui::Ui ui;
+        ui.begin("claude_precheck_btn_done");
+        module::claude::drawProfileFormDialog(ui, screen, t, themeTokens, f, hooks);
+        ui.end();
+        const auto* bg = ui.find(kConfirmBg);
+        DOCTEST_REQUIRE(bg != nullptr);
+        DOCTEST_REQUIRE(bg->onClick != nullptr);
+        DOCTEST_CHECK_EQ(labelOf(ui), std::string("创建"));
+    }
+    return true;
+})

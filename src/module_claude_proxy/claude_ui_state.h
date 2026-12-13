@@ -21,6 +21,9 @@ struct DataRefresh {
     std::string profilesError;
     Profile active;
     bool hasActive = false;
+    // 发起时的标脏代号（bug623）：harvest 只认「带回代号 == 当前代号」才清脏，
+    // 否则说明查询在途期间又有写标脏，本轮结果不含那次写。
+    uint64_t revision = 0;
 };
 
 // 左栏：Profile 列表 + header/引导条 + 数据缓存
@@ -31,6 +34,9 @@ struct ProfileListState {
     Profile cachedActive_;
     bool cachedHasActive_ = false;
     bool dataDirty_ = true;
+    // 标脏代号（bug623）：每次标脏自增；刷新派发时快照此值，harvest 带回比对，
+    // 不一致 = 在途期间有新写 → 保留脏重查，避免旧结果把新写清掉。
+    uint64_t dataRevision_ = 0;
     bool dataLoaded_ = false;   // 快照是否装载过；false = 首帧骨架态（bug404：装填走后台不阻塞 compose）
     // shared_future = 结果共享状态（worker 发布 → 唤醒 → 渲染线程收割）；async future 留作 join 句柄。在途判据 = refreshFuture_.valid()
     std::shared_future<DataRefresh> refreshFuture_;

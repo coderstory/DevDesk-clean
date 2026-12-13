@@ -103,6 +103,7 @@ public:
         if (!svc) {
             profilesError = "服务未就绪（ClaudeService 未注册）";
             state_.list.dataDirty_ = true;   // 服务未就绪查不了，保持脏等下帧
+            ++state_.list.dataRevision_;     // bug623：标脏即进代号
             // 防御分支：装配已落地，此处理论不可达
             if (!serviceNotReadyWarned_) {
                 showToast("Claude 服务未装配",
@@ -183,11 +184,14 @@ public:
         if (!svc) {
             LOG_WARN("onStart: ClaudeService::global() 为 null");
             state_.list.dataDirty_ = true;   // 服务未就绪，保持脏
+            ++state_.list.dataRevision_;     // bug623：标脏即进代号
             return;
         }
         // 首次装载仍留在 onStart（非渲染路径不占帧预算）；服务晚就绪 / 未走 onStart
         // 的路径由 compose 骨架态 + 后台装填兜底（bug404），此处不再是首帧非空的前提
-        applyDataRefresh(state_.list, runDataRefresh(svc, true));
+        DataRefresh first = runDataRefresh(svc, true);
+        first.revision = state_.list.dataRevision_;   // bug623：同步装载反映当前全部写
+        applyDataRefresh(state_.list, std::move(first));
         // 代理默认不启动：由 main.cpp 按设置门控或用户手动启动
         if (svc->isProxyRunning()) {
             LOG_INFO("onStart: 代理已在运行 port=" +
@@ -201,7 +205,10 @@ public:
     }
 
     // 进页标记缓存脏，下一帧 compose 重查
-    void onPageEnter() override { state_.list.dataDirty_ = true; }
+    void onPageEnter() override {
+        state_.list.dataDirty_ = true;
+        ++state_.list.dataRevision_;   // bug623：标脏即进代号
+    }
 
     void onStop() override {
         if (!started_) return;   // 重入幂等
@@ -318,6 +325,7 @@ private:
         // 不清 cachedProfilesError_：清掉会先闪一帧「暂无 Profile」假空态。
         a.onRetryLoad = [this] {
             state_.list.dataDirty_ = true;
+            ++state_.list.dataRevision_;   // bug623：标脏即进代号
             state_.list.lastRefreshPost_ = {};
         };
         return a;
@@ -331,7 +339,10 @@ private:
     FormSubmitHooks formHooks() {
         FormSubmitHooks h;
         h.toast = toastHook();
-        h.markDataDirty = [this] { state_.list.dataDirty_ = true; };
+        h.markDataDirty = [this] {
+            state_.list.dataDirty_ = true;
+            ++state_.list.dataRevision_;   // bug623：标脏即进代号
+        };
         h.selectProfile = [this](int64_t id) { state_.list.selectedId_ = id; };
         // 导入可用性预检缝（need185）：true = 已受理后台验证（结果经 harvest 回写表单）
         h.importPrecheck = [this](FormState& f) { return beginImportPrecheck(f); };
@@ -408,6 +419,7 @@ private:
         ClaudeService* svc = ClaudeService::global();
         if (!svc) return;
         state_.list.dataDirty_ = true;   // 写操作标脏
+        ++state_.list.dataRevision_;     // bug623：标脏即进代号
         auto r = svc->setActiveProfile(id);
         if (r.isFail()) {
             showToast("启用失败", r.errorMessage(), true);
@@ -424,6 +436,7 @@ private:
         const auto table = modelSlotTable();
         if (id == 0 || slotIdx >= table.size()) return;   // 防御：无选中 / 越界
         state_.list.dataDirty_ = true;
+        ++state_.list.dataRevision_;   // bug623：标脏即进代号
         // 每次重读：同一帧连点两行时不拿陈旧快照互相覆盖
         auto got = svc->getProfile(id);
         if (got.isFail()) {
@@ -513,6 +526,7 @@ private:
         ClaudeService* svc = ClaudeService::global();
         if (!svc) return;
         state_.list.dataDirty_ = true;
+        ++state_.list.dataRevision_;   // bug623：标脏即进代号
         bool proxyStopped = false;
         auto r = svc->deleteProfile(id, &proxyStopped);
         if (r.isFail()) {
