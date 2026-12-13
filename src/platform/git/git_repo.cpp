@@ -691,6 +691,44 @@ core::Result<bool> Repo::isIgnored(const std::string& path) {
                                     "git check-ignore 失败: " + trimSpace(r.value().err));
 }
 
+// 批量 ignore 判定（bug#607）：一次 git 子进程取代逐条 check-ignore spawn。
+// 多路径 `check-ignore -- p1 p2 …` 输出被忽略的路径子集，语义与逐条 `-q` 完全
+// 一致（含目录判定）。不用 `ls-files --others --ignored --directory`：它把「含被
+// 忽略内容的目录」整体报出（实测 嵌套/ 报而 嵌套 不报），与 check-ignore 不等价；
+// 也不走 `--stdin`：执行器 stdin 写端在 macOS runner 下子进程等不到 EOF（实测超时）。
+// core.quotepath=false：非 ASCII 路径原样 UTF-8 输出，否则被转义成 \xxx 对不上。
+core::Result<std::vector<std::string>> Repo::ignoredPaths(
+    const std::vector<std::string>& paths) {
+    std::vector<std::string> ignored;
+    if (paths.empty()) return core::Result<std::vector<std::string>>::ok({});
+    std::vector<std::string> args{"-c", "core.quotepath=false",
+                                  "check-ignore", "--"};
+    for (const auto& p : paths) args.push_back(p);
+    auto r = runGit(pathToUtf8(impl_->workdir), std::move(args));
+    if (r.isFail()) {
+        return core::Result<std::vector<std::string>>::fail(r.errorCode(),
+                                                            r.errorMessage());
+    }
+    // 多路径模式：0 = 至少一个被忽略（输出即被忽略者）；1 = 全未忽略（无输出）
+    if (r.value().exitCode != 0 && r.value().exitCode != 1) {
+        return core::Result<std::vector<std::string>>::fail(
+            core::ErrorCode::Internal,
+            "git check-ignore 失败: " + trimSpace(r.value().err));
+    }
+    const std::string& raw = r.value().out;
+    size_t start = 0;
+    while (start < raw.size()) {
+        const size_t end = raw.find('\n', start);
+        if (end == std::string::npos) {
+            ignored.push_back(raw.substr(start));
+            break;
+        }
+        if (end > start) ignored.push_back(raw.substr(start, end - start));
+        start = end + 1;
+    }
+    return core::Result<std::vector<std::string>>::ok(std::move(ignored));
+}
+
 core::Result<DiffResult> Repo::blame(const std::string& path) {
     (void)path;
     return core::Result<DiffResult>::fail(core::ErrorCode::NotImplemented,

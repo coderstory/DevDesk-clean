@@ -83,6 +83,11 @@ public:
     // 相对 workdir 的 POSIX 路径判定
     core::Result<bool> isIgnored(const std::string& path);
 
+    // 批量 ignore 判定（bug#607）：一次 git 子进程取代逐条 spawn；返回被忽略的
+    // 路径子集（解析失败 → fail，调用方按「全部未忽略」降级）。
+    core::Result<std::vector<std::string>> ignoredPaths(
+        const std::vector<std::string>& paths);
+
     // v1 留接口（PRD 非目标 2）
     core::Result<DiffResult> blame(const std::string& path);
 
