@@ -5,6 +5,7 @@
 //     改比较符 / 只改其中一处）由本文件的一致性用例钉住。
 //   - Token 数字口径 = 最近一次成功调用的速率（core/call_rate.h 的 tps 单源），
 //     非累计、非实时；无数据时是空态「--」。
+#include "toast_notice_bridge.h"  // bug658①②：轻提示桥（测试捕获 toast 文案）
 #include "doctest.h"
 #include <thread>
 #include "test_support.h"
@@ -25,6 +26,9 @@
 
 
 #include <algorithm>
+#include <initializer_list>
+#include <memory>
+#include <vector>
 #include "frame_env.h"   // screen1600 / composePage（无头帧驱动共用）
 
 namespace {
@@ -161,32 +165,7 @@ REGISTER_TEST(home_service_real_stats,
     DOCTEST_CHECK_EQ(s.pendingTodos, 4);
     DOCTEST_CHECK_EQ(s.overdueTodos, 1);      // t2（t4 已完成；t5-t9 无截止时间）
     DOCTEST_CHECK_EQ(s.todayApiCalls, sameDay ? 2 : 0);
-    DOCTEST_CHECK_EQ(s.recentNotes.size(), static_cast<size_t>(3));
-    if (!s.recentNotes.empty()) {
-        // mtime 倒序：a.md(now-60) 最新
-        DOCTEST_CHECK_EQ(s.recentNotes[0].relativePath, std::string("a.md"));
-        DOCTEST_CHECK_EQ(s.recentNotes[0].title, std::string("笔记A"));
-    }
-
-    // 纯函数：formatRelativeTime（锚定本地正午，避免跨零点抖动）
-    const int64_t noon = module::home::startOfDayEpoch(
-                             static_cast<std::time_t>(now)) + 12 * 3600;
-    DOCTEST_CHECK_EQ(module::home::formatRelativeTime(noon - 30, noon),
-                     std::string("刚刚"));
-    DOCTEST_CHECK_EQ(module::home::formatRelativeTime(noon - 5 * 60, noon),
-                     std::string("5 分钟前"));
-    DOCTEST_CHECK_EQ(module::home::formatRelativeTime(noon - 2 * 3600, noon),
-                     std::string("2 小时前"));
-    DOCTEST_CHECK_EQ(module::home::formatRelativeTime(noon - 26 * 3600, noon),
-                     std::string("昨天"));
-    DOCTEST_CHECK_EQ(module::home::formatRelativeTime(noon - 3 * 86400, noon),
-                     std::string("3 天前"));
-    const std::string old = module::home::formatRelativeTime(
-        noon - 10 * 86400, noon);
-    DOCTEST_CHECK_EQ(old.size(), static_cast<size_t>(10));  // YYYY-MM-DD
-    DOCTEST_CHECK_EQ(old[4], '-');
-    DOCTEST_CHECK_EQ(old[7], '-');
-
+    // bug658⑤：recentNotes 死取数已删，DashboardStats 只剩四个计数。
     // 纯函数：startOfDayEpoch 是本地零点
     const int64_t todayStart = module::home::startOfDayEpoch(
         static_cast<std::time_t>(now));
@@ -197,6 +176,7 @@ REGISTER_TEST(home_service_real_stats,
     DOCTEST_CHECK_EQ(midnight.tm_hour, 0);
     DOCTEST_CHECK_EQ(midnight.tm_min, 0);
     DOCTEST_CHECK_EQ(midnight.tm_sec, 0);
+
     return true;
 })
 
@@ -244,16 +224,9 @@ REGISTER_TEST(home_prune_call_logs,
 })
 
 
-REGISTER_TEST(home_token_format_functions,
-              "Token 速率卡片: formatTokenCount / formatRateTps 纯函数", {
-    using module::home::formatTokenCount;
+REGISTER_TEST(home_rate_format_function,
+              "Token 速率卡片: formatRateTps 纯函数（bug658⑤ 删死取数后唯一留存格式函数）", {
     using module::home::formatRateTps;
-    DOCTEST_CHECK_EQ(formatTokenCount(0), std::string("0"));
-    DOCTEST_CHECK_EQ(formatTokenCount(47), std::string("47"));
-    DOCTEST_CHECK_EQ(formatTokenCount(999), std::string("999"));
-    DOCTEST_CHECK_EQ(formatTokenCount(12400), std::string("12.4k"));
-    DOCTEST_CHECK_EQ(formatTokenCount(1000), std::string("1.0k"));
-    DOCTEST_CHECK_EQ(formatTokenCount(1234567), std::string("1.2M"));
     DOCTEST_CHECK_EQ(formatRateTps(0.0), std::string("0"));
     DOCTEST_CHECK_EQ(formatRateTps(47.26), std::string("47.3"));
     DOCTEST_CHECK_EQ(formatRateTps(99.94), std::string("99.9"));
@@ -704,6 +677,41 @@ REGISTER_TEST(home_stat_chart_dual_tier,
     return true;
 })
 
+// bug657①：1000×640@130% 最小窗档内容底距视口底余量须 ≥1.5px（旧固定 0.5px
+// 在字号放大后不足，字号栈一变即溢出/误出滚动条）。100% 档余量保持 0.5px 不变。
+// 真机 1000×640 窗口的页区 = 800×600（扣 200 侧栏 + 40 标题条），故按页区几何
+// 复现真机 dump（root 800×599.5）；另附 1000×640 整页档无溢出断言。
+REGISTER_TEST(home_130_min_window_margin,
+              "home_module: 1000×640@130% 内容底余量 ≥1.5px 且无溢出滚动（bug657①）", {
+    test_support::TestEnv env(kDbPrefix, "margin130", true);
+    core::proxy_stats::resetForTest();
+    core::theme::setLight();
+    core::theme::setFontScale(1.3f);
+    // 留白动画层开着会按余高预算多占一个列 gap，把本用例的余量变成预算的函数；
+    // 本用例只测「内容底余量」，钉关动画层。
+    home_anim::setEnabled(false);
+
+    // 真机 1000×640 窗口的页区 = 800×600（扣 200 侧栏 + 40 标题条），旧 0.5px
+    // 固定余量在此档不足：字号放大后浮点求和误差即越过视口。页区口径即被测档。
+    auto mod = test_support::startModule(create_home_module);
+    eui::Ui ui;
+    eui::Screen screen{800.0f, 600.0f};
+    test_support::composePage(mod, ui, screen, "home_margin130_page");
+    const auto* root = ui.find("home.root");
+    DOCTEST_REQUIRE(root != nullptr);
+    const float bottomMargin = 600.0f - (root->frame.y + root->frame.height);
+    DOCTEST_CHECK_MESSAGE(bottomMargin >= 1.5f - 1e-3f,
+        "130% 页区档内容底余量应 ≥1.5px，实际 " + std::to_string(bottomMargin));
+    DOCTEST_CHECK_MESSAGE(ui.find("home.scroll.scroll") == nullptr,
+        "130% 页区档不应出现滚动条（内容溢出视口）");
+
+    core::theme::setFontScale(1.0f);
+    home_anim::resetForTests();
+    mod->onStop();
+    core::proxy_stats::resetForTest();
+    return true;
+})
+
 // C-2（need380）改写 + 限高（need#7）：今日 token 图表卡已砍（原 need270「与
 // Claude 注册态解耦」随卡片移除失去对象）。本用例锁定：无图表卡 + 5 张统计卡
 // 恒在场 + 卡钳在上限 120、余高归留白动画层。
@@ -889,7 +897,17 @@ REGISTER_TEST(home_overdue_card_nav_payload,
     StubTodoModule todoStub;
     router.registerModule(&todoStub);
 
+    // 库需已注册：onStart 才会查数（逾期 >0 才投负载，bug657②）
+    test_support::TestEnv env(kDbPrefix, "overdue_payload", true);
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    DOCTEST_REQUIRE(env.db->db().exec(
+        "INSERT INTO todo_tasks (column_id, title, priority, position, due_at, "
+        "completed_at, created_at, updated_at) VALUES "
+        "(1, 'overdue-seed', 0, 0, " + std::to_string(now - 2 * 86400) +
+        ", NULL, " + std::to_string(now) + ", " + std::to_string(now) + ")").isOk());
+
     std::unique_ptr<::core::Module> mod(create_home_module());
+    mod->onStart();
     eui::Screen screen;
     screen.width = 1200.0f;
     screen.height = 720.0f;
@@ -908,6 +926,40 @@ REGISTER_TEST(home_overdue_card_nav_payload,
     // 一次性消费：取走后为空
     DOCTEST_CHECK_EQ(router.consumePendingPayload(core::PageId::Todo),
                      std::string(""));
+    router.unregisterModule(&todoStub);
+    return true;
+})
+
+// bug657②：逾期=0 时点卡不再投 "overdue" 负载（对端会弹空的「逾期任务 (0)」对话框）。
+// 库空 = 逾期 0；onStart 后 compose，点卡 → 落 Todo 页但负载为空串。
+REGISTER_TEST(home_overdue_zero_card_no_payload,
+              "Home: 逾期=0 点卡只跳页不投 overdue 负载（bug657②）", {
+    test_support::TestEnv env(kDbPrefix, "overdue_zero", true);
+    core::Router router;
+    test_support::ScopedAppRouter scoped(&router);
+    struct StubTodoModule : core::Module {
+        core::PageId pageId() const override { return core::PageId::Todo; }
+        std::string displayName() const override { return "Todo"; }
+        std::string iconGlyph() const override { return ""; }
+        void compose(eui::Ui&, const eui::Screen&) override {}
+    };
+    StubTodoModule todoStub;
+    router.registerModule(&todoStub);
+
+    auto mod = test_support::startModule(create_home_module);
+    eui::Screen screen{1200.0f, 720.0f};
+    eui::Ui ui;
+    test_support::composePage(mod, ui, screen, "home_overdue_zero");
+    DOCTEST_REQUIRE_FIND(press, ui.find("home.stat.overdue.press"));
+    DOCTEST_REQUIRE(press->onClick != nullptr);
+    DOCTEST_REQUIRE_FIND(number, ui.find("home.stat.overdue.number"));
+    DOCTEST_CHECK_EQ(number->text, std::string("0"));
+    press->onClick();
+
+    DOCTEST_CHECK(router.currentPage() == core::PageId::Todo);
+    DOCTEST_CHECK_EQ(router.consumePendingPayload(core::PageId::Todo),
+                     std::string(""));
+    mod->onStop();
     router.unregisterModule(&todoStub);
     return true;
 })
@@ -1072,5 +1124,182 @@ REGISTER_TEST(home_onboarding_gate,
         (void)core::appconfig::erase(env.db->db(), "home.onboarding.dismissed");
         DOCTEST_CHECK(launch("home_onboard_data").find("home.onboard") == nullptr);
     }
+    return true;
+})
+
+// bug656：首启引导行的模块门控。关闭的模块对应引导行不建（不是置灰），
+// 避免新用户点了没反应的死入口；三步全关时整卡不建。判定源与 kActionButtons
+// 同一条 moduleRegistered（关模块 = 不进 Router）。
+REGISTER_TEST(home_onboard_filter_closed,
+              "Home 首启引导: 关闭模块的引导行不建、三步全关整卡不建（bug656）", {
+    test_support::TestEnv env(kDbPrefix, "onboard_filter", true);
+    // pages = 本轮「开着（已注册）」的模块；未列出即关闭。每次 launch 重建
+    // Router + 新模块实例，scoped 作用域覆盖 compose 全程。
+    auto launch = [&](const char* tag, std::initializer_list<::core::PageId> pages) {
+        ::core::Router router;
+        std::vector<std::unique_ptr<GatingStubModule>> stubs;
+        for (::core::PageId p : pages) {
+            stubs.push_back(std::make_unique<GatingStubModule>(p, "m"));
+        }
+        for (const auto& s : stubs) router.registerModule(s.get());
+        test_support::ScopedAppRouter scoped(&router);
+        core::theme::setFontScale(1.0f);
+        auto mod = test_support::startModule(create_home_module);
+        eui::Ui ui;
+        eui::Screen screen{1200.0f, 720.0f};
+        test_support::composePage(mod, ui, screen, tag);
+        mod->onStop();
+        return ui;
+    };
+    const char* kNote = "home.onboard.step.note";
+    const char* kTodo = "home.onboard.step.todo";
+    const char* kClaude = "home.onboard.step.claude";
+    {   // ① 默认态：三模块全开 → 三行全在
+        auto ui = launch("home_filter_all", {::core::PageId::Markdown,
+                                             ::core::PageId::Todo,
+                                             ::core::PageId::ClaudeProxy});
+        DOCTEST_REQUIRE(ui.find("home.onboard") != nullptr);
+        for (const char* id : {kNote, kTodo, kClaude}) {
+            DOCTEST_CHECK(ui.find(id) != nullptr);
+            DOCTEST_CHECK(ui.find(std::string(id) + ".bg") != nullptr);
+        }
+    }
+    {   // ② 关 markdown + todo → 只剩 claude 行，另两行不建
+        auto ui = launch("home_filter_partial", {::core::PageId::ClaudeProxy});
+        DOCTEST_REQUIRE(ui.find("home.onboard") != nullptr);
+        DOCTEST_CHECK(ui.find(kClaude) != nullptr);
+        DOCTEST_CHECK(ui.find(kNote) == nullptr);
+        DOCTEST_CHECK(ui.find(kTodo) == nullptr);
+    }
+    {   // ③ 三模块全关 → 整卡不建（连卡头标题也没有）
+        auto ui = launch("home_filter_none", {});
+        DOCTEST_CHECK(ui.find("home.onboard") == nullptr);
+        DOCTEST_CHECK(ui.find("home.onboard.title") == nullptr);
+        DOCTEST_CHECK(ui.find(kNote) == nullptr);
+        DOCTEST_CHECK(ui.find(kClaude) == nullptr);
+    }
+    return true;
+})
+
+// bug657③：统计查询失败时顶部出现全局错误条 + 重试按钮（此前失败只拆进 5 张卡的
+// badge，丢指标名且无重试入口）。用「无 appDatabase」构造失败态：onStart 记
+// statsError_ 后 compose，断言错误条与重试入口在场；成功态（隔离组）不建。
+REGISTER_TEST(home_stats_error_bar_and_retry,
+              "Home: 统计加载失败显示全局错误条 + 重试入口（bug657③）", {
+    // 失败态：无 appDatabase → onStart 直接记 statsError_（库坏了的同构失败态）
+    ::core::registerAppDatabase(nullptr);
+    {
+        auto mod = test_support::startModule(create_home_module);
+        eui::Screen screen{1200.0f, 720.0f};
+        eui::Ui ui;
+        test_support::composePage(mod, ui, screen, "home_stats_error");
+        DOCTEST_REQUIRE_FIND(bar, ui.find("home.stats.error"));
+        DOCTEST_REQUIRE_FIND(text, ui.find("home.stats.error.text"));
+        DOCTEST_CHECK(text->text.find("统计加载失败") != std::string::npos);
+        DOCTEST_REQUIRE_FIND(retry, ui.find("home.btn.retry.bg"));
+        DOCTEST_REQUIRE(retry->onClick != nullptr);
+        mod->onStop();
+    }
+    // 隔离组：正常库 → 无错误条（防「恒真」断言）
+    {
+        test_support::TestEnv env(kDbPrefix, "stats_err_ok", true);
+        auto mod = test_support::startModule(create_home_module);
+        eui::Screen screen{1200.0f, 720.0f};
+        eui::Ui ui;
+        test_support::composePage(mod, ui, screen, "home_stats_error_ok");
+        DOCTEST_CHECK(ui.find("home.stats.error") == nullptr);
+        DOCTEST_CHECK(ui.find("home.btn.retry") == nullptr);
+        mod->onStop();
+    }
+    return true;
+})
+
+// bug658②：刷新按钮点击有反馈（toast 桥可捕获）。onStart 后点刷新 → 桥收到
+// 「已刷新 / 数据已更新」；无库失败态 → 「刷新失败」。
+REGISTER_TEST(home_refresh_toast_feedback,
+              "Home: 刷新按钮点击投轻提示（bug658②）", {
+    test_support::TestEnv env(kDbPrefix, "refresh_toast", true);
+    static std::vector<std::pair<std::string, std::string>> shown;
+    shown.clear();
+    ::app::toast_notice::setHandler([](const std::string& t, const std::string& b) {
+        shown.emplace_back(t, b);
+    });
+    auto mod = test_support::startModule(create_home_module);
+    eui::Screen screen{1200.0f, 720.0f};
+    eui::Ui ui;
+    test_support::composePage(mod, ui, screen, "home_refresh_toast");
+    DOCTEST_REQUIRE_FIND(btn, ui.find("home.btn.refresh.bg"));
+    DOCTEST_REQUIRE(btn->onClick != nullptr);
+    btn->onClick();
+    ::app::toast_notice::setHandler(nullptr);
+    DOCTEST_REQUIRE_EQ(shown.size(), static_cast<size_t>(1));
+    DOCTEST_CHECK_EQ(shown[0].first, std::string("已刷新"));
+    mod->onStop();
+    return true;
+})
+
+// bug658①：中文界面的模块名——点已关停模块的卡，toast 正文用中文短名（不是英文
+// pageId）。注册 Home + Todo，未注册 ClaudeProxy → 点 ClaudeProxy 卡（Token 速率）。
+REGISTER_TEST(home_closed_module_toast_chinese_name,
+              "Home: 已关停模块提示用中文模块名（bug658①）", {
+    ::core::Router router;
+    test_support::ScopedAppRouter scoped(&router);
+    struct StubHomeModule : core::Module {
+        core::PageId pageId() const override { return core::PageId::Home; }
+        std::string displayName() const override { return "Home"; }
+        std::string iconGlyph() const override { return ""; }
+        void compose(eui::Ui&, const eui::Screen&) override {}
+    };
+    struct StubTodoModule : core::Module {
+        core::PageId pageId() const override { return core::PageId::Todo; }
+        std::string displayName() const override { return "Todo"; }
+        std::string iconGlyph() const override { return ""; }
+        void compose(eui::Ui&, const eui::Screen&) override {}
+    };
+    StubHomeModule homeStub;
+    StubTodoModule todoStub;
+    router.registerModule(&homeStub);
+    router.registerModule(&todoStub);
+
+    static std::vector<std::pair<std::string, std::string>> shown;
+    shown.clear();
+    ::app::toast_notice::setHandler([](const std::string& t, const std::string& b) {
+        shown.emplace_back(t, b);
+    });
+    std::unique_ptr<::core::Module> mod(create_home_module());
+    eui::Screen screen{1200.0f, 720.0f};
+    eui::Ui ui;
+    ui.begin("home_closed_toast");
+    mod->compose(ui, screen);
+    ui.end();
+    // Token 速率卡目标 = ClaudeProxy（未注册）
+    DOCTEST_REQUIRE_FIND(press, ui.find("home.stat.tokens.press"));
+    DOCTEST_REQUIRE(press->onClick != nullptr);
+    press->onClick();
+    ::app::toast_notice::setHandler(nullptr);
+    DOCTEST_REQUIRE_EQ(shown.size(), static_cast<size_t>(1));
+    DOCTEST_CHECK(shown[0].second.find("ClaudeProxy") == std::string::npos);
+    DOCTEST_CHECK(shown[0].second.find("「Claude」") != std::string::npos);
+    router.unregisterModule(&todoStub);
+    router.unregisterModule(&homeStub);
+    return true;
+})
+
+// bug658③：统计数字元素带 maxWidth + clip（超长数字不再溢出到卡外）。
+REGISTER_TEST(home_stat_number_clip_guard,
+              "Home: 统计卡数字有 maxWidth+clip 防溢出（bug658③）", {
+    std::unique_ptr<::core::Module> mod(create_home_module());
+    eui::Screen screen{1600.0f, 960.0f};
+    eui::Ui ui;
+    test_support::composePage(mod, ui, screen, "home_number_clip");
+    for (const char* id : {"home.stat.notes", "home.stat.todo",
+                           "home.stat.overdue", "home.stat.api",
+                           "home.stat.tokens"}) {
+        const auto* number = ui.find(std::string(id) + ".number");
+        DOCTEST_REQUIRE_MESSAGE(number != nullptr, id);
+        DOCTEST_CHECK(number->clip);
+        DOCTEST_CHECK(number->maxWidth > 0.0f);
+    }
+    mod->onStop();
     return true;
 })

@@ -20,46 +20,6 @@ int64_t startOfDayEpoch(std::time_t t) {
     return static_cast<int64_t>(std::mktime(&local));
 }
 
-std::string formatRelativeTime(int64_t modifiedAt, std::time_t now) {
-    const int64_t diff = static_cast<int64_t>(now) - modifiedAt;
-    if (diff < 60) return "刚刚";  // 含未来时间（时钟偏差）兜底
-
-    // 按本地日历日序号分桶（DST 切换日不会像「两个本地零点相减」那样偏差一天）。
-    const int64_t dayGap =
-        core::time::localDayNumber(now) -
-        core::time::localDayNumber(static_cast<std::time_t>(modifiedAt));
-
-    if (dayGap <= 0) {
-        if (diff < 3600) {
-            return std::to_string(diff / 60) + " 分钟前";
-        }
-        return std::to_string(diff / 3600) + " 小时前";
-    }
-    if (dayGap == 1) return "昨天";
-    if (dayGap < 7) return std::to_string(dayGap) + " 天前";
-
-    std::tm local{};
-    core::time::localTime(static_cast<std::time_t>(modifiedAt), &local);
-    // buf 按最坏情况定尺（3 个 int 字段各 11 字节 + 分隔符 + '\0'），
-    // 写小了会被 -Wformat-truncation 判红。
-    char buf[36];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d",
-                  local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
-    return buf;
-}
-
-std::string formatTokenCount(int64_t tokens) {
-    if (tokens < 1000) return std::to_string(tokens);
-    char buf[32];
-    if (tokens < 1000000) {
-        std::snprintf(buf, sizeof(buf), "%.1fk",
-                      static_cast<double>(tokens) / 1000.0);
-    } else {
-        std::snprintf(buf, sizeof(buf), "%.1fM",
-                      static_cast<double>(tokens) / 1000000.0);
-    }
-    return buf;
-}
 
 std::string formatRateTps(double tps) {
     if (tps <= 0.0) return "0";
@@ -105,93 +65,70 @@ core::Result<int64_t> HomeService::countBySql(
     return core::Result<int64_t>::ok(n.value());
 }
 
-core::Result<std::vector<RecentNote>> HomeService::queryRecentNotes(int limit) {
-    auto prep = db_.prepare(
-        "SELECT path, title, modified_at FROM markdown_index "
-        "ORDER BY modified_at DESC, id DESC LIMIT ?");
-    if (prep.isFail()) {
-        return core::propagate<std::vector<RecentNote>>(prep);
-    }
-    auto& stmt = prep.value();
-    if (auto b = stmt.bind(1, static_cast<int64_t>(limit)); b.isFail()) {
-        return core::propagate<std::vector<RecentNote>>(b);
-    }
-    auto rows = stmt.fetchAll();
-    if (rows.isFail()) {
-        return core::propagate<std::vector<RecentNote>>(rows);
-    }
-    std::vector<RecentNote> out;
-    out.reserve(rows.value().size());
-    for (const auto& row : rows.value()) {
-        RecentNote note;
-        auto path = row.getString("path");
-        if (path.isFail()) {
-            return core::Result<std::vector<RecentNote>>::fail(
-                path.errorCode(), path.errorMessage());
-        }
-        note.relativePath = path.value();
-        auto title = row.getString("title");
-        if (title.isOk()) note.title = title.value();
-        auto mtime = row.getInt64("modified_at");
-        if (mtime.isFail()) {
-            return core::Result<std::vector<RecentNote>>::fail(
-                mtime.errorCode(), mtime.errorMessage());
-        }
-        note.modifiedAt = mtime.value();
-        out.push_back(std::move(note));
-    }
-    return core::Result<std::vector<RecentNote>>::ok(std::move(out));
-}
 
 core::Result<DashboardStats> HomeService::getStats(int recentNoteLimit) {
-    if (recentNoteLimit <= 0) recentNoteLimit = 5;
-
-    const std::time_t now = std::time(nullptr);
-    const int64_t todayStart = startOfDayEpoch(now);
-
-    // 逾期口径单源 core/overdue.h 的 kWhereSql（与 TodoService::listOverdue 共用）。
-    auto todayNotes = countBySql(
-        "SELECT COUNT(*) AS n FROM markdown_index WHERE modified_at >= ?",
-        todayStart);
-    if (todayNotes.isFail()) {
-        return core::propagate<DashboardStats>(todayNotes);
-    }
-    // 待办任务口径 = 「待办列 + 进行中列」里未完成的任务数，不是全部未完成任务。
-    // 只认列 kind（'todo'/'doing'）：schema.h 契约禁止按标题匹配（改名即静默失效），
-    // H20 迁移已把历史「进行中」列补成 kind='doing'；done/archive/kind NULL 列不计。
-    auto pendingTodos = countBySql(
-        "SELECT COUNT(*) AS n FROM todo_tasks t JOIN todo_columns c "
-        "ON c.id = t.column_id WHERE t.completed_at IS NULL "
-        "AND c.kind IN ('todo','doing')");
-    if (pendingTodos.isFail()) {
-        return core::propagate<DashboardStats>(pendingTodos);
-    }
-    const std::string overdueCountSql =
-        std::string("SELECT COUNT(*) AS n FROM todo_tasks WHERE ") +
-        core::overdue::kWhereSql;
-    // 自然日口径（2026-11-16 老板令，与 TodoService::listOverdue 同源）：绑今天零点
-    auto overdueTodos = countBySql(overdueCountSql.c_str(), todayStart);
-    if (overdueTodos.isFail()) {
-        return core::propagate<DashboardStats>(overdueTodos);
-    }
-    auto todayApiCalls = countBySql(
-        "SELECT COUNT(*) AS n FROM claude_call_logs WHERE started_at >= ?",
-        todayStart);
-    if (todayApiCalls.isFail()) {
-        return core::propagate<DashboardStats>(todayApiCalls);
-    }
-    auto recentNotes = queryRecentNotes(recentNoteLimit);
-    if (recentNotes.isFail()) {
-        return core::propagate<DashboardStats>(recentNotes);
-    }
-
+    (void)recentNoteLimit;  // recentNotes 死取数已删（bug658⑤），保留签名兼容调用点
+    auto counts = countStats(startOfDayEpoch(std::time(nullptr)));
+    if (counts.isFail()) return core::propagate<DashboardStats>(counts);
+    const auto& c = counts.value();
     DashboardStats stats;
-    stats.todayNotes = todayNotes.value();
-    stats.pendingTodos = pendingTodos.value();
-    stats.overdueTodos = overdueTodos.value();
-    stats.todayApiCalls = todayApiCalls.value();
-    stats.recentNotes = std::move(recentNotes).value();
+    stats.todayNotes = c.todayNotes;
+    stats.pendingTodos = c.pendingTodos;
+    stats.overdueTodos = c.overdueTodos;
+    stats.todayApiCalls = c.todayApiCalls;
     return core::Result<DashboardStats>::ok(std::move(stats));
+}
+
+// 四个统计 COUNT 一次取回：一次 prepare/step 拿回四列，替旧的四条独立 COUNT
+//（每次刷新/进页少 3 次 SQLite 往返，bug658④）。口径与旧逐条版逐项等价：
+//逾期仍单源 core/overdue.h 的 kWhereSql；待办只认列 kind（'todo'/'doing'）。
+core::Result<HomeService::Counts> HomeService::countStats(int64_t todayStart) {
+    const std::string sql =
+        std::string(
+            "SELECT "
+            "(SELECT COUNT(*) FROM markdown_index WHERE modified_at >= ?) AS todayNotes, "
+            "(SELECT COUNT(*) FROM todo_tasks t JOIN todo_columns c "
+            " ON c.id = t.column_id WHERE t.completed_at IS NULL "
+            " AND c.kind IN ('todo','doing')) AS pendingTodos, "
+            "(SELECT COUNT(*) FROM todo_tasks WHERE ") +
+        core::overdue::kWhereSql +
+        ") AS overdueTodos, "
+        "(SELECT COUNT(*) FROM claude_call_logs WHERE started_at >= ?) AS todayApiCalls";
+    auto prep = db_.prepare(sql);
+    if (prep.isFail()) return core::propagate<Counts>(prep);
+    auto& stmt = prep.value();
+    // 占位符序 = SQL 出现序：markdown_index ? / 逾期 ? / claude_call_logs ?
+    for (int i = 1; i <= 3; ++i) {
+        if (auto b = stmt.bind(i, todayStart); b.isFail()) {
+            return core::propagate<Counts>(b);
+        }
+    }
+    auto step = stmt.step();
+    if (step.isFail()) return core::propagate<Counts>(step);
+    if (!step.value()) {
+        return core::Result<Counts>::fail(core::ErrorCode::Internal,
+                                          "countStats 查询没有返回行");
+    }
+    auto row = stmt.currentRow();
+    if (row.isFail()) return core::propagate<Counts>(row);
+    const auto& r = row.value();
+    Counts out;
+    auto read = [&r](const char* col) -> core::Result<int64_t> {
+        return r.getInt64(col);
+    };
+    auto todayNotes = read("todayNotes");
+    if (todayNotes.isFail()) return core::propagate<Counts>(todayNotes);
+    auto pendingTodos = read("pendingTodos");
+    if (pendingTodos.isFail()) return core::propagate<Counts>(pendingTodos);
+    auto overdueTodos = read("overdueTodos");
+    if (overdueTodos.isFail()) return core::propagate<Counts>(overdueTodos);
+    auto todayApiCalls = read("todayApiCalls");
+    if (todayApiCalls.isFail()) return core::propagate<Counts>(todayApiCalls);
+    out.todayNotes = todayNotes.value();
+    out.pendingTodos = pendingTodos.value();
+    out.overdueTodos = overdueTodos.value();
+    out.todayApiCalls = todayApiCalls.value();
+    return core::Result<Counts>::ok(std::move(out));
 }
 
 core::Result<LastCallRate> HomeService::getLastCallRate() {

@@ -84,6 +84,7 @@ float homeGridCardWidth(float availableW, float gap, int cols) {
 
 // need301③：统计卡 hover 集（todo plate.hoverCards / schedule 同款集成员语义）。
 // drawSolidStatCard 为自由函数、home 页进程单实例 → 文件级静态承载，键=卡元素 id。
+// bug658⑦：键是固定卡 id，页面卸载时集中清理（否则跨页残留 → 误判 hover）。
 std::unordered_set<std::string>& statCardHoverSet() {
     static std::unordered_set<std::string> set;
     return set;
@@ -220,6 +221,7 @@ void drawSolidStatCard(eui::Ui& ui,
                 .build();
 
             // 数据：30px 600 一级字（2026-11-01 重构 44→30：44 在 96 高卡里压得标签无处立足）
+            // bug658③：number 补 maxWidth+clip——超长数字不再溢出到卡外（label 同款保护）。
             ui.text(id + ".number")
                 .position(0.0f, numberY)
                 .size(cw, numberH)
@@ -231,6 +233,8 @@ void drawSolidStatCard(eui::Ui& ui,
                 .color(numberColor ? *numberColor
                                    : (accent ? t.colors.errorText
                                              : t.colors.textPrimary))
+                .maxWidth(cw)
+                .clip()
                 .build();
 
             // 可选计时器（0 尺寸 onTimer）
@@ -342,6 +346,28 @@ const char* actionButtonElementId(ActionKind kind) {
     return "home.act.unknown";
 }
 
+// bug658①：用户可见文案的模块名（pageIdToString 是日志诊断用的英文 id）。
+// 关闭模块无活实例，故自带 PageId→短名映射（与 app_registry 的 shortName 同值；
+// 模块层不依赖 app 层，不能引 app_registry.h）。
+std::string pageDisplayName(::core::PageId page) {
+    switch (page) {
+        case ::core::PageId::Home: return "首页";
+        case ::core::PageId::Markdown: return "笔记";
+        case ::core::PageId::Git: return "变更管理";
+        case ::core::PageId::Todo: return "待办";
+        case ::core::PageId::Schedule: return "定时";
+        case ::core::PageId::ClaudeProxy: return "Claude";
+        case ::core::PageId::Wallpaper: return "动态壁纸";
+        case ::core::PageId::Mcp: return "MCP";
+        case ::core::PageId::Terminal: return "终端";
+        case ::core::PageId::Settings: return "设置";
+        case ::core::PageId::About: return "关于";
+    }
+    return std::string(::core::pageIdToString(page));
+}
+
+
+
 // need365 首启引导（池 need#365 / 用户面审计 P1-02「零数据 14 模块平铺 + 一堆 0」）。
 // 形态选 A（顶部「开始使用」卡）：零数据是暂时态，卡随数据出现自然退场；整页替换
 // 会让统计卡首帧迟到（与 need270「统计是事实」冲突），弹窗要模态层属大改版。
@@ -397,6 +423,8 @@ void drawOnboardingCard(eui::Ui& ui, const core::theme::Tokens& t, float w,
             .overflow(core::TextOverflow::Ellipsis).build();
         float x = pad;
         for (const auto& step : kOnboardSteps) {
+            // bug656：关闭模块的引导行不建（与 kActionButtons 同口径），避免点了没反应的死入口。
+            if (!moduleRegistered(step.target)) continue;
             // 钮宽按实测文字宽 + 左右留白，随字号档自然变宽（130% 不溢出）。
             const float bw = std::max(
                 bwMin, core::TextPrimitive::measureTextWidth(
@@ -448,6 +476,7 @@ public:
     void onStop() override {
         todoChangedSub_ = {};
         service_.reset();
+        statCardHoverSet().clear();  // bug658⑦：跨页残留 hover 键会让重进页误判悬停
         LOG_INFO("Home 模块停止");
     }
 
@@ -475,6 +504,56 @@ public:
         // need365：零数据判据（三表全空）；查询失败按「非零数据」处理，库坏了不弹引导
         auto empty = service_->isWorkspaceEmpty();
         workspaceEmpty_ = empty.isOk() && empty.value();
+    }
+
+    // bug657③：整页统计加载失败时，顶部一条全局错误条 + 重试入口（此前只把失败拆进
+    // 5 张卡的 badge，丢指标名且无重试）。刷新/进页复用同一条 refreshStats。
+    void drawStatsErrorBar(eui::Ui& ui, const core::theme::Tokens& t, float w) {
+        const float h = core::theme::scaled(32.0f);
+        const float pad = core::theme::scaled(10.0f);
+        const float retryW = core::theme::scaled(56.0f);
+        const float textW = std::max(0.0f, w - pad * 2.0f - t.sizes.spacingSmall -
+                                           retryW);
+        const float retryH = h - core::theme::scaled(8.0f);
+        ui.row("home.stats.error")
+            .size(w, h)
+            .alignItems(eui::Align::CENTER)
+            .content([&] {
+                ui.rect("home.stats.error.bg")
+                    .size(w, h)
+                    .color(t.colors.surface)
+                    .border(1.0f, t.colors.errorText)
+                    .radius(t.sizes.radius)
+                    .build();
+                ui.text("home.stats.error.text")
+                    .position(pad, 0.0f)
+                    .size(textW, h)
+                    .text(std::string("统计加载失败：") + statsError_)
+                    .fontSize(t.sizes.fontSizeSmall)
+                    .lineHeight(core::theme::scaled(16.0f))
+                    .verticalAlign(eui::VerticalAlign::Center)
+                    .color(t.colors.errorText)
+                    .maxWidth(textW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
+                components::button(ui, "home.btn.retry")
+                    .position(w - pad - retryW, core::theme::scaled(4.0f))
+                    .size(retryW, retryH)
+                    .text("重试")
+                    .fontSize(t.sizes.fontSizeSmall)
+                    .colors(t.colors.surface, t.colors.primarySoftBg,
+                            components::theme::withOpacity(t.colors.primaryPressed, 0.15f))
+                    .border(1.0f, t.colors.errorText)
+                    .textColor(t.colors.errorText)
+                    .radius(t.sizes.radius)
+                    .onClick([this] {
+                        refreshStats();
+                        ::core::platform::requestUiUpdate();
+                    })
+                    .build();
+            })
+            .build();
     }
 
     // 最近一次成功调用的速率（独立于 getStats）：失败不拖垮整页也不静默，单独记 lastRateError_
@@ -533,7 +612,11 @@ public:
             // 弹性基准 baseContentH = 内容刚好填满页高的高度，全部从令牌派生，
             // 与平台标题条无关：上下内边距 + 页头 40 + 统计块 + 间隙 + 图表卡 + 操作行。
             // 窗口高于基准才伸展；低于基准由外层滚动吸收（不压缩）。
-            const bool hasStats = statCount > 0;
+            // bug658⑥：统计区恒走卡片网格（kStatCards 表非空 = hasStats 恒真，旧
+            // 「全关空态行」分支已删）。
+            constexpr bool hasStats = statCount > 0;
+            // bug657③：整页统计加载失败 = 有错误文案（未加载/查询失败都记在 statsError_）。
+            const bool statsFailed = !statsLoaded_ && !statsError_.empty();
             // C-2（need380 wave5-c）：今日 token 图表卡已砍——小时分布与 Claude 页
             // 调用记录同源重复，入口收敛到 Claude 页。
             int actCount = 0;
@@ -541,8 +624,15 @@ public:
                 if (moduleRegistered(btn.module)) ++actCount;
             }
             const bool hasActions = actCount > 0;
-            // need365：首启引导卡的可见性 = 工作区零数据 且 用户未跳过。
-            const bool showOnboard = workspaceEmpty_ && !onboardDismissed_;
+            // need365：首启引导卡的可见性 = 工作区零数据 且 用户未跳过 且
+            // 至少一个步骤入口可用。bug656：关闭模块的引导行不建（死入口），
+            // 三步全关时整卡不建——卡头标题此时也无意义。
+            int onboardSteps = 0;
+            for (const auto& step : kOnboardSteps) {
+                if (moduleRegistered(step.target)) ++onboardSteps;
+            }
+            const bool showOnboard =
+                workspaceEmpty_ && !onboardDismissed_ && onboardSteps > 0;
             const float onboardH = showOnboard ? onboardCardHeight() : 0.0f;
             const float statBaseH = 96.0f * core::theme::fontScale();
             // 卡片网格列数（need268）：按可用宽反推，窄窗自动减列、超宽屏最多 5 列。
@@ -551,20 +641,23 @@ public:
             const int gridCols = homeGridColumns(contentW, cardGap);
             const int statCols = gridCols;
             const int statRows = hasStats ? ((statCount + statCols - 1) / statCols) : 0;
-            // 全关时统计区是 32 高空态行（见下方 statCount == 0 分支）。
             const float statsBlockH =
-                hasStats ? (statBaseH * static_cast<float>(statRows) +
-                            cardGap * static_cast<float>(statRows - 1))
-                         : 32.0f;
-            const int childCount = 2 + (hasActions ? 1 : 0) + (showOnboard ? 1 : 0);
+                statBaseH * static_cast<float>(statRows) +
+                cardGap * static_cast<float>(statRows - 1);
+            const int childCount = 2 + (hasActions ? 1 : 0) + (showOnboard ? 1 : 0) +
+                                   (statsFailed ? 1 : 0);
             const float baseContentH =
                 40.0f + statsBlockH +   // 上下内边距 0（批L 顶格+贴底），左右 pad 不占高
                 onboardH +
+                (statsFailed ? core::theme::scaled(32.0f) : 0.0f) +
                 gap * static_cast<float>(childCount - 1) +
                 (hasActions ? 44.0f + kHomeActionsBottomMargin : 0.0f);
             // 顶距 32→0（批L）：高度向内边距为 0，基准里旧 32 顶距已不存在
-            // 0.5px 余量：防浮点求和越过视口触发本不该出现的滚动条。
-            const float extraH = std::max(0.0f, innerH - baseContentH - 0.5f);
+            // 余量：100% 档 0.5px（既有观感不变）；字号放大后缩放项增多、浮点求和
+            // 误差随之放大，按档线性补到 130% 档 1.5px，防越过视口触发伪滚动条。
+            const float margin =
+                0.5f + std::clamp((core::theme::fontScale() - 1.0f) / 0.3f, 0.0f, 1.0f);
+            const float extraH = std::max(0.0f, innerH - baseContentH - margin);
             // 余高去向：图表卡已砍（C-2 need380），统计行吃，但单卡封顶
             // kHomeStatMaxH——超出留白页底，卡片不得无限长。
             // 网格化后统计区可能多行，增量按行均摊——单卡高度不随窗宽飘。
@@ -633,7 +726,17 @@ public:
                                     .textColor(t.colors.primary)
                                     .iconColor(t.colors.primary)
                                     .radius(t.sizes.radius)
-                                    .onClick([this] { refreshStats(); })
+                                    // bug658②：刷新零反馈 → 成功/失败各投一条轻提示。
+                                    .onClick([this] {
+                                        refreshStats();
+                                        app::toast_notice::show(
+                                            statsLoaded_ ? "已刷新" : "刷新失败",
+                                            statsLoaded_
+                                                ? std::string("数据已更新")
+                                                : (std::string("统计加载失败：") +
+                                                   statsError_));
+                                        ::core::platform::requestUiUpdate();
+                                    })
                                     .build();
                             })
                             .build();
@@ -684,19 +787,16 @@ public:
                 const std::string tokenBadge =
                     rateFailed ? "加载失败" : std::string{};
 
-                if (statCount == 0) {
-                    // 三模块全关的空态兜底：标题区保留 + 一句极简引导。
-                    ui.text("home.stats.alloff")
-                        .size(contentW, core::theme::scaled(32.0f))
-                        .text("所有工具模块已关闭")
-                        .fontSize(t.sizes.fontSizeBody)
-                        .lineHeight(core::theme::scaled(32.0f))
-                        .color(t.colors.textTertiary)
-                        .build();
-                } else {
+                // bug657③：整页统计失败条（统计卡之上）——失败归因到「统计」而非 5 张卡
+                // 各自的 badge，并给重试入口（此前刷新提前 return，失败无自愈路径）。
+                if (statsFailed) {
+                    drawStatsErrorBar(ui, t, contentW);
+                }
+                // bug658⑥：statCount 恒为 kStatCards 表行数（5），「全关」分支永不出现——
+                // 移除死分支；统计区恒走卡片网格（need270：统计是事实，不随模块开关消失）。
                 // 卡片网格（need268）：列数随窗宽响应，卡宽按列数均分后固定——模块
                 // 关停后幸存卡保持原尺寸，不再被拉成「三张巨卡」。换行由 EUI flow
-                // 自动完成（core/layout.h layoutFlow），行间距走 lineGap。
+                {
                 const float statW = homeGridCardWidth(contentW, cardGap, statCols);
                 // sparkline 序列只取一次（live 判定与图表绘制共用；空序列兜底 {0.0f}）。
                 const std::vector<float> sparkSeries =
@@ -797,8 +897,12 @@ public:
                                                  ok ? "" : "加载失败",
                                                  stats_.overdueTodos > 0,
                                                  [this, target = card.target] {
-                                                     // B-15：逾期卡带负载，待办页据此直接弹逾期列表
-                                                     navigateTo(target, "overdue");
+                                                     // bug657②：0 值不投 "overdue" 负载——
+                                                     // 对端会弹空的「逾期任务 (0)」对话框（无空态文案）。
+                                                     navigateTo(target,
+                                                                stats_.overdueTodos > 0
+                                                                    ? "overdue"
+                                                                    : "");
                                                  });
                                     break;
                                 case StatCardKind::ApiCalls:
@@ -942,9 +1046,10 @@ private:
         // 会命中 Router 的未注册页兜底（静默回 Home）——用户看到的是「点了没反应」。
         // 这里先给一句可归因的提示，再交给 Router 走既有兜底。
         if (!router->isRegistered(page)) {
+            // bug658①：中文界面给中文模块名（pageIdToString 只用于日志诊断）。
             app::toast_notice::show(
                 "该模块已关闭",
-                std::string("「") + ::core::pageIdToString(page) +
+                std::string("「") + pageDisplayName(page) +
                     "」未启用，可在设置页开启后查看完整页面。");
         }
         router->navigateTo(page, payload);

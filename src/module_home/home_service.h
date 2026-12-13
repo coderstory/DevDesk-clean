@@ -13,12 +13,6 @@
 
 namespace module::home {
 
-// 最近编辑的笔记条目（markdown_index 行的投影）
-struct RecentNote {
-    std::string relativePath;  // POSIX 风格相对路径
-    std::string title;         // 可能为空（UI 回退显示文件名）
-    int64_t modifiedAt = 0;    // unix epoch seconds
-};
 
 // 最近一次成功调用的速率快照。hasValue=false 三种来源（UI 一律走空态 "--"）：
 // 无成功调用 / latency_ms <= 0（无法算速率）/ 查询失败（错误经 Result 单独回传）。
@@ -35,17 +29,11 @@ struct DashboardStats {
     int64_t pendingTodos = 0;   // 待办任务（待办/进行中列内未完成数；历史进行中列靠 kind 空+标题识别，H20 补 doing 后不再依赖标题；自定义列不计）
     int64_t overdueTodos = 0;   // 逾期任务（due_at < now 且未完成）
     int64_t todayApiCalls = 0;  // API 调用（claude_call_logs 当天条数）
-    std::vector<RecentNote> recentNotes;  // 最近编辑（mtime 倒序）
 };
 
 // 本地时区某时刻所在日的 00:00 epoch 秒（"今日"的统一起点）
 int64_t startOfDayEpoch(std::time_t t);
 
-// 相对时间描述："刚刚" / "N 分钟前" / "N 小时前" / "昨天" / "N 天前" / "YYYY-MM-DD"
-std::string formatRelativeTime(int64_t modifiedAt, std::time_t now);
-
-// 累计缩写：0→"0"，12400→"12.4k"，1234567→"1.2M"
-std::string formatTokenCount(int64_t tokens);
 // 速率格式：0→"0"，<100 保留 1 位小数，>=100 整数。
 // 仅实时速率（2s 窗口，sparkline 数据源）在用，勿当死代码删。
 std::string formatRateTps(double tps);
@@ -54,7 +42,8 @@ class HomeService {
 public:
     explicit HomeService(core::data::SqliteDb& db);
 
-    // 聚合查询：任一子查询失败 → 整体 fail；recentNoteLimit <= 0 按 5 处理。
+    // 聚合查询：任一子查询失败 → 整体 fail。recentNoteLimit 保留签名兼容既有调用点
+    // （recentNotes 死取数已删，bug658⑤；参数不再消费）。
     core::Result<DashboardStats> getStats(int recentNoteLimit = 5);
 
     // 最近一次成功调用的速率：按 started_at DESC, id DESC 取首条「2xx 且
@@ -72,7 +61,14 @@ private:
     core::Result<int64_t> countBySql(
         const char* sql, std::optional<int64_t> boundValue = std::nullopt);
 
-    core::Result<std::vector<RecentNote>> queryRecentNotes(int limit);
+    // 四个统计 COUNT 一次取回（todayStart 绑 3 个占位符）；失败整体 fail。
+    struct Counts {
+        int64_t todayNotes = 0;
+        int64_t pendingTodos = 0;
+        int64_t overdueTodos = 0;
+        int64_t todayApiCalls = 0;
+    };
+    core::Result<Counts> countStats(int64_t todayStart);
 };
 
 } // namespace module::home
