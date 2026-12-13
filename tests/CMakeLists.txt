@@ -245,6 +245,8 @@ add_executable(devdesk_tests
     test_modules/test_font_em_layout.cpp
     test_modules/test_module_gating.cpp
     test_modules/test_menu_beautify.cpp
+    # bug#606/#618：EUI-NEO 组件层回归（菜单 autoWidth 不截断 / input 缺省 placeholder）
+    test_modules/test_eui_component_fixes.cpp
     test_modules/test_mcp_session_store.cpp
     # 定时调度子系统 S3 存储层：迁移幂等/唯一键守恒/CRUD 往返/软删隔离
     test_modules/test_schedule_store.cpp
@@ -275,6 +277,7 @@ add_executable(devdesk_tests
     test_modules/test_mcp_fetch_tool.cpp
     # UI 批：MCP 菜单页（卡片网格/详情弹窗/后台试运行）
     test_modules/test_mcp_page.cpp
+
     # need244：「安装到 Claude Code」配置读写（~/.claude.json 顶层 mcpServers 键级
     # 安装/卸载；保留其余 server 与全部自身状态字段；缺失文件不自动创建）
     test_modules/test_mcp_claude_config.cpp
@@ -317,6 +320,8 @@ add_executable(devdesk_tests
     # need289 修复棒 1：F-04 另存为落地单点（session 迁移字段矩阵/写失败零副
     # 作用/干净字节直通/中文空格宽路径；对话框面 = probe H 段 + 真机 QA）
     test_modules/test_notepad_saveas.cpp
+    # need#654 UX 走查修复批 3：保存冲突面 / 载入上限 / 查重键 / 另存为默认名
+    test_modules/test_notepad_ux_fix.cpp
     # B3：MCP 设置面（配置/桥/卡片）+ 服务生命周期用例
     test_modules/test_mcp_settings.cpp
     test_modules/test_mcp_service.cpp
@@ -931,12 +936,15 @@ endif()
 # need325（manual-triage A-5/A-6）：schedule-resident-enable-chain = 常驻规则建→存→
 # 行卡→编辑弹窗停用→「已停用」tag（C-13 tzId 缺陷回归哨）。
 # need325（A-4）：todo-keyboard-move = Shortcut+↑/↓ 组合键移动选中卡（位置真锁）。
-# headless 子集档（debt422）不注册这 13 条场景：每条都要真窗，CI runner 只能 77 跳过。
+# headless 子集档（debt422）不注册这 15 条场景：每条都要真窗，CI runner 只能 77 跳过。
+# bug#642：terminal-scroll-bottom = 长输出洪峰后视口贴底 + 滚轮双向可驱动（贴底承诺端到端）。
+# bug#644②④：terminal-search-esc = 拖选后开搜索条（空查询选区带淡化）+ 键入命中 + Esc 收条。
 if(NOT "${DEVDESK_PROBE_SUBSET}" STREQUAL "headless")
 foreach(_ui_scene smoke-navigate todo-new-task settings-toggle todo-drag-move terminal-input
         mcp-claude-install claude-d1-seed-enable todo-card-context-menu
         schedule-rule-once-chain schedule-cron-edit-chain schedule-new-save
-        schedule-resident-enable-chain todo-keyboard-move)
+        schedule-resident-enable-chain todo-keyboard-move
+        terminal-scroll-bottom terminal-search-esc)
     # schedule-new-save：bug#325 回归（保存按钮曾悬垂捕获宿主每帧栈上 FireContext →
     # 点击时 bad_alloc 崩溃）；断言保存成功后用户空态消失。
     add_test(NAME ui_driver_${_ui_scene}
