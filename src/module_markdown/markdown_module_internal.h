@@ -1041,6 +1041,8 @@ private:
     void removeTag(const std::string& name) ;
 
     void openNote(const std::string& relPath) ;
+    // 树行点击：单击=打开，同路径 500ms 内第二次=切预览态（need#560 Q-10a）。
+    void handleTreeRowClick(const std::string& relPath) ;
 
     // 视图状态持久化
 
@@ -1361,7 +1363,11 @@ private:
 
     // 视图状态
     ViewMode mode_ = ViewMode::Edit;
-    std::vector<MdHeading> outline_;   // 大纲（标题扫描结果）
+    // 树行双击 = 切预览态（need#560 Q-10a）。提示只在「本次会话第一次把某行双击成预览」
+    // 时弹一次；跨会话已读位 = 该路径已提示过。
+    std::string previewHintShownFor_;
+    std::chrono::steady_clock::time_point previewLastTapAt_{};
+    std::string previewLastTapPath_;
     bool outlineDirty_ = true;
     int activeOutlineIdx_ = -1;        // 仅预览态用（无编辑器光标可读）
     float previewOffset_ = 0.0f;       // 仅预览态的手动滚动位置

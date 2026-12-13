@@ -5,12 +5,14 @@
 
 #include "core/result.h"
 #include "core/sqlite_db.h"
+#include "platform/file_trash.h"  // 删除动作统一移废纸篓（need#560 Q-05/Q-09）
 #include "platform/file_watcher.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -43,6 +45,12 @@ public:
     MarkdownService(const MarkdownService&) = delete;
     MarkdownService& operator=(const MarkdownService&) = delete;
 
+// 删除动作的移废纸篓实现；测试注入假 mover（不碰真实废纸篓）。默认 =
+// platform::file_trash::moveToTrash（墙纸服务同款注入面）。
+    using TrashMover = std::function<platform::file_trash::TrashOutcome(
+        const std::string&)>;
+    void setTrashMoverForTest(TrashMover mover);
+
 // 扫描 notesDir 同步到索引 / FTS（新文件插入、删除清理、mtime/size 变化更新）
     core::Result<void> rescan();
 
@@ -70,7 +78,7 @@ public:
 // 新建笔记（写空模板 → 插入索引 + FTS；relPath 无 .md 自动补全）
     core::Result<void> create(const std::filesystem::path& relPath);
 
-// 删除笔记（删文件 + 索引 + FTS）
+// 删除笔记（移废纸篓 + 索引 + FTS）。移不走（权限/系统拒收）→ fail 且磁盘原样。
     core::Result<void> remove(const std::filesystem::path& relPath);
 
 // 重命名/移动笔记（磁盘 rename + 索引 path 就地 UPDATE + FTS 先删后插）。
@@ -79,9 +87,12 @@ public:
     core::Result<std::string> rename(const std::filesystem::path& oldRelPath,
                                      const std::filesystem::path& newRelPath);
 
-// FTS5 全文搜索（按 rank 排序）
-    core::Result<std::vector<NoteMeta>> search(const std::string& query);
+// 删除文件夹：仅子树内无 .md（folderNoteCount == 0）时整棵移废纸篓（含空子目录）；
+// 非空 → fail 不删。根目录（空路径）不能删除。
+    core::Result<void> deleteFolder(const std::filesystem::path& relPath);
 
+// 失败档 → 面向用户文案（与墙纸删除桥同口径）；service 层不带 UI 语义。
+    static std::string trashFailureMessage(platform::file_trash::TrashFailure f);
 // 标签（数据全在 markdown_tags / markdown_note_tags）
 
 // 某笔记的全部标签（按名字母序）
@@ -192,7 +203,7 @@ private:
 // 事件变化由 watcher 增量同步即时覆盖；周期比对只做兜底核对 → 稳态零遍历。
     static constexpr int kVerifyEveryPasses = 12;
     int passesSinceVerify_ = 0;  // 仅巡检线程读写
-
+    TrashMover trashMover_{&platform::file_trash::moveToTrash};
 // FileWatcher 回调（后台线程）：置标记 + 尽力即刻同步
     void onWatchEvent(std::vector<platform::FileWatchEvent> events);
 

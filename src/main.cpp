@@ -26,6 +26,8 @@
 #include "module_home/home_service.h"
 #include "module_markdown/markdown_module_internal.h"  // 退出丢稿缝（need:291）hasUnsaved/discard
 #include "quit_save_bridge.h"  // 退出丢稿防线桥（need:291）
+#include "module_notepad/notepad_module.h"  // notepadQuitGuard（退出裁决组合）
+#include "module_terminal/terminal_quit_guard.h"  // terminalQuitGuard（退出裁决组合）
 #include "module_settings/project_info_tool.h"
 #include "module_toggle_bridge.h"
 #include "module_schedule/channel_registry.h"
@@ -541,8 +543,15 @@ static void syncAgentLifecycle(::core::Router& router,
             return markdownModule != nullptr &&
                    markdownModule->saveFinalForQuit();
         });
-        // need272 退出裁决缝：托盘 Exit / requestExit 主循环消费点都会问它
-        app::setQuitGuard(&app::quit_save::guard);
+        // need272 退出裁决缝：托盘 Exit / requestExit 主循环消费点都会问它。
+        // 组合顺序 = 未保存（notepad 逐窗 + 终端 Running）→ markdown 丢稿防线；
+        // quit_save 的 handler/save 缝必须在上面的 setQuitGuard **之前**装配——
+        // 反序会让 markdown 的保存缝空转（guard 拿不到 handler）。
+        app::setQuitGuard(+[]() {
+            return module::notepad::notepadQuitGuard() &&
+                   terminal::terminalQuitGuard() &&
+                   ::app::quit_save::guard();
+        });
         app::mcp::setHandlers(&mcpStartImpl, &mcpStopImpl, &mcpApplyPortImpl,
                               &mcpStatusImpl);
         if (module::settings::moduleEnabled(gatingConfigSnapshot(),

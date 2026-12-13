@@ -96,13 +96,9 @@ std::vector<::core::PageId> assembleAndStart(
 
     router.startAll();
 
-    // 未保存保护 quit guard（need263 批 4 F-05/D-3）：主循环消费退出请求时
-    // 逐窗问 notepad 保护链（脏窗弹三选）；全干净/空注册表即放行，不拦
-    // 无记事本窗的常规退出。实现 = module::notepad::notepadQuitGuard。
-    // M2 Task 3：终端 Running 会话也进退出裁决——先问未保存（notepad），再问运行中终端。
-    app::setQuitGuard([]() {
-        return module::notepad::notepadQuitGuard() && terminal::terminalQuitGuard();
-    });
+    // 退出裁决缝的唯一挂载点在 main.cpp（getRouter 装配段）：组合 =
+    // notepad 逐窗保护 + 终端 Running + markdown 丢稿防线（quit_save）。
+    // 本函数曾在此注册同一缝，被 main.cpp 后注册覆盖 → 两类退出询问从不生效。
 
     armExitHook();
     return registered;

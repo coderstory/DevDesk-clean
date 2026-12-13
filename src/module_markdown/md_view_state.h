@@ -26,6 +26,9 @@ struct MarkdownViewState {
     // 目录树面板是否折叠（true = 16px 细边）。bool 无非法域，sanitized() 原样
     // 透传；旧格式缺该键 = 默认展开（false），免迁移。
     bool treePanelCollapsed = false;
+    // 树行双击=预览态的一次性提示已读位（need#560 Q-10a）：已提示过的笔记路径。
+    // 无非法域（POSIX 相对路径，sanitized 拒 ".."），旧格式缺键 = 空，免迁移。
+    std::vector<std::string> previewHintDone;
 };
 
 // 视图状态读写（不抛异常；键缺失 / 值损坏回退默认值）。db 允许为 nullptr，

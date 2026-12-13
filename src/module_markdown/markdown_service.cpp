@@ -802,6 +802,30 @@ core::Result<void> MarkdownService::create(const fs::path& relPath) {
     return core::Result<void>::ok();
 }
 
+void MarkdownService::setTrashMoverForTest(TrashMover mover) {
+    trashMover_ = std::move(mover);
+}
+
+// 移废纸篓失败档 → 面向用户文案。与墙纸删除桥（wallpaper_delete_bridge）同口径：
+// 调用方只拿文案，service 层不认识 UI。
+std::string MarkdownService::trashFailureMessage(
+    platform::file_trash::TrashFailure failure) {
+    using platform::file_trash::TrashFailure;
+    switch (failure) {
+        case TrashFailure::None:
+            return {};
+        case TrashFailure::NotFound:
+            return "文件已不存在";
+        case TrashFailure::PermissionDenied:
+            return "没有权限移入废纸篓";
+        case TrashFailure::TrashUnavailable:
+            return "当前平台不支持删除";
+        case TrashFailure::Busy:
+            return "文件被占用，稍后再试";
+    }
+    return "移入废纸篓失败";
+}
+
 core::Result<void> MarkdownService::remove(const fs::path& relPath) {
     const std::string relPosix = toPosix(relPath);
     const auto resolved = resolve(relPath);
@@ -811,9 +835,15 @@ core::Result<void> MarkdownService::remove(const fs::path& relPath) {
     }
     const auto absPath = resolved.value();
 
-    // 不存在也允许删（索引照清）
+    // 不存在也允许删（索引照清）；存在才走废纸篓——移不走即整体失败，磁盘原样。
     std::error_code ec;
-    fs::remove(absPath, ec);
+    if (fs::exists(absPath, ec)) {
+        const auto outcome = trashMover_(absPath.string());
+        if (!outcome.ok()) {
+            return core::Result<void>::fail(core::ErrorCode::FileWriteFailed,
+                trashFailureMessage(outcome.failure) + ": " + relPosix);
+        }
+    }
 
     return deleteFromIndex(relPosix);
 }
@@ -1603,10 +1633,12 @@ core::Result<void> MarkdownService::deleteFolder(const fs::path& relPath) {
             "文件夹内有 " + std::to_string(count.value()) +
                 " 篇笔记，不能删除: " + relPosix);
     }
-    fs::remove_all(absPath, ec);
-    if (ec) {
+    // shortcut: 移废纸篓在调用线程同步执行（本调用链来自 UI 帧）；跨卷/大目录为秒级 IO，
+    // 出现卡顿时再改后台线程（同 wallpaper_service 的删除线程形态）。
+    const auto outcome = trashMover_(absPath.string());
+    if (!outcome.ok()) {
         return core::Result<void>::fail(core::ErrorCode::FileWriteFailed,
-            "删除文件夹失败 " + relPosix + ": " + ec.message());
+            trashFailureMessage(outcome.failure) + ": " + relPosix);
     }
     return core::Result<void>::ok();
 }

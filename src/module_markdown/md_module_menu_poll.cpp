@@ -623,7 +623,7 @@ void MarkdownModule::drawDeleteDialog(eui::Ui& ui,
             // 文本行沿用 drawDialogText 的 dialogWidth 口径：宽 = 传入值 − 48 = area.w
             ui_kit::drawDialogText(
                 ui, "md.dialog.del.body", area.w + ui_kit::kDialogBodyInsetX,
-                "将删除笔记「" + deleteTargetPath_ + "」及其磁盘文件，不可恢复。",
+                "将把笔记「" + deleteTargetPath_ + "」及其磁盘文件移入废纸篓。",
                 t.sizes.fontSizeBody - 1.0f, t.colors.textSecondary,
                 {.y = area.y, .height = 40.0f, .lineHeight = 20.0f, .wrap = true});
     });
@@ -818,7 +818,7 @@ void MarkdownModule::drawFolderDeleteDialog(eui::Ui& ui,
             // 文本行沿用 drawDialogText 的 dialogWidth 口径：宽 = 传入值 − 48 = area.w
             ui_kit::drawDialogText(
                 ui, "md.dialog.deldir.body", area.w + ui_kit::kDialogBodyInsetX,
-                "将删除文件夹「" + dirDeleteTargetPath_ + "」及其全部子文件夹，不可恢复。",
+                "将把文件夹「" + dirDeleteTargetPath_ + "」及其全部子文件夹移入废纸篓。",
                 t.sizes.fontSizeBody - 1.0f, t.colors.textSecondary,
                 {.y = area.y, .height = 40.0f, .lineHeight = 20.0f, .wrap = true});
     });

@@ -249,11 +249,11 @@ public:
 
     std::string name() const override { return "md.delete"; }
 
-    // 删除不可恢复 → allowDestructive=0 时 AgentLoop 直接终止 run
+    // 删除可经废纸篓恢复，仍属不可逆操作 → allowDestructive=0 时 AgentLoop 直接终止 run
     bool isDestructive() const override { return true; }
 
     std::string schemaJson() const override {
-        return R"({"name":"md.delete","description":"删除一篇笔记（不可恢复的破坏性操作）","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"笔记相对路径（如 notes/a.md，必填，POSIX 分隔符）"}},"required":["path"]}})";
+        return R"({"name":"md.delete","description":"删除一篇笔记（移入系统废纸篓）","input_schema":{"type":"object","properties":{"path":{"type":"string","description":"笔记相对路径（如 notes/a.md，必填，POSIX 分隔符）"}},"required":["path"]}})";
     }
 
     Result<ToolResult> execute(const ToolArgs& args) override {

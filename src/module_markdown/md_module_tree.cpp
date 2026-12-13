@@ -705,7 +705,7 @@ void MarkdownModule::drawNoteList(eui::Ui& ui,
                         drawFileTreeItem(inner, id, w, t, 0xF15C,
                                          noteDisplayName(n),
                                          path == currentPath_, 0.0f,
-                                         [this, path] { openNote(path); },
+                                         [this, path] { handleTreeRowClick(path); },
                                          [this, path](const eui::PointerEvent& ev,
                                                       const eui::Rect&) {
                                              openFileContextMenu(path, ev);
@@ -875,15 +875,15 @@ void MarkdownModule::drawTreeList(eui::Ui& ui,
                     // 文件行缩进：16px 内边距基准 + (depth-1)*16 层级缩进（S2.5 列表水平内边距）
                     const float indent =
                         0.0f + static_cast<float>(std::max(0, r.depth - 1)) * 16.0f;
-                    drawFileTreeItem(inner, id, w, t, 0xF15C, r.name,
-                                     r.relPath == currentPath_,
-                                     indent,
-                                     [this, path = r.relPath] { openNote(path); },
-                                     [this, path = r.relPath](
-                                         const eui::PointerEvent& ev,
-                                         const eui::Rect&) {
-                                         openFileContextMenu(path, ev);
-                                     });
+                    // 单击 = 打开（既有）；双击 = 切预览态 + 首次一次性提示
+                    //（need#560 Q-10a）。双击判定 = 同一路径两次点击间隔 < 500ms
+                    //（claude_ui_list 同款口径，跨机一致优先于系统档）。
+                    [this, path = r.relPath] { handleTreeRowClick(path); },
+                    [this, path = r.relPath](
+                        const eui::PointerEvent& ev,
+                        const eui::Rect&) {
+                        openFileContextMenu(path, ev);
+                    });
                 }
                     })
                     .build();
@@ -1001,9 +1001,34 @@ void MarkdownModule::openNote(const std::string& relPath) {
     LOG_INFO("打开笔记: " + relPath);
 }
 
+// 树行点击（need#560 Q-10a）：单击 = 打开；同路径 500ms 内第二次 = 切预览态。
+// 首次把某行双击成预览时弹一次性提示（已读位按路径落 md_view_state，跨会话不重弹）。
+void MarkdownModule::handleTreeRowClick(const std::string& relPath) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool isDouble =
+        previewLastTapPath_ == relPath &&
+        (now - previewLastTapAt_) < std::chrono::milliseconds(500);
+    previewLastTapPath_ = relPath;
+    previewLastTapAt_ = now;
+    if (!isDouble) {
+        openNote(relPath);
+        return;
+    }
+    if (currentPath_ != relPath) openNote(relPath);
+    if (mode_ != ViewMode::Preview) setMode(ViewMode::Preview);
+    if (previewHintShownFor_ == relPath) return;
+    previewHintShownFor_ = relPath;
+    showToast("双击 = 预览",
+              "Enter 或单击进入编辑；再双击其它笔记继续预览", false);
+    saveViewState();  // 已读位随视图状态落库（下次启动不再提示这篇）
+}
+
 void MarkdownModule::loadViewState() {
     viewStore_ = std::make_unique<MarkdownViewStateStore>(::core::appDatabase());
     const MarkdownViewState st = viewStore_->load();
+    for (const auto& p : st.previewHintDone) {
+        if (!p.empty()) previewHintShownFor_ = p;  // 单槽：只记最近一篇
+    }
     if (st.mode != static_cast<int>(mode_)) {
         // 直接赋值而非 setMode：启动期无需再落一次视图状态
         mode_ = static_cast<ViewMode>(st.mode);
@@ -1040,6 +1065,9 @@ void MarkdownModule::saveViewState() const {
     st.collapsedDirs.assign(collapsedDirs_.begin(), collapsedDirs_.end());
     st.selectedDir = selectedDir_;
     st.treePanelCollapsed = treePanelCollapsed_;
+    st.previewHintDone = previewHintShownFor_.empty()
+                             ? std::vector<std::string>{}
+                             : std::vector<std::string>{previewHintShownFor_};
     auto r = viewStore_->save(st);
     if (r.isFail()) {
         LOG_WARN("Markdown: 视图状态落盘失败（不影响编辑）: " + r.errorMessage());
