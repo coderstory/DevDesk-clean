@@ -2,15 +2,17 @@
 //
 // 节点 id 契约（probe / 单测按 id 定位，不得改）：
 //   wallpaper.page                    页面根（column，左右 padding 32）
-//   wallpaper.title                   页头标题「壁纸」
+//   wallpaper.title                   页头标题「动态壁纸」（与侧栏注册表同源）
 //   wallpaper.source                  来源分段（页头右侧，段 .video / .image）
 //   wallpaper.tabs                    播放/片库 Tab 容器（.0 / .1 为块面）
 //   wallpaper.scroll                  内容滚动视口（可滚动时才出现 .scroll 滚动条）
 //   播放页：
 //     wallpaper.card.status           状态卡（空态时整卡不建）
 //       .dot / .title / .subtitle / .reasons（含 .text）/ .countdown（含 .label）
-//       / .progress（含 .fill）/ .pause（图片项时多 .pause.disabled 遮罩）/ .next
-//     wallpaper.card.empty            空态卡（.title / .body / .support / .primary / .secondary）
+//       / .error（服务端 playbackError 非空才建，错误文字行）
+//       / .progress（含 .fill）/ .pause（图片项时多 .pause.disabled 遮罩）/ .next / .delete
+//     wallpaper.card.empty            空态卡（.title / .body / .support / .guide /
+//                                    .primary / .secondary；重扫失效时多 .secondary.disabled）
 //     wallpaper.card.mode / .interval 模式 + 间隔（一行两卡）
 //       wallpaper.mode.0/1/2；wallpaper.interval.dropdown（禁用时多 .disabled 遮罩）
 //     wallpaper.card.speed / .audio   速度 + 音频（共用折叠组）
@@ -19,9 +21,10 @@
 //     wallpaper.card.holds            让路规则（独立折叠组）
 //       wallpaper.holds.title / .reason.0..3（激活条件亮显）/ .battery（.battery.track）
 //   片库页：
-//     wallpaper.card.folder           文件夹卡（.path / .select / .rescan）
+//     wallpaper.card.folder           文件夹卡（.path / .select / .rescan / .import）
 //       wallpaper.folder.stat.videos；图片两格 .stat.passing（参与轮播，accent）/
 //       .stat.filtered（低于档位）——像素档过滤已落地，两格为真实计数。
+//       wallpaper.folder.stat.capnote 撞入口上限标注（hitEntryCap 才建）
 //       wallpaper.folder.scanning（扫描中）
 //       wallpaper.folder.import.summary 导入摘要行（提示行 wallpaper.folder.hint
 //         随其存在性 y=172/154，两行不相交——bug200 症状③，test_wallpaper_ui 钉住）
@@ -29,8 +32,10 @@
 //     wallpaper.card.resolution / .fit 图片分辨率 + 适配（一行两卡）
 //   弹窗（页面级常驻，关闭态也构建）：wallpaper.dialog.import.noaccess
 //     （.title / .body / .cancel / .confirm——花見无权限双原因 + 打开系统设置）
-//     wallpaper.dialog.fda.expired（.title / .body / .cancel / .confirm——debt#276
-//       FDA 授权失效引导，命中启动探测才建，提示一次）
+//     wallpaper.dialog.fda.expired（.title / .body / .cancel / .confirm——bug#634
+//       FDA 授权失效引导，导入动作发起且命中探测才建，提示一次）
+//   删除确认：wallpaper.dialog.delete.confirm（.title / .body / .cancel / .confirm——
+//     bug#635 need356 破坏性操作防误触；点确认才走 service.requestDeleteCurrent）
 //
 // 几何（100% 档；字号档走 roundFs，卡片高度同步缩放）：
 //   页面左右 32、底部 32、页头 40、Tab 40、区块间距 16；卡内 20；卡圆角 12；
@@ -64,6 +69,7 @@
 #include <ui_kit/wtab.h>
 
 #include "module_wallpaper/core/presentation.h"
+#include "core/platform_info.h"  // bug#638①：页脚引擎名按平台取真值（零平台宏）
 #include "module_wallpaper/core/rotation.h"
 #include "wallpaper_service.h"
 
@@ -81,6 +87,7 @@ constexpr float kCardGap = 16.0f;  // = t.sizes.spacingLarge（100% 档 16）
 // 卡片高度（100% 档基准，运行期 roundFs 派生，字号档与内容同步缩放）。
 constexpr float kStatusCardH = 104.0f;
 constexpr float kStatusCardHoldsH = 140.0f;  // 系统让路时多一行原因 chip
+constexpr float kStatusErrorLineH = 20.0f;   // 播放失败行（bug#633）：有错误才追加的高度
 constexpr float kPairCardH = 148.0f;          // 模式 / 间隔
 constexpr float kEffectsCollapsedH = 56.0f;
 constexpr float kEffectsPairH = 150.0f;      // 速度/音频行（展开态）
@@ -88,13 +95,13 @@ constexpr float kEffectsExpandedH = 222.0f;  // = 150 + 间距 16 + 视频缓存
 constexpr float kCacheRowH = 56.0f;          // 视频缓存到内存行（need:311）
 constexpr float kHoldsCollapsedH = 56.0f;
 constexpr float kHoldsExpandedH = 192.0f;
-constexpr float kEmptyCardH = 180.0f;
+constexpr float kEmptyCardH = 200.0f;         // bug#639①/⑤：空态多两行引导，高度 +20
 constexpr float kFolderCardH = 208.0f;
 constexpr float kFormatsCardH = 152.0f;
 constexpr float kLibraryPairCardH = 176.0f;   // 分辨率 / 适配
 constexpr float kFooterH = 20.0f;
 
-constexpr float kStatusActionsW = 88.0f * 2.0f + 8.0f;
+constexpr float kStatusActionsW = 88.0f * 3.0f + 8.0f * 2.0f;  // 暂停/下一个/删除三钮
 constexpr float kStatusCountdownW = 104.0f;
 
 constexpr const char* kMonoFontStack =
@@ -353,6 +360,15 @@ std::string fitHint(ImageFit fit) {
     return "默认。等比放大到铺满屏幕，超出部分裁掉，不变形。";
 }
 
+// 页脚引擎口径（bug#638①）：macOS 走 AVFoundation、无 mpv 无 GPL 负担，
+// Windows 是 mpv.exe——写死单一引擎名在另一平台就是失实法律信息。平台分叉唯一落点
+// core::platform_info（业务代码禁 __APPLE__ / _WIN32）。
+std::string engineFooter() {
+    return ::core::platform_info::isApplePlatform()
+               ? std::string("壁纸引擎 · 设置即时生效")
+               : std::string("壁纸引擎 mpv · GPL v2 · 设置即时生效");
+}
+
 std::string supportLine(WallpaperKind kind) {
     if (kind == WallpaperKind::Image) {
         return "支持 jpg / jpeg / png / webp / heic；HEIC 需要系统解码扩展。";
@@ -361,11 +377,13 @@ std::string supportLine(WallpaperKind kind) {
 }
 
 // ---------------- 播放页 ----------------
-
 void drawStatusCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
-                    const Tokens& t, const UiActions& actions) {
+                    const Tokens& t, const UiActions& actions, UiState& state) {
     const bool systemHeld = snapshot.systemHolds != 0;
-    const float h = roundFs(systemHeld ? kStatusCardHoldsH : kStatusCardH);
+    const bool hasError = !snapshot.playbackError.empty();
+    // 错误行 = 纯增量高度：卡片高度随内容长，右侧倒计时/按钮仍按基础高度居中。
+    const float baseH = roundFs(systemHeld ? kStatusCardHoldsH : kStatusCardH);
+    const float h = baseH + (hasError ? roundFs(kStatusErrorLineH) : 0.0f);
     const float copyW = std::max(96.0f, w - kCardPad * 2.0f -
                                              kStatusCountdownW -
                                              kStatusActionsW - 48.0f);
@@ -413,6 +431,23 @@ void drawStatusCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                  t, /*wrap=*/true, /*dim=*/true);
         }
 
+        // 播放失败行（bug#633）：服务端 playbackError 非空时直显中文原因——宿主启动失败 /
+        // 换屏重建失败 / 播放器后台错误 / 显示宿主失败共用本字段。无错误时整行不建。
+        if (hasError) {
+            const float errorY = systemHeld ? 124.0f : 72.0f;
+            ui.text("wallpaper.status.error")
+                .position(kCardPad, errorY)
+                .size(std::max(0.0f, w - kCardPad * 2.0f), roundFs(kStatusErrorLineH))
+                .text("最近一次播放异常：" + snapshot.playbackError)
+                .fontSize(fs(12.0f))
+                .lineHeight(roundFs(20.0f))
+                .maxWidth(std::max(0.0f, w - kCardPad * 2.0f))
+                .overflow(core::TextOverflow::Ellipsis)
+                .clip()
+                .color(t.colors.errorText)
+                .build();
+        }
+
         // 倒计时：值 + 说明都取自快照 countdownLabel（不在此拼状态文案）。
         std::string countdownValue = "—";
         std::string countdownCaption = snapshot.countdownLabel;
@@ -428,7 +463,8 @@ void drawStatusCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
         }
         const float countdownX =
             w - kCardPad - kStatusActionsW - 24.0f - kStatusCountdownW;
-        const float countdownY = (h - roundFs(48.0f)) * 0.5f;
+        // 右侧倒计时/按钮按基础高度居中：错误行只向下追加，不进右侧控件垂直定位。
+        const float countdownY = (baseH - roundFs(48.0f)) * 0.5f;
         ui.text("wallpaper.status.countdown")
             .position(countdownX, countdownY)
             .size(kStatusCountdownW, roundFs(30.0f))
@@ -450,7 +486,7 @@ void drawStatusCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
             .build();
 
         const float actionsX = w - kCardPad - kStatusActionsW;
-        const float actionsY = (h - ui_kit::kButtonHeight) * 0.5f;
+        const float actionsY = (baseH - ui_kit::kButtonHeight) * 0.5f;
         ui_kit::ButtonOptions pauseOptions;
         if (actions.togglePause) {
             const auto onPause = actions.togglePause;
@@ -471,6 +507,13 @@ void drawStatusCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
         ui_kit::button(ui, "wallpaper.status.next", "下一个",
                        ui_kit::ButtonLevel::Secondary, actionsX + 96.0f,
                        actionsY, 88.0f, ui_kit::kButtonHeight, t, nextOptions);
+        // bug#635：删除当前素材次级入口（need356 服务链 UI 落点）。点「删除」只开确认窗
+        //（破坏性防误触）；确认主钮才经 actions.deleteCurrent 走 requestDeleteCurrent。
+        ui_kit::ButtonOptions deleteOptions;
+        deleteOptions.onClick = [&state] { state.deleteConfirmOpen = true; };
+        ui_kit::button(ui, "wallpaper.status.delete", "删除",
+                       ui_kit::ButtonLevel::Danger, actionsX + 192.0f,
+                       actionsY, 88.0f, ui_kit::kButtonHeight, t, deleteOptions);
 
         // 图片当前项：媒体 pause/seek 对 mpv 静图无语义，暂停控件按 §7 失效遮罩模式
         // 停用（后绘先命中，同 folder.select.disabled）；「下一个」与倒计时保留——
@@ -507,11 +550,25 @@ void drawStatusCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
 void drawEmptyCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                    WallpaperKind kind, const Tokens& t,
                    const UiActions& actions) {
-    const auto copy = presentation::emptyStateCopy(snapshot.availability, kind);
-    const std::string title = copy.has_value() ? copy->title : std::string();
-    const std::string reason = copy.has_value() ? copy->reason : std::string();
-    const std::string primary = copy.has_value() ? copy->primaryAction : "选择文件夹…";
-    const std::string secondary = copy.has_value() ? copy->secondaryAction : "重新扫描";
+    // bug#636/#638⑤：扫描中（availability 未定）不再谎称「未设置」——标题改口径，
+    // 正文给真实动作说明；扫描结束 availability 落定后本函数自然回常规空态。
+    const bool scanning = snapshot.scanning;
+    const auto copy =
+        presentation::emptyStateCopy(
+            scanning ? Availability::FolderUnconfigured : snapshot.availability,
+            kind);
+    const std::string title =
+        scanning ? std::string("正在扫描文件夹…")
+                  : (copy.has_value() ? copy->title : std::string());
+    const std::string reason =
+        scanning ? std::string("扫描完成后这里会显示播放状态与可播数量。")
+                  : (copy.has_value() ? copy->reason : std::string());
+    // bug#638②：扫描中重扫也无意义（同一轮在跑），未配置时更无目录可扫——两态都不接回调。
+    const bool rescanDead = scanning || snapshot.folderPath.empty();
+    const std::string primary =
+        copy.has_value() ? copy->primaryAction : "选择文件夹…";
+    const std::string secondary =
+        copy.has_value() ? copy->secondaryAction : "重新扫描";
 
     cardStack(ui, "wallpaper.card.empty", w, roundFs(kEmptyCardH), t, [&] {
         ui.rect("wallpaper.empty.icon")
@@ -564,22 +621,47 @@ void drawEmptyCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
             .color(t.colors.textTertiary)
             .build();
 
+        // bug#639①：空态隐藏了全部设置卡（模式/间隔/速度/音频），一句引导说清去向；
+        // 不动卡显隐 = 不违背「空态不画设置」的设计决策。
+        ui.text("wallpaper.empty.guide")
+            .position(textX, 114.0f)
+            .size(textW, roundFs(18.0f))
+            .text("配置好文件夹后就能调播放模式、轮换间隔、速度与音频。")
+            .fontSize(fs(12.0f))
+            .lineHeight(roundFs(18.0f))
+            .maxWidth(textW)
+            .overflow(core::TextOverflow::Ellipsis)
+            .clip()
+            .color(t.colors.textTertiary)
+            .build();
+
         ui_kit::ButtonOptions primaryOptions;
         if (actions.selectFolder) {
             const auto onSelect = actions.selectFolder;
             primaryOptions.onClick = [onSelect] { onSelect(); };
         }
         ui_kit::button(ui, "wallpaper.empty.primary", primary,
-                       ui_kit::ButtonLevel::Primary, textX, 120.0f, 128.0f,
+                       ui_kit::ButtonLevel::Primary, textX, 140.0f, 128.0f,
                        ui_kit::kButtonHeight, t, primaryOptions);
         ui_kit::ButtonOptions secondaryOptions;
-        if (actions.rescan) {
+        if (actions.rescan && !rescanDead) {
             const auto onRescan = actions.rescan;
             secondaryOptions.onClick = [onRescan] { onRescan(); };
         }
         ui_kit::button(ui, "wallpaper.empty.secondary", secondary,
-                       ui_kit::ButtonLevel::Secondary, textX + 136.0f, 120.0f,
+                       ui_kit::ButtonLevel::Secondary, textX + 136.0f, 140.0f,
                        96.0f, ui_kit::kButtonHeight, t, secondaryOptions);
+        // bug#638②：空态「重新扫描」无目录可扫 / 扫描中无意义——视觉 + 点击双断。
+        if (rescanDead) {
+            ui.rect("wallpaper.empty.secondary.disabled")
+                .position(textX + 136.0f, 140.0f)
+                .size(96.0f, ui_kit::kButtonHeight)
+                .color(eui::Color{t.colors.surface.r, t.colors.surface.g,
+                                  t.colors.surface.b, 0.55f})
+                .radius(8.0f)
+                .blockPointer()
+                .build();
+        }
     });
 }
 
@@ -901,7 +983,7 @@ void drawPlayPage(eui::Ui& ui, float contentW, const WallpaperSnapshot& snapshot
                   UiState& state) {
     const bool playing = snapshot.availability == Availability::Playing;
     if (playing) {
-        drawStatusCard(ui, contentW, snapshot, t, actions);
+        drawStatusCard(ui, contentW, snapshot, t, actions, state);
 
         const float colW = std::max(0.0f, (contentW - kCardGap) * 0.5f);
         const float pairH = roundFs(kPairCardH);
@@ -977,7 +1059,7 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
         cardTitle(ui, "wallpaper.card.folder.title", "壁纸文件夹", t, w);
 
         // 路径行：mono、省略；目录缺失追加「· 目录不见了」。不显示任何文件名。
-        const float selectW = 88.0f;
+        const float selectW = 112.0f;   // bug#639④：「选择文件夹…」比「选择…」宽，重算
         const float rescanW = 88.0f;
         // 「从花見导入…」只在该平台提供动作时建（Windows 没有这个来源目录）：
         // 不建 = 不占位，路径区宽度自然回退。
@@ -990,7 +1072,7 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
         const float pathW =
             std::max(0.0f, w - kCardPad - pathX - actionsW - 16.0f);
         std::string pathText = configured ? snapshot.folderPath
-                                          : std::string("尚未选择文件夹");
+                                          : std::string("还没有设置壁纸文件夹");
         if (configured && missing) pathText += " · 目录不见了";
         ui.text("wallpaper.folder.icon")
             .position(kCardPad, 64.0f)
@@ -1016,6 +1098,8 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
         path.build();
 
         const float selectX = w - kCardPad - actionsW;
+        // bug#638②：未配置目录时「重新扫描」无目录可扫 = 死按钮，直接不接回调；
+        // 「选择文件夹…」恒可用。扫描中同理（原逻辑已禁）。
         ui_kit::ButtonOptions selectOptions;
         ui_kit::ButtonOptions rescanOptions;
         if (!scanning) {
@@ -1023,12 +1107,13 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                 const auto onSelect = actions.selectFolder;
                 selectOptions.onClick = [onSelect] { onSelect(); };
             }
-            if (actions.rescan) {
+            if (actions.rescan && configured) {
                 const auto onRescan = actions.rescan;
                 rescanOptions.onClick = [onRescan] { onRescan(); };
             }
         }
-        ui_kit::button(ui, "wallpaper.folder.select", "选择…",
+        // bug#639④：动词与空态卡统一为「选择文件夹…」（同一动作两个标签是口径漂移）。
+        ui_kit::button(ui, "wallpaper.folder.select", "选择文件夹…",
                        ui_kit::ButtonLevel::Secondary, selectX, 54.0f,
                        selectW, ui_kit::kButtonHeight, t, selectOptions);
         ui_kit::button(ui, "wallpaper.folder.rescan", "重新扫描",
@@ -1036,8 +1121,8 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                        54.0f, rescanW, ui_kit::kButtonHeight, t, rescanOptions);
         if (hasImport) {
             ui_kit::ButtonOptions importOptions;
-            // 导入进行中禁用（防重入）；扫描中同样禁（扫描与导入会抢同一目录）。
-            if (!scanning && !snapshot.importing) {
+            // 导入进行中 / 扫描中（抢同一目录）/ 未配置文件夹（导不进去）都禁。
+            if (!scanning && !snapshot.importing && configured) {
                 const auto onImport = actions.importVideos;
                 importOptions.onClick = [onImport] { onImport(); };
             }
@@ -1046,8 +1131,9 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                            selectX + selectW + 8.0f + rescanW + 8.0f, 54.0f,
                            importW, ui_kit::kButtonHeight, t, importOptions);
         }
+        // bug#638②/③④：失效钮必须视觉 + 点击双断——未配置时「重新扫描」无目录可扫、
+        // 「从花見导入…」无目标目录；扫描中三者同禁。遮罩盖住即 blockPointer。
         if (scanning) {
-            // 扫描中按钮禁用（视觉 + 无回调）；统计暂时隐藏。
             ui.rect("wallpaper.folder.select.disabled")
                 .position(selectX, 54.0f)
                 .size(selectW, ui_kit::kButtonHeight)
@@ -1064,6 +1150,36 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                 .radius(8.0f)
                 .blockPointer()
                 .build();
+            if (hasImport) {
+                ui.rect("wallpaper.folder.import.disabled")
+                    .position(selectX + selectW + 8.0f + rescanW + 8.0f, 54.0f)
+                    .size(importW, ui_kit::kButtonHeight)
+                    .color(eui::Color{t.colors.surface.r, t.colors.surface.g,
+                                      t.colors.surface.b, 0.55f})
+                    .radius(8.0f)
+                    .blockPointer()
+                    .build();
+            }
+        } else if (!configured) {
+            // 未配置：重扫无目录可扫、导入无目标目录（选择仍可用）。
+            ui.rect("wallpaper.folder.rescan.disabled")
+                .position(selectX + selectW + 8.0f, 54.0f)
+                .size(rescanW, ui_kit::kButtonHeight)
+                .color(eui::Color{t.colors.surface.r, t.colors.surface.g,
+                                  t.colors.surface.b, 0.55f})
+                .radius(8.0f)
+                .blockPointer()
+                .build();
+            if (hasImport) {
+                ui.rect("wallpaper.folder.import.disabled")
+                    .position(selectX + selectW + 8.0f + rescanW + 8.0f, 54.0f)
+                    .size(importW, ui_kit::kButtonHeight)
+                    .color(eui::Color{t.colors.surface.r, t.colors.surface.g,
+                                      t.colors.surface.b, 0.55f})
+                    .radius(8.0f)
+                    .blockPointer()
+                    .build();
+            }
         }
 
         const bool showStats = configured && !missing && !scanning;
@@ -1135,6 +1251,18 @@ void drawFolderCard(eui::Ui& ui, float w, const WallpaperSnapshot& snapshot,
                                    std::to_string(snapshot.imageFiltered), "低于档位",
                                    t, false);
             }
+        }
+        // bug#637：撞入口上限的截断必须如实标注（y=128 不与统计行/摘要行重叠）。
+        if (snapshot.hitEntryCap) {
+            ui.text("wallpaper.folder.stat.capnote")
+                .position(kCardPad, 128.0f)
+                .size(std::max(0.0f, w - kCardPad * 2.0f), roundFs(18.0f))
+                .text("已达扫描上限，仅统计前 " +
+                       std::to_string(kLibraryEntryCap) + " 项")
+                .fontSize(fs(12.0f))
+                .lineHeight(roundFs(18.0f))
+                .color(t.colors.warningText)
+                .build();
         }
 
         // 最近一次导入的读数：一行等宽字，长路径/长文案省略不换行。
@@ -1246,9 +1374,9 @@ void drawLibraryPage(eui::Ui& ui, float contentW,
     }
     ui.text("wallpaper.library.footer")
         .size(contentW, roundFs(kFooterH))
-        // 不写 mpv 版本号：mpv.exe 不进 git、正式打包在 P6，写死版本是未经证实的
-        // 对外宣称（用户机器版本可变；审计 F5）。
-        .text("壁纸引擎 mpv · GPL v2 · 设置即时生效")
+        // bug#638①：引擎名按平台取真值（macOS = AVFoundation，无 mpv / 无 GPL 负担）。
+        // 仍不写版本号：mpv.exe 不进 git、写死版本是未经证实的对外宣称。
+        .text(engineFooter())
         .fontSize(fs(12.0f))
         .lineHeight(roundFs(20.0f))
         .horizontalAlign(eui::HorizontalAlign::Center)
@@ -1262,7 +1390,8 @@ void drawHeader(eui::Ui& ui, float contentW, WallpaperKind kind,
         ui.text("wallpaper.title")
             .position(0.0f, 0.0f)
             .size(std::max(0.0f, contentW - 136.0f), ui_kit::kHeaderH)
-            .text("壁纸")
+            // bug#639③：页头与侧栏/注册表同源（app_registry.h:48「动态壁纸」），只改本层。
+            .text("动态壁纸")
             .fontSize(t.sizes.fontSizeTitle)
             .lineHeight(ui_kit::kHeaderH)
             .fontWeight(600)  // need219 §2.1：页头标题两档制 600（原 700 越档）
@@ -1400,6 +1529,50 @@ void drawFdaAlertDialog(eui::Ui& ui, const eui::Screen& screen, const Tokens& t,
     });
 }
 
+// bug#635：删除确认弹窗（need356 服务链的 UI 落点）。状态卡「删除」只开此窗，
+// 主钮才经 actions.deleteCurrent → service.requestDeleteCurrent（异步删除；结果回执
+// 走服务既定 deleteResultHandler_ 通道 = 装配层注入的应用级 toast，本层不自造）。
+void drawDeleteConfirmDialog(eui::Ui& ui, const eui::Screen& screen,
+                             const Tokens& t, const WallpaperSnapshot& snapshot,
+                             const UiActions& actions, UiState& state) {
+    const auto themeTokens = ::core::theme::componentTokensWeChat(t);
+    ui_kit::DialogShellSpec shell;
+    shell.id = "wallpaper.dialog.delete.confirm";
+    shell.width = ui_kit::DialogWidth::Standard;
+    shell.height = 220.0f;
+    shell.open = state.deleteConfirmOpen;
+    shell.title = "把当前素材移到废纸篓？";
+    shell.dangerConfirm = true;
+    // 值捕获 actions（bug275 生命周期）：点击帧晚于 compose 帧，禁引用捕获。
+    // bug#635：确认 = 关窗 + 经 actions.deleteCurrent 走服务链（need356 requestDeleteCurrent）。
+    // deleteConfirmOpen 是 UiState 成员（模块实例持有、跨帧存活），值捕获安全。
+    const auto onConfirm = actions.deleteCurrent;
+    shell.cancel = {"取消", [&state] { state.deleteConfirmOpen = false; }};
+    shell.confirm = {"移到废纸篓", [onConfirm, &state] {
+                         state.deleteConfirmOpen = false;
+                         if (onConfirm) onConfirm();
+                     }};
+    shell.onOpenChange = [&state](bool v) {
+        if (!v) state.deleteConfirmOpen = false;
+    };
+    ui_kit::drawDialogShell(ui, screen, shell, t, themeTokens,
+                            [&](const ui_kit::DialogContentArea& area) {
+        ui.text("wallpaper.dialog.delete.confirm.body")
+            .position(area.x, area.y)
+            .size(area.w, area.h)
+            .wrap()
+            .maxWidth(area.w)
+            .text(snapshot.currentItemFileName.empty()
+                      ? std::string("删除后会自动播放下一个。")
+                      : ("「" + snapshot.currentItemFileName +
+                         "」会移到系统废纸篓，之后可从废纸篓恢复。删除后会自动播放下一个。"))
+            .fontSize(t.sizes.fontSizeBody - 1.0f)
+            .lineHeight(22.0f)
+            .color(t.colors.textSecondary)
+            .build();
+    });
+}
+
 } // namespace
 
 void composeWallpaperUi(eui::Ui& ui, const eui::Screen& screen,
@@ -1463,8 +1636,10 @@ void composeWallpaperUi(eui::Ui& ui, const eui::Screen& screen,
 
     // 花見无权限弹窗：页面级常驻节点（关闭态也构建，与 todo 弹窗同范式）。
     drawImportNoAccessDialog(ui, screen, t, snapshot, actions, state);
-    // debt#276：FDA 授权失效引导（命中才建，提示一次后服务清位即不再出现）。
+    // bug#634：FDA 授权失效引导（命中才建，提示一次后服务清位即不再出现）。
     drawFdaAlertDialog(ui, screen, t, snapshot, actions);
+    // bug#635：删除确认（会话内开合；点确认才走服务链）。
+    drawDeleteConfirmDialog(ui, screen, t, snapshot, actions, state);
 }
 
 } // namespace module::wallpaper

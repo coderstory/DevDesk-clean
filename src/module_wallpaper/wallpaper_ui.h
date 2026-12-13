@@ -5,7 +5,7 @@
 //   - 文案只消费快照里的 statusTitle/statusSubtitle/modeLabel/countdownLabel 与
 //     presentation::*（空态/模式/间隔/速度/音量/让路原因），不在此拼状态文案；
 //     模式说明、卡片标题、空态支持格式行属于界面固定文案。
-//   - 不显示文件名；不出现删除/维护/转码/队列入口。
+//   - 不显示文件名（删除确认弹窗除外：need356 既有口径）；不出现维护/转码/队列入口。
 //   - 卡片表面 = ui_kit::cardFrame：1px 边框 + 圆角 12 的 0.92 半透表面
 //    （非玻璃混合层）；只使用现有组件与主题 token。
 #pragma once
@@ -41,9 +41,12 @@ struct UiActions {
     // 打开 macOS「完全磁盘访问」设置面板（无权限弹窗按钮；平台缝经装配层注入，
     // 本层不碰 platform）。空 = 无动作。
     std::function<void()> openPrivacySettings;
-    // debt#276：清「FDA 授权失效」提示可见位（关弹窗/点按钮后调用；服务侧闸已
-    // 消耗，本进程启动内不再重弹）。
+    // bug#634：清「FDA 授权失效」提示可见位（关弹窗/点按钮后调用；服务侧闸已
+    // 消耗，本进程内不再重弹）。
     std::function<void()> dismissFdaAlert;
+    // bug#635：删除当前素材（need356 F-03 服务链）——确认主钮才调；异步结果经
+    // deleteResultHandler_ 走既有应用级 toast（装配层注入），本层不自造回执通道。
+    std::function<void()> deleteCurrent;
     std::function<void()> togglePause;
     std::function<void()> next;
 };
@@ -60,6 +63,8 @@ struct UiState {
     float scrollOffset = 0.0f;    // 折叠展开后可滚动；会话内保留位置
     // 花見无权限弹窗已关闭（驻留）：关一次不再自动弹，新一轮导入重新武装。
     bool importNoAccessDismissed = false;
+    // bug#635：删除确认弹窗开合（会话内；破坏性操作防误触）。
+    bool deleteConfirmOpen = false;
 };
 
 // 组装整页。节点 id 契约见 .cpp 文件头。

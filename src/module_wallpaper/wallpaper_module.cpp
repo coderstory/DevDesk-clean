@@ -68,14 +68,21 @@ void WallpaperModule::compose(eui::Ui& ui, const eui::Screen& screen) {
     actions.rescan = [this] { service_.rescan(); };
     // 「从花見导入…」只在该平台提供（macOS）；不提供时留空 → UI 不建按钮。
     if (WallpaperService::hanamiImportAvailable()) {
-        actions.importVideos = [this] { service_.importFromHanami(); };
+        // bug#634：点导入才探 FDA（探测移到动作入口，未用花見的用户首屏不再被拦）。
+        actions.importVideos = [this] {
+            service_.checkFdaAlert();
+            service_.importFromHanami();
+        };
         // 无权限弹窗的「打开系统设置」：平台缝内实现（std::system open 面板），
         // 用户点击才执行，禁自动打开。
         actions.openPrivacySettings = [] { importer::openFullDiskAccessSettings(); };
     }
-    // debt#276：FDA 授权失效引导的关闭出口（平台无关——探测在服务内按平台实现，
+    // bug#634：FDA 授权失效引导的关闭出口（平台无关——探测在服务内按平台实现，
     // 非 macOS stub 恒 false，快照永不置位，挂空操作无害）。
     actions.dismissFdaAlert = [this] { service_.dismissFdaAlert(); };
+    // bug#635：确认主钮才走服务链（need356 requestDeleteCurrent；异步结果经既有
+    // deleteResultHandler_ 通道回执，本层不自造）。「删除」按钮只开 UiState 确认窗。
+    actions.deleteCurrent = [this] { service_.requestDeleteCurrent(); };
     actions.togglePause = [this] { service_.toggleManualPause(); };
     actions.next = [this] { service_.next(); };
 

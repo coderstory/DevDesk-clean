@@ -85,6 +85,7 @@ void WallpaperService::start() {
         snapshot_.manualPaused = false;
         snapshot_.systemHolds = 0;
         snapshot_.scanning = false;
+        snapshot_.hitEntryCap = false;
         // 重新启用模块 = 从干净运行时态开始：计数/让路锚点不跨 start-stop 残留。
         snapshot_.availability = Availability::FolderUnconfigured;
         snapshot_.videoCount = 0;
@@ -92,15 +93,10 @@ void WallpaperService::start() {
         snapshot_.imagePassing = 0;
         snapshot_.imageFiltered = 0;
         arbiter_ = HoldArbiter{};
-        yieldPollCounter_ = 0;  // 电池分频不跨 start-stop 残留
-        // debt#276：每次启动探一次 FDA 依赖路径（覆盖安装换二进制后 TCC 旧授权条目
-        // 失效）。闸保证每次启动最多提示一次；探测为假不消耗闸（真失效那次照常提示）。
-        // 探测在 start 内、mu_ 内跑：只枚举一个目录（微秒级），不建线程。
-        snapshot_.fdaAlert = false;  // start-stop 重入时不残留旧提示位
-        {
-            const bool broken = fdaProbe_ ? fdaProbe_() : false;
-            if (fdaAlertGate_.promptFor(broken)) snapshot_.fdaAlert = true;
-        }
+        errorStreak_ = 0;  // 失败计数不跨 start-stop 残留
+        // bug#634：FDA 探测从启动期移到「从花見导入…」动作入口（checkFdaAlert）——
+        // 未用花見的用户不该被无关的权限警告拦在首屏。start-stop 重入仍清残留提示位。
+        snapshot_.fdaAlert = false;
 
         rotation_.setMode(settings_.mode);
         rotation_.setIntervalSec(settings_.rotationIntervalSec, nowLocked());
@@ -431,7 +427,7 @@ void WallpaperService::next() {
     if (!started_ || snapshot_.availability != Availability::Playing) return;
     const RotationClock::time_point now = nowLocked();
     const std::optional<std::string> path = rotation_.advanceNow(now);
-    if (path.has_value()) loadItemLocked(*path, now);
+    if (path.has_value()) loadItemLocked(*path, now, LoadOrigin::ManualOrDelete);
 }
 
 // ---------------- 删除当前素材（need356 F-03~F-06）----------------
@@ -679,7 +675,13 @@ void WallpaperService::requestDeleteCurrent() {
     }
 }
 
-
+// bug#634：FDA 探测改在导入动作入口——未用花見的用户首屏不再被权限警告拦。
+// 闸每进程最多放行一次；探测为假不消耗令牌（真失效那次照常提示）。
+void WallpaperService::checkFdaAlert() {
+    std::lock_guard<std::mutex> lock(mu_);
+    const bool broken = fdaProbe_ ? fdaProbe_() : false;
+    if (fdaAlertGate_.promptFor(broken)) snapshot_.fdaAlert = true;
+}
 
 bool WallpaperService::hanamiImportAvailable() {
     // 能力查询走平台缝（importer_macos 真 / importer_stub false），业务层零平台宏。
@@ -1117,6 +1119,8 @@ void WallpaperService::applyVideoScanLocked(const VideoScanResult& video,
                                             const ImageScanResult& images) {
     snapshot_.videoCount = static_cast<int>(video.files.size());
     snapshot_.poolImageCount = static_cast<int>(images.files.size());
+    // bug#637：截断位只取「本轮是否撞到上限」，任一段命中即整轮如实标注。
+    snapshot_.hitEntryCap = video.hitEntryCap || images.hitEntryCap;
     snapshot_.scanning = false;
     scanningGeneration_ = 0;
     snapshot_.availability =
@@ -1146,6 +1150,7 @@ void WallpaperService::applyImageScanLocked(const ImageScanResult& result) {
     snapshot_.imageFiltered = result.filtered;
     snapshot_.poolImageCount = result.total;
     snapshot_.scanning = false;
+    snapshot_.hitEntryCap = result.hitEntryCap;
     scanningGeneration_ = 0;
     snapshot_.availability = evaluateAvailability(true, result.status, result.passing);
     if (snapshot_.availability != Availability::Playing) {
@@ -1199,9 +1204,15 @@ void WallpaperService::stopPlaybackLocked() {
 }
 
 void WallpaperService::loadItemLocked(const std::string& path,
-                                      RotationClock::time_point now) {
-    // 换片后旧锚点失效；先置暂停态再装载，避免真播放器装载后闪现播放。
+                                      RotationClock::time_point now,
+                                      LoadOrigin origin) {
+    // 新片可能可用即清零连续失败计数与错误行（bug#633）：错误行只表达当前态，
+    // 好项装载成功时红行不得常驻。
     arbiter_.invalidateResumeAnchor();
+    if (origin != LoadOrigin::RetryAfterError) {
+        errorStreak_ = 0;
+        snapshot_.playbackError.clear();
+    }
     const bool held = arbiter_.held();
     // 契约：图片项同样走 loadfile（spawn 已全局 --image-display-duration=inf，
     // 常驻由 mpv 保证，换片只由轮换驱动）；position/seek/续播仅对视频项有意义。
@@ -1242,6 +1253,7 @@ void WallpaperService::ensurePlayerStartedLocked() {
     playerRunning_ = true;
 }
 
+
 void WallpaperService::pollPlayerErrorLocked() {
     std::string error;
     {
@@ -1249,7 +1261,20 @@ void WallpaperService::pollPlayerErrorLocked() {
         if (player_ == nullptr || !player_->takeError(&error)) return;
     }
     snapshot_.playbackError = error;
-    LOG_WARN("壁纸播放错误: " + error);
+    // bug#633：多项池坏项超过池大小仍在原地打转时停推进——计数封顶后只留一次告警
+    //（错误行已可见），不再每拍「取错→推进→装载」空烧 CPU 与日志。
+    ++errorStreak_;
+    const int poolSize = static_cast<int>(rotation_.itemCount());
+    if (errorStreak_ > poolSize) return;
+    // 单项池封顶后用户仍可能按「下一个」（装同一条坏文件）：照样告警，与多项池区分。
+    // 坏项不能卡死轮换：可播态且池内多于一项时推进到下一项并装载。单项池不推进
+    // （重复装载同一条会每 250ms 重试同一坏文件）；错误行已留给 UI 复现原因。
+    if (started_ && snapshot_.availability == Availability::Playing &&
+        rotation_.itemCount() > 1) {
+        const RotationClock::time_point now = nowLocked();
+        const std::optional<std::string> next = rotation_.advanceNow(now);
+        if (next.has_value()) loadItemLocked(*next, now, LoadOrigin::RetryAfterError);
+    }
 }
 
 void WallpaperService::saveResumeLocked() {

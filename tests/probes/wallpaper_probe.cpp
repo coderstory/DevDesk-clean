@@ -422,8 +422,8 @@ int main(int argc, char* argv[]) {
           "§2 开启：导航后当前页应为壁纸");
     const auto* wallpaperTitle = ui->find("wallpaper.title");
     const auto* wallpaperTabs = ui->find("wallpaper.tabs");
-    check(wallpaperTitle != nullptr && wallpaperTitle->text == "壁纸",
-          "§2 空态：页面标题「壁纸」应渲染");
+    check(wallpaperTitle != nullptr && wallpaperTitle->text == "动态壁纸",
+          "§2 空态：页面标题「动态壁纸」应渲染");
     check(wallpaperTabs != nullptr, "§2 空态：播放/片库 Tab 应渲染");
     check(ui->find("wallpaper.card.empty") != nullptr,
           "§2 空态：未配置目录时应渲染空态卡");

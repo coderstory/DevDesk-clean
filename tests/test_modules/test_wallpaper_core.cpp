@@ -26,11 +26,14 @@
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
+#include <cstdint>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -138,6 +141,55 @@ std::string loadedPath(const wp::NullPlayerBackend& player) {
     }
     return {};
 }
+
+// 可注入播放错误的假播放器（bug#633）：只记 load 次数并持有单槽错误——takeError
+// 取走后清空，与服务生产链（每拍 poll 一次）同语义。NullPlayerBackend 是 final，
+// 故直接实现 PlayerBackend。
+class ErroringPlayer final : public wp::PlayerBackend {
+public:
+    void start(std::uintptr_t) override {}
+    void load(const std::string& path) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        loads_.push_back(path);
+    }
+    void pause(bool) override {}
+    void seek(float) override {}
+    void setRate(float) override {}
+    void setVolume(float) override {}
+    void setMute(bool) override {}
+    void stop() override {}
+    float positionSec() const override { return 0.0f; }
+    bool takeError(std::string* error) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!error_.has_value()) return false;
+        if (error != nullptr) *error = *error_;
+        error_.reset();
+        return true;
+    }
+
+    void failNext(const std::string& message) {
+        std::lock_guard<std::mutex> lock(mu_);
+        error_ = message;
+    }
+    void clearLoads() {
+        std::lock_guard<std::mutex> lock(mu_);
+        loads_.clear();
+    }
+    int loadCount() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        return static_cast<int>(loads_.size());
+    }
+    std::string lastLoadedName() const {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (loads_.empty()) return {};
+        return fs::path(loads_.back()).filename().string();
+    }
+
+private:
+    mutable std::mutex mu_;
+    std::vector<std::string> loads_;
+    std::optional<std::string> error_;
+};
 
 // 假让路 watcher：事件通道手动点火（模拟 WTS 回调），轮询通道读原子开关
 //（模拟 GetSystemPowerStatus / EnumWindows 的瞬时状态）。
@@ -1180,9 +1232,153 @@ REGISTER_TEST(wallpaper_core_service_next_guard,
     return true;
 })
 
-// 防：图片不进 Video 轮换池 / 混合池首条与副题按池构成错乱 / 空视频纯图片目录被判
-// 0 可播 / 图片项仍走视频 position/seek 语义（锚点会对静图 seek）。定时到点自动换片
-// 的端到端实证在 wallpaper_image_rotation_probe（本用例只锁纯逻辑与服务接线）。
+// 防（bug#633）：播放器后台报错后 UI 无任何提示且损坏项卡死轮换——状态卡要能读到
+// playbackError，且池内多于一项时服务须推进到下一项（单项池不推进，避免每拍重试坏文件）。
+REGISTER_TEST(wallpaper_core_service_playback_error_surfaces_and_advances,
+              "wallpaper core: 播放错误写快照并在多项池推进下一项（单项不重试）", {
+    test_support::TempDir dir("wallpaper_service_error");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    fs::create_directories(videoRoot);
+
+    auto player = std::make_unique<ErroringPlayer>();
+    ErroringPlayer* playerRaw = player.get();
+    // 0 = 两项；1 = 单项（验证单项池不因错误反复重试）。
+    std::atomic<int> scanMode{0};
+
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setVideoScannerForTest([&videoRoot, &scanMode](const std::string&) {
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(videoRoot / "a.mp4").string()};
+        if (scanMode.load() == 0) {
+            result.files.push_back((videoRoot / "b.mp4").string());
+        }
+        return result;
+    });
+    service.setPlayerForTest(std::move(player));
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder 失败: " + error);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+    const std::string firstLoaded = playerRaw->lastLoadedName();
+
+    // ① 多项池：注入一次错误 → 快照出现错误文本 + 轮换推进到另一项并发出 load。
+    playerRaw->clearLoads();
+    playerRaw->failNext("解码失败: 文件已损坏");
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.playbackError.empty();
+    });
+    DOCTEST_CHECK_EQ(snapshot.playbackError, std::string("解码失败: 文件已损坏"));
+    DOCTEST_CHECK_EQ(playerRaw->loadCount(), 1);
+    DOCTEST_CHECK_NE(firstLoaded, playerRaw->lastLoadedName());  // 不是重复装载同一条坏文件
+
+    // ② 单项池：缩到一项后注入错误，服务不得反复重试同一文件（零 load）。
+    scanMode.store(1);
+    service.rescan();
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+    playerRaw->clearLoads();
+    playerRaw->failNext("解码失败: 仅剩一项");
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return s.playbackError == "解码失败: 仅剩一项";
+    });
+    DOCTEST_CHECK_EQ(snapshot.playbackError, std::string("解码失败: 仅剩一项"));
+    DOCTEST_CHECK_EQ(playerRaw->loadCount(), 0);
+
+    service.stop();
+    return true;
+})
+
+// 防（bug#633 P1）：多项池全坏时错误轮询每拍「取错→推进→装载」无限循环——
+// 连续失败达到池大小后须停推进、不再产生 load 与告警；好项出现即清零计数，用户手动「下一个」不受上限约束。
+REGISTER_TEST(wallpaper_multipool_all_bad_backoff,
+              "wallpaper core: 多项池全坏达池大小停推进，好项清零且手动下一个不卡", {
+    test_support::TempDir dir("wallpaper_multipool_bad");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    fs::create_directories(videoRoot);
+
+    auto player = std::make_unique<ErroringPlayer>();
+    ErroringPlayer* playerRaw = player.get();
+    // 始终两项（坏池）：循环清单使每次推进都能换到另一条路径，真出现无上限打转。
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setVideoScannerForTest([&videoRoot](const std::string&) {
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(videoRoot / "a.mp4").string(), (videoRoot / "b.mp4").string()};
+        return result;
+    });
+    service.setImageScannerForTest([](const std::string&, int) {
+        return wp::ImageScanResult{};
+    });
+    service.setPlayerForTest(std::move(player));
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder 失败: " + error);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_REQUIRE(snapshot.availability == wp::Availability::Playing);
+    DOCTEST_CHECK_EQ(snapshot.poolCount, 2);
+
+    // 前 2 次错误各推进一次，第 3 次封顶（多项池 itemCount=2）。
+    playerRaw->clearLoads();
+    for (int round = 0; round < 2; ++round) {
+        playerRaw->failNext("解码失败: 坏项 " + std::to_string(round));
+        snapshot = waitForSnapshot(service, [&](const wp::WallpaperSnapshot& s) {
+            return s.playbackError == "解码失败: 坏项 " + std::to_string(round);
+        });
+        DOCTEST_CHECK_EQ(snapshot.playbackError,
+                         "解码失败: 坏项 " + std::to_string(round));
+    }
+    const int loadsAtCap = playerRaw->loadCount();
+    DOCTEST_CHECK_EQ(loadsAtCap, 2);  // 恰好两次错误推进后封顶
+
+    // 封顶时停在推进链末次装载的项（清零前取，供手动出口对照）。
+    const std::string frozenName = playerRaw->lastLoadedName();
+    DOCTEST_CHECK_FALSE(frozenName.empty());
+
+    // 封顶后：再灌错误只刷新错误行，不再推进/装载（load 数与末次路径都不动）。
+    std::this_thread::sleep_for(std::chrono::milliseconds(1200));  // 跨多拍 tick
+    playerRaw->clearLoads();
+    playerRaw->failNext("解码失败: 已封顶");
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return s.playbackError == "解码失败: 已封顶";
+    });
+    DOCTEST_CHECK_EQ(snapshot.playbackError, std::string("解码失败: 已封顶"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1000));  // 多拍 tick 兜底
+    DOCTEST_CHECK_EQ(playerRaw->loadCount(), 0);                   // 无新装载
+
+    // 手动出口不被上限卡死：不依赖自动推进也能换片。
+    service.next();
+    const std::string manualName = playerRaw->lastLoadedName();
+    DOCTEST_CHECK_NE(manualName, frozenName);
+    DOCTEST_CHECK_EQ(playerRaw->loadCount(), 1);
+
+    // 好项清零：此后坏项可重新逐条推进（上限是「连续失败」，不是终身锁）。
+    playerRaw->clearLoads();
+    playerRaw->failNext("解码失败: 清零后首错");
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return s.playbackError == "解码失败: 清零后首错";
+    });
+    DOCTEST_CHECK_EQ(snapshot.playbackError, std::string("解码失败: 清零后首错"));
+    DOCTEST_CHECK_EQ(playerRaw->loadCount(), 1);
+    service.stop();
+    return true;
+})
+
 REGISTER_TEST(wallpaper_core_service_mixed_pool,
               "wallpaper core: service 混合池/纯图片目录可轮换/图片态 position=0 与 seek no-op", {
     test_support::TempDir dir("wallpaper_service_mixed");
@@ -1711,7 +1907,7 @@ REGISTER_TEST(wallpaper_core_fda_alert_gate,
 })
 
 REGISTER_TEST(wallpaper_core_service_fda_alert_once,
-              "wallpaper core: 服务启动探测 FDA 失效只置一次提示位并可 dismiss", {
+              "wallpaper core: FDA 失效提示只在导入动作探测且命中一次（启动不探/可 dismiss）", {
     test_support::TempDir dir("wallpaper_fda_alert");
     const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
 
@@ -1719,25 +1915,28 @@ REGISTER_TEST(wallpaper_core_service_fda_alert_once,
     wp::WallpaperService service;
     service.setSettingsPathForTest(settingsPath.string());
     service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
-    // 注入恒「失效」探测（不碰真实 TCC；探测只应在 start 内跑一次）。
+    // 注入恒「失效」探测（不碰真实 TCC）。
     service.setFdaProbeForTest([&probeCalls] {
         ++probeCalls;
         return true;
     });
 
     service.start();
-    DOCTEST_CHECK_EQ(probeCalls, 1);
-    DOCTEST_CHECK(service.snapshot().fdaAlert);  // 命中即置提示位
+    DOCTEST_CHECK_EQ(probeCalls, 0);  // bug#634：启动期不再探（首屏不被权限警告拦）
+    DOCTEST_CHECK_FALSE(service.snapshot().fdaAlert);
 
-    // dismiss 清可见位；再取快照不应回弹（闸已消耗，不重新置位）。
+    // 点「从花見导入…」才探并命中置位（闸消耗一次）。
+    service.checkFdaAlert();
+    DOCTEST_CHECK_EQ(probeCalls, 1);
+    DOCTEST_CHECK(service.snapshot().fdaAlert);
+    service.checkFdaAlert();
+    DOCTEST_CHECK_EQ(probeCalls, 2);
+    DOCTEST_CHECK(service.snapshot().fdaAlert);
+
+    // dismiss 清可见位；闸已消耗——同进程内再点导入也不再弹。
     service.dismissFdaAlert();
     DOCTEST_CHECK_FALSE(service.snapshot().fdaAlert);
-    DOCTEST_CHECK_EQ(probeCalls, 1);  // 取快照/清位都不重探
-
-    // stop→start 属同进程新一次启动：闸未重置不再置位（仍只提示一次）。
-    service.stop();
-    service.start();
-    DOCTEST_CHECK(probeCalls >= 1);
+    service.checkFdaAlert();
     DOCTEST_CHECK_FALSE(service.snapshot().fdaAlert);
     service.stop();
 
@@ -1747,6 +1946,7 @@ REGISTER_TEST(wallpaper_core_service_fda_alert_once,
     clean.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
     clean.setFdaProbeForTest([] { return false; });
     clean.start();
+    clean.checkFdaAlert();
     DOCTEST_CHECK_FALSE(clean.snapshot().fdaAlert);
     clean.stop();
     return true;
@@ -2156,6 +2356,58 @@ REGISTER_TEST(wallpaper_core_service_scan_normal_and_exception_recovery,
     DOCTEST_CHECK_FALSE(snapshot.scanning);
     DOCTEST_CHECK_EQ(snapshot.imagePassing, 2);
     DOCTEST_CHECK(imageCalls.load() > callsBeforeRecover);
+    service.stop();
+    return true;
+})
+
+// 防（bug#637）：扫描撞 kLibraryEntryCap 被静默截断——快照必须落 hitEntryCap，
+// UI 才有口径如实标注「仅统计前 N 项」；漏字段时统计就是失实数字。
+REGISTER_TEST(wallpaper_core_service_scan_hit_entry_cap,
+              "wallpaper core: bug#637 扫描撞入口上限落 hitEntryCap（视频/图片来源都覆盖）", {
+    test_support::TempDir dir("wallpaper_scan_cap");
+    const fs::path settingsPath = dir.path / "wallpaper" / "settings.json";
+    const fs::path videoRoot = dir.path / "videos";
+    const fs::path imageRoot = dir.path / "images";
+    fs::create_directories(videoRoot);
+    fs::create_directories(imageRoot);
+
+    wp::WallpaperService service;
+    service.setSettingsPathForTest(settingsPath.string());
+    service.setPlayerForTest(std::make_unique<wp::NullPlayerBackend>());
+    // 混合池：视频段未撞、图片段撞 → 整轮必须标注。
+    service.setVideoScannerForTest([](const std::string& folder) {
+        wp::VideoScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(fs::path(folder) / "v.mp4").make_preferred().string()};
+        return result;
+    });
+    service.setImageScannerForTest([](const std::string& folder, int) {
+        wp::ImageScanResult result;
+        result.status = wp::LibraryScanStatus::Ok;
+        result.files = {(fs::path(folder) / "i.jpg").make_preferred().string()};
+        result.total = 1;
+        result.passing = 1;
+        result.hitEntryCap = true;
+        return result;
+    });
+
+    service.start();
+    std::string error;
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(videoRoot.string(), &error),
+                            "selectFolder 失败: " + error);
+    wp::WallpaperSnapshot snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_CHECK(snapshot.hitEntryCap);
+
+    // 图片来源同字段。
+    service.setKind(wp::WallpaperKind::Image);
+    DOCTEST_REQUIRE_MESSAGE(service.selectFolder(imageRoot.string(), &error),
+                            "图片 selectFolder 失败: " + error);
+    snapshot = waitForSnapshot(service, [](const wp::WallpaperSnapshot& s) {
+        return !s.scanning && s.availability == wp::Availability::Playing;
+    });
+    DOCTEST_CHECK(snapshot.hitEntryCap);
     service.stop();
     return true;
 })

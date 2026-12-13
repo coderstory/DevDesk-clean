@@ -91,10 +91,14 @@ struct WallpaperSnapshot {
     std::string importSummary;
     // 最近一次导入因花見目录无权限被拒（TCC）：UI 据此弹「打开系统设置」弹窗。
     bool importNoAccess = false;
-    // ── 纯追加字段（debt#276 完全磁盘访问授权失效提示）──
-    // 本次启动探测判定 FDA 对当前二进制失效（ad-hoc 签名覆盖安装后旧授权条目失效）。
-    // 只在启动/probe 一次命中时置真，UI 弹一次引导后经 dismissFdaAlert() 清零。
+    // ── 纯追加字段（bug#634 完全磁盘访问授权失效提示）──
+    // 「从花見导入…」发起时探测判定 FDA 对当前二进制失效（ad-hoc 签名覆盖安装后旧
+    // 授权条目失效）。只在命中且闸放行时置真，UI 弹一次引导后经 dismissFdaAlert() 清零。
     bool fdaAlert = false;
+    // ── 纯追加字段（bug#637 扫描入口上限）──
+    // 最近一轮扫描撞 kLibraryEntryCap 被静默截断：UI 统计行须如实标注，
+    // 不得让用户以为「目录里就这么多」。
+    bool hitEntryCap = false;
 };
 
 class WallpaperService {
@@ -137,9 +141,13 @@ public:
     void importFromHanami();
     // 平台是否提供「从花見导入」（macOS 装配为 true；其它平台 false）。
     static bool hanamiImportAvailable();
-    // debt#276：用户关掉 FDA 失效提示（UI 出口）。只清可见位，不重新武装闸
-    //（同一进程启动内不再弹；下次 start/进程重启才重探）。
+    // bug#634：用户关掉 FDA 失效提示（UI 出口）。只清可见位，不重新武装闸
+    //（同一进程内不再弹）。探测已改为「从花見导入…」发起时才做（checkFdaAlert），
+    // 本函数语义不变。
     void dismissFdaAlert();
+    // bug#634：用户发起「从花見导入…」时探一次 FDA 依赖路径——命中才提示（闸每进程
+    // 最多放行一次）。放在动作入口而非启动期：未用花見的用户不该被无关的权限警告拦。
+    void checkFdaAlert();
     void toggleManualPause();
     void next();
 
@@ -191,8 +199,8 @@ public:
     void setTrashMoverForTest(TrashMover mover);
     // join 删除线程（有界等待）；超时返回 false 由调用方断言。
     bool waitDeleteIdleForTest(int timeoutMs);
-    // debt#276：注入 FDA 失效探测（默认 = importer::detectFullDiskAccessBroken）。
-    // 必须在 start() 之前注入（start 内一次性探测落快照）。
+    // bug#634：注入 FDA 失效探测（默认 = importer::detectFullDiskAccessBroken）。
+    // 必须在 start() 之前注入；探测只在「从花見导入…」发起时跑一次（checkFdaAlert）。
     using FdaProbe = std::function<bool()>;
     void setFdaProbeForTest(FdaProbe probe);
 
@@ -225,7 +233,11 @@ private:
                              RotationClock::time_point now);
     void stopPlaybackLocked();
 
-    void loadItemLocked(const std::string& path, RotationClock::time_point now);
+    // 装载来源：错误行/失败计数只在非「失败后自动重试」时装载清零（见 cpp 定义处）。
+    enum class LoadOrigin { Initial, RotationTick, RetryAfterError, ManualOrDelete };
+
+    void loadItemLocked(const std::string& path, RotationClock::time_point now,
+                        LoadOrigin origin = LoadOrigin::Initial);
     // deleteCurrentItem 的内部形态：顺带交出实际删除的项文件名（供结果 toast）。
     DeleteCurrentOutcome deleteCurrentItem(std::string* outFileName);    void applyHoldDecisionLocked(RotationClock::time_point now);
     float playerPositionLocked();
@@ -250,6 +262,7 @@ private:
     std::string settingsPath_;
     std::unique_ptr<YieldWatchers> yieldWatchers_;
     bool testWatcherInjected_ = false;  // 显式注入假 watcher：测试装配下也要接线启动
+    int errorStreak_ = 0;       // 连续失败计数（达池大小后停推进；新片/重启清零）
     int yieldPollCounter_ = 0;  // 被动轮询分频（4 拍 = 1s；全屏与电池同频）
 
     WallpaperSettings settings_;

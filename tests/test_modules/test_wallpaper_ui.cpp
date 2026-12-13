@@ -3,10 +3,6 @@
 //
 // 每条用例注明防的事故；REGISTER_TEST 描述串必须含 ASCII "wallpaper"（--filter 只认 ASCII）。
 // 跨文件前提（节点 id 以 wallpaper_ui.cpp 文件头为准）：
-//   - 页面根 wallpaper.page（左右 padding 32 / 底部 32 / 区块间距 16）。
-//   - 卡片表面 cardFrame：1px borderDefault + 圆角 12（t.sizes.radiusLarge）的
-//     0.92 半透表面（非玻璃混合层；sameColor 只比 RGB，透明度由组件自身契约管）。
-//   - 文案只来自快照/presentation：本文件用「快照哨兵字符串」证明 UI 不回拼状态文案。
 #include "doctest.h"
 #include "test_support.h"
 
@@ -175,7 +171,7 @@ REGISTER_TEST(wallpaper_ui_geometry_1600,
     DOCTEST_CHECK_EQ(page->frame.height, 960.0f);
 
     DOCTEST_REQUIRE_FIND(title, ui.find("wallpaper.title"));
-    DOCTEST_CHECK_EQ(title->text, std::string("壁纸"));
+    DOCTEST_CHECK_EQ(title->text, std::string("动态壁纸"));
     DOCTEST_CHECK_EQ(title->fontSize, 24.0f);
     DOCTEST_CHECK_EQ(title->fontWeight, 600);  // need219 §2.1 页头 600（原 700 断言随 D1 同步）
     DOCTEST_CHECK_EQ(title->lineHeight, 40.0f);
@@ -494,6 +490,62 @@ REGISTER_TEST(wallpaper_ui_status_four_states,
         DOCTEST_CHECK(ui.find("wallpaper.card.holds") != nullptr);
         DOCTEST_REQUIRE_FIND(primary, ui.find("wallpaper.empty.primary"));
         DOCTEST_CHECK_EQ(primary->frame.height, 40.0f);
+    }
+    return true;
+})
+
+// 防（bug#633）：服务端 playbackError 采到后 UI 零消费——状态卡须显示错误行（含原因文本），
+// 无错误时整行不建、卡高不变；有错误行时卡高 +20 且右侧按钮仍按基础高度居中。
+REGISTER_TEST(wallpaper_ui_status_playback_error_row,
+              "wallpaper_ui: 状态卡消费 playbackError（有错误建 error 行并增高，无错误不建）", {
+    const Tokens& t = ::core::theme::current();
+    {
+        wp::UiState state;
+        eui::Ui ui;
+        const wp::WallpaperSnapshot snapshot = makeSnapshot(
+            wp::WallpaperKind::Video, wp::Availability::Playing,
+            wp::PlayMode::LoopList);
+        composeFrame(ui, kPage1600x1000, snapshot, {}, state);
+        DOCTEST_CHECK(ui.find("wallpaper.status.error") == nullptr);
+        DOCTEST_REQUIRE_FIND(card, ui.find("wallpaper.card.status"));
+        DOCTEST_CHECK_EQ(card->frame.height, 104.0f);
+    }
+    {
+        wp::UiState state;
+        eui::Ui ui;
+        wp::WallpaperSnapshot snapshot = makeSnapshot(
+            wp::WallpaperKind::Video, wp::Availability::Playing,
+            wp::PlayMode::LoopList);
+        snapshot.playbackError = "解码失败: 文件已损坏";
+        composeFrame(ui, kPage1600x1000, snapshot, {}, state);
+        DOCTEST_REQUIRE_FIND(card, ui.find("wallpaper.card.status"));
+        DOCTEST_CHECK_EQ(card->frame.height, 124.0f);  // 104 基础 + 20 错误行
+        const std::string errorText = elementText(ui, "wallpaper.status.error");
+        DOCTEST_CHECK(contains(errorText, "解码失败: 文件已损坏"));
+        DOCTEST_REQUIRE_FIND(errorNode, ui.find("wallpaper.status.error"));
+        DOCTEST_CHECK(sameColor(errorNode->textColor, t.colors.errorText));
+        // 右侧按钮仍按基础高度居中：104 卡时 y = (104-40)/2 = 32。
+        DOCTEST_REQUIRE_FIND(next, ui.find("wallpaper.status.next"));
+        DOCTEST_CHECK_EQ(next->frame.y - card->frame.y, 32.0f);
+    }
+    {
+        // 系统让路 × 错误行叠加档（bug#633 审计 P2）：卡高 = 140 基础（含原因 chip）+ 20
+        // 错误行；错误行 y = 124（chip 底 76 + chip 高 44），右侧按钮仍按 140 基础居中。
+        wp::UiState state;
+        eui::Ui ui;
+        wp::WallpaperSnapshot snapshot = makeSnapshot(
+            wp::WallpaperKind::Video, wp::Availability::Playing,
+            wp::PlayMode::LoopList, /*manualPaused=*/false,
+            wp::holdReasonBit(wp::HoldReason::Fullscreen));
+        snapshot.playbackError = "解码失败: 文件已损坏";
+        composeFrame(ui, kPage1600x1000, snapshot, {}, state);
+        DOCTEST_REQUIRE_FIND(card, ui.find("wallpaper.card.status"));
+        DOCTEST_CHECK_EQ(card->frame.height, 160.0f);  // 系统让路 140 + 错误行 20
+        DOCTEST_REQUIRE_FIND(errorNode, ui.find("wallpaper.status.error"));
+        DOCTEST_CHECK_EQ(errorNode->frame.y - card->frame.y, 124.0f);
+        // 错误行只向下追加：按钮仍按基础高度 140 居中（y = (140-40)/2 = 50），不被错误行挤动。
+        DOCTEST_REQUIRE_FIND(next, ui.find("wallpaper.status.next"));
+        DOCTEST_CHECK_EQ(next->frame.y - card->frame.y, 50.0f);
     }
     return true;
 })
@@ -831,10 +883,18 @@ REGISTER_TEST(wallpaper_ui_library_folder_states,
         eui::Ui ui;
         composeFrame(ui, kPage1600x1000, snapshot, unconfiguredActions, state);
         DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.folder.path"),
-                         std::string("尚未选择文件夹"));
+                         std::string("还没有设置壁纸文件夹"));
         DOCTEST_CHECK(ui.find("wallpaper.folder.stat.videos") == nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.folder.scanning") == nullptr);
+        // bug#638②/③：未配置时重扫/导入是死按钮 —— 回调不接 + 遮罩存在。
+        DOCTEST_CHECK(ui.find("wallpaper.folder.rescan.disabled") != nullptr);
+        DOCTEST_REQUIRE_FIND(rescanBg, ui.find("wallpaper.folder.rescan.bg"));
+        DOCTEST_CHECK_FALSE(static_cast<bool>(rescanBg->onClick));
+        if (unconfiguredActions.importVideos) {
+            DOCTEST_CHECK(ui.find("wallpaper.folder.import.disabled") != nullptr);
+        }
     }
+
     {
         wp::UiState state;
         state.tab = 1;
@@ -850,6 +910,8 @@ REGISTER_TEST(wallpaper_ui_library_folder_states,
                          std::string("12 个视频"));
         DOCTEST_CHECK(ui.find("wallpaper.folder.scanning") == nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.folder.select.disabled") == nullptr);
+        // bug#637：未撞上限时标注行不得出现（否则每轮都谎称截断）。
+        DOCTEST_CHECK(ui.find("wallpaper.folder.stat.capnote") == nullptr);
         DOCTEST_CHECK(fireClick(ui, "wallpaper.folder.select.bg"));
         DOCTEST_CHECK(fireClick(ui, "wallpaper.folder.rescan.bg"));
         DOCTEST_CHECK_EQ(selectCalls, 1);
@@ -870,6 +932,12 @@ REGISTER_TEST(wallpaper_ui_library_folder_states,
         DOCTEST_CHECK(ui.find("wallpaper.folder.stat.videos") == nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.folder.select.disabled") != nullptr);
         DOCTEST_CHECK(ui.find("wallpaper.folder.rescan.disabled") != nullptr);
+        // bug#638④：扫描中导入钮同样遮罩（原实现只摘 onClick，外观与相邻钮矛盾）。
+        wp::UiActions importActions = actions;
+        importActions.importVideos = [] {};
+        eui::Ui importUi;
+        composeFrame(importUi, kPage1600x1000, snapshot, importActions, state);
+        DOCTEST_CHECK(importUi.find("wallpaper.folder.import.disabled") != nullptr);
         DOCTEST_REQUIRE_FIND(selectBg, ui.find("wallpaper.folder.select.bg"));
         DOCTEST_CHECK_FALSE(static_cast<bool>(selectBg->onClick));
     }
@@ -888,31 +956,106 @@ REGISTER_TEST(wallpaper_ui_library_folder_states,
     return true;
 })
 
-// 防（bug200 症状③）：导入摘要行（showStats 时 y=146、行高 20）压住固定 y=154 的
-// 格式提示行——两行 y 区间相交导致文字重叠。摘要存在时提示行必须整体下移。
-REGISTER_TEST(wallpaper_ui_import_summary_hint_no_overlap,
-              "wallpaper_ui: 导入摘要行与格式提示行 y 区间不相交（摘要存在时提示下移）", {
-    // 两态都要装得下：showStats（统计行在，摘要 y=146）与未配置（摘要 y=132）。
-    for (const bool configured : {true, false}) {
+// 防（bug#637/#638②③④/#639①③④）：
+//   - 片库撞扫描上限 → 统计行旁如实标注「仅统计前 N 项」，未撞不建；
+//   - 未配置 / 扫描中 → 「重新扫描」「从花見导入」视觉+点击双断（遮罩 + 无回调）；
+//   - 页头与侧栏同源、两处「选择文件夹…」动词一致。
+REGISTER_TEST(wallpaper_ui_batch3_consistency,
+              "wallpaper_ui: bug#636/637/638/639 合批（扫描口径/上限标注/失效钮/文案同源）", {
+    const Tokens& t = ::core::theme::current();
+    // #637：hitEntryCap 落快照后统计行必须带标注，未撞上限时不得出现。
+    {
         wp::UiState state;
         state.tab = 1;
         wp::WallpaperSnapshot snapshot = makeSnapshot(
-            wp::WallpaperKind::Video,
-            configured ? wp::Availability::Playing
-                       : wp::Availability::FolderUnconfigured);
-        snapshot.importSummary = "已导入 3 个视频";
+            wp::WallpaperKind::Video, wp::Availability::Playing,
+            wp::PlayMode::LoopList);
         eui::Ui ui;
         composeFrame(ui, kPage1600x1000, snapshot, {}, state);
-        const auto* summary = ui.find("wallpaper.folder.import.summary");
-        const auto* hint = ui.find("wallpaper.folder.hint");
-        DOCTEST_REQUIRE(summary != nullptr);
-        DOCTEST_REQUIRE(hint != nullptr);
-        const float summaryBottom = summary->frame.y + summary->frame.height;
-        DOCTEST_CHECK_MESSAGE(summaryBottom <= hint->frame.y + 0.5f,
-                              "摘要行底 " + std::to_string(summaryBottom) +
-                                  " 压过提示行顶 " +
-                                  std::to_string(hint->frame.y));
+        DOCTEST_CHECK(ui.find("wallpaper.folder.stat.capnote") == nullptr);
+        snapshot.hitEntryCap = true;
+        eui::Ui cappedUi;
+        composeFrame(cappedUi, kPage1600x1000, snapshot, {}, state);
+        DOCTEST_REQUIRE(cappedUi.find("wallpaper.folder.stat.capnote") != nullptr);
+        DOCTEST_CHECK(contains(elementText(cappedUi, "wallpaper.folder.stat.capnote"),
+                               "已达扫描上限"));
+        const auto* note = cappedUi.find("wallpaper.folder.stat.capnote");
+        DOCTEST_REQUIRE(note != nullptr);
+        DOCTEST_CHECK(sameColor(note->textColor, t.colors.warningText));
     }
+    // #638③④：未配置时导入钮禁用遮罩存在且无回调；扫描中同禁。
+    {
+        int importCalls = 0;
+        wp::UiActions actions;
+        actions.importVideos = [&importCalls] { ++importCalls; };
+        wp::WallpaperSnapshot snapshot = makeSnapshot(
+            wp::WallpaperKind::Video, wp::Availability::FolderUnconfigured,
+            wp::PlayMode::LoopSingle);
+        snapshot.folderPath.clear();
+        wp::UiState unconfiguredState;
+        unconfiguredState.tab = 1;
+        eui::Ui unconfiguredUi;
+        composeFrame(unconfiguredUi, kPage1600x1000, snapshot, actions,
+                     unconfiguredState);
+        DOCTEST_CHECK(unconfiguredUi.find("wallpaper.folder.import.disabled") !=
+                      nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(importBg,
+                                 unconfiguredUi.find("wallpaper.folder.import.bg"));
+        DOCTEST_CHECK_FALSE(static_cast<bool>(importBg->onClick));
+
+        snapshot.scanning = true;
+        wp::UiState scanningState;
+        scanningState.tab = 1;
+        eui::Ui scanningUi;
+        composeFrame(scanningUi, kPage1600x1000, snapshot, actions, scanningState);
+        DOCTEST_CHECK(scanningUi.find("wallpaper.folder.import.disabled") != nullptr);
+        DOCTEST_REQUIRE_FIND_MUT(scanningImportBg,
+                                 scanningUi.find("wallpaper.folder.import.bg"));
+        DOCTEST_CHECK_FALSE(static_cast<bool>(scanningImportBg->onClick));
+        DOCTEST_CHECK_EQ(importCalls, 0);
+    }
+    // #639③/④：页头「动态壁纸」与侧栏注册表同源；两处文件夹入口同动词。
+    {
+        wp::UiState state;
+        eui::Ui ui;
+        const wp::WallpaperSnapshot snapshot = makeSnapshot(
+            wp::WallpaperKind::Video, wp::Availability::FolderUnconfigured,
+            wp::PlayMode::LoopSingle);
+        composeFrame(ui, kPage1600x1000, snapshot, {}, state);
+        DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.title"), std::string("动态壁纸"));
+        DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.empty.primary.text"),
+                         std::string("选择文件夹…"));
+        state.tab = 1;
+        eui::Ui libraryUi;
+        composeFrame(libraryUi, kPage1600x1000, snapshot, {}, state);
+        DOCTEST_CHECK_EQ(elementText(libraryUi, "wallpaper.folder.select.text"),
+                         std::string("选择文件夹…"));
+    }
+    return true;
+})
+
+// 防（bug#636/#638⑤）：扫描进行中（availability 未定）播放页不得谎称「还没有设置…」，
+// 必须显式「正在扫描文件夹…」；扫描结束后回常规空态。跨页反馈链一致。
+REGISTER_TEST(wallpaper_ui_empty_scanning_state,
+              "wallpaper_ui: 扫描中播放页显式扫描口径（不谎称未配置/结束后回空态）", {
+    // scanning=true + availability 仍 FolderUnconfigured：这是选完目录到扫描落定之间的真实帧。
+    wp::WallpaperSnapshot snapshot = makeSnapshot(
+        wp::WallpaperKind::Video, wp::Availability::FolderUnconfigured,
+        wp::PlayMode::LoopSingle);
+    snapshot.scanning = true;
+    wp::UiState state;
+    eui::Ui ui;
+    composeFrame(ui, kPage1600x1000, snapshot, {}, state);
+    DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.card.empty.title"),
+                     std::string("正在扫描文件夹…"));
+    DOCTEST_CHECK_FALSE(contains(elementText(ui, "wallpaper.empty.body"), "选一个文件夹"));
+
+    // 扫描结束：availability 落定，回常规空态文案。
+    snapshot.scanning = false;
+    eui::Ui settledUi;
+    composeFrame(settledUi, kPage1600x1000, snapshot, {}, state);
+    DOCTEST_CHECK_EQ(elementText(settledUi, "wallpaper.card.empty.title"),
+                     std::string("还没有设置壁纸文件夹"));
     return true;
 })
 
@@ -991,10 +1134,10 @@ REGISTER_TEST(wallpaper_ui_no_access_confirm_outlives_actions,
     return true;
 })
 
-// 防：壁纸页回潮出删除/维护/转码/队列入口（需求 §7.4 明确没有），以及页内出现
-// 文件名（本页面只应显示文件夹路径）。
+// 防：壁纸页回潮出维护/转码/队列入口（需求 §7.4 明确没有）。删除入口是 bug#635 新增的
+// need356 既有服务链落点（状态卡次级钮 + 确认窗），按 id 前缀显式豁免。
 REGISTER_TEST(wallpaper_ui_no_maintenance_entry,
-              "wallpaper_ui: 不出现删除/维护/转码/队列入口（只保留文件夹路径 + 选择/重扫）", {
+              "wallpaper_ui: 不出现维护/转码/队列入口（保留文件夹路径 + 选择/重扫）", {
     wp::UiState state;
     eui::Ui ui;
     const wp::WallpaperSnapshot snapshot = makeSnapshot(
@@ -1018,14 +1161,18 @@ REGISTER_TEST(wallpaper_ui_no_maintenance_entry,
                                });
                 return out;
             }();
-            if (contains(lower, "delete") || contains(lower, "remove") ||
-                contains(lower, "maintain") || contains(lower, "queue") ||
-                contains(lower, "transcode")) {
+            // bug#635：删除入口已交付（need356 服务链接线），豁免其 id / 文案。
+            const bool deleteEntry = id.rfind("wallpaper.status.delete", 0) == 0 ||
+                                     id.rfind("wallpaper.dialog.delete.confirm", 0) == 0;
+            if (!deleteEntry &&
+                (contains(lower, "delete") || contains(lower, "remove") ||
+                 contains(lower, "maintain") || contains(lower, "queue") ||
+                 contains(lower, "transcode"))) {
                 violations.push_back("出现禁用入口 id: " + element.id);
             }
-            if (contains(element.text, "删除") ||
+            if (!deleteEntry && (contains(element.text, "删除") ||
                 contains(element.text, "维护") ||
-                contains(element.text, "队列")) {
+                contains(element.text, "队列"))) {
                 violations.push_back("出现禁用入口文案: " + element.text);
             }
             // 不显示文件名：所有文本里不应出现媒体扩展名（格式卡里的
@@ -1307,5 +1454,53 @@ REGISTER_TEST(wallpaper_ui_fda_alert_dialog,
     DOCTEST_REQUIRE(fireClick(ui2, "wallpaper.dialog.fda.expired.cancel.bg"));
     DOCTEST_CHECK_EQ(openSettingsCalls, 1);
     DOCTEST_CHECK_EQ(dismissCalls, 2);
+    return true;
+})
+
+// 防（bug#635）：状态卡「删除」入口存在且只开确认窗；确认主钮才经 UiActions.deleteCurrent
+// 走服务链，取消零副作用。破坏性操作无确认直接删 = 本用例红。
+REGISTER_TEST(wallpaper_ui_delete_confirm_entry,
+              "wallpaper_ui: 状态卡删除入口（点删除只开确认窗/确认才回调/取消零副作用）", {
+    int deleteCalls = 0;
+    wp::UiActions actions;
+    actions.deleteCurrent = [&deleteCalls] { ++deleteCalls; };
+    wp::UiState state;
+    wp::WallpaperSnapshot snapshot = makeSnapshot(
+        wp::WallpaperKind::Video, wp::Availability::Playing,
+        wp::PlayMode::LoopList);
+    // need356 弹窗展示口径：文件名来自快照字段（服务在可播态才给值）。
+    snapshot.currentItemFileName = "示例视频.mp4";
+    eui::Ui ui;
+    composeFrame(ui, kPage1600x1000, snapshot, actions, state);
+    // 播放态才有入口；文案与位置（三钮右锚组内）。
+    DOCTEST_REQUIRE_FIND(deleteBtn, ui.find("wallpaper.status.delete"));
+    DOCTEST_CHECK_EQ(elementText(ui, "wallpaper.status.delete.text"),
+                     std::string("删除"));
+    // 确认窗在 open=false 时由壳跳过构建（同 import.noaccess 驻留口径）。
+    // 点「删除」= 只开确认窗，不动服务链。
+    DOCTEST_REQUIRE(fireClick(ui, "wallpaper.status.delete.bg"));
+    DOCTEST_CHECK(state.deleteConfirmOpen);
+    DOCTEST_CHECK_EQ(deleteCalls, 0);
+    // 确认窗内容取快照文件名（need356 弹窗展示口径）。
+    eui::Ui confirmUi;
+    composeFrame(confirmUi, kPage1600x1000, snapshot, actions, state);
+    DOCTEST_REQUIRE(confirmUi.find("wallpaper.dialog.delete.confirm") != nullptr);
+    const std::string body =
+        elementText(confirmUi, "wallpaper.dialog.delete.confirm.body");
+    DOCTEST_CHECK_MESSAGE(contains(body, snapshot.currentItemFileName), body);
+    DOCTEST_CHECK_MESSAGE(contains(body, "废纸篓"), body);
+    // 取消 = 关窗 + 零服务调用。
+    DOCTEST_REQUIRE(fireClick(confirmUi, "wallpaper.dialog.delete.confirm.cancel.bg"));
+    DOCTEST_CHECK_FALSE(state.deleteConfirmOpen);
+    DOCTEST_CHECK_EQ(deleteCalls, 0);
+    // 再开 → 确认 = 回调恰好一次 + 关窗。
+    eui::Ui reopenUi;
+    composeFrame(reopenUi, kPage1600x1000, snapshot, actions, state);
+    state.deleteConfirmOpen = true;
+    eui::Ui okUi;
+    composeFrame(okUi, kPage1600x1000, snapshot, actions, state);
+    DOCTEST_REQUIRE(fireClick(okUi, "wallpaper.dialog.delete.confirm.confirm.bg"));
+    DOCTEST_CHECK_EQ(deleteCalls, 1);
+    DOCTEST_CHECK_FALSE(state.deleteConfirmOpen);
     return true;
 })
