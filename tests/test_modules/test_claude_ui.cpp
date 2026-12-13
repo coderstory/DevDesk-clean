@@ -18,8 +18,9 @@
 #include "core/input/input_types.h"
 #include "core/module_interface.h"
 #include "core/sqlite_db.h"
-#include "core/component_theme.h"   // componentTokensWeChat：Danger 按钮底色的实际令牌源
-#include "core/theme.h"
+#include <components/input.h>   // InputState：读回编辑框文本（格式化当场改写的判据）
+#include "core/component_theme.h"   // componentTokensWeChat：令牌源（bug625 测试直调绘制）
+#include <core/render/text.h>    // TextPrimitive：bug625 状态槽行数真测量口径
 #include "core/time.h"
 #include "core/user_message.h"  // bug369：错误态人话文案层
 #include "platform/http_server.h"
@@ -27,8 +28,6 @@
 #include "platform/folder_picker.h"
 #include "provider_config.h"
 #include "settings_sync.h"
-
-#include <components/input.h>   // InputState：读回编辑框文本（格式化当场改写的判据）
 
 #include <chrono>
 #include <algorithm>
@@ -39,6 +38,7 @@
 
 extern "C" ::core::Module* create_claude_module();
 extern "C" void claude_test_bypass_switch_confirm(::core::Module*);
+extern "C" void claude_test_force_show_guide(::core::Module*);
 
 // 测试模块工厂：默认关掉切换确认弹窗（全量回归直走选中；对话框测试用 mkmod(false)），
 // 并复刻生产装配序（registerModule 后即 onStart）——bug404 起首刷不再发生在 compose 内，
@@ -208,12 +208,12 @@ REGISTER_TEST(claude_module_compose_null_service,
     return true;
 })
 
-// 3 键均分几何：末键右缘对齐分隔线
-// actW = (w0 − actGap×2)/3。EUI 的 row spacing 只在相邻子项之间生效，n 项只有
-// n−1 个间隙；多扣一个 gap 会让末键右缘短一整个 gap。
+// 3 键几何（测试连通/编辑均分 + 右端 ⋯ 更多）：末键右缘对齐分隔线。
+// actW = (w0 − actGap×2 − kMoreW)/2。EUI 的 row spacing 只在相邻子项之间生效，
+// n 项只有 n−1 个间隙；多扣一个 gap 会让末键右缘短一整个 gap。
 
 REGISTER_TEST(claude_module_actions_row_alignment,
-              "claude_module: 2 键均分——末键（编辑）右缘对齐分隔线（headless layout）", {
+              "claude_module: 2 主键均分 + ⋯ 更多右端——末键右缘对齐分隔线（headless layout）", {
     module::claude::ClaudeService::setGlobal(nullptr);
     auto mod = mkmod();
     eui::Screen screen = test_support::screen1600();
@@ -222,18 +222,21 @@ REGISTER_TEST(claude_module_actions_row_alignment,
 
     const auto* divider = ui.find("claude.act.divider");
     const auto* row = ui.find("claude.detail.actions");
-    const auto* lastBtn = ui.find("claude.act.edit.bg");
+    const auto* moreBtn = ui.find("claude.act.more.bg");
     DOCTEST_REQUIRE(divider != nullptr);
     DOCTEST_REQUIRE(row != nullptr);
-    DOCTEST_REQUIRE(lastBtn != nullptr);
+    DOCTEST_REQUIRE(moreBtn != nullptr);
     const float dividerRight = divider->frame.x + divider->frame.width;
-    const float lastRight = lastBtn->frame.x + lastBtn->frame.width;
-    DOCTEST_CHECK(lastRight >= dividerRight - 0.5f);
-    DOCTEST_CHECK(lastRight <= dividerRight + 0.5f);
-        // 单键宽 = (行宽 − gap) / 2（gap=8）
-    const float expect = (row->frame.width - 8.0f) / 2.0f;
-    DOCTEST_CHECK(std::fabs(lastBtn->frame.width - expect) < 0.01f);
+    const float moreRight = moreBtn->frame.x + moreBtn->frame.width;
+    DOCTEST_CHECK(moreRight >= dividerRight - 0.5f);
+    DOCTEST_CHECK(moreRight <= dividerRight + 0.5f);
+    // 单键宽 = (行宽 − 2×gap − ⋯宽) / 2（gap=8、⋯=40）
+    constexpr float kMoreW = 40.0f;
+    const float expect = (row->frame.width - 8.0f * 2.0f - kMoreW) / 2.0f;
+    DOCTEST_CHECK(std::fabs(moreBtn->frame.width - kMoreW) < 0.01f);
     DOCTEST_CHECK(std::fabs(ui.find("claude.act.test.bg")->frame.width - expect) <
+                  0.01f);
+    DOCTEST_CHECK(std::fabs(ui.find("claude.act.edit.bg")->frame.width - expect) <
                   0.01f);
 
     mod->onStop();
@@ -1474,7 +1477,7 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
         DOCTEST_CHECK(floatEq(ddwrap->frame.x - px, 28.0f));
         DOCTEST_CHECK(floatEq(ddwrap->frame.width, 704.0f));
         DOCTEST_CHECK(floatEq(nameInput->frame.y - py, 139.0f));
-        DOCTEST_CHECK(floatEq(ddwrap->frame.y - py, 349.0f));
+        DOCTEST_CHECK(floatEq(ddwrap->frame.y - py, 363.0f));
         DOCTEST_CHECK(nameInput->frame.x + nameInput->frame.width <=
                       px + 760.0f - 28.0f + 0.5f);
         DOCTEST_CHECK(ddwrap->frame.x + ddwrap->frame.width <=
@@ -1488,9 +1491,10 @@ REGISTER_TEST(claude_ui_form_basic_single_column_geometry,
         DOCTEST_CHECK(floatEq(urlInput->frame.width, 704.0f));
         DOCTEST_CHECK(floatEq(keyInput->frame.width, 704.0f));
 
-        // 认证 hint 随标签行（x=104 起、全宽余量）
+        // 认证 hint 降到标签下一行（bug627④）：与标签同 x=28 起、在标签下方
         DOCTEST_REQUIRE_FIND(authHint, ui.find("claude.form.basic.authfield.hint"));
-        DOCTEST_CHECK(floatEq(authHint->frame.x - px, 104.0f));
+        DOCTEST_CHECK(floatEq(authHint->frame.x - px, 28.0f));
+        DOCTEST_CHECK(authHint->frame.y > authLabel->frame.y);
         DOCTEST_CHECK(authHint->frame.x - px + authHint->frame.width <= 732.0f);
     }
     // 三个 tab 弹高统一：逐 tab 切过去断高度（按页取值会红）
@@ -1858,7 +1862,7 @@ bool click(eui::Ui& ui, const std::string& id) { return clickById(ui, id); }
 }  // namespace
 
 REGISTER_TEST(claude_copyconfig_seven_keys_geometry,
-              "claude_module: 动作行 2 键 actW 等分几何（macOS 真实尺寸）", {
+              "claude_module: 动作行 2 主键均分 + ⋯ 更多右端（macOS 真实尺寸）", {
     TestEnv env;
     auto a = env.svc->createProfile("几何源", "https://geo.example.com",
                                     "sk-ant-geo-0001", "m");
@@ -1872,17 +1876,22 @@ REGISTER_TEST(claude_copyconfig_seven_keys_geometry,
     eui::Ui ui;
     composeAtSize(mod.get(), ui, "claude_copycfg_geom", kW, kH);
     const auto* row = ui.find("claude.detail.actions");
-    const auto* lastBtn = ui.find("claude.act.edit.bg");
+    const auto* editBtn = ui.find("claude.act.edit.bg");
+    const auto* moreBtn = ui.find("claude.act.more.bg");
     DOCTEST_REQUIRE(row != nullptr);
-    DOCTEST_REQUIRE(lastBtn != nullptr);
+    DOCTEST_REQUIRE(editBtn != nullptr);
+    DOCTEST_REQUIRE(moreBtn != nullptr);
     const float w0 = row->frame.width;
-    // 动作行 2 键，末键（编辑）右缘对齐断言据此定宽
-    const float expect = (w0 - 8.0f) / 2.0f;
-    DOCTEST_CHECK(std::fabs(lastBtn->frame.width - expect) < 0.01f);
-    // 行右缘对齐：末键右缘 == row 右缘（浮点 0.5px 容差）
+    // 动作行 = 2 主键均分 + 右端 ⋯（40）：主键宽 = (w0 − 2×gap − 40)/2
+    constexpr float kMoreW = 40.0f;
+    const float expect = (w0 - 8.0f * 2.0f - kMoreW) / 2.0f;
+    DOCTEST_CHECK(std::fabs(editBtn->frame.width - expect) < 0.01f);
+    DOCTEST_CHECK(std::fabs(ui.find("claude.act.test.bg")->frame.width - expect) <
+                  0.01f);
+    // 行右缘对齐：⋯ 右缘 == row 右缘（浮点 0.5px 容差）
     const float rowRight = row->frame.x + row->frame.width;
-    const float lastRight = lastBtn->frame.x + lastBtn->frame.width;
-    DOCTEST_CHECK(std::fabs(rowRight - lastRight) < 0.5f);
+    const float moreRight = moreBtn->frame.x + moreBtn->frame.width;
+    DOCTEST_CHECK(std::fabs(rowRight - moreRight) < 0.5f);
     mod->onStop();
     return true;
 })
@@ -3404,5 +3413,735 @@ REGISTER_TEST(claude_precheck_button_state,
         DOCTEST_REQUIRE(bg->onClick != nullptr);
         DOCTEST_CHECK_EQ(labelOf(ui), std::string("创建"));
     }
+    return true;
+})
+
+// bug627②：详情空壳三行复制按钮在 shown==null（值为「(未启用)/-」占位）时不得生效——
+// 复制占位文本进剪贴板比不复制更糟（禁用 + 回调内守卫）。选中 profile 后恢复。
+REGISTER_TEST(claude_detail_copy_buttons_disabled_without_profile,
+              "claude_ui: 无 Profile 时三行复制钮禁用（disabled）+ 选中后恢复可点", {
+    TestEnv env;
+    auto mod = mkmod();
+
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+
+    // 无选中（selectedId_=0 回落激活；空库 = shown null）
+    {
+        eui::Ui ui;
+        compose(ui, "cp_none");
+        for (const char* k : {"claude.field.name.copy.bg",
+                              "claude.field.url.copy.bg",
+                              "claude.field.token.copy.bg"}) {
+            DOCTEST_REQUIRE_FIND(bg, ui.find(k));
+            DOCTEST_CHECK(bg->disabled);
+            // 禁用只置灰不摘回调（iconActionChip 口径）：回调内自带守卫
+            DOCTEST_REQUIRE(bg->onClick != nullptr);
+        }
+        DOCTEST_CHECK(ui.find("claude.field.token.hint") == nullptr);
+    }
+    // 建库 + 选中卡片 → 恢复可点 + 出现「留空=保持现有」口径行
+    auto a = env.svc->createProfile("复制目标", "https://copy.example.com",
+                                    "sk-ant-copy-0001", "m");
+    DOCTEST_REQUIRE(a.isOk());
+    mod->onPageEnter();
+    bool cardReady = false;
+    for (int i = 0; i < 300 && !cardReady; ++i) {
+        mod->onPageEnter();
+        eui::Ui ui;
+        compose(ui, "cp_wait");
+        cardReady = ui.find("claude.profile.0.bg") != nullptr;
+        if (!cardReady) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(cardReady);
+    {
+        eui::Ui ui;
+        compose(ui, "cp_sel");
+        DOCTEST_REQUIRE_FIND(card, ui.find("claude.profile.0.bg"));
+        DOCTEST_REQUIRE(card->onClick != nullptr);
+        card->onClick();
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "cp_sel2");
+        for (const char* k : {"claude.field.name.copy.bg",
+                              "claude.field.url.copy.bg",
+                              "claude.field.token.copy.bg"}) {
+            DOCTEST_REQUIRE_FIND(bg, ui.find(k));
+            DOCTEST_CHECK_FALSE(bg->disabled);
+        }
+        DOCTEST_REQUIRE_FIND(hint, ui.find("claude.field.token.hint"));
+        DOCTEST_CHECK(hint->text.find("留空") != std::string::npos);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug627③：网络层失败按错误码给人话分级（超时 / DNS / 拒连 / TLS），与 HTTP 404 的
+// 「接口不存在」同档；判不出类型回落原始串（不吞信息）。
+REGISTER_TEST(claude_network_error_humanize,
+              "claude_module: 连通失败网络错误人话分级（超时/DNS/拒连/TLS）", {
+    // 纯函数级断言：超时码 → 「超时」人话
+    const std::string timeout = module::claude::humanizeNetworkError(
+        core::ErrorCode::NetworkTimeout, "Connection timed out");
+    DOCTEST_CHECK(timeout.find("超时") != std::string::npos);
+    // DNS 形态的原始串带 resolve → 域名解析失败
+    const std::string dns = module::claude::humanizeNetworkError(
+        core::ErrorCode::NetworkUnreachable, "Could not resolve host: x");
+    DOCTEST_CHECK(dns.find("域名解析") != std::string::npos);
+    // 其余传输错误 → 连不上
+    const std::string refused = module::claude::humanizeNetworkError(
+        core::ErrorCode::NetworkUnreachable, "Failed to connect to port 443");
+    DOCTEST_CHECK(refused.find("连不上") != std::string::npos);
+    // TLS → 握手失败
+    const std::string tls = module::claude::humanizeNetworkError(
+        core::ErrorCode::NetworkTlsFailed, "certificate verify failed");
+    DOCTEST_CHECK(tls.find("TLS") != std::string::npos);
+    // 未知码回落原始串（不吞信息）
+    const std::string raw = module::claude::humanizeNetworkError(
+        core::ErrorCode::Internal, "内部错");
+    DOCTEST_CHECK_EQ(raw, std::string("内部错"));
+    return true;
+})
+
+// bug627⑦：新建钮与导入钮同高同宽同族（52×28），且带 tooltip；标题盒让位。
+REGISTER_TEST(claude_new_button_same_family_as_import,
+              "claude_module: 新建/导入同尺寸同族 + tooltip 在场（headless layout）", {
+    TestEnv env;
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    ui.begin("new_btn_geom");
+    mod->compose(ui, screen);
+    ui.end();
+    ui.layout(screen.width, screen.height);
+
+    const auto* newBtn = ui.find("claude.profiles.new.bg");
+    const auto* importBtn = ui.find("claude.profiles.import.bg");
+    DOCTEST_REQUIRE(newBtn != nullptr);
+    DOCTEST_REQUIRE(importBtn != nullptr);
+    DOCTEST_CHECK(floatEq(newBtn->frame.width, importBtn->frame.width));
+    DOCTEST_CHECK(floatEq(newBtn->frame.height, importBtn->frame.height));
+    DOCTEST_CHECK(floatEq(newBtn->frame.width, 52.0f));
+    // 文字带「新建」，不再是纯符号「+」
+    const auto* label = ui.find("claude.profiles.new.text");
+    if (label == nullptr) label = ui.find("claude.profiles.new.text.normal");
+    DOCTEST_REQUIRE(label != nullptr);
+    DOCTEST_CHECK(label->text.find("新建") != std::string::npos);
+    // tooltip 节点在场（hover 才显形）
+    DOCTEST_CHECK(ui.find("claude.profiles.new.tooltip") != nullptr);
+    mod->onStop();
+    return true;
+})
+
+// bug628①：测试连通进行中——动作区测试键禁用 + 文案「测试中…」，结束恢复。
+REGISTER_TEST(claude_test_button_pending_state,
+              "claude_module: 测试中测试键禁用 + 文案「测试中…」，结束恢复", {
+    TestEnv env;
+    platform::http::Server upstream("127.0.0.1", 0);
+    upstream.route("POST", "/v1/messages",
+                   [](const platform::http::RequestCtx&,
+                      platform::http::ResponseWriter& w) {
+                       std::this_thread::sleep_for(
+                           std::chrono::milliseconds(600));
+                       w.setStatus(200);
+                       w.write("{}");
+                       w.end();
+                   });
+    DOCTEST_REQUIRE(upstream.start());
+    const std::string base =
+        "http://127.0.0.1:" + std::to_string(upstream.actualPort());
+    auto a = env.svc->createProfile("测试中态", base, "sk-ant-pend-0001", "m");
+    DOCTEST_REQUIRE(a.isOk());
+    DOCTEST_REQUIRE(env.svc->setActiveProfile(a.value().id).isOk());
+
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui) {
+        ui.begin("claude_pend");
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    auto labelOf = [](const eui::Ui& ui) -> std::string {
+        if (const auto* n = ui.find("claude.act.test.text")) return n->text;
+        if (const auto* n = ui.find("claude.act.test.text.normal")) return n->text;
+        return {};
+    };
+
+    {   // 点测试 → 立即进 pending（按钮禁用 + 文案）
+        eui::Ui ui;
+        compose(ui);
+        DOCTEST_REQUIRE_FIND(btn, ui.find("claude.act.test.bg"));
+        DOCTEST_REQUIRE(btn->onClick != nullptr);
+        btn->onClick();
+    }
+    {
+        eui::Ui ui;
+        compose(ui);
+        DOCTEST_REQUIRE_FIND(btn, ui.find("claude.act.test.bg"));
+        DOCTEST_CHECK(btn->disabled);
+        DOCTEST_CHECK_EQ(labelOf(ui), std::string("测试中…"));
+    }
+    // 轮询至收割完成 → 恢复
+    bool restored = false;
+    for (int i = 0; i < 250 && !restored; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        eui::Ui ui;
+        compose(ui);
+        const auto* btn = ui.find("claude.act.test.bg");
+        restored = btn != nullptr && !btn->disabled &&
+                   labelOf(ui) == "测试连通";
+    }
+    DOCTEST_CHECK(restored);
+    mod->onStop();
+    upstream.stop();
+    return true;
+})
+
+// bug628②：Esc 关切换确认弹窗（与其它弹窗同口径）。
+REGISTER_TEST(claude_ui_esc_closes_switch_confirm,
+              "claude_module: Esc 关切换确认弹窗（不激活、选中不变）", {
+    TestEnv env;
+    auto a = env.svc->createProfile("A", "https://a.example.com", "sk-a", "",
+                                    /*activateIfNoneActive=*/true);
+    DOCTEST_REQUIRE(a.isOk());
+    auto b = env.svc->createProfile("B", "https://b.example.com", "sk-b", "");
+    DOCTEST_REQUIRE(b.isOk());
+
+    auto mod = mkmod(false);   // 真走切换确认路径
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    auto click = [](eui::Ui& ui, const std::string& id) -> bool {
+        const auto* n = ui.find(id);
+        if (n == nullptr || n->onClick == nullptr) return false;
+        n->onClick();
+        return true;
+    };
+    auto escPress = [] {
+        eui::KeyEvent e;
+        e.key = eui::InputKey::Escape;
+        e.action = eui::KeyAction::Press;
+        return e;
+    };
+
+    {
+        eui::Ui ui;
+        compose(ui, "sw1");
+        DOCTEST_CHECK(click(ui, "claude.profile.1.bg"));
+        DOCTEST_CHECK(click(ui, "claude.profile.1.bg"));
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "sw2");
+        DOCTEST_REQUIRE(ui.find("claude.dialog.switch") != nullptr);
+        DOCTEST_CHECK_EQ(ui.find("claude.dialog.switch.panel")->opacity, 1.0f);
+        DOCTEST_CHECK(mod->onKeyEvent(escPress()));
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "sw3");
+        DOCTEST_CHECK_EQ(ui.find("claude.dialog.switch.panel")->opacity, 0.0f);
+        // 未激活：仍 A
+        auto act = env.svc->getActiveProfile();
+        DOCTEST_CHECK(act.isOk() && act.value().id == a.value().id);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug627①+⑥：引导条文案动作导向（先新建）+ 卡片 tooltip 说明单击/双击口径。
+REGISTER_TEST(claude_guide_and_card_tooltip_copy,
+              "claude_module: 引导条先讲新建 + 卡片 tooltip 说清单击/双击", {
+    TestEnv env;
+    auto mod = mkmod();
+    claude_test_force_show_guide(mod.get());
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    {
+        eui::Ui ui;
+        compose(ui, "gd1");
+        DOCTEST_REQUIRE_FIND(g, ui.find("claude.guide.takeover"));
+        DOCTEST_CHECK(g->text.find("新建") != std::string::npos);
+        // 旧文案「启动代理将接管」不再作为首句
+        DOCTEST_CHECK(g->text.find("启动代理将接管") == std::string::npos);
+    }
+    auto p = env.svc->createProfile("提示卡", "https://tip.example.com",
+                                    "sk-ant-tip-0001", "m");
+    DOCTEST_REQUIRE(p.isOk());
+    mod->onPageEnter();
+    bool cardReady = false;
+    for (int i = 0; i < 300 && !cardReady; ++i) {
+        mod->onPageEnter();
+        eui::Ui ui;
+        compose(ui, "gd2");
+        cardReady = ui.find("claude.profile.0.name") != nullptr;
+        if (!cardReady) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(cardReady);
+    {
+        eui::Ui ui;
+        compose(ui, "gd3");
+        DOCTEST_REQUIRE_FIND(tp, ui.find("claude.profile.0.name.tooltip.text"));
+        DOCTEST_CHECK(tp->text.find("单击") != std::string::npos);
+        DOCTEST_CHECK(tp->text.find("双击") != std::string::npos);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug628④：详情长 URL 单行省略号（Ellipsis + maxWidth）+ hover tooltip 出全文。
+REGISTER_TEST(claude_detail_long_url_ellipsis_and_tooltip,
+              "claude_ui: 长 URL 值盒 ellipsis + tooltip 全文（无 profile 越界风险）", {
+    TestEnv env;
+    const std::string longUrl =
+        "https://gateway.example.com/very/long/path/that/keeps/going/"
+        "and/going/and/going/and/going/and/going/and/going/and/going";
+    auto a = env.svc->createProfile("长链", longUrl, "sk-ant-long-0001", "m");
+    DOCTEST_REQUIRE(a.isOk());
+    DOCTEST_REQUIRE(env.svc->setActiveProfile(a.value().id).isOk());
+
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    mod->onPageEnter();
+    bool ready = false;
+    for (int i = 0; i < 300 && !ready; ++i) {
+        mod->onPageEnter();
+        eui::Ui ui;
+        compose(ui, "lu1");
+        ready = ui.find("claude.field.url.value") != nullptr &&
+                ui.find("claude.field.url.value")->text.find("going") !=
+                    std::string::npos;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(ready);
+    {
+        eui::Ui ui;
+        compose(ui, "lu2");
+        DOCTEST_REQUIRE_FIND(v, ui.find("claude.field.url.value"));
+        DOCTEST_CHECK(v->overflow == core::TextOverflow::Ellipsis);
+        DOCTEST_CHECK(v->maxWidth > 0.0f);
+        DOCTEST_REQUIRE_FIND(tp, ui.find("claude.field.url.tooltip.text"));
+        DOCTEST_CHECK_EQ(tp->text, longUrl);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug625：表单状态槽底贴内容区底沿、高随真实排版行数——长原因（404 人话）折两行
+// 时原固定 36 高只画得出上半行，窄窗被分隔线切断。判据用真字体测量（TextPrimitive），
+// 断言「盒高 == 测量行数 × 行高」且底沿不越内容区底。
+REGISTER_TEST(claude_form_status_slot_height_follows_wrapped_lines,
+              "claude_ui: 表单错误槽高随折行行数 + 底贴内容区底沿（bug625）", {
+    TestEnv env;
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+    auto click = [](eui::Ui& ui, const std::string& id) -> bool {
+        const auto* n = ui.find(id);
+        if (n == nullptr || n->onClick == nullptr) return false;
+        n->onClick();
+        return true;
+    };
+    // 打开新建表单 → 造一条必折两行的预检失败原因（真实分类文案）
+    {
+        eui::Ui ui;
+        compose(ui, "fs_open");
+        DOCTEST_CHECK(click(ui, "claude.profiles.new.bg"));
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "fs_ready");
+        DOCTEST_REQUIRE(ui.find("claude.dialog.form.panel") != nullptr);
+    }
+    // 直接驱动 FormState：模块的 harvest 写的就是 formError_，这里走同一字段
+    //（无 mock 网络；几何断言与文案来源解耦）
+    module::claude::FormState st;
+    module::claude::openCreateForm(st);
+    st.formOpen_ = true;
+    st.formError_ =
+        "接口不存在——HTTP 404（Base URL 下没有 /v1/messages，"
+        "检查是否为 Anthropic 兼容网关地址）";
+    {
+        eui::Ui ui;
+        ui.begin("fs_draw");
+        module::claude::drawProfileFormDialog(
+            ui, screen, core::theme::current(),
+            core::theme::componentTokensWeChat(core::theme::current()), st,
+            module::claude::FormSubmitHooks{});
+        ui.end();
+        ui.layout(screen.width, screen.height);
+        const auto* slot = ui.find("claude.dialog.form.error");
+        DOCTEST_REQUIRE(slot != nullptr);
+        // 真测量：同字号同行高同宽（w−56 = 704）下的行数。断言只钉「盒高 == 测量
+        // 行数 × 行高」与「底沿在面板内容区内」——不写死绝对坐标（随视口 clamp 变）。
+        core::TextStyle ms;
+        ms.text = st.formError_;
+        ms.fontSize = core::theme::scaled(12.0f);
+        ms.lineHeight = core::theme::scaled(18.0f);
+        ms.maxWidth = 760.0f - 56.0f;
+        ms.wrap = true;
+        const float measuredH =
+            core::TextPrimitive::measureTextSize(ms).y;
+        const int lines = std::max(
+            1, static_cast<int>(std::lround(measuredH / core::theme::scaled(18.0f))));
+        const float expectH = static_cast<float>(lines) * core::theme::scaled(18.0f);
+        DOCTEST_CHECK(std::fabs(slot->frame.height - expectH) <= 0.51f);
+        const auto* panel = ui.find("claude.dialog.form.panel");
+        DOCTEST_REQUIRE(panel != nullptr);
+        DOCTEST_CHECK(slot->frame.y + slot->frame.height <=
+                      panel->frame.y + panel->frame.height + 0.51f);
+    }
+    // 双行样本：短文案必折两行的长原因 → 盒高必须真的抬到两行（原实现恒 36/18 高，
+    // 第二行被分隔线切断；本断言删掉绘制高度计算即红）。用超长错误串保证折行。
+    {
+        module::claude::FormState two = st;
+        two.formError_ =
+            "接口不存在——HTTP 404（Base URL 下没有 /v1/messages，"
+            "检查是否为 Anthropic 兼容网关地址）；若确认地址无误，"
+            "请检查 Base URL 是否应以 https 开头并携带端口号，"
+            "以及该网关是否已开放 /v1/messages 路径的访问权限";
+        eui::Ui ui;
+        ui.begin("fs_draw2");
+        module::claude::drawProfileFormDialog(
+            ui, screen, core::theme::current(),
+            core::theme::componentTokensWeChat(core::theme::current()), two,
+            module::claude::FormSubmitHooks{});
+        ui.end();
+        ui.layout(screen.width, screen.height);
+        const auto* slot = ui.find("claude.dialog.form.error");
+        DOCTEST_REQUIRE(slot != nullptr);
+        core::TextStyle ms;
+        ms.text = two.formError_;
+        ms.fontSize = core::theme::scaled(12.0f);
+        ms.lineHeight = core::theme::scaled(18.0f);
+        ms.maxWidth = 760.0f - 56.0f;
+        ms.wrap = true;
+        const int lines = std::max(
+            1, static_cast<int>(std::lround(
+                   core::TextPrimitive::measureTextSize(ms).y /
+                   core::theme::scaled(18.0f))));
+        DOCTEST_CHECK(lines >= 2);
+        DOCTEST_CHECK(std::fabs(slot->frame.height -
+                                static_cast<float>(lines) * core::theme::scaled(18.0f)) <=
+                      0.51f);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug626：详情动作区补「⋯ 更多」，把删除/编辑/复制/设为当前从「只有右键」搬进
+// 显式入口；菜单项与卡片右键同四个动作，「设为当前」在已激活时禁用。
+REGISTER_TEST(claude_detail_more_menu_exposes_list_actions,
+              "claude_ui: 详情 ⋯ 菜单四项在场可点 + 已激活禁用设为当前（bug626）", {
+    TestEnv env;
+    auto a = env.svc->createProfile("主A", "https://a.example.com",
+                                    "sk-ant-more-0001", "m");
+    DOCTEST_REQUIRE(a.isOk());
+    auto b = env.svc->createProfile("目标B", "https://b.example.com",
+                                    "sk-ant-more-0002", "m");
+    DOCTEST_REQUIRE(b.isOk());
+    DOCTEST_REQUIRE(env.svc->setActiveProfile(a.value().id).isOk());
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    auto click = [](eui::Ui& ui, const std::string& id) -> bool {
+        const auto* n = ui.find(id);
+        if (n == nullptr || n->onClick == nullptr) return false;
+        n->onClick();
+        return true;
+    };
+    mod->onPageEnter();
+    bool ready = false;
+    for (int i = 0; i < 300 && !ready; ++i) {
+        mod->onPageEnter();
+        eui::Ui ui;
+        compose(ui, "dm_ready");
+        ready = ui.find("claude.profile.1.bg") != nullptr;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(ready);
+    // 选中 B（未激活）→ ⋯ 可点开 → 四项在场
+    {
+        eui::Ui ui;
+        compose(ui, "dm_sel");
+        DOCTEST_CHECK(click(ui, "claude.profile.1.bg"));
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "dm_open");
+        DOCTEST_REQUIRE_FIND(more, ui.find("claude.act.more.bg"));
+        DOCTEST_REQUIRE(more->onClick != nullptr);
+        more->onClick();
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "dm_items");
+        DOCTEST_REQUIRE_FIND(menu, ui.find("claude.act.menu.level.0"));
+        for (int i = 0; i < 4; ++i) {
+            DOCTEST_CHECK(ui.find("claude.act.menu.level.0.item." +
+                                  std::to_string(i)) != nullptr);
+        }
+        DOCTEST_CHECK_EQ(
+            ui.find("claude.act.menu.level.0.label.0")->text,
+            std::string("编辑"));
+        DOCTEST_CHECK_EQ(
+            ui.find("claude.act.menu.level.0.label.1")->text,
+            std::string("复制配置"));
+        DOCTEST_CHECK_EQ(
+            ui.find("claude.act.menu.level.0.label.2")->text,
+            std::string("删除"));
+        DOCTEST_CHECK_EQ(
+            ui.find("claude.act.menu.level.0.label.3")->text,
+            std::string("设为当前"));
+        // 「设为当前」可用（B 未激活）→ 点击派发：真激活到 B
+        DOCTEST_CHECK(!ui.find("claude.act.menu.level.0.item.3")->disabled);
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "dm_set");
+        DOCTEST_CHECK(click(ui, "claude.act.menu.level.0.item.3"));
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "dm_after");
+        DOCTEST_REQUIRE_FIND(title, ui.find("claude.toast.title"));
+        DOCTEST_CHECK(title->text.find("已启用") != std::string::npos);
+        auto listed = env.svc->listProfiles();
+        DOCTEST_REQUIRE(listed.isOk());
+        bool bActive = false;
+        for (const auto& p : listed.value()) {
+            if (p.id == b.value().id) bActive = p.isActive;
+        }
+        DOCTEST_CHECK(bActive);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug626 P0：⋯ 菜单锚点必须是 ⋯ 按钮中心，不是 (0,0)。旧实现读 ui.find()->frame
+// 取锚——frame 只在 compose 后的 layout 阶段填，compose 期恒零 → 菜单从页面左上
+// 弹出。判据：layout 后菜单 level.0 的 frame 中心与 ⋯ 按钮 frame 中心对齐。
+REGISTER_TEST(claude_detail_more_menu_anchored_to_more_button,
+              "claude_ui: ⋯ 菜单锚在 ⋯ 按钮中心，非 (0,0)（bug626 P0）", {
+    TestEnv env;
+    auto a = env.svc->createProfile("锚点A", "https://anchor.example.com",
+                                    "sk-ant-anchor-0001", "m");
+    DOCTEST_REQUIRE(a.isOk());
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+    auto click = [](eui::Ui& ui, const std::string& id) -> bool {
+        const auto* n = ui.find(id);
+        if (n == nullptr || n->onClick == nullptr) return false;
+        n->onClick();
+        return true;
+    };
+    mod->onPageEnter();
+    bool ready = false;
+    for (int i = 0; i < 300 && !ready; ++i) {
+        mod->onPageEnter();
+        eui::Ui ui;
+        compose(ui, "ma_ready");
+        ready = ui.find("claude.profile.0.bg") != nullptr;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(ready);
+    {   // 选中卡片 → 开 ⋯
+        eui::Ui ui;
+        compose(ui, "ma_sel");
+        DOCTEST_CHECK(click(ui, "claude.profile.0.bg"));
+    }
+    {   // 开菜单（ onClick 只置 flag，菜单本帧不建；下一帧才在）
+        eui::Ui ui;
+        compose(ui, "ma_open");
+        DOCTEST_REQUIRE_FIND(more, ui.find("claude.act.more.bg"));
+        DOCTEST_REQUIRE(more->onClick != nullptr);
+        more->onClick();
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "ma_items");
+        const auto* more = ui.find("claude.act.more.bg");
+        const auto* level = ui.find("claude.act.menu.level.0");
+        DOCTEST_REQUIRE(more != nullptr);
+        const float moreCx = more->frame.x + more->frame.width * 0.5f;
+        // 同一父链（claude.detail.overlay）内：菜单左缘 == ⋯ 按钮中心即锚点正确。
+        // 旧实现读 compose 期 frame（恒 0）→ 菜单落在父链原点，dx 会是一个面板宽。
+        DOCTEST_CHECK(std::fabs(level->frame.x - moreCx) <= 1.0f);
+        // y 允许组件 clampMenuY 上移（按钮贴近面板底时菜单不得越出屏幕），但不得落在页面顶/角
+        DOCTEST_CHECK(level->frame.y <= more->frame.y + 1.0f);
+        DOCTEST_CHECK(level->frame.y >= more->frame.y - 30.0f);
+        // 反证：不得是页面左上角 (0,0)
+        DOCTEST_CHECK(level->frame.x > 1.0f || level->frame.y > 1.0f);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug626 P2②：菜单开着时切换选中，菜单必须收起——否则 flag 留 true，新详情帧
+// 会自动弹开（旧锚点 + 隐形卡开）。判据：切人后菜单 level 消失。
+REGISTER_TEST(claude_detail_more_menu_closed_on_selection_change,
+              "claude_ui: 切选中即收 ⋯ 菜单（bug626 P2②）", {
+    TestEnv env;
+    auto a = env.svc->createProfile("甲", "https://a.example.com",
+                                    "sk-ant-sel-0001", "m");
+    DOCTEST_REQUIRE(a.isOk());
+    auto b = env.svc->createProfile("乙", "https://b.example.com",
+                                    "sk-ant-sel-0002", "m");
+    DOCTEST_REQUIRE(b.isOk());
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto compose = [&](eui::Ui& ui, const char* tag) {
+        ui.begin(tag);
+        mod->compose(ui, screen);
+        ui.end();
+    };
+    auto click = [](eui::Ui& ui, const std::string& id) -> bool {
+        const auto* n = ui.find(id);
+        if (n == nullptr || n->onClick == nullptr) return false;
+        n->onClick();
+        return true;
+    };
+    mod->onPageEnter();
+    bool ready = false;
+    for (int i = 0; i < 300 && !ready; ++i) {
+        mod->onPageEnter();
+        eui::Ui ui;
+        compose(ui, "ms_ready");
+        ready = ui.find("claude.profile.0.bg") != nullptr &&
+                ui.find("claude.profile.1.bg") != nullptr;
+        if (!ready) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    DOCTEST_CHECK(ready);
+    {   // 选 甲 → 开 ⋯ → 下一帧菜单在位
+        eui::Ui ui;
+        compose(ui, "ms_selA");
+        DOCTEST_CHECK(click(ui, "claude.profile.0.bg"));
+    }
+    {   // 先让菜单开（onClick 置 flag），下一帧菜单建出
+        eui::Ui ui;
+        compose(ui, "ms_open");
+        DOCTEST_REQUIRE_FIND(more, ui.find("claude.act.more.bg"));
+        DOCTEST_REQUIRE(more->onClick != nullptr);
+        more->onClick();
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "ms_shown");
+        DOCTEST_REQUIRE(ui.find("claude.act.menu.level.0") != nullptr);
+    }
+    {   // 切到 乙：同一帧 onClick 清 flag；下一帧菜单必须消失
+        eui::Ui ui;
+        compose(ui, "ms_selB");
+        DOCTEST_CHECK(click(ui, "claude.profile.1.bg"));
+    }
+    {
+        eui::Ui ui;
+        compose(ui, "ms_closed");
+        DOCTEST_CHECK(ui.find("claude.act.menu.level.0") == nullptr);
+    }
+    mod->onStop();
+    return true;
+})
+
+// bug626 P1：状态槽 .height 必须传未缩放基准（drawDialogText 内部再 scaled）。
+// 旧实现传 lines×scaled(18)，内部又乘一次 → 130% 档盒高虚胖 ~30%。
+// 判据：130% 档盒高 == lines×scaled(18)（不再是 lines×scaled²(18)）。
+REGISTER_TEST(claude_form_status_slot_height_not_double_scaled,
+              "claude_ui: 130% 档状态槽盒高单乘缩放（bug626 P1）", {
+    TestEnv env;
+    auto mod = mkmod();
+    eui::Screen screen = test_support::screen1600();
+    auto click = [](eui::Ui& ui, const std::string& id) -> bool {
+        const auto* n = ui.find(id);
+        if (n == nullptr || n->onClick == nullptr) return false;
+        n->onClick();
+        return true;
+    };
+    {
+        eui::Ui ui;
+        ui.begin("fs130_open");
+        mod->compose(ui, screen);
+        ui.end();
+        DOCTEST_CHECK(click(ui, "claude.profiles.new.bg"));
+    }
+    struct FontScaleGuard {
+        float prev;
+        explicit FontScaleGuard(float s) : prev(::core::theme::fontScale()) {
+            ::core::theme::setFontScale(s);
+        }
+        ~FontScaleGuard() { ::core::theme::setFontScale(prev); }
+    } guard{1.3f};
+    module::claude::FormState st;
+    module::claude::openCreateForm(st);
+    st.formOpen_ = true;
+    st.formError_ =
+        "接口不存在——HTTP 404（Base URL 下没有 /v1/messages，"
+        "检查是否为 Anthropic 兼容网关地址）；若确认地址无误，"
+        "请检查 Base URL 是否应以 https 开头并携带端口号，"
+        "以及该网关是否已开放 /v1/messages 路径的访问权限";
+    {
+        eui::Ui ui;
+        ui.begin("fs130_draw");
+        module::claude::drawProfileFormDialog(
+            ui, screen, core::theme::current(),
+            core::theme::componentTokensWeChat(core::theme::current()), st,
+            module::claude::FormSubmitHooks{});
+        ui.end();
+        ui.layout(screen.width, screen.height);
+        const auto* slot = ui.find("claude.dialog.form.error");
+        DOCTEST_REQUIRE(slot != nullptr);
+        core::TextStyle ms;
+        ms.text = st.formError_;
+        ms.fontSize = core::theme::scaled(12.0f);
+        ms.lineHeight = core::theme::scaled(18.0f);
+        ms.maxWidth = 760.0f - 56.0f;
+        ms.wrap = true;
+        const int lines = std::max(
+            1, static_cast<int>(std::lround(
+                   core::TextPrimitive::measureTextSize(ms).y /
+                   core::theme::scaled(18.0f))));
+        DOCTEST_CHECK(lines >= 2);
+        const float expectH =
+            static_cast<float>(lines) * core::theme::scaled(18.0f);
+        DOCTEST_CHECK(std::fabs(slot->frame.height - expectH) <= 0.51f);
+        // 反证：双乘（旧实现）的盒高必须不等
+        const float doubleScaled =
+            static_cast<float>(lines) * core::theme::scaled(18.0f) *
+            core::theme::fontScale();
+        DOCTEST_CHECK(std::fabs(slot->frame.height - doubleScaled) > 0.51f);
+    }
+    mod->onStop();
     return true;
 })

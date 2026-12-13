@@ -6,6 +6,7 @@
 #include "platform/credential_protection.h"
 #include "provider_config.h"
 
+#include <core/render/text.h>   // TextPrimitive：状态槽按真实排版行数定高（bug625）
 #include <components/button.h>
 #include <components/dropdown.h>
 #include <components/input.h>
@@ -17,6 +18,7 @@
 #include <ui_kit/wtab.h>
 
 #include <algorithm>
+#include <cmath>     // std::lround（check-std-includes：不靠传递包含）
 #include <map>
 #include <string>
 #include <vector>
@@ -40,6 +42,45 @@ void clearFormError(FormState& f) {
 }
 
 } // namespace
+
+// 表单状态槽（预检进度 / 失败原因）统一写入点：行数是同一块几何的单一来源——
+// 盒高与 wrap 测量共用，禁一处改另一处不改（窄窗实测红字被底沿裁切）。
+constexpr float kStatusSlotX = 28.0f;
+constexpr float kStatusLineH = 18.0f;
+
+int formStatusLines(const std::string& text, float width) {
+    if (text.empty()) return 0;
+    core::TextStyle style;
+    style.text = text;
+    style.fontSize = core::theme::scaled(12.0f);
+    style.lineHeight = core::theme::scaled(kStatusLineH);
+    style.maxWidth = width;
+    style.wrap = true;
+    const float h = core::TextPrimitive::measureTextSize(style).y;
+    return std::max(1, static_cast<int>(std::lround(
+                          h / core::theme::scaled(kStatusLineH))));
+}
+
+// 槽位底固定贴内容区底沿（相对栈原点 h−121），高度随行数上增；各行 y 由底沿
+// 反推。全项目文本盒皆不 clip，不抬高盒就画到分隔线上（wrap 只保证盒内折行）。
+void drawFormStatusText(eui::Ui& ui, float w, float stackBottom,
+                        const std::string& text, const eui::Color& color) {
+    if (text.empty()) return;
+    const float width = w - 56.0f;
+    const int lines = std::max(1, formStatusLines(text, width));
+    // .height 传未缩放基准（drawDialogText 内部再 scaled 一次，双乘会虚胖 ~30%）
+    const float height = static_cast<float>(lines) * kStatusLineH;
+    ui_kit::drawDialogText(ui, "claude.dialog.form.error", w, text,
+                           12.0f, color,
+                           {.x = kStatusSlotX,
+                            // y 走 scaled 口径反推底沿；盒高随行数：只给一行会裁掉第二行
+                            .y = stackBottom - height * core::theme::fontScale(),
+                            .width = width,
+                            .height = height,
+                            .lineHeight = kStatusLineH,
+                            .wrap = true,
+                            .skipIfEmpty = true});
+}
 
 void openCreateForm(FormState& f) {
     f.formEditId_ = 0;   // 0 = 新建
@@ -294,18 +335,19 @@ void drawFormBasicTab(eui::Ui& ui, float w,
         .onCancel([fp = &f] { fp->formOpen_ = false; })  // Esc=取消
         .build();
 
-    // 认证字段（鉴权头三态）还原独占一行：标签与灰字说明同行，下拉紧随全宽
+    // 认证字段（鉴权头三态）独占一行：标签在上、说明降到下一行（bug627④：
+    // 原标签与说明同行同字号同色，视觉权重相同，说明紧贴下拉框易被误读成下拉说明）。
     ui.text("claude.form.basic.authfield.label")
-        .position(28.0f, 314.0f).size(72.0f, core::theme::scaled(16.0f))
-        .text("认证字段").fontSize(core::theme::scaled(11.0f)).lineHeight(core::theme::scaled(16.0f))
-        .color(t.colors.textTertiary).build();
+        .position(28.0f, 314.0f).size(w - 56.0f, core::theme::scaled(16.0f))
+        .text("认证字段").fontSize(core::theme::scaled(12.0f)).lineHeight(core::theme::scaled(16.0f))
+        .color(t.colors.textSecondary).build();
     ui.text("claude.form.basic.authfield.hint")
-        .position(104.0f, 314.0f).size(w - 132.0f, core::theme::scaled(16.0f))
+        .position(28.0f, 330.0f).size(w - 56.0f, core::theme::scaled(14.0f))
         .text("网关只接受一种鉴权头时切换；默认两种都发")
-        .fontSize(core::theme::scaled(11.0f)).lineHeight(core::theme::scaled(16.0f))
+        .fontSize(core::theme::scaled(11.0f)).lineHeight(core::theme::scaled(14.0f))
         .color(t.colors.textTertiary).build();
     ui.stack("claude.form.basic.authfield.ddwrap")
-        .position(28.0f, 332.0f)
+        .position(28.0f, 346.0f)
         .size(w - 56.0f, 40.0f)
         .content([&] {
             components::dropdown(ui, "claude.dialog.form.authfield.dd")
@@ -324,23 +366,14 @@ void drawFormBasicTab(eui::Ui& ui, float w,
         })
         .build();
 
-    // 预检/错误状态槽（need185）：固定 y=384 单一占位——预检中=info 进度文案，
-    // 失败=error 明确原因（wrap 两行防长原因截断），空闲不画。替代旧「hint 380 +
-    // 错误 404」双位散排——旧布局内容止于 398、按钮带 472 起之间 ~70px 无主空带
-    //（#195 反样本「中间大段空白」），且错误行只在出错时出现、无预检进度容身位。
+    // 预检/错误状态槽（need185）：底贴内容区底沿、高随文案行数——长原因（404 人话）
+    // 折两行时原固定 36 高盒只画得出上半行，窄窗被分隔线切断（bug625）。
     if (f.formPrechecking_) {
-        ui.text("claude.form.basic.precheck")
-            .position(28.0f, 384.0f).size(w - 56.0f, core::theme::scaled(36.0f))
-            .text("正在验证可用性（连通性/凭证，最长 5 秒）…通过后自动创建")
-            .fontSize(core::theme::scaled(12.0f)).lineHeight(core::theme::scaled(18.0f))
-            .wrap(true)
-            .color(t.colors.info).build();
+        drawFormStatusText(ui, w, 419.0f,
+                           "正在验证可用性（连通性/凭证，最长 5 秒）…通过后自动创建",
+                           t.colors.info);
     } else if (!f.formError_.empty()) {
-        ui.text("claude.dialog.form.error")
-            .position(28.0f, 384.0f).size(w - 56.0f, core::theme::scaled(36.0f))
-            .text(f.formError_).fontSize(core::theme::scaled(12.0f)).lineHeight(core::theme::scaled(18.0f))
-            .wrap(true)
-            .color(t.colors.errorText).build();
+        drawFormStatusText(ui, w, 419.0f, f.formError_, t.colors.errorText);
     }
 }
 
@@ -567,24 +600,22 @@ const float h = 540.0f;
             }
 
             // 预检进度/错误（基础页之外也要看得到：预检期间允许停在模型/env 页）；
-            // h−121：栈内坐标（视觉位 = +17 平移后的原 h−104）。
-            // need332⑥：模型页空闲时该槽让给页提示（原网格下 hint 两行并入一行）。
+            // h−121 = 栈内坐标。bug625：与基础页同一行数口径，原固定 18 高画两行原因
+            // 必被分隔线切断；模型页空闲时该槽让给页提示（need332⑥）。
             if (f.formTab_ != 0) {
-                std::string statusLine = f.formPrechecking_
+                const std::string statusLine = f.formPrechecking_
                     ? std::string("正在验证可用性（连通性/凭证，最长 5 秒）…")
                     : f.formError_;
-                eui::Color statusColor = f.formPrechecking_ ? t.colors.info
-                                                            : t.colors.errorText;
-                if (statusLine.empty() && f.formTab_ == 1) {
-                    statusLine =
+                const eui::Color statusColor = f.formPrechecking_
+                    ? t.colors.info : t.colors.errorText;
+                if (!statusLine.empty()) {
+                    drawFormStatusText(ui, w, h - 121.0f, statusLine, statusColor);
+                } else if (f.formTab_ == 1) {
+                    drawFormStatusText(ui, w, h - 121.0f,
                         "显示名留空=剥除模型名 [1M]/[200K] 标记；槽位留空=不写入"
-                        "该 env 键（用内置映射）";
-                    statusColor = t.colors.textTertiary;
+                        "该 env 键（用内置映射）",
+                        t.colors.textTertiary);
                 }
-                ui_kit::drawDialogText(ui, "claude.dialog.form.error", w, statusLine,
-                                       12.0f, statusColor,
-                                       {.y = h - 121.0f, .height = 18.0f,
-                                        .lineHeight = 18.0f, .skipIfEmpty = true});
             }
             })
             .build();

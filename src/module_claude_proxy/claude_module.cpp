@@ -123,10 +123,12 @@ public:
             if (p.id == state_.list.selectedId_) { shown = &p; break; }
         }
         if (!shown && hasActive) shown = &activeProfile;
-
+        state_.detail.detailActiveId_ = hasActive ? activeProfile.id : 0;
         DetailView dv;   // 右栏只读视图（显式入参，不捕获 this）
         dv.svc = svc;
         dv.shown = shown;
+        dv.testPending = testThread_.joinable() &&
+                         !testDone_.load(std::memory_order_acquire);
         dv.nameValue = shown ? shown->name : std::string("(未启用)");
         dv.modelValue = shown ? modelsSummary(*shown) : std::string("-");
         dv.urlValue = shown ? shown->baseUrl : std::string("-");
@@ -151,9 +153,9 @@ public:
                         drawProfileListPanel(ui, leftW, bodyH, t, themeTokens,
                                              state_.list, profiles, profilesError,
                                              listActions());
-                        drawDetailPanel(ui, rightW, bodyH, leftW + gap, t,
+                        drawDetailPanel(ui, screen, rightW, bodyH, leftW + gap, t,
                                         themeTokens, state_.detail, dv,
-                                        detailActions());
+                                        detailActions(), detailMenuActions());
                     })
                     .build();
             })
@@ -208,6 +210,9 @@ public:
     void onPageEnter() override {
         state_.list.dataDirty_ = true;
         ++state_.list.dataRevision_;   // bug623：标脏即进代号
+        // bug628③：回页刷新原先只标脏，仍受 200ms 节流窗限制（实测滞后 1.5-3s）；
+        // 与 bug369 重试路径同口径清节流窗口，下一帧立即重查。
+        state_.list.lastRefreshPost_ = {};
     }
 
     void onStop() override {
@@ -265,6 +270,8 @@ private:
     bool closeTopmostDialog() {
         if (state_.form.deleteConfirmOpen_) { state_.form.deleteConfirmOpen_ = false; return true; }
         if (state_.form.formOpen_) { state_.form.formOpen_ = false; return true; }
+        // bug628②：切换确认与其它弹窗同口径（Esc 关掉最上层），原实现漏了它。
+        if (state_.list.switchConfirmOpen_) { state_.list.switchConfirmOpen_ = false; return true; }
         return false;
     }
 
@@ -320,6 +327,7 @@ private:
             state_.form.deleteConfirmOpen_ = true;
         };
         a.requestSetActive = [this](int64_t id) { doSetActive(id); };
+        a.closeDetailMenu = [this] { state_.detail.detailMenuOpen_ = false; };
         // bug369：错误态「重试」只做重查，不碰任何写态。标脏 + 把节流窗口起点
         // 归零，下一帧 refreshDataCache 立即发后台刷新（否则最多再等 200ms）。
         // 不清 cachedProfilesError_：清掉会先闪一帧「暂无 Profile」假空态。
@@ -365,13 +373,32 @@ private:
         return a;
     }
 
+    // bug626「⋯ 更多」菜单动作：与列表右键菜单同一批模块操作（不同入口、同一落点）
+    DetailMenuActions detailMenuActions() {
+        ProfileListActions a = listActions();
+        DetailMenuActions m;
+        m.edit = a.requestEdit;
+        m.copyConfig = a.requestCopyConfig;
+        m.remove = a.requestDelete;
+        m.setActive = a.requestSetActive;
+        return m;
+    }
+
     // Toast 走 ui_kit（成功图标 fa-circle-check）
     void drawToast(eui::Ui& ui, const eui::Screen& screen,
                    const components::theme::ThemeColorTokens& themeTokens) {
-        // bottomInset 抬过详情/表单底部动作区，防 toast 盖住第三颗按钮（UI 走查 P1-C3）
+        // bottomInset 抬过详情/表单底部动作区，防 toast 盖住按钮（UI 走查 P1-C3）。
+        // bug627⑧：固定 110 在窄窗距动作区只剩 ~1px——随窗高缩放（下限 85 =
+        // 动作区预留 69 + 16 呼吸），宽窗维持 110。
+        const float inset = std::clamp(screen.height * 0.11f, 85.0f, 110.0f);
+        // bug627⑧：错误文案长（404/超时人话），3.5s 读不完 → 错误档 5s。
+        const float dur = toast_.level == ui_kit::ToastLevel::Error
+                              ? 5.0f
+                              : ui_kit::kToastDurationSec;
         // 2026-11-01 F-09：成功图标不再各站点自选，改由 ToastLevel 统一决定。
         ui_kit::drawToast(ui, screen, "claude.toast", toast_, themeTokens,
-                          ui_kit::ToastOptions{.bottomInset = 110.0f});
+                          ui_kit::ToastOptions{.durationSec = dur,
+                                               .bottomInset = inset});
     }
 
     void showToast(const std::string& title, const std::string& msg, bool isError) {
@@ -546,11 +573,13 @@ private:
     void doTestConnection(const Profile& p) {
         ClaudeService* svc = ClaudeService::global();
         if (!svc) return;
-        harvestTestResult();   // 先收上一轮结果（页面不可见时在这里积累）
+        // bug628①：先判在途再收——原顺序（先 harvest 再判 joinable）在上一轮
+        // 线程未结束时恒判「进行中」，但 harvest 已把可收结果收掉了。
         if (testThread_.joinable()) {
             showToast("操作进行中", "上一次校验/测试仍在进行，请稍候", false);
             return;
         }
+        harvestTestResult();   // 收上一轮结果（页面不可见时在这里积累）
         // 同步 HTTP（15s）挪后台线程避免冻 UI；结果经原子标志回 compose 收割
         showToast("测试中", "正在请求 " + p.baseUrl + "/v1/messages，最长 15 秒…", false);
         testThread_ = std::thread([this, p, svc] {
@@ -558,7 +587,10 @@ private:
             auto r = svc->testConnection(p, &keyMissing);
             if (r.isFail()) {
                 testResultTitle_ = "连通失败";
-                testResultMsg_ = r.errorMessage();
+                // bug627③：超时/连不上给「人话分级」，与 404 的「接口不存在」同档；
+                // 原样网络错误串（CURLE 英文）用户判不出是网络还是配置问题。
+                testResultMsg_ = humanizeNetworkError(r.errorCode(),
+                                                      r.errorMessage());
                 testResultIsError_ = true;
             } else {
                 const int code = r.value().statusCode;

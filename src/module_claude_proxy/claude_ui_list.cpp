@@ -34,7 +34,10 @@ constexpr float kListTopY = 56.0f;             // 列表起点 y
 constexpr float kListBottomGap = 12.0f;        // 列表底 → 面板底内距
 constexpr float kListMinH = 96.0f;             // 列表视口保底高
 // 列表头新增按钮（2026-10-31 反馈：新建入口从底部移到列表头右侧）
+// bug627⑦：与「导入」同高同族；「+」钮带文字「新建」并加 tooltip（原 28×28 纯符号、
+// 与导入 52×28 不同族，首屏找不到入口）。
 constexpr float kHeadBtnSize = 28.0f;
+constexpr float kNewBtnW = 52.0f;
 
 // 头像圆圈色按 profile id 稳定派生（FNV-1a 取色板下标）：compose 每帧跑真随机会闪烁。色板 9 个低饱和暖色。
 constexpr size_t kAvatarPaletteSize = 9;
@@ -163,7 +166,8 @@ void drawProfileCard(eui::Ui& ui,
                      ProfileListState& st,
                      int64_t selectedId,
                      bool isActive,
-                     const std::function<void(int64_t)>& requestSetActive) {
+                     const std::function<void(int64_t)>& requestSetActive,
+                     const std::function<void()>& closeDetailMenu) {
     // 2026-11-01 item 重设计：行高 56→60、头像 40→32、名称与副信息两行、
     // 右侧「使用中」标记填掉原先的大片空白（旧版行右侧 60% 是空的）。
     // bug174：标记改悬浮半透明徽标，不再占名字布局位（见函数尾 showActiveChip）。
@@ -195,7 +199,8 @@ void drawProfileCard(eui::Ui& ui,
         .animate(core::AnimProperty::Color)
         .radius(t.sizes.radiusSmall)
         .onClick([sp = &st, pid = p.id, pname = p.name, isActive,
-                  activate = requestSetActive] {
+                  activate = requestSetActive,
+                  closeDetailMenu] {
             // 池#370 双击检测：双击必须先记再判（首击是双击的前半），判完立即
             // 清 lastClickId_ 防三连击把第三击又当一次双击。
             const auto now = std::chrono::steady_clock::now();
@@ -217,6 +222,9 @@ void drawProfileCard(eui::Ui& ui,
             }
             // 单击=仅切详情展示（不再弹确认；原 UAT6 选中确认由双击路径接管）
             sp->selectedId_ = pid;
+            // 切换选中即收 ⋯ 菜单（bug626 P2②）：菜单锚在旧详情动作区，切人后不关
+            //会「隐形卡开」。sp 是 ProfileListState，不持 DetailState → 经回调上送。
+            if (closeDetailMenu) closeDetailMenu();
         })
         .build();
 
@@ -361,7 +369,10 @@ void drawProfileCard(eui::Ui& ui,
     components::tooltip(ui, id + ".name.tooltip")
         .theme(core::theme::componentTokensWeChat(t))
         .source(id + ".name")
-        .value(p.name)
+        // bug627⑥：单击=选中看详情、双击=切换激活——界面原先无任何说明，用户
+        // 以为切换坏掉。tooltip 补操作口径（激活卡双击无操作，不提示切换）。
+        .value(isActive ? p.name + "（使用中；单击看详情）"
+                        : p.name + "（单击看详情，双击切换为当前）")
         .anchor(kTextX + nameMaxW * 0.5f, y + 19.0f)
         .bounds(width, h)
         .minWidth(200.0f)
@@ -556,9 +567,11 @@ void drawClaudeGuideBar(eui::Ui& ui, float contentW,
                 .lineHeight(core::theme::scaled(18.0f))
                 .color(t.colors.textSecondary)
                 .build();
+            // bug627①：首步动作导向——空库时先「新建 Profile」；启动代理是第二步，
+            // 与左栏空态文案同一条动作链（原讲「启动代理接管」用户会先去点代理吃闭门羹）。
             ui.text("claude.guide.takeover")
                 .size(contentW - 44.0f, core::theme::scaled(18.0f))
-                .text("启动代理将接管 Claude Code 配置（" +
+                .text("先新建一条 Profile；启动代理后会接管 Claude Code 配置（" +
                       settings_sync::defaultPaths().settingsFile.string() +
                       " 指向本地代理），停止代理时自动还原")
                 .fontSize(t.sizes.fontSizeSmall)
@@ -618,7 +631,7 @@ void drawProfileListPanel(eui::Ui& ui, float leftW, float bodyH,
         .content([&] {
             ui.text("claude.profiles.title")
                 .position(20.0f, 20.0f)
-                .size(leftW - 40.0f - kHeadBtnSize, core::theme::scaled(20.0f))
+                .size(leftW - 40.0f - kNewBtnW - 8.0f - 52.0f, core::theme::scaled(20.0f))
                 .text("Profile 列表")
                 .fontSize(t.sizes.fontSizeBody)
                 .lineHeight(core::theme::scaled(20.0f))
@@ -626,23 +639,35 @@ void drawProfileListPanel(eui::Ui& ui, float leftW, float bodyH,
                 .color(t.colors.textPrimary)
                 .build();
 
-            // 列表头新增按钮（唯一新建入口）：与标题同行右对齐，幽灵样式
+            // 列表头新增按钮（唯一新建入口）：与标题同行右对齐，幽灵样式；
+            // 「+ 新建」与「导入」同宽同高（bug627⑦），tooltip 补一句说明。
             components::button(ui, "claude.profiles.new")
-                .position(leftW - 20.0f - kHeadBtnSize, 16.0f)
-                .size(kHeadBtnSize, kHeadBtnSize)
-                .text("+")
-                .fontSize(t.sizes.fontSizeBody)
+                .position(leftW - 20.0f - kNewBtnW, 16.0f)
+                .size(kNewBtnW, kHeadBtnSize)
+                .text("+ 新建")
+                .fontSize(t.sizes.fontSizeSmall)
                 .theme(themeTokens, false)
                 .textColor(t.colors.textSecondary)
                 .radius(t.sizes.radius)
+                .border(1.0f, t.colors.borderDefault)
                 .onClick([onNew = actions.onNewProfile] { onNew(); })
+                .build();
+            components::tooltip(ui, "claude.profiles.new.tooltip")
+                .theme(themeTokens)
+                .source("claude.profiles.new.bg")
+                .value("新建一条 Profile（Ctrl+N）")
+                .anchor(leftW - 20.0f - kNewBtnW * 0.5f,
+                        16.0f + kHeadBtnSize * 0.5f)
+                .bounds(leftW, kHeadBtnSize + 20.0f)
+                .minWidth(160.0f)
+                .maxWidth(240.0f)
                 .build();
 
             // 「导入」入口恢复（need332④：98c7c17e 删底部按钮行时连带丢失）：
             // 读 ~/.claude/settings.json 解析托管键预填新建表单，标题行右对齐
             // 与「+」同带（原底部行已让位给列表）。
             components::button(ui, "claude.profiles.import")
-                .position(leftW - 20.0f - kHeadBtnSize - 8.0f - 52.0f, 16.0f)
+                .position(leftW - 20.0f - kNewBtnW - 8.0f - 52.0f, 16.0f)
                 .size(52.0f, kHeadBtnSize)
                 .text("导入")
                 .fontSize(t.sizes.fontSizeSmall)
@@ -793,7 +818,8 @@ void drawProfileListPanel(eui::Ui& ui, float leftW, float bodyH,
                                             st.cachedHasActive_ &&
                                                 st.cachedActive_.id ==
                                                     profiles[idx].id,
-                                            actions.requestSetActive);
+                                            actions.requestSetActive,
+                                            actions.closeDetailMenu);
                                     })
                                     .build();
                             })

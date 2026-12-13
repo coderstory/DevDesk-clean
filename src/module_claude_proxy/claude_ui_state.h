@@ -70,6 +70,12 @@ struct ProfileListState {
 struct DetailState {
     // 0 基础信息 / 1 模型配置 / 2 环境变量
     int detailTab_ = 0;
+    // bug626「⋯ 更多」菜单：开合 + 锚点（页面坐标，给 contextMenu 用）
+    bool detailMenuOpen_ = false;
+    float detailMenuX_ = 0.0f;
+    float detailMenuY_ = 0.0f;
+    // 当前激活 id（compose 每帧填）：判「设为当前」是否已生效
+    int64_t detailActiveId_ = 0;
 };
 
 // 新建/编辑表单 + 删除确认弹窗

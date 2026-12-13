@@ -4,6 +4,7 @@
 #include "claude_service.h"
 
 #include <core/platform/platform.h>   // core::platform::requestUiUpdate
+#include <core/result.h>              // core::ErrorCode（人话分级按码分流）
 
 #include <atomic>
 #include <chrono>
@@ -29,6 +30,9 @@ void wakeAfterPublish(const std::shared_future<T>& published,
 // 模型配置摘要（详情面板一行式）：分母取自槽位表（不手写清单与硬编码 /6）
 std::string modelsSummary(const Profile& p);
 
+// 网络层失败人话分级（bug627③）：超时 / DNS / 拒连 / TLS 分开说，与 HTTP 状态码
+// 的「接口不存在」同档；判不出类型回落原始错误串（不吞信息）。纯函数，可无头断言。
+std::string humanizeNetworkError(core::ErrorCode code, const std::string& raw);
 // 「复制配置」序列化（纯函数，无 IO）：settings.json 形态；env 复用
 // buildDirectEnv。不导明文 key；失败 → 空串。
 std::string buildProfileExportJson(const Profile& p,

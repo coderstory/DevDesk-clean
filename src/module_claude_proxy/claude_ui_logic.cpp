@@ -8,6 +8,22 @@
 
 namespace module::claude {
 
+std::string humanizeNetworkError(core::ErrorCode code, const std::string& raw) {
+    if (code == core::ErrorCode::NetworkTimeout) {
+        return "请求超时（15 秒内没收到上游响应，检查网络或稍后重试）";
+    }
+    if (code == core::ErrorCode::NetworkTlsFailed) {
+        return "TLS 握手失败（上游证书或 https 配置有问题）";
+    }
+    if (code == core::ErrorCode::NetworkUnreachable) {
+        if (raw.find("resolve") != std::string::npos) {
+            return "域名解析失败（DNS 找不到该地址，检查 Base URL 拼写）";
+        }
+        return "连不上上游（地址或端口不通，检查 Base URL 与本机网络）";
+    }
+    return raw;
+}
+
 std::string modelsSummary(const Profile& p) {
     const ModelsConfig mc = effectiveModelsConfig(p.modelsConfigJson);
     int configured = 0;

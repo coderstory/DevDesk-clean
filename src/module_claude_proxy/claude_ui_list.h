@@ -43,6 +43,8 @@ struct ProfileListActions {
     std::function<void(const Profile&)> requestCopyConfig;
     std::function<void(int64_t, const std::string&)> requestDelete;  // 删除
     std::function<void(int64_t)> requestSetActive;                // 设为当前
+    // bug626 P2②：切换选中时收起详情 ⋯ 菜单（列表侧不持 DetailState，经回调上送）
+    std::function<void()> closeDetailMenu;
     // bug369：错误态「重试」= 再次标脏触发后台重查（只给可恢复类错误挂按钮）
     std::function<void()> onRetryLoad;
 };

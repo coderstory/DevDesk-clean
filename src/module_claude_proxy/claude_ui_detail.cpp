@@ -9,6 +9,7 @@
 #include "settings_sync.h"
 
 #include <components/button.h>
+#include <components/contextmenu.h>
 #include <components/switch.h>
 #include <components/tabs.h>
 #include <components/tooltip.h>
@@ -42,6 +43,10 @@ constexpr float kActReserve = kActionBlockH + kActBottomPad;  // 69
 // 复制按钮 toast 单实例状态（onClick 设，drawDetailBasic 每帧查并渲染）
 std::string g_copyToastMsg;
 std::chrono::steady_clock::time_point g_copyToastTime{};
+
+// bug627②：复制按钮在 shown==null（值是「(未启用)/-」占位串）时不得挂 onClick——
+// 复制占位文本进剪贴板比不复制更糟。
+bool copyAllowed(const Profile* shown) { return shown != nullptr; }
 
 // 模型映射域的 env 键：键集从槽位表派生（与写入点同源），此处仅语义别名。
 bool isModelMappingEnvKey(const std::string& key) {
@@ -84,6 +89,8 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
     {
         const float copyX = x0 + w - 28.0f;
         const std::string copyVal = v.nameValue;
+        // 禁用态视觉反馈（bug626 P2③）：图标 alpha ×0.40，与 iconActionChip 同口径。
+        const bool copyEnabled = copyAllowed(v.shown);
         ui.stack("claude.field.name.copy")
             .position(copyX, y0 + core::theme::scaled(18.0f))
             .size(24.0f, core::theme::scaled(24.0f))
@@ -94,7 +101,9 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
                             t.colors.primarySoftBg,
                             t.colors.hover)
                     .radius(t.sizes.radiusSmall)
-                    .onClick([cv = copyVal] {
+                    .disabled(!copyEnabled)
+                    .onClick([cv = copyVal, copyEnabled] {
+                        if (!copyEnabled) return;
                         core::window::setClipboardText(cv);
                         g_copyToastMsg = "已复制";
                         g_copyToastTime = std::chrono::steady_clock::now();
@@ -107,7 +116,10 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
                     .lineHeight(core::theme::scaled(24.0f))
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center)
-                    .color(t.colors.textTertiary)
+                    .color(copyEnabled
+                               ? t.colors.textTertiary
+                               : components::theme::withOpacity(
+                                     t.colors.textTertiary, 0.40f))
                     .build();
             })
             .build();
@@ -125,11 +137,26 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
     ui.text("claude.field.url.value")
         .position(x0 + 12.0f, urlY + core::theme::scaled(18.0f)).size(w - 40.0f, core::theme::scaled(28.0f))
         .text(v.urlValue).fontSize(t.sizes.fontSizeSmall).lineHeight(core::theme::scaled(28.0f))
+        .maxWidth(w - 40.0f)
+        .overflow(core::TextOverflow::Ellipsis)
+        .clip()
         .verticalAlign(eui::VerticalAlign::Center)
         .color(t.colors.textPrimary).build();
+    // bug628④：长 URL 单行省略号 + hover 出全文（值盒有界，原实现既不 wrap 也不截断）。
+    components::tooltip(ui, "claude.field.url.tooltip")
+        .theme(core::theme::componentTokensWeChat(t))
+        .source("claude.field.url.value")
+        .value(v.urlValue)
+        .anchor(x0 + 12.0f + (w - 40.0f) * 0.5f, urlY + core::theme::scaled(32.0f))
+        .bounds(w, core::theme::scaled(28.0f))
+        .minWidth(200.0f)
+        .maxWidth(320.0f)
+        .build();
     {
         const float copyX = x0 + w - 28.0f;
         const std::string copyVal = v.urlValue;
+        // 禁用态视觉反馈（bug626 P2③）：图标 alpha ×0.40，与 iconActionChip 同口径。
+        const bool copyEnabled = copyAllowed(v.shown);
         ui.stack("claude.field.url.copy")
             .position(copyX, urlY + core::theme::scaled(20.0f))
             .size(24.0f, core::theme::scaled(24.0f))
@@ -140,7 +167,9 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
                             t.colors.primarySoftBg,
                             t.colors.hover)
                     .radius(t.sizes.radiusSmall)
-                    .onClick([cv = copyVal] {
+                    .disabled(!copyEnabled)
+                    .onClick([cv = copyVal, copyEnabled] {
+                        if (!copyEnabled) return;
                         core::window::setClipboardText(cv);
                         g_copyToastMsg = "已复制";
                         g_copyToastTime = std::chrono::steady_clock::now();
@@ -153,7 +182,10 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
                     .lineHeight(core::theme::scaled(24.0f))
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center)
-                    .color(t.colors.textTertiary)
+                    .color(copyEnabled
+                               ? t.colors.textTertiary
+                               : components::theme::withOpacity(
+                                     t.colors.textTertiary, 0.40f))
                     .build();
             })
             .build();
@@ -179,6 +211,8 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
     {
         const float copyX = x0 + w - 28.0f;
         const std::string copyVal = v.tokenValue;
+        // 禁用态视觉反馈（bug626 P2③）：图标 alpha ×0.40，与 iconActionChip 同口径。
+        const bool copyEnabled = copyAllowed(v.shown);
         ui.stack("claude.field.token.copy")
             .position(copyX, keyY + core::theme::scaled(22.0f))
             .size(24.0f, core::theme::scaled(24.0f))
@@ -189,7 +223,9 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
                             t.colors.primarySoftBg,
                             t.colors.hover)
                     .radius(t.sizes.radiusSmall)
-                    .onClick([cv = copyVal] {
+                    .disabled(!copyEnabled)
+                    .onClick([cv = copyVal, copyEnabled] {
+                        if (!copyEnabled) return;
                         core::window::setClipboardText(cv);
                         g_copyToastMsg = "已复制";
                         g_copyToastTime = std::chrono::steady_clock::now();
@@ -202,19 +238,33 @@ float drawDetailBasic(eui::Ui& ui, float x0, float y0, float w,
                     .lineHeight(core::theme::scaled(24.0f))
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center)
-                    .color(t.colors.textTertiary)
+                    .color(copyEnabled
+                               ? t.colors.textTertiary
+                               : components::theme::withOpacity(
+                                     t.colors.textTertiary, 0.40f))
                     .build();
             })
             .build();
     }
     ClaudeService* svc = v.svc;
     const bool ccManaged = svc && svc->isClaudeCodeManaged();
+    const bool hasProfile = v.shown != nullptr;
+    // bug628⑤：详情 Key 口径与表单「留空=保持现有」对齐——脱敏提示后补一句，
+    // 否则用户以为编辑时必须重填。
+    if (hasProfile) {
+        ui.text("claude.field.token.hint")
+            .position(x0, keyY + 52.0f).size(w, core::theme::scaled(14.0f))
+            .text("编辑时留空 = 保持现有 Key 不变")
+            .fontSize(core::theme::scaled(11.0f)).lineHeight(core::theme::scaled(14.0f))
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary).build();
+    }
     // 接管失败与上层覆盖警告都要可见，不以 ccManaged 为展示门；读内存 getter（无 IO）
     const std::vector<std::string> ccWarnings =
         svc ? svc->lastSyncWarnings() : std::vector<std::string>();
     const std::string ccPath =
         settings_sync::defaultPaths().settingsFile.string();
-    const float toY = keyY + 56.0f;
+    const float toY = keyY + (hasProfile ? 72.0f : 56.0f);
     ui.text("claude.field.takeover.value")
         .position(x0, toY).size(w, core::theme::scaled(16.0f))
         .text(ccManaged ? ("● Claude Code 已接管 " + ccPath)
@@ -530,12 +580,58 @@ float drawDetailEnv(eui::Ui& ui, float x0, float y0, float w,
     return ey;
 }
 
-// 操作按钮组（测试连通/编辑）+ 分隔线。actY 由
-// drawDetailPanel 锚定给出；绘制高 = 45 被 kActionBlockH 引用，改几何须同步。
-void drawDetailActions(eui::Ui& ui, float x0, float w, float actY,
+// 「设为当前」是否幂等（bug626）：已激活的详情再点不重复走接管同步。判据同卡片
+// 路径——activeId==shown.id；服务侧恒 ≤1 条 active，两个 id 相等即同一个。
+bool detailIsActive(const DetailView& v, int64_t activeId) {
+    return v.shown != nullptr && activeId != 0 && v.shown->id == activeId;
+}
+
+// 「⋯ 更多」菜单（bug626）：删除/编辑/复制/设为当前从「只有右键」搬进详情动作区。
+// 锚点由调用方按已知几何给出（⋯ 按钮中心）：ui.find()->frame 只在 compose 后的
+// layout 阶段填，compose 期恒零 → 菜单会从页面左上角弹出。点击空白处关闭
+//（contextMenu 自带 dismiss 层）。
+void drawDetailMoreMenu(eui::Ui& ui, const eui::Screen& screen,
+                        const components::theme::ThemeColorTokens& themeTokens,
+                        DetailState& st, const DetailView& v,
+                        const DetailMenuActions& m,
+                        float anchorX, float anchorY) {
+    if (!st.detailMenuOpen_ || v.shown == nullptr) return;
+    st.detailMenuX_ = anchorX;
+    st.detailMenuY_ = anchorY;
+    const bool isActive = detailIsActive(v, st.detailActiveId_);
+    std::vector<components::ContextMenuItem> items = {
+        {"编辑", [onEdit = m.edit, p = *v.shown] { onEdit(p); }},
+        {"复制配置", [onCopy = m.copyConfig, p = *v.shown] { onCopy(p); }},
+        {"删除", [onDel = m.remove, p = *v.shown] { onDel(p.id, p.name); }},
+        {"设为当前", [onSet = m.setActive, p = *v.shown] { onSet(p.id); }}};
+    // 与卡片 tooltip 同口径：已激活卡不提示切换（点了也是同一份配置）。
+    if (isActive) items[3].enabled = false;
+    components::contextMenu(ui, "claude.act.menu")
+        .open(st.detailMenuOpen_)
+        .screen(screen.width, screen.height)
+        .position(st.detailMenuX_, st.detailMenuY_)
+        .autoWidth()
+        .items(items)
+        .theme(themeTokens)
+        .onSelect([&st](int) { st.detailMenuOpen_ = false; })
+        .onOpenChange([&st](bool open) { st.detailMenuOpen_ = open; })
+        .build();
+}
+
+// 操作按钮组（测试连通 / 编辑 / ⋯）+ 分隔线。actY 由 drawDetailPanel 锚定给出；
+// 绘制高 = 45 被 kActionBlockH 引用，改几何须同步。
+void drawDetailActions(eui::Ui& ui, const eui::Screen& screen,
+                       float x0, float w, float actY,
                        const core::theme::Tokens& t,
-                       const DetailView& v, const DetailActions& a) {
+                       DetailState& st, const DetailView& v,
+                       const DetailActions& a,
+                       const DetailMenuActions& m,
+                       const components::theme::ThemeColorTokens& themeTokens) {
     const Profile* shown = v.shown;
+    // bug627⑤：无 profile 时动作区各键无对象可操作 → 整体禁用（置灰不摘 onClick，
+    // 与 iconActionChip 同口径）；测试中（bug628①）测试键再叠禁用 + 文案「测试中…」。
+    const bool hasTarget = shown != nullptr;
+    const bool testPending = v.testPending;
     ui.rect("claude.act.divider")
         .position(x0, actY - 10.0f)
         .size(w, 1.0f)
@@ -543,20 +639,20 @@ void drawDetailActions(eui::Ui& ui, float x0, float w, float actY,
         .radius(t.sizes.radius)
         .build();
     const float actGap = 8.0f;
-    // 2 键均分：EUI row spacing 只在相邻子项间生效，n 项只有 n−1 个间隙，故扣 1 个 gap。
-    const float actW = (w - actGap) / 2.0f;
+    constexpr float kMoreW = 40.0f;
+    // n 项只有 n−1 个间隙（EUI row spacing 只在相邻子项间生效），故扣 n−1 个 gap。
+    const float actW = (w - actGap * 2.0f - kMoreW) / 2.0f;
     ui.row("claude.detail.actions")
         .position(x0, actY)
         .size(w, 40.0f)
         .gap(actGap)
         .content([&] {
-            const Profile shownCopy = shown
-                ? *shown : Profile{};
+            const Profile shownCopy = shown ? *shown : Profile{};
 
             // 测试连通（Outline 次按钮：白底绿边绿字）
             components::button(ui, "claude.act.test")
                 .size(actW, 40.0f)
-                .text("测试连通")
+                .text(testPending ? "测试中…" : "测试连通")
                 .fontSize(core::theme::scaled(14.0f))
                 .colors(t.colors.surface,
                         t.colors.primarySoftBg,
@@ -564,6 +660,7 @@ void drawDetailActions(eui::Ui& ui, float x0, float w, float actY,
                 .textColor(t.colors.primary)
                 .radius(t.sizes.radius)
                 .border(1.0f, t.colors.primary)
+                .disabled(!hasTarget || testPending)
                 .onClick([f = a.test, warn = a.warn, shownCopy] {
                     if (shownCopy.id == 0) {
                         warn("测试连通失败", "请先新建或选择一个 Profile");
@@ -583,6 +680,7 @@ void drawDetailActions(eui::Ui& ui, float x0, float w, float actY,
                 .textColor(t.colors.primary)
                 .radius(t.sizes.radius)
                 .border(1.0f, t.colors.primary)
+                .disabled(!hasTarget)
                 .onClick([f = a.edit, warn = a.warn, shownCopy] {
                     if (shownCopy.id == 0) {
                         warn("编辑失败", "请先新建或选择一个 Profile");
@@ -591,8 +689,23 @@ void drawDetailActions(eui::Ui& ui, float x0, float w, float actY,
                     f(shownCopy);
                 })
                 .build();
+            // ⋯ 更多（bug626）：复制配置 / 删除 / 设为当前的显式入口，与卡片右键
+            // 菜单同四个动作（组件 id 独立，driver 可点）。
+            components::button(ui, "claude.act.more",
+                               components::ButtonVariant::Outline)
+                .size(kMoreW, 40.0f)
+                .icon(0xF142)  // fa-ellipsis
+                .fontSize(core::theme::scaled(16.0f))
+                .theme(themeTokens)
+                .disabled(!hasTarget)
+                .onClick([&st] { st.detailMenuOpen_ = true; })
+                .build();
         })
         .build();
+
+    // ⋯ 按钮中心（已知几何）：⋯ 是行内第 3 项，x = x0 + 2×actW + 2×actGap。
+    drawDetailMoreMenu(ui, screen, themeTokens, st, v, m,
+                       x0 + actW * 2.0f + actGap * 2.0f + kMoreW * 0.5f, actY);
 
     // 分隔线
     ui.rect("claude.divider")
@@ -603,11 +716,12 @@ void drawDetailActions(eui::Ui& ui, float x0, float w, float actY,
         .build();
 }
 
-void drawDetailPanel(eui::Ui& ui, float rightW, float bodyH, float xOffset,
+void drawDetailPanel(eui::Ui& ui, const eui::Screen& screen,
+                     float rightW, float bodyH, float xOffset,
                      const core::theme::Tokens& t,
                      const components::theme::ThemeColorTokens& themeTokens,
                      DetailState& st, const DetailView& v,
-                     const DetailActions& a) {
+                     const DetailActions& a, const DetailMenuActions& m) {
     // 右栏：详情面板（3 页签 + 操作区）
     ui.column("claude.detail")
         .size(rightW, bodyH)
@@ -696,7 +810,8 @@ void drawDetailPanel(eui::Ui& ui, float rightW, float bodyH, float xOffset,
             const float actYHi = std::max(bodyH - kActionBlockH, actYFloor);
             const float actY = std::min(
                 std::max(actYFloor, paneBottom + kActTopGap), actYHi);
-            drawDetailActions(ui, x0, w0, actY, t, v, a);
+            drawDetailActions(ui, screen, x0, w0, actY, t, st, v, a, m,
+                              themeTokens);
             // 诊断日志：一行可 grep——三页签 actY 必须相等。Debug 级，避免每帧刷屏
             LOG_DEBUG("[layout] pane=" + std::to_string(st.detailTab_) +
                       " paneBottom=" + std::to_string(paneBottom) +

@@ -25,7 +25,8 @@ struct DetailView {
     std::string modelValue;            // 模型摘要（modelsSummary）
     std::string urlValue;              // Base URL
     std::string tokenValue;            // API Key 脱敏提示
-    // 没有 bodyH 字段：行数预算一律用 contentBottom（真实裁剪下沿）。
+    // 测试连通后台进行中（bug628①）：动作区按钮禁用 + 文案「测试中…」，结果由模块收割。
+    bool testPending = false;
 };
 
 // 生效来源短标签（compose 装配与 pane 共用的单一来源）：三类来源 → 中文标签
@@ -49,6 +50,15 @@ struct DetailActions {
     std::function<void(int64_t profileId, std::size_t slotIndex, bool on)> setOneM;
 };
 
+// 「⋯ 更多」动作菜单（bug626）：把删除/编辑/复制/设为当前从「只有右键」搬进详情
+// 动作区；卡片与详情是同一份动作，语义与右键菜单一致。
+struct DetailMenuActions {
+    std::function<void(const Profile& p)> edit;                       // 编辑
+    std::function<void(const Profile& p)> copyConfig;                 // 复制配置
+    std::function<void(int64_t id, const std::string& name)> remove;  // 删除
+    std::function<void(int64_t id)> setActive;                        // 设为当前
+};
+
 // 三个 pane：各自返回内容底沿（见文件头契约）
 // contentBottom = 内容框可用底（drawDetailPanel 由 bodyH 推出）：pane 画出的
 // 内容不得越过它（行数预算按它推）。rows 非空时回填行数统计（诊断日志用）。
@@ -65,10 +75,12 @@ float drawDetailEnv(eui::Ui& ui, float x0, float y0, float w,
                     float contentBottom, PaneRows* rows = nullptr);
 // 整个右栏（底板 column + overlay stack）：标题 + tabs 三页 + pane 分派 + 操作按钮组。
 // xOffset = 右栏在 claude.body row 内的 x 起点（= 左栏宽 + gap）。
-void drawDetailPanel(eui::Ui& ui, float rightW, float bodyH, float xOffset,
+// m = bug626「⋯ 更多」菜单动作；screen = 菜单 dismiss 层与锚点换算用。
+void drawDetailPanel(eui::Ui& ui, const eui::Screen& screen,
+                     float rightW, float bodyH, float xOffset,
                      const core::theme::Tokens& t,
                      const components::theme::ThemeColorTokens& themeTokens,
                      DetailState& st, const DetailView& v,
-                     const DetailActions& a);
+                     const DetailActions& a, const DetailMenuActions& m);
 
 } // namespace module::claude
