@@ -30,6 +30,8 @@
 #include <components/card.h>
 #include <components/scrollview.h>
 #include <components/theme.h>
+// bug#612③：Token 速率卡空态「--」的 hover 说明（窄卡 badge 装不下整句，tooltip 不占版面）
+#include <components/tooltip.h>
 
 #include <algorithm>
 #include <atomic>
@@ -826,6 +828,28 @@ public:
                                         streaming ? &t.colors.primary
                                         : rateOk  ? &t.colors.textPrimary
                                                   : &t.colors.textTertiary;
+                                    // bug#612③：空态「--」无解释 → hover tooltip（唯一不占版面
+                                    // 的通道：窄卡 badge 分支会丢整句）。挂载条件 = 空态本身：
+                                    // 无成功调用且当前无流式活动（streaming 时数字走主色实时路，
+                                    // 说明「调用已在发生」，再提示「完成一次调用后显示」是误导）；
+                                    // 「加载失败」态的 tokenNumber 同为 "--"，但已由 badge 解释，
+                                    // 同样不挂。source 必须是 hover 会推进 hoverBlend 的
+                                    // interactive 元素，取不到 blend 时 tooltip 恒隐藏（永不显形）
+                                    // ——故钉 .press。
+                                    if (!rateFailed && !rateOk && !streaming) {
+                                        components::tooltip(
+                                            ui, "home.stat.tokens.empty.tip")
+                                            .theme(core::theme::
+                                                       componentTokensWeChat(t))
+                                            .source("home.stat.tokens.press")
+                                            .value("完成一次调用后显示")
+                                            .anchor(statW * 0.5f, statH * 0.5f)
+                                            .bounds(statW, statH)
+                                            .minWidth(120.0f)
+                                            .maxWidth(160.0f)
+                                            .zIndex(40)
+                                            .build();
+                                    }
                                     drawSolidStatCard(ui, statCardElementId(card.kind),
                                                  statW, statH, t, ui_kit::cardSurface(t), card.title,
                                                  tokenNumber,

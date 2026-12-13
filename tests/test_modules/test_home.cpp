@@ -1303,3 +1303,39 @@ REGISTER_TEST(home_stat_number_clip_guard,
     mod->onStop();
     return true;
 })
+
+// bug#612③：Token 速率卡空态「--」的说明挂 hover tooltip（不占版面）；有速率 /
+// 加载失败两态不挂（前者已有数字、后者有「加载失败」badge）。防回归：tooltip 被删、
+// 或 source 指向拿不到 hover blend 的元素（那样 tooltip 永不显形）。
+REGISTER_TEST(home_token_rate_empty_tooltip,
+              "Home: Token 速率空态挂「完成一次调用后显示」tooltip（bug612③）", {
+    core::proxy_stats::resetForTest();
+    core::theme::setLight();
+    // 空库 + onStart：lastRate_.hasValue=false → 数字「--」、label 无 badge
+    test_support::TestEnv env(kDbPrefix, "rate_tip", true);
+    auto mod = test_support::startModule(create_home_module);
+    eui::Screen screen{1600.0f, 960.0f};
+    eui::Ui ui;
+    test_support::composePage(mod, ui, screen, "home_rate_tip");
+
+    DOCTEST_REQUIRE_FIND(number, ui.find("home.stat.tokens.number"));
+    DOCTEST_CHECK_EQ(number->text, std::string("--"));
+    DOCTEST_REQUIRE_FIND(tip, ui.find("home.stat.tokens.empty.tip"));
+    DOCTEST_CHECK_EQ(tip->hoverHiddenOpacity, 0.0f);   // 常态隐没，不占版面
+    DOCTEST_CHECK(tip->hoverOpacitySourceId.find("home.stat.tokens.press") !=
+                  std::string::npos);
+    DOCTEST_REQUIRE_FIND(tipText, ui.find("home.stat.tokens.empty.tip.text"));
+    DOCTEST_CHECK_EQ(tipText->text, std::string("完成一次调用后显示"));
+
+    // 反例：有速率（数字不是「--」）→ tooltip 不建，防「恒挂」与误导
+    const uint64_t sid = core::proxy_stats::beginStream();
+    core::proxy_stats::updateStream(sid, 42);
+    eui::Ui ui2;
+    test_support::composePage(mod, ui2, screen, "home_rate_tip_stream");
+    core::proxy_stats::endStream(sid);
+    DOCTEST_CHECK(ui2.find("home.stat.tokens.empty.tip") == nullptr);
+
+    mod->onStop();
+    core::proxy_stats::resetForTest();
+    return true;
+})
