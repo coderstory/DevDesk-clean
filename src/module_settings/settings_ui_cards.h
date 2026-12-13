@@ -17,6 +17,7 @@
 #include <components/theme.h>
 #include <core/claude_proxy_service.h>
 #include <core/theme.h>
+#include <core/web_terminal_service.h>
 #include <eui/dsl_base.h>
 
 #include <functional>
@@ -89,6 +90,14 @@ struct SettingsCardsIn {
     std::vector<platform::file_association::AssocState> notepadExtStates;
     std::string notepadGuideText;              // 未生效摘要（空 = 无摘要兜底文案）
 
+    // 网页访问卡（need#490 W6；need#661 剥除绑定面板）：服务指针（null = 未装配，
+    // 卡显示故障占位）+ compose 每帧取的只读快照 + 端口输入草稿/反馈。
+    ::core::IWebTerminalService* webService = nullptr;
+    ::core::WebAccessSnapshot webAccess;
+    std::string webPortDraft;                 // 端口输入草稿（空 = 未编辑）
+    std::string webPortFeedback;              // 非空 = 端口行反馈文案
+    bool webPortFeedbackError = false;        // true = 红字
+    bool webStarting = false;                 // 开关进行中（≤2s 文案）
     // 快捷键卡快照（need556）：动作行状态 + 录制现场，模块 compose 逐帧装配；
     // 置于结构尾避免破坏既有聚合初始化序（fixtures 按 cfg/proxyPortDraft/logTail…）
     ::module::settings::HotkeyCardSnapshot hotkey;
@@ -140,6 +149,12 @@ struct SettingsCardActions {
     std::function<void()> discardMcpPortDraft;                 // Esc 丢弃
 
     // 需-11 项目卡回调
+
+    // 网页访问（need#490 W6；need#661 剥除绑定）：新回调一律追加末尾。
+    std::function<void(bool)> applyWebAccessEnabled;  // 开关（start/stop）
+    std::function<void(const std::string&)> setWebPortDraft;  // 端口输入草稿
+    std::function<void()> applyWebPort;               // 端口提交（1024-65535）
+    std::function<void()> discardWebPortDraft;        // Esc 丢弃端口草稿
 
     // 快捷键卡回调（need556）：录制六态 + 冲突裁决 + 恢复默认 + F8 禁用联动
     std::function<void(int)> hotkeyToggleRecord;      // 进入/退出录制（行下标）
