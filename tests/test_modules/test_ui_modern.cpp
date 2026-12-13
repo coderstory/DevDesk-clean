@@ -779,21 +779,21 @@ REGISTER_TEST(uiAboutLayout,
     constexpr float kGroupGap = 24.0f;
     constexpr float kRowH = 32.0f;
     constexpr int kGroupCount = 3;
-    constexpr int kRowCount = 8;   // 3+4+1=8 行（第三组「查看许可」链接行已删）
+    constexpr int kRowCount = 10;  // 3+5+2=10 行（构建信息组含内核行，池 #646③）
     constexpr float kFooterH = 20.0f;
     constexpr float kLabelW = 100.0f;
 
-    // 卡内内容高（标题+组间距+三组，组间 24）：100% 档 = 432 → 卡高 464
+    // 卡内内容高（标题+组间距+三组，组间 24）：100% 档 = 528 → 卡高 560
     const float contentH = kTitleH + kGroupGap + (kGroupCount - 1) * kGroupGap +
                            kGroupCount * kGroupHdrH + kRowCount * kRowH;
-    const float kCardH = contentH + 2.0f * kCardPad;  // 464
+    const float kCardH = contentH + 2.0f * kCardPad;  // 560
 
     // 卡内滚动区原点 = 卡Y+16+标题32+组间距24；组 gi 的组头绝对 y
     const float contentTop = kCardY + kCardPad + kTitleH + kGroupGap;
     auto groupHdrY = [&](int gi) {
         float y = contentTop;
         for (int g = 0; g < gi; ++g)
-            y += kGroupGap + kGroupHdrH + (g == 0 ? 3 : 4) * kRowH;
+            y += kGroupGap + kGroupHdrH + (g == 0 ? 3 : 5) * kRowH;
         return y;
     };
     const float lastRowBottom = contentTop + kGroupCount * kGroupHdrH +
@@ -808,6 +808,7 @@ REGISTER_TEST(uiAboutLayout,
     // need357：滚动区原点 x = 卡X+16+8（kContentLeftInset），行内 label 绝对定位随滚动区原点
     const float labelX = cardX + kCardPad + 8.0f;
     const float valueX = labelX + kLabelW + 16.0f;
+    constexpr float kActionW = 44.0f;   // 行内「打开」文字按钮（池 #646①）
     // need357：模块内容左内缩 kContentLeftInset=8 → innerW = 卡宽−32−8（标题与分隔线同宽）
     const float innerW = cardW - 2.0f * kCardPad - 8.0f;
     test_support::composePage(mod, ui, screen, "about_layout");
@@ -847,7 +848,7 @@ REGISTER_TEST(uiAboutLayout,
         DOCTEST_CHECK(ui.find("about.card.title") == nullptr);
     }
     {
-        const int gRowCount[kGroupCount] = {3, 4, 1};
+        const int gRowCount[kGroupCount] = {3, 5, 2};  // 构建信息组含内核行（Darwin）
         for (int gi = 0; gi < kGroupCount; ++gi) {
             for (int i = 0; i < gRowCount[gi]; ++i) {
                 const std::string sid = std::to_string(gi) + "." + std::to_string(i);
@@ -892,7 +893,7 @@ REGISTER_TEST(uiAboutLayout,
         DOCTEST_CHECK(lastRowBottom <= footer->frame.y);  // 顶格后内容仍不叠 footer
     }
     {
-        // 最小窗：卡固定高 464 不撞页脚（kCardY 48 后卡底 512、余量仍足，4d0d6edd），
+        // 最小窗：卡高 528 仍不撞页脚（footerY=588、卡底 48+528=576，余 12）
         // 内容不出卡不出屏
         const core::window_layout::WindowSize minWin = minWindowForMacWorkArea();
         eui::Ui mini;
@@ -901,7 +902,7 @@ REGISTER_TEST(uiAboutLayout,
         test_support::composePage(mod, mini, minScreen, "about_layout_min");
         const auto* title = mini.find("about.title");
         const auto* footer = mini.find("about.footer");
-        const auto* lastValue = mini.find("about.info.value.2.0");
+        const auto* lastValue = mini.find("about.info.value.2.1");
         DOCTEST_REQUIRE(title != nullptr);
         DOCTEST_REQUIRE(footer != nullptr);
         DOCTEST_REQUIRE(lastValue != nullptr);
@@ -917,7 +918,7 @@ REGISTER_TEST(uiAboutLayout,
         eui::Ui narrow;
         eui::Screen narrowScreen{712.0f, 800.0f};
         test_support::composePage(mod, narrow, narrowScreen, "about_layout_narrow");
-        const auto* v = narrow.find("about.info.value.2.0");
+        const auto* v = narrow.find("about.info.value.2.1");
         const auto* link = narrow.find("about.info.link.2.0");  // 已删除：必须为空
         DOCTEST_REQUIRE(v != nullptr);
         DOCTEST_CHECK(link == nullptr);
@@ -925,7 +926,8 @@ REGISTER_TEST(uiAboutLayout,
         const float narrowCardW = std::min(kCardMaxW, narrowAvail);
         DOCTEST_CHECK_MESSAGE(
             nearPx(v->frame.width,
-                   narrowCardW - 2.0f * kCardPad - 8.0f - kLabelW - 16.0f),  // need357：内容左内缩 8
+                   narrowCardW - 2.0f * kCardPad - 8.0f - kLabelW - 16.0f -
+                       kActionW),  // need357：内容左内缩 8；池 #646①：值列扣掉「打开」
             px("about.narrow.value", v));
         DOCTEST_CHECK(v->frame.x + v->frame.width <= narrowScreen.width);
     }
@@ -1002,12 +1004,16 @@ REGISTER_TEST(uiAboutPageBgEffectAlpha,
 namespace module::about {
 std::string formatBuildStamp(const std::string& date, const std::string& time);
 std::string normalizeBuildSystemLabel(const std::string& raw);
+int darwinMajorToMacOs(const std::string& kernel);
+std::string darwinKernelVersion(const std::string& raw);
 }  // namespace module::about
 
 REGISTER_TEST(uiAboutBuildStampFormat,
               "about: UAT6 构建行标准格式——__DATE__/__TIME__ 解析重组 + 系统归并", {
     using module::about::formatBuildStamp;
     using module::about::normalizeBuildSystemLabel;
+    using module::about::darwinMajorToMacOs;
+    using module::about::darwinKernelVersion;
     // 常规日（日 ≥10）：Oct 21 2026 → 2026-10-21
     DOCTEST_CHECK_EQ(formatBuildStamp("Oct 21 2026", "09:32:11"),
                      std::string("2026-10-21 09:32:11"));
@@ -1031,17 +1037,33 @@ REGISTER_TEST(uiAboutBuildStampFormat,
                      std::string("Windows 10"));
     DOCTEST_CHECK_EQ(normalizeBuildSystemLabel("Windows"),
                      std::string("Windows"));
-    // Darwin → macOS（附原版本号）；其余系统原样
+    // Darwin → macOS 市场版本：20-24 走「+1」年代档，25 起 Apple 同值命名
+    //（Darwin 27 = macOS 27）；内核号另起 darwinKernelVersion 单行展示（池 #646③）。
     DOCTEST_CHECK_EQ(normalizeBuildSystemLabel("Darwin 24.5.0"),
-                     std::string("macOS 24.5.0"));
+                     std::string("macOS 15"));
+    DOCTEST_CHECK_EQ(normalizeBuildSystemLabel("Darwin 27.2.0"),
+                     std::string("macOS 27"));
+    DOCTEST_CHECK_EQ(normalizeBuildSystemLabel("Darwin 25.0.0"),
+                     std::string("macOS 26"));
+    DOCTEST_CHECK_EQ(normalizeBuildSystemLabel("Darwin 26.1.0"),
+                     std::string("macOS 26"));
     DOCTEST_CHECK_EQ(normalizeBuildSystemLabel("Linux 6.8.0"),
                      std::string("Linux 6.8.0"));
+    DOCTEST_CHECK_EQ(darwinMajorToMacOs("24.5.0"), 15);
+    DOCTEST_CHECK_EQ(darwinMajorToMacOs("20.6.0"), 11);
+    DOCTEST_CHECK_EQ(darwinMajorToMacOs("25.0.0"), 26);
+    DOCTEST_CHECK_EQ(darwinMajorToMacOs("27.2.0"), 27);
+    DOCTEST_CHECK_EQ(darwinMajorToMacOs("10.15.7"), 0);  // 10.x 无市场版本
+    DOCTEST_CHECK_EQ(darwinKernelVersion("Darwin 27.2.0"),
+                     std::string("Darwin 27.2.0"));
+    DOCTEST_CHECK(darwinKernelVersion("Windows 10.0.26200").empty());
     return true;
 })
 
 REGISTER_TEST(uiAboutBuildLineUiFormat,
               "about: S3.8 分组批B修复后 value.1.3 = C++ 标准行 + 构建时间行存活（ID 组维度验证）", {
-    // S3.8 三组：版本信息 3 行 / 构建信息 4 行（构建时间/编译器/平台/C++ 标准）/ 许可与致谢 2 行。
+    // S3.8 三组：版本信息 3 行 / 构建信息 4 行（构建时间/编译器/平台/C++ 标准）/
+    // 许可与致谢 2 行；Darwin 构建多一行「内核」（池 #646③），行号按平台移位。
     // 批B 修复前：构建时间行因跨组 id 重复被许可组覆盖（该 bug 已修，本用例锁定修复行为）。
     std::unique_ptr<::core::Module> mod(create_about_module());
     DOCTEST_REQUIRE(mod != nullptr);
@@ -1052,7 +1074,9 @@ REGISTER_TEST(uiAboutBuildLineUiFormat,
     mod->compose(ui, screen);
     ui.end();
     DOCTEST_REQUIRE_FIND(buildTime, ui.find("about.info.value.1.0")); // 构建信息组行0 = 构建时间 // 批B 前此行被覆盖不可查
-    DOCTEST_REQUIRE_FIND(cppValue, ui.find("about.info.value.1.3")); // S3.8: 构建信息组行3 = C++ 标准
+    const bool darwin = ui.find("about.info.value.1.4") != nullptr;
+    DOCTEST_REQUIRE_FIND(cppValue, ui.find(darwin ? "about.info.value.1.4"
+                                                  : "about.info.value.1.3"));
     const std::string& s = cppValue->text;
     DOCTEST_CHECK_MESSAGE(s.rfind("C++", 0) == 0,
                           "C++ 标准行应以 C++ 开头，实测: " + s);

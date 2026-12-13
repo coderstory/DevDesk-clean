@@ -77,6 +77,16 @@ for fontfile in DevDeskSansSC-Regular.otf DevDeskSansSC-Bold.otf JetBrainsMono-R
 done
 echo "✅ assets 就位（Contents/MacOS/assets）"
 
+# 第三方声明随包（池 #646①）：about 页「第三方声明·打开」按「exe 旁」寻址
+#（about_module.cpp thirdPartyNoticesPath），Windows 侧 iss:64 / install-win-release.sh
+# 均已覆盖；漏拷 = mac 正式包该按钮死钮（开发机被 __FILE__ 仓库回落掩盖）。
+cp -f "$PROJECT_DIR/THIRD-PARTY-NOTICES.md" "$MACOS_DIR/THIRD-PARTY-NOTICES.md"
+if [ ! -f "$MACOS_DIR/THIRD-PARTY-NOTICES.md" ]; then
+  echo "❌ 断言失败：THIRD-PARTY-NOTICES.md 未进 .app" >&2
+  exit 1
+fi
+echo "✅ 第三方声明就位（Contents/MacOS/THIRD-PARTY-NOTICES.md）"
+
 # corta-exec 随包（need:122）：Spawn.swift 按「宿主二进制同级/Contents/MacOS」寻址（clue #23）
 if [ -f "$BUILD_DIR/gen/corta/corta-exec" ]; then
   cp "$BUILD_DIR/gen/corta/corta-exec" "$MACOS_DIR/corta-exec"
