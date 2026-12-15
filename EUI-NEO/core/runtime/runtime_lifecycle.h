@@ -346,11 +346,10 @@ inline void Runtime::render(int windowWidth, int windowHeight, float dpiScale, c
                                    fullPaintRequested_ ? core::render::RenderCacheBlitMode::Full
                                                        : core::render::RenderCacheBlitMode::Dirty,
                                    dirtyRects);
-    const bool retainedLayerWarmupNeeded =
-        stats.retainedLayerMisses > 0 && stats.retainedLayerRebuilds == 0;
+    // 缺层帧已由 renderRetainedElements 回退直绘，画面完整；不得据此强制下一帧
+    // 全量重绘/追加帧——高频变化子树（终端整屏滚动）会因此每帧双渲染+全窗清绘。
     dirtyRects_.clear();
-    fullPaintRequested_ = retainedLayerWarmupNeeded;
-    paintRequested_ = retainedLayerWarmupNeeded;
+    fullPaintRequested_ = false;
     releasePrunedRetainedLayers();
     core::render::publishRenderFrameStats();
 }
