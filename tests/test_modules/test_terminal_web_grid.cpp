@@ -99,7 +99,7 @@ REGISTER_TEST(webGridDefaultColorBits,
     using namespace terminal::web;
     const terminal::CellColor defFg = terminal::decodeCellColor(0, true, true);
     DOCTEST_CHECK(defFg.isDefault);
-    DOCTEST_CHECK_EQ(defFg.rgba, 0xC9C5BDFFu);  // 暗套 index7
+    DOCTEST_CHECK_EQ(defFg.rgba, 0xFAF9F5FFu);  // 暗套 index7
     const terminal::CellColor defBg = terminal::decodeCellColor(0, true, false);
     DOCTEST_CHECK(defBg.isDefault);
     DOCTEST_CHECK_EQ(defBg.rgba, 0u);  // 默认背景透明

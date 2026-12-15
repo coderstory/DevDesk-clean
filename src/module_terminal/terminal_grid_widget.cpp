@@ -260,19 +260,19 @@ bool isVectorGlyphCp(uint32_t cp) {
     return decodeVectorGlyph(cp, plan);
 }
 
-// ANSI 16 色（设计 §3.3 亮/暗两套表）：0-7 基础，8-15 bright。
+// ANSI 16 色：0-15 与网页 render.js PALETTES 逐项对齐（含 0=底色、7=默认前景约定）。
 core::Color ansiIndexedColor(int index, bool darkTheme) {
     static const Color kDark[16] = {
-        hexRGB(0x3E3B39), hexRGB(0xF87171), hexRGB(0x34D399), hexRGB(0xFBBF24),
-        hexRGB(0x60A5FA), hexRGB(0xDE8FB4), hexRGB(0x22D3EE), hexRGB(0xC9C5BD),
-        hexRGB(0x9A948A), hexRGB(0xFCA5A5), hexRGB(0x6EE7B7), hexRGB(0xFDE68A),
-        hexRGB(0x93C5FD), hexRGB(0xF0ABFC), hexRGB(0x67E8F9), hexRGB(0xFFFFFF),
+        hexRGB(0x1A1816), hexRGB(0xF87171), hexRGB(0x36D399), hexRGB(0xFBBF24),
+        hexRGB(0x60A5FA), hexRGB(0xA18FC8), hexRGB(0x5EEAD4), hexRGB(0xFAF9F5),
+        hexRGB(0x9A948A), hexRGB(0xF87171), hexRGB(0x36D399), hexRGB(0xFBBF24),
+        hexRGB(0x60A5FA), hexRGB(0xA18FC8), hexRGB(0x5EEAD4), hexRGB(0xFFFFFF),
     };
     static const Color kLight[16] = {
-        hexRGB(0x1F2937), hexRGB(0xB91C1C), hexRGB(0x157E4E), hexRGB(0xA16207),
-        hexRGB(0x2563EB), hexRGB(0xA21CAF), hexRGB(0x0E7490), hexRGB(0x4B5563),
-        hexRGB(0x6B7280), hexRGB(0xEF4444), hexRGB(0x22C55E), hexRGB(0xD97706),
-        hexRGB(0x3B82F6), hexRGB(0xC026D3), hexRGB(0x0891B2), hexRGB(0x111827),
+        hexRGB(0xFAFCFB), hexRGB(0xB91C1C), hexRGB(0x157E4E), hexRGB(0xB45309),
+        hexRGB(0x1D4ED8), hexRGB(0x71639B), hexRGB(0x0E7490), hexRGB(0x1F2937),
+        hexRGB(0x6B6D80), hexRGB(0xB91C1C), hexRGB(0x157E4E), hexRGB(0xB45309),
+        hexRGB(0x1D4ED8), hexRGB(0x71639B), hexRGB(0x0E7490), hexRGB(0x111111),
     };
     if (index < 0 || index > 255) return darkTheme ? kDark[7] : kLight[7];
     if (index <= 15) return darkTheme ? kDark[index] : kLight[index];

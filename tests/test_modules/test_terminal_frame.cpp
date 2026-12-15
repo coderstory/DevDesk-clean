@@ -53,18 +53,18 @@ REGISTER_TEST(frameRunBoundaries,
 
 REGISTER_TEST(frameAnsiPalette,
               "terminal frame: ANSI indexed 0-15 → 设计 §3.3 两套取值", {
-    // 暗：red #F87171；bright green #6EE7B7；亮：red #B91C1C；blue #2563EB
+    // 暗：red #F87171；bright green #36D399；亮：red #B91C1C；blue #1D4ED8
     auto darkRed = terminal::ansiIndexedColor(1, true);
     DOCTEST_CHECK(colorNear(darkRed, 0xF8 / 255.0f, 0x71 / 255.0f, 0x71 / 255.0f));
     auto darkGreenBright = terminal::ansiIndexedColor(10, true);
-    DOCTEST_CHECK(colorNear(darkGreenBright, 0x6E / 255.0f, 0xE7 / 255.0f, 0xB7 / 255.0f));
+    DOCTEST_CHECK(colorNear(darkGreenBright, 0x36 / 255.0f, 0xD3 / 255.0f, 0x99 / 255.0f));
     auto lightRed = terminal::ansiIndexedColor(1, false);
     DOCTEST_CHECK(colorNear(lightRed, 0xB9 / 255.0f, 0x1C / 255.0f, 0x1C / 255.0f));
     auto lightBlue = terminal::ansiIndexedColor(4, false);
-    DOCTEST_CHECK(colorNear(lightBlue, 0x25 / 255.0f, 0x63 / 255.0f, 0xEB / 255.0f));
-    // 越界回落 index7（暗套 #C9C5BD）
+    DOCTEST_CHECK(colorNear(lightBlue, 0x1D / 255.0f, 0x4E / 255.0f, 0xD8 / 255.0f));
+    // 越界回落 index7（暗套 #FAF9F5）
     auto fallback = terminal::ansiIndexedColor(256, true);
-    DOCTEST_CHECK(colorNear(fallback, 0xC9 / 255.0f, 0xC5 / 255.0f, 0xBD / 255.0f));
+    DOCTEST_CHECK(colorNear(fallback, 0xFA / 255.0f, 0xF9 / 255.0f, 0xF5 / 255.0f));
     return true;
 })
 
