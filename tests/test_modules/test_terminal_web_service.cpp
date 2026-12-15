@@ -6,6 +6,7 @@
 
 #include "platform/http_client.h"
 #include "platform/json.h"
+#include "platform/net_interfaces.h"
 
 #include "module_terminal/web/web_bridge.h"
 #include "module_terminal/web/web_dev_entry.h"
@@ -103,6 +104,23 @@ REGISTER_TEST(web_origin_host_rejected, "web: 伪造 Host/Origin 被判定拒绝
     DOCTEST_CHECK(service.isAllowedOrigin("http://127.0.0.1:7878"));
     DOCTEST_CHECK_FALSE(service.isAllowedOrigin("https://127.0.0.1:7878"));
     DOCTEST_CHECK_FALSE(service.isAllowedOrigin("null"));
+    return true;
+})
+
+REGISTER_TEST(web_snapshot_lan_addresses_and_hosts,
+              "web: 快照访问地址只给局域网 IPv4（无回环），本机局域网 IP 可作 Host", {
+    WebTerminalService service;
+    const core::WebAccessSnapshot snap = service.snapshot();
+    for (const std::string& addr : snap.addresses) {
+        DOCTEST_CHECK_FALSE(platform::isLoopbackAddress(addr));
+    }
+    // 本机枚举到的每个局域网 IPv4 都必须是合法 Host（网页按该地址访问时 Host=本机 IP）
+    for (const std::string& addr : platform::localIpv4Addresses()) {
+        if (platform::isLoopbackAddress(addr)) continue;
+        DOCTEST_CHECK(service.isAllowedHost(addr + ":7878"));
+        DOCTEST_CHECK(service.isAllowedOrigin("http://" + addr + ":7878"));
+    }
+    DOCTEST_CHECK_FALSE(service.isAllowedHost("evil.example.com:7878"));
     return true;
 })
 

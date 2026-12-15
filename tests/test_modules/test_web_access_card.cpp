@@ -43,7 +43,7 @@ struct CardFixture {
 core::WebAccessSnapshot closedSnapshot() {
     core::WebAccessSnapshot s;
     s.configuredPort = 7878;
-    s.addresses = {"127.0.0.1", "localhost", "[::1]", "::1"};
+    s.addresses = {"192.168.1.23"};
     return s;
 }
 
@@ -52,7 +52,7 @@ core::WebAccessSnapshot errorSnapshot() {
     s.configuredPort = 7878;
     s.bindState = core::WebBindState::Error;
     s.error = "端口 7878 被占用，请更换端口后重试";
-    s.addresses = {"127.0.0.1", "localhost", "[::1]", "::1"};
+    s.addresses = {"192.168.1.23"};
     return s;
 }
 
@@ -62,7 +62,7 @@ core::WebAccessSnapshot runningSnapshot() {
     s.port = 7878;
     s.configuredPort = 7878;
     s.bindState = core::WebBindState::Listening;
-    s.addresses = {"192.168.1.23", "127.0.0.1", "localhost", "[::1]"};
+    s.addresses = {"192.168.1.23", "10.0.0.5", "172.16.0.8", "192.168.10.2"};
     return s;
 }
 
@@ -83,7 +83,7 @@ REGISTER_TEST(web_access_card_closed_state,
         DOCTEST_CHECK(ui.find("web.closed.port.input") != nullptr);
         DOCTEST_REQUIRE_FIND(addrTitle, ui.find("web.closed.addr.title"));
         DOCTEST_CHECK(addrTitle->text.find("访问地址") != std::string::npos);
-        // 无绑定面板：关闭态也逐条画地址（恒有回环四态）
+        // 关闭态也逐条画地址（快照给出局域网地址）
         DOCTEST_CHECK(ui.find("web.closed.addr.0") != nullptr);
         DOCTEST_CHECK(ui.find("web.closed.addr.empty") == nullptr);
         return true;
@@ -124,21 +124,40 @@ REGISTER_TEST(web_access_card_error_state,
     return true;
 })
 
+REGISTER_TEST(web_access_card_address_click_opens_browser,
+              "web_access_card: 点击访问地址回调携带完整 URL（打开浏览器）", {
+    CardFixture fx;
+    std::string opened;
+    fx.a.openWebAddress = [&](const std::string& u) { opened = u; };
+    test_support::HeadlessFrame f("webaccessclick");
+    DOCTEST_CHECK(f.frame([&](eui::Ui& ui) {
+        fx.draw(ui, "web.click", runningSnapshot());
+        DOCTEST_REQUIRE_FIND(addr0, ui.find("web.click.addr.0"));
+        DOCTEST_CHECK(addr0->text.find("http://192.168.1.23:7878/") != std::string::npos);
+        DOCTEST_REQUIRE(addr0->onClick != nullptr);
+        DOCTEST_CHECK(addr0->cursor == eui::CursorShape::Hand);
+        addr0->onClick();
+        return true;
+    }));
+    DOCTEST_CHECK_EQ(opened, std::string("http://192.168.1.23:7878/"));
+    return true;
+})
+
 REGISTER_TEST(web_access_card_geometry,
-              "web_access_card: 卡高随地址条数派生（运行态 4 条 > 关闭态 4 条回环集）"
+              "web_access_card: 卡高随地址条数派生（运行态 4 条 vs 关闭态 1 条）"
               "——地址行数变 → 卡高变，防卡高与内容漂移", {
     CardFixture fx;
     test_support::HeadlessFrame f("webaccessgeometry");
     const float hClosed = ms::webAccessCardHeight(closedSnapshot(), 540.0f);
     const float hRunning = ms::webAccessCardHeight(runningSnapshot(), 540.0f);
-    // 地址行高 32 + 行距 8 = 40；4 条比 3 条高 40（条数决定卡高）
-    DOCTEST_CHECK(std::fabs(hRunning - hClosed) < 0.5f);  // 同条数同高
+    // 地址行高 32 + 行距 8 = 40；4 条比 1 条高 120
+    DOCTEST_CHECK(std::fabs((hRunning - hClosed) - 120.0f) < 0.5f);
     auto three = runningSnapshot();
-    three.addresses = {"127.0.0.1", "localhost", "[::1]"};
+    three.addresses = {"192.168.1.23", "10.0.0.5", "172.16.0.8"};
     DOCTEST_CHECK(std::fabs((hRunning - ms::webAccessCardHeight(three, 540.0f)) - 40.0f) < 0.5f);
     // 卡高必须随地址条数单调增（条数减少 → 卡高降）
     auto one = runningSnapshot();
-    one.addresses = {"127.0.0.1"};
+    one.addresses = {"192.168.1.23"};
     DOCTEST_CHECK(ms::webAccessCardHeight(one, 540.0f) < hRunning);
     return true;
 })

@@ -23,6 +23,7 @@
 #include "hotkey_card.h"          // drawHotkeyCard + 录制状态机（need556 快捷键卡）
 #include "platform/open_settings.h"  // oneClickAvailable（引导行卡高平台档）
 #include "platform/prevent_sleep.h"  // need575 防系统休眠（仅 Windows 真实生效）
+#include "platform/file_open.h"      // openPathOrUrl（网页终端地址点击→系统浏览器）
 
 #include "core/claude_proxy_service.h"
 #include "core/database.h"
@@ -2081,6 +2082,10 @@ private:
             webPortDraft_.clear();
             webPortFeedback_.clear();
             webPortFeedbackError_ = false;
+        };
+        a.openWebAddress = [](const std::string& url) {
+            const auto r = ::platform::file_open::openPathOrUrl(url);
+            if (r.isFail()) LOG_WARN("设置页: 打开网页终端地址失败 " + url);
         };
         // need556 快捷键卡回调（录制六态 + 双域冲突 + 恢复默认 + F8 联动）
         a.hotkeyToggleRecord = [this](int rowIndex) {

@@ -155,6 +155,7 @@ struct SettingsCardActions {
     std::function<void(const std::string&)> setWebPortDraft;  // 端口输入草稿
     std::function<void()> applyWebPort;               // 端口提交（1024-65535）
     std::function<void()> discardWebPortDraft;        // Esc 丢弃端口草稿
+    std::function<void(const std::string&)> openWebAddress;  // 点击访问地址→系统浏览器打开
 
     // 快捷键卡回调（need556）：录制六态 + 冲突裁决 + 恢复默认 + F8 禁用联动
     std::function<void(int)> hotkeyToggleRecord;      // 进入/退出录制（行下标）

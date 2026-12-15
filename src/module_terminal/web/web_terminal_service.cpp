@@ -8,6 +8,7 @@
 
 #include "platform/http_server.h"
 #include "platform/json.h"
+#include "platform/net_interfaces.h"
 
 #include "core/logging.h"
 #include "core/theme.h"
@@ -120,6 +121,13 @@ bool resolvePaletteDark(const std::string& colorMode, const std::string& palette
     return ::terminal::gridPaletteDark(core::theme::current().isDark, mode, pal);
 }
 
+// Host 白名单：回环四态 + 本机所有 IPv4（网页经局域网地址访问时 Host=本机 IP）。
+std::vector<std::string> allowedHostList() {
+    std::vector<std::string> hosts = {"127.0.0.1", "localhost", "[::1]", "::1"};
+    for (const auto& addr : platform::localIpv4Addresses()) hosts.push_back(addr);
+    return hosts;
+}
+
 // 按 UTF-8 字符数截断（tab 改名上限 32 字符，不切半字符）。
 std::string clampUtf8Chars(const std::string& in, std::size_t maxChars) {
     std::size_t chars = 0;
@@ -166,9 +174,8 @@ core::Result<void> WebTerminalService::start() {
     std::lock_guard<std::mutex> lock(mutex_);
     if (running_) return core::Result<void>::ok();
     server_ = std::make_unique<platform::http::Server>(bindAddress_, port_);
-    // need#661：Host 白名单只放行回环 + 本机地址（无绑定/无加密，端口即唯一门禁）。
-    std::vector<std::string> hosts = {"127.0.0.1", "localhost", "[::1]", "::1"};
-    server_->setAllowedHosts(hosts);
+    // Host 白名单：回环 + 本机局域网地址（网页按局域网地址访问时 Host 即本机 IP）。
+    server_->setAllowedHosts(allowedHostList());
     registerWebRoutes(*server_, *this);
     if (!server_->start()) {
         bindState_ = core::WebBindState::Error;
@@ -246,7 +253,11 @@ core::WebAccessSnapshot WebTerminalService::snapshotLocked() const {
     snap.running = running_;
     snap.port = running_ && server_ ? server_->actualPort() : 0;
     snap.configuredPort = port_;  // W6 设置页：未运行时显示持久化配置端口
-    snap.addresses = {"127.0.0.1", "localhost", "[::1]", "::1"};
+    // 展示地址 = 本机局域网 IPv4（过滤回环：本地回环地址不给用户看）。
+    snap.addresses.clear();
+    for (const std::string& addr : platform::localIpv4Addresses()) {
+        if (!platform::isLoopbackAddress(addr)) snap.addresses.push_back(addr);
+    }
     snap.bindState = bindState_;
     snap.error = error_;
     return snap;
@@ -304,7 +315,11 @@ bool WebTerminalService::isAllowedHost(const std::string& host) const {
     for (auto& c : key) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    return key == "127.0.0.1" || key == "localhost" || key == "::1" || key == "[::1]";
+    if (key == "127.0.0.1" || key == "localhost" || key == "::1" || key == "[::1]") return true;
+    for (const auto& addr : platform::localIpv4Addresses()) {
+        if (addr == key) return true;
+    }
+    return false;
 }
 
 bool WebTerminalService::isAllowedOrigin(const std::string& origin) const {
@@ -810,8 +825,8 @@ void WebTerminalService::markDesktopRestart() {
 
 void WebTerminalService::refreshAllowedHostsLocked() {
     if (!server_) return;
-    // need#661：无网卡枚举（net_interfaces 随验证链剥除），白名单固定回环四态。
-    server_->setAllowedHosts({"127.0.0.1", "localhost", "[::1]", "::1"});
+    // 白名单每 30s 刷新：回环 + 当前本机 IPv4（换网/断网后地址变化）
+    server_->setAllowedHosts(allowedHostList());
 }
 
 std::size_t WebTerminalService::pendingCommandCountForTest() const {

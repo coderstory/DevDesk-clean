@@ -31,7 +31,7 @@ int main() {
     check(idle.port == 0, "snapshot.port 出厂 0");
     check(idle.configuredPort == 0, "snapshot.configuredPort 出厂 0");
     check(idle.bindState == WebBindState::Stopped, "snapshot.bindState 出厂 Stopped");
-    check(idle.addresses.empty(), "snapshot.addresses 出厂空（网卡枚举已剥除）");
+    check(idle.addresses.empty(), "snapshot.addresses 出厂空（服务快照才填局域网地址）");
     check(idle.error.empty(), "snapshot.error 出厂空");
 
     // 设置补丁契约：空 = 无字段变更；逐项可独立设置（网页设置页每次只提交一项）

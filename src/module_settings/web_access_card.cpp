@@ -220,7 +220,7 @@ void drawWebAccessCard(const CardDrawArgs& args) {
             },
             t);
 
-        // 地址列表（need#661 剥除验证链后唯一保留的「可访问地址」呈现）
+        // 地址列表（局域网地址；点击用系统浏览器打开）
         textLine(ui, id + ".addr.title", kPadX, roundFs(l.addrTitleY), innerW,
                  "访问地址", 13.0f, roundFs(kRowGroup), t.colors.textSecondary,
                  false, 600);
@@ -228,15 +228,28 @@ void drawWebAccessCard(const CardDrawArgs& args) {
         const float step = roundFs(kRowInfo + kGapIn);
         if (s.addresses.empty()) {
             textLine(ui, id + ".addr.empty", kPadX, roundFs(l.addrY), innerW,
-                     "开启后显示可访问地址", 13.0f, lh, t.colors.textTertiary);
+                     s.running ? "未检测到局域网地址" : "开启后显示可访问地址", 13.0f,
+                     lh, t.colors.textTertiary);
         } else {
             for (std::size_t i = 0; i < s.addresses.size(); ++i) {
                 const std::string url = "http://" + s.addresses[i] + ":" +
                                         std::to_string(s.port > 0 ? s.port : s.configuredPort) +
                                         "/";
-                textLine(ui, id + ".addr." + std::to_string(i), kPadX,
-                         roundFs(l.addrY) + step * static_cast<float>(i), innerW,
-                         url, 13.0f, lh, t.colors.textPrimary);
+                const std::string addrId = id + ".addr." + std::to_string(i);
+                ui.text(addrId)
+                    .position(kPadX, roundFs(l.addrY) + step * static_cast<float>(i))
+                    .size(innerW, lh)
+                    .text(url)
+                    .fontSize(fs(13.0f))
+                    .lineHeight(lh)
+                    .color(t.colors.primaryText)
+                    .maxWidth(innerW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .onClick([f = a.openWebAddress, url] {
+                        if (f) f(url);
+                    })
+                    .build();
             }
         }
     }).build();

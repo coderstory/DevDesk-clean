@@ -17,6 +17,7 @@ add_library(devdesk_platform STATIC
     window_visibility.h                 # 主窗可见态抽象：接口平台无关，实现按平台拆（_win/_macos）
     reduced_motion.h                    # 系统减动效查询：接口平台无关，实现按平台拆（_win/_macos）
     file_open_common.cpp
+    net_interfaces.h                    # 本机 IPv4 枚举抽象：实现按平台拆（网页终端地址展示）
     terminal_launch_common.cpp          # 跨平台纯函数（三支之外，无条件编译）
     git/git_repo.cpp                    # 生产 Repo：系统 git CLI 后端，接口同 git_repo.h
 )
@@ -122,6 +123,13 @@ else()
     target_sources(devdesk_platform PRIVATE http_server_sockopt_posix.cpp)
 endif()
 
+# 本机 IPv4 枚举按平台选源（接口见 net_interfaces.h）
+if(WIN32)
+    target_sources(devdesk_platform PRIVATE net_interfaces_win.cpp)
+else()
+    target_sources(devdesk_platform PRIVATE net_interfaces_posix.cpp)
+endif()
+
 target_include_directories(devdesk_platform PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/..
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -139,9 +147,10 @@ if(WIN32)
     #   的 COM 初始化/实例创建（objbase.h，F-06）；uuid：file_trash_win.cpp 的
     #   CLSID_FileOperation / IID_IFileOperationProgressSink 作 MinGW64 保底导出口
     #   （initguid.h 已在本 TU 定义，两者互为冗余，need356）
+    # iphlpapi：net_interfaces_win.cpp 的 GetAdaptersAddresses
     # dwmapi：window_visibility_win.cpp 的 DwmGetWindowAttribute（DWMWA_CLOAKED，
     #   bug#228：被系统 cloak 的窗口判不可见）
-    set(DEVDESK_WIN_SYSTEM_LIBS ws2_32 crypt32 shell32 advapi32 shlwapi version ole32 uuid dwmapi)
+    set(DEVDESK_WIN_SYSTEM_LIBS ws2_32 crypt32 shell32 advapi32 shlwapi version ole32 uuid iphlpapi dwmapi)
 endif()
 
 target_link_libraries(devdesk_platform
