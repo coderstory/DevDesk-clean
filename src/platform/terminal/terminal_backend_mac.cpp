@@ -72,6 +72,10 @@ public:
     bool takeClipboardWrite(std::string& out) override {
         return s_->takeClipboardWrite(out);
     }
+    // bug#667：OSC 10/11 动态默认色播种透传（fg/bg=0xRRGGBB）。
+    void setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) override {
+        s_->setDefaultColors(fgRGBA, bgRGBA, isDark);
+    }
 
     std::string workingDirectory() const override {
         return s_->currentWorkingDirectory();

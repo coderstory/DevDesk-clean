@@ -79,6 +79,9 @@ add_executable(devdesk_tests
     # need328：mac 终端 spawn 目录传参链（非 Apple 平台编空 TU，守卫先例同
     # test_file_watcher.cpp；符号解析靠下方 devdesk_terminal_bridge 链接）
     test_platform/test_terminal_workdir.cpp
+    # bug#667：mac 桥 OSC 10/11 播种 + 子进程改写读回（非 Apple 平台编空 TU，
+    # 符号解析同样靠 devdesk_terminal_bridge 链接）
+    test_platform/test_terminal_swift_seed.cpp
     test_platform/test_file_watcher.cpp
     # git 管理器只读 v1 批次一（need:8）：Repo 契约 POC（方案 §4.2 步骤 8）
     test_platform/test_git_raii.cpp
@@ -243,6 +246,8 @@ add_executable(devdesk_tests
     test_modules/test_terminal_links.cpp
     test_modules/test_terminal_settings.cpp
     test_modules/test_terminal_frame.cpp
+    # bug#667：OSC 10/11 改写动态默认色的消费解算（纯函数）
+    test_modules/test_terminal_dyn_colors.cpp
     ${DEVDESK_WEB_TERMINAL_TEST_SOURCES}
     test_modules/test_module_icons.cpp
     test_modules/test_font_em_layout.cpp

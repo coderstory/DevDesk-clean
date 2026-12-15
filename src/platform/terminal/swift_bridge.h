@@ -91,6 +91,9 @@ public:
     // 当前工作目录（Corta OSC 7 优先，无上报时回落内核前台 cwd；空 = 不可用）
     std::string currentWorkingDirectory() const;
     int32_t pendingGeneration() const;
+    // bug#667：播种 OSC 10/11 动态默认色（fg/bg=0xRRGGBB；核心对查询答实际值，
+    // 读回消费见 TerminalFrame 的 dyn 字段）。主线程调；spawn 后/色板变化沿推。
+    void setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark);
     int32_t scrollbackCount();
     bool scrollbackLineText(int32_t index, std::string& out);
     // 回滚行全部 cell（0=最旧，与 scrollbackLineText 同行号空间）。固定 640 列上限；

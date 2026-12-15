@@ -125,6 +125,17 @@ int jumpCommandOffset(const std::vector<platform::TerminalCommandRecord>& record
 // 失败命令在滚动条上的标记 y（滚动条内 0..trackH-2）。行不在 [0,totalDocLines) → false。
 bool commandFailMarkY(int64_t docRow, int64_t totalDocLines, float trackH, float& outY);
 
+// bug#667：子进程 OSC 10/11 改写动态默认色的消费解算（纯函数）。overridden 侧换
+// 子进程值（frame.dynFg/dynBg，0xRRGGBB → Color），未改写侧保持宿主色板口径——
+// 「答出的就是画出的」。bgOverridden 供画布底 rect 的绘制判定（跟随档改写也画）。
+struct DynGridColors {
+    core::Color fg;
+    core::Color bg;
+    bool bgOverridden = false;
+};
+DynGridColors resolveGridDynColors(const platform::TerminalFrame& frame, core::Color fg,
+                                   core::Color bg);
+
 class TerminalPage {
 public:
     // 装配整页。onKeyBytes=键编码产物；onTextInput=IME 提交/粘贴；onCopyText=选区文本

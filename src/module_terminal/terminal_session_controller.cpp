@@ -63,6 +63,8 @@ void SessionController::installHandle_(Session& s,
                                        int scrollback) {
     s.handle = std::move(handle);
     s.handle->setScrollbackLimit(scrollback); // need250：新会话按设置分配回滚
+    // bug#667：新会话按当前播种态落默认色（OSC 10/11 查询答实际值；未播种不猜）
+    if (seeded_) s.handle->setDefaultColors(seedFg_, seedBg_, seedIsDark_);
     // bug249：输出/退出唤醒接线（reader 线程 → requestUiUpdate，非 UI 线程安全路径）
     if (outputWake_) s.handle->setOutputNotify(outputWake_);
     s.state = SessionState::Running;
@@ -311,6 +313,20 @@ void SessionController::setNewSessionOptions(const std::string& shell,
             // 否则 cached count/pushed 与 frame 停在上限变更前（视口 clamp 失效）。
             s.lastGeneration = -1;
         }
+    }
+}
+
+// bug#667：播种/重播 OSC 10/11 动态默认色。值不变直接回（页面每帧送，幂等）；
+// 变化才重播全部既有会话——子进程已改写的按核心 updateTheme 契约存活
+//（answer 与渲染同源，宿主换色不撕裂子进程自设色）。
+void SessionController::seedDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) {
+    if (seeded_ && seedFg_ == fgRGBA && seedBg_ == bgRGBA && seedIsDark_ == isDark) return;
+    seedFg_ = fgRGBA;
+    seedBg_ = bgRGBA;
+    seedIsDark_ = isDark;
+    seeded_ = true;
+    for (Session& s : sessions_) {
+        if (s.handle) s.handle->setDefaultColors(fgRGBA, bgRGBA, isDark);
     }
 }
 

@@ -170,6 +170,10 @@ public:
     // 全部既有会话（超限裁最旧）。shell/workDir 空 = 平台默认/主目录语义。
     void setNewSessionOptions(const std::string& shell, const std::string& workDir,
                               int scrollbackLimit);
+    // bug#667：播种 OSC 10/11 动态默认色（fg/bg=0xRRGGBB；核心对子进程颜色查询答
+    // 实际值）。页面按色板/主题算好送来；值变化才下发——重播全部既有会话 + 记为
+    // 新会话默认（installHandle_ 落地）。幂等重放无副作用。
+    void seedDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark);
 
 private:
     struct SpawnRequest {
@@ -212,6 +216,12 @@ private:
     std::string newSessionWorkDir_;
     int newSessionScrollback_ = 1000;
     std::function<void()> outputWake_;  // 空=未装（无唤醒出口，页面走常驻泵兜底）
+    // bug#667 播种态（seedDefaultColors 写、installHandle_ 消费；seeded_=false 时
+    // 新会话不播种——保持核心内置默认，不猜色）
+    uint32_t seedFg_ = 0;
+    uint32_t seedBg_ = 0;
+    bool seedIsDark_ = false;
+    bool seeded_ = false;
 
     // bug406 后台建会话：单 worker 串行队列；结果经 spawnMu_ 与 UI 线程交接（句柄与
     // 错误只在 UI 线程接入 Session，worker 不改 sessions_）

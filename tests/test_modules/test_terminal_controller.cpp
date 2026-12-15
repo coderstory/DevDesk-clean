@@ -40,6 +40,11 @@ public:
     uint64_t bundlePushed = 0;
     bool overrideBundleFrame = false;
     platform::TerminalFrame bundleFrame;
+    // bug#667：播种记录（seedDefaultColors / installHandle_ 消费断言）
+    int defaultColorCalls = 0;
+    uint32_t lastDefaultFg = 0;
+    uint32_t lastDefaultBg = 0;
+    bool lastDefaultIsDark = false;
 
     bool readSnapshot(platform::TerminalReadSnapshot& out) override {
         ++readSnapshotCalls;
@@ -59,6 +64,14 @@ public:
         frame_.cols = size.cols;
         return core::Result<void>::ok();
     }
+    // bug#667：OSC 10/11 动态默认色播种透传记录
+    void setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) override {
+        defaultColorCalls++;
+        lastDefaultFg = fgRGBA;
+        lastDefaultBg = bgRGBA;
+        lastDefaultIsDark = isDark;
+    }
+
     void terminate() override {
         terminateCount++;
         terminatedTotal++;
@@ -1507,5 +1520,50 @@ REGISTER_TEST(terminalSearchRegexZeroLengthConsistency,
     DOCTEST_CHECK_EQ(spans[0].colBegin, 1);
     DOCTEST_CHECK_EQ(spans[0].colEnd, 4);
     DOCTEST_CHECK(findMatchColumns("bbb", "a*", false, true).empty());
+    return true;
+})
+
+REGISTER_TEST(controllerSeedDefaultColors,
+              "terminal controller: 播种动态默认色——重播全部/幂等/新会话落地（bug#667）", {
+    FakeBackend backend;
+    terminal::SessionController c;
+    c.setBackend(&backend);
+    c.startSession();
+    c.startSession();
+    FakeHandle* f0 = static_cast<FakeHandle*>(c.at(0)->handle.get());
+    FakeHandle* f1 = static_cast<FakeHandle*>(c.at(1)->handle.get());
+    DOCTEST_REQUIRE(f0 != nullptr);
+    DOCTEST_REQUIRE(f1 != nullptr);
+
+    // 未播种 → 新建会话不猜色（installHandle_ 零调用）
+    DOCTEST_CHECK_EQ(f0->defaultColorCalls, 0);
+    DOCTEST_CHECK_EQ(f1->defaultColorCalls, 0);
+
+    // 首次播种 → 全部既有会话重播
+    c.seedDefaultColors(0x112233, 0x445566, true);
+    DOCTEST_CHECK_EQ(f0->defaultColorCalls, 1);
+    DOCTEST_CHECK_EQ(f1->defaultColorCalls, 1);
+    DOCTEST_CHECK_EQ(f0->lastDefaultFg, 0x112233u);
+    DOCTEST_CHECK_EQ(f0->lastDefaultBg, 0x445566u);
+    DOCTEST_CHECK(f0->lastDefaultIsDark);
+
+    // 幂等重放（页面每帧送）→ 不重复下发
+    c.seedDefaultColors(0x112233, 0x445566, true);
+    DOCTEST_CHECK_EQ(f0->defaultColorCalls, 1);
+
+    // 值变化（色板/主题换档沿）→ 全部会话再重播
+    c.seedDefaultColors(0xF0E1D2, 0x0A0B0C, false);
+    DOCTEST_CHECK_EQ(f0->defaultColorCalls, 2);
+    DOCTEST_CHECK_EQ(f1->defaultColorCalls, 2);
+    DOCTEST_CHECK_EQ(f1->lastDefaultFg, 0xF0E1D2u);
+    DOCTEST_CHECK_FALSE(f1->lastDefaultIsDark);
+
+    // 新会话在 installHandle_ 落当前播种态
+    c.startSession();
+    auto* f2 = static_cast<FakeHandle*>(c.at(2)->handle.get());
+    DOCTEST_REQUIRE(f2 != nullptr);
+    DOCTEST_CHECK_EQ(f2->defaultColorCalls, 1);
+    DOCTEST_CHECK_EQ(f2->lastDefaultFg, 0xF0E1D2u);
+    DOCTEST_CHECK_EQ(f2->lastDefaultBg, 0x0A0B0Cu);
     return true;
 })

@@ -321,6 +321,13 @@ bool SwiftBridgeSession::readSnapshot(TerminalReadSnapshot& out) {
     }
     out.scrollbackCount = sbCount;
     out.totalPushed = static_cast<uint64_t>(pushed);
+    // bug#667：动态默认色随帧读回（当前生效值 + 子进程 OSC 10/11 改写标志）。
+    // takeFrameState 的 bell 边沿由桥内转存，takeBell 补发（见 CortaBridge.swift）。
+    const CortaBridge::BridgeDynamicColors dyn = impl_->session.getSome().takeDynamicColors();
+    out.frame.dynFg = dyn.getFg();
+    out.frame.dynBg = dyn.getBg();
+    out.frame.dynFgOverridden = static_cast<uint8_t>(dyn.getFgOverridden());
+    out.frame.dynBgOverridden = static_cast<uint8_t>(dyn.getBgOverridden());
     return true;
 }
 
@@ -383,6 +390,11 @@ std::string SwiftBridgeSession::currentWorkingDirectory() const {
 int32_t SwiftBridgeSession::pendingGeneration() const {
     if (impl_->session.isNone()) return 0;
     return impl_->session.getSome().pendingGeneration();
+}
+
+void SwiftBridgeSession::setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) {
+    if (impl_->session.isNone()) return;
+    impl_->session.getSome().seedDefaultColors(fgRGBA, bgRGBA, isDark);
 }
 
 int32_t SwiftBridgeSession::scrollbackCount() {

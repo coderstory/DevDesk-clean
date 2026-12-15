@@ -52,6 +52,13 @@ struct TerminalFrame {
     int cursorRow = 0;
     int cursorCol = 0;
     std::vector<TerminalCell> cells;
+    // bug#667：OSC 10/11 动态默认色（0xRRGGBB，宿主播种后的当前生效值）+ 子进程
+    // 改写标志。mac 桥随 readSnapshot 填；Windows libvterm 无 OSC 10/11 → 恒 0/
+    // 未改写（渲染保持宿主色板口径）。消费见 terminal 页 resolveGridDynColors。
+    uint32_t dynFg = 0;
+    uint32_t dynBg = 0;
+    uint8_t dynFgOverridden = 0;
+    uint8_t dynBgOverridden = 0;
 };
 
 // OSC 133 命令记录可选字段的无值哨兵（outputStartRow / endRow / exitStatus 共用）。
@@ -150,6 +157,14 @@ public:
     // 固定上限（mac 侧 Corta Scrollback.limit 是 let，会话内不可改——终端设置回滚项
     // mac 侧不生效，改上限须会话重建）。
     virtual void setScrollbackLimit(int lines) { (void)lines; }
+    // bug#667：播种 OSC 10/11 动态默认色（fg/bg=0xRRGGBB）——核心对子进程的颜色
+    // 查询答实际值（「答出的就是画出的」）。页面按色板/主题算好送来，值变化才重播。
+    // 默认空实现 = 该后端无 OSC 10/11 能力（Windows libvterm，缺口记 bug#667 台账）。
+    virtual void setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) {
+        (void)fgRGBA;
+        (void)bgRGBA;
+        (void)isDark;
+    }
     // 选区矩形→文本（所见即所得，核心 Selection.text；行列=当前视口系）
     virtual bool selectionText(int rowStart, int colStart, int rowEnd, int colEnd,
                                std::string& out) = 0;

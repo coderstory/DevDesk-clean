@@ -27,6 +27,17 @@ public struct BridgeCellMeta {
     public init() {}
 }
 
+/// 动态默认色读回 POD（bug#667；C++ 侧镜像 TerminalFrame 的 dyn 字段）。
+/// fg/bg = 0xRRGGBB（宿主播种后的当前生效值）；overridden=1 表示子进程已用
+/// OSC 10/11 改写该侧——渲染据此换默认前景/画布底（「答出的就是画出的」）。
+public struct BridgeDynamicColors {
+    public var fg: UInt32 = 0
+    public var bg: UInt32 = 0
+    public var fgOverridden: Int32 = 0
+    public var bgOverridden: Int32 = 0
+    public init() {}
+}
+
 /// 会话状态 POD。
 public struct BridgeStatus {
     public var phase: Int32 = 0   // 0=running 1=exited
@@ -96,6 +107,11 @@ public final class CortaBridgeSession: @unchecked Sendable {
     private var stopped = false
     private var phase: Int32 = 0
     private var exitCode: Int32 = 0
+    /// bug#667 播种记录（改写判定基准；nil=尚未播种）
+    private var seededFg: RGB?
+    private var seededBg: RGB?
+    /// bug#667：takeFrameState 顺带 take 走的 bell 边沿（takeBell 补发，防丢）
+    private var pendingBell = false
     private var generation: Int32 = 0
     /// 回看/选区读取面复用同一唤醒代际的快照：每次读取都 session.snapshot() 要走
     /// 状态锁 + Grid 值拷贝 + waiter 计数，长回滚区逐行搜索时按行放大。generation 只在
@@ -279,9 +295,17 @@ public final class CortaBridgeSession: @unchecked Sendable {
         return Self.copyUTF8(title, to: out, capacity: capacity)
     }
 
-    /// bell 边沿（Corta 的 takeBell 一次一真；无响铃返回 false）
+    /// bell 边沿（Corta takeBell：一次一真；无响铃返回 false）。
+    /// bug#667：takeDynamicColors 走的 takeFrameState 会 take 走 bell 边沿，
+    /// 转存 pendingBell 在此补发——边沿最多晚一帧，不丢。
     public func takeBell() -> Bool {
-        session.takeBell()
+        if session.takeBell() { return true }
+        lock.lock(); defer { lock.unlock() }
+        if pendingBell {
+            pendingBell = false
+            return true
+        }
+        return false
     }
 
     /// OSC 52 写方向排空（need#490）：核心已解 base64 + 消毒并把待写文本排队
@@ -292,6 +316,54 @@ public final class CortaBridgeSession: @unchecked Sendable {
     ) -> Bool {
         guard let request = session.takeClipboardCopyRequest() else { return false }
         return Self.copyUTF8(request.text, to: out, capacity: capacity)
+    }
+
+    // MARK: - 动态默认色（OSC 10/11，bug#667）
+
+    /// 宿主播种：DevDesk 从自己的色板推默认前景/底色。核心契约
+    /// （Terminal.dynamicColors 文档：seeded by the app from its palette, so a
+    /// query answers with what is drawn; read back to render what the child set）
+    /// 经 TerminalSession.updateTheme 落地：spawn 后 overrides 尚空 → 本调用即完整
+    /// 播种（defaults+当前值同步）；既有会话重播时子进程改写按核心契约存活
+    /// （answer 与渲染同读 state.dynamicColors，不撕裂）。
+    /// cursor/selection 维持核心缺省（宿主自绘，不经查询面）。
+    public func seedDefaultColors(fgRGBA: UInt32, bgRGBA: UInt32, isDark: Bool) {
+        let colors = DynamicColors(
+            foreground: Self.rgbFromRGBA(fgRGBA), background: Self.rgbFromRGBA(bgRGBA))
+        lock.lock()
+        seededFg = colors.foreground
+        seededBg = colors.background
+        lock.unlock()
+        session.updateTheme(colors: colors, isDark: isDark)
+    }
+
+    /// 当前生效动态默认色 + 子进程改写标志（快照读回，与 readSnapshot 同线程规则）。
+    /// 经核心 takeFrameState 一次锁内取齐；它顺带 take 走 bell 边沿，转存 pendingBell。
+    /// 改写判定 = 与播种值比对（核心不外露 overrides 集）：相等即视为未改写——
+    /// 子进程恰好设成播种值时两种取值像素等价，判定偏差无视觉后果。
+    public func takeDynamicColors() -> BridgeDynamicColors {
+        let fs = session.takeFrameState()
+        let current = fs.colors.dynamicColors
+        var out = BridgeDynamicColors()
+        out.fg = Self.rgbaOfRGB(current.foreground)
+        out.bg = Self.rgbaOfRGB(current.background)
+        lock.lock()
+        if fs.rangBell { pendingBell = true }
+        let fgSeed = seededFg
+        let bgSeed = seededBg
+        lock.unlock()
+        out.fgOverridden = (fgSeed != nil && current.foreground != fgSeed!) ? 1 : 0
+        out.bgOverridden = (bgSeed != nil && current.background != bgSeed!) ? 1 : 0
+        return out
+    }
+
+    private static func rgbFromRGBA(_ rgba: UInt32) -> RGB {
+        RGB(red: UInt8((rgba >> 16) & 0xff), green: UInt8((rgba >> 8) & 0xff),
+            blue: UInt8(rgba & 0xff))
+    }
+
+    private static func rgbaOfRGB(_ rgb: RGB) -> UInt32 {
+        (UInt32(rgb.red) << 16) | (UInt32(rgb.green) << 8) | UInt32(rgb.blue)
     }
 
     /// 当前工作目录：Corta 优先返回已确认的 OSC 7 路径，无上报时回落内核前台进程组 cwd。

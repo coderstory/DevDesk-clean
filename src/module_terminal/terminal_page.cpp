@@ -724,6 +724,35 @@ float settingsPanelCanvasHeight(float rowH, int dirCount) {
            groupHead + startupDirsBlockHeight(dirCount);
 }
 
+namespace {
+// bug#667：Color → 0xRRGGBB（播种载荷；alpha 不参与——OSC 只答 RGB）
+uint32_t rgbOfColor(const core::Color& c) {
+    const auto q = [](float v) {
+        return static_cast<uint32_t>(
+            std::clamp(static_cast<int>(v * 255.0f + 0.5f), 0, 255));
+    };
+    return (q(c.r) << 16) | (q(c.g) << 8) | q(c.b);
+}
+
+core::Color colorOfRgb(uint32_t v) {
+    return core::Color{static_cast<float>((v >> 16) & 0xff) / 255.0f,
+                       static_cast<float>((v >> 8) & 0xff) / 255.0f,
+                       static_cast<float>(v & 0xff) / 255.0f, 1.0f};
+}
+} // namespace
+
+// bug#667：子进程 OSC 10/11 改写消费解算（声明见 terminal_page.h）。
+DynGridColors resolveGridDynColors(const platform::TerminalFrame& frame, core::Color fg,
+                                   core::Color bg) {
+    DynGridColors out{fg, bg, false};
+    if (frame.dynFgOverridden) out.fg = colorOfRgb(frame.dynFg);
+    if (frame.dynBgOverridden) {
+        out.bg = colorOfRgb(frame.dynBg);
+        out.bgOverridden = true;
+    }
+    return out;
+}
+
 GridLayout TerminalPage::compose(
     eui::Ui& ui, const eui::Screen& screen, SessionController& controller,
     const std::function<void(const uint8_t*, int32_t)>& onKeyBytes,
@@ -767,13 +796,17 @@ GridLayout TerminalPage::compose(
     const bool gridDark = gridPaletteDark(t.isDark, settings.colorMode, settings.colorPalette);
     // 独立色板：默认字色/画布底随色板走；跟随应用：卡面实色（need#664 去半透）。
     const bool indep = settings.colorMode == TerminalColorMode::Independent;
-    const core::Color gridFg = indep ? paletteDefaultFg(gridDark) : t.colors.textPrimary;
+    // bug#667：非 const——子进程 OSC 10/11 改写后按帧覆盖（见下方 resolveGridDynColors）。
+    core::Color gridFg = indep ? paletteDefaultFg(gridDark) : t.colors.textPrimary;
     // 回滚历史行：独立色板走色板 dim（render.js 同值），跟随应用仍用主题次要字色。
     const core::Color gridDim = indep ? paletteDim(gridDark) : t.colors.textSecondary;
     // 反显字形的「背景」侧 = 网格可视图层实际底色（独立=色板实底；跟随=卡面实色）。
-    const core::Color gridCanvas = indep ? paletteDefaultBg(gridDark)
-                                         : Color{t.colors.surface.r, t.colors.surface.g,
-                                                 t.colors.surface.b, 1.0f};
+    core::Color gridCanvas = indep ? paletteDefaultBg(gridDark)
+                                   : Color{t.colors.surface.r, t.colors.surface.g,
+                                           t.colors.surface.b, 1.0f};
+    // bug#667：播种 OSC 10/11 动态默认色——取值与渲染同一份 gridFg/gridCanvas
+    //（「答出的就是画出的」）；色板/主题/模式换档由 controller 比对后重播全部会话。
+    controller.seedDefaultColors(rgbOfColor(gridFg), rgbOfColor(gridCanvas), t.isDark);
 
     const auto pollT0 = std::chrono::steady_clock::now();
     controller.pollAll();
@@ -934,6 +967,13 @@ GridLayout TerminalPage::compose(
 
     const platform::TerminalFrame emptyFrame;
     const platform::TerminalFrame& frame = act ? act->frame : emptyFrame;
+    // bug#667：子进程 OSC 10/11 改写默认色 → 默认前景/画布底换子进程值（跟随档也
+    // 换——画布底是默认底色格实际显示色；答=画）。gridDim 维持宿主口径（回滚历史
+    // 观感属宿主层，核心读回也不含 dim 语义）。
+    const DynGridColors dynGrid = resolveGridDynColors(frame, gridFg, gridCanvas);
+    gridFg = dynGrid.fg;
+    gridCanvas = dynGrid.bg;
+    const bool gridBgChild = dynGrid.bgOverridden;
     const int totalLines = sb + frame.rows;
     // 回滚上界按「内容总行 − 可视行」精确取（不能用 sb：窗口高于内容时 sb 仍会
     // 让视口滚过最后一行/空屏）。viewRows 预算与 grid_.compose 同式。
@@ -1133,12 +1173,14 @@ GridLayout TerminalPage::compose(
                 .color(Color{t.colors.surface.r, t.colors.surface.g, t.colors.surface.b,
                              1.0f});
 
-            // 层 0.5：独立色板底 = 色板实底；跟随应用档与 term.bg 同色 → 不重复绘制。
-            if (indep) {
+            // 层 0.5：画布底（独立=色板实底；跟随档平时与 term.bg 同色不重复绘制；
+            // 子进程 OSC 11 改写过底色时两档都画改写值——bug#667「答=画」，单 rect
+            // 即全语义，不做逐格默认底 rect）。
+            if (indep || gridBgChild) {
                 ui.rect("term.gridbg")
                     .position(0.0f, gridTop)
                     .size(screen.width, bodyH)
-                    .color(paletteDefaultBg(gridDark));
+                    .color(gridCanvas);
             }
 
             // 层 0.6：TAB 栏带/网格区分割线
