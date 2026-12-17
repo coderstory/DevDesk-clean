@@ -858,6 +858,13 @@ public:
         if (vterm_ && lines > 0) vterm_->setScrollbackLimit(static_cast<size_t>(lines));
     }
 
+    // bug#667：宿主播种动态默认色 → VtermCore（换 state 默认 pen + 规范化基线 +
+    // 全量重转译）；不转发则 OSC 10/11 查询答 libvterm 内建默认（240 灰/黑），
+    // TUI 按假定深色背景挑配色，亮色画布上字不可读。
+    void setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) override {
+        if (vterm_) vterm_->setDefaultColors(fgRGBA, bgRGBA, isDark);
+    }
+
 private:
     // 鼠标上报字节入写队列（空 payload / 已终止即丢弃，语义同 write 的终止判定）
     void enqueueInput(std::string payload) {

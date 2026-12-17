@@ -76,6 +76,8 @@ add_executable(devdesk_tests
     test_platform/test_terminal_vterm_core.cpp
     test_platform/test_terminal_vterm_golden.cpp
     test_platform/test_terminal_vterm_mouse.cpp
+    # bug#667 Windows 半边：libvterm 后端 OSC 10/11 查询应答 + 播种规范化 + 子进程改写
+    test_platform/test_terminal_vterm_dynamic_colors.cpp
     # need328：mac 终端 spawn 目录传参链（非 Apple 平台编空 TU，守卫先例同
     # test_file_watcher.cpp；符号解析靠下方 devdesk_terminal_bridge 链接）
     test_platform/test_terminal_workdir.cpp

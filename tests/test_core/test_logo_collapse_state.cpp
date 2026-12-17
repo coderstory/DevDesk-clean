@@ -16,7 +16,7 @@ using core::logo_collapse::State;
 using core::logo_collapse::Step;
 using core::logo_collapse::Trigger;
 
-bool near(double a, double b) { return std::fabs(a - b) <= 1e-6; }
+bool nearEq(double a, double b) { return std::fabs(a - b) <= 1e-6; }
 
 // 驱动到指定状态；Logo 态由无挂起的收拢路径产生
 Animator atState(State want) {
@@ -86,36 +86,36 @@ REGISTER_TEST(logo_d7_pending_runs_after_collapse, "D7：挂起的展开在坍�
     a.request(Trigger::DoubleClick);
     a.request(Trigger::ShowRequest);
     DOCTEST_CHECK(a.advance(239.0) == Step::Running);
-    DOCTEST_CHECK(near(a.progress(), core::logo_collapse::ease(239.0 / 240.0)));
+    DOCTEST_CHECK(nearEq(a.progress(), core::logo_collapse::ease(239.0 / 240.0)));
     DOCTEST_CHECK(a.advance(1.0) == Step::EnteredLogo);
     // 末帧不停留 Logo：直接进 Expanding 且进度连续为 1
     DOCTEST_CHECK(a.state() == State::Expanding);
     DOCTEST_CHECK(!a.pendingExpand());
-    DOCTEST_CHECK(near(a.progress(), 1.0));
+    DOCTEST_CHECK(nearEq(a.progress(), 1.0));
     DOCTEST_CHECK(a.advance(120.0) == Step::Running);
-    DOCTEST_CHECK(near(a.progress(), 1.0 - core::logo_collapse::ease(0.5)));
+    DOCTEST_CHECK(nearEq(a.progress(), 1.0 - core::logo_collapse::ease(0.5)));
     DOCTEST_CHECK(a.advance(120.0) == Step::EnteredExpanded);
     return a.state() == State::Expanded && !a.animating();
 })
 
 REGISTER_TEST(logo_progress_endpoints, "progress：Expanded=0 / Logo=1 / 反向两端连续", {
     Animator a;
-    DOCTEST_CHECK(near(a.progress(), 0.0));
+    DOCTEST_CHECK(nearEq(a.progress(), 0.0));
     a.request(Trigger::DoubleClick);
-    DOCTEST_CHECK(near(a.progress(), 0.0));
+    DOCTEST_CHECK(nearEq(a.progress(), 0.0));
     a.advance(240.0);
-    DOCTEST_CHECK(near(a.progress(), 1.0));
+    DOCTEST_CHECK(nearEq(a.progress(), 1.0));
     a.request(Trigger::DoubleClick);
     a.advance(240.0);
-    return near(a.progress(), 0.0);
+    return nearEq(a.progress(), 0.0);
 })
 
 REGISTER_TEST(logo_ease_shape, "ease：1−(1−t)³，端点 0/1，输入钳制", {
-    DOCTEST_CHECK(near(core::logo_collapse::ease(0.0), 0.0));
-    DOCTEST_CHECK(near(core::logo_collapse::ease(1.0), 1.0));
-    DOCTEST_CHECK(near(core::logo_collapse::ease(0.5), 0.875));
-    DOCTEST_CHECK(near(core::logo_collapse::ease(-3.0), 0.0));
-    return near(core::logo_collapse::ease(4.0), 1.0);
+    DOCTEST_CHECK(nearEq(core::logo_collapse::ease(0.0), 0.0));
+    DOCTEST_CHECK(nearEq(core::logo_collapse::ease(1.0), 1.0));
+    DOCTEST_CHECK(nearEq(core::logo_collapse::ease(0.5), 0.875));
+    DOCTEST_CHECK(nearEq(core::logo_collapse::ease(-3.0), 0.0));
+    return nearEq(core::logo_collapse::ease(4.0), 1.0);
 })
 
 REGISTER_TEST(logo_i1_center_always_inside, "I1：任意 t 下 logo 中心都在窗口矩形内", {
@@ -137,8 +137,8 @@ REGISTER_TEST(logo_transition_size_constant, "过渡 logo：边长恒 48，与�
     for (int i = 0; i <= 4; ++i) {
         const Rect cur = core::logo_collapse::lerpRect(start, logo, i / 4.0);
         const Rect r = core::logo_collapse::transitionLogoRect(cur, logo, 1.0);
-        DOCTEST_CHECK(near(r.w, core::logo_collapse::kLogoTile));
-        DOCTEST_CHECK(near(r.h, core::logo_collapse::kLogoTile));
+        DOCTEST_CHECK(nearEq(r.w, core::logo_collapse::kLogoTile));
+        DOCTEST_CHECK(nearEq(r.h, core::logo_collapse::kLogoTile));
     }
     return true;
 })
@@ -150,13 +150,13 @@ REGISTER_TEST(logo_transition_center_pinned, "过渡 logo：中心钉在收起�
     for (int i = 0; i <= 4; ++i) {
         const Rect cur = core::logo_collapse::lerpRect(start, logo, i / 4.0);
         const Rect r = core::logo_collapse::transitionLogoRect(cur, logo, 1.0);
-        DOCTEST_CHECK(near(cur.x + r.x + r.w * 0.5, 536.0));
-        DOCTEST_CHECK(near(cur.y + r.y + r.h * 0.5, 436.0));
+        DOCTEST_CHECK(nearEq(cur.x + r.x + r.w * 0.5, 536.0));
+        DOCTEST_CHECK(nearEq(cur.y + r.y + r.h * 0.5, 436.0));
     }
     // 收起态与 72 窗窗心重合：48 居中 = 12 留白，完整落在窗内（展开起步帧）
     const Rect s0 = core::logo_collapse::transitionLogoRect(logo, logo, 1.0);
-    DOCTEST_CHECK(near(s0.x, 12.0));
-    DOCTEST_CHECK(near(s0.y, 12.0));
+    DOCTEST_CHECK(nearEq(s0.x, 12.0));
+    DOCTEST_CHECK(nearEq(s0.y, 12.0));
     DOCTEST_CHECK(s0.x + s0.w <= 72.0 && s0.y + s0.h <= 72.0);
     return true;
 })
@@ -165,16 +165,16 @@ REGISTER_TEST(logo_transition_units_scale, "过渡 logo：单位比 u=2 时窗�
     const Rect win2{100.0, 50.0, 2048.0, 1280.0};
     const Rect logo2{300.0, 200.0, 144.0, 144.0};  // 中心 (372,272)
     const Rect r2 = core::logo_collapse::transitionLogoRect(win2, logo2, 2.0);
-    DOCTEST_CHECK(near(r2.x, (372.0 - 100.0) / 2.0 - core::logo_collapse::kLogoTile * 0.5));
-    DOCTEST_CHECK(near(r2.y, (272.0 - 50.0) / 2.0 - core::logo_collapse::kLogoTile * 0.5));
-    return near(r2.w, core::logo_collapse::kLogoTile);
+    DOCTEST_CHECK(nearEq(r2.x, (372.0 - 100.0) / 2.0 - core::logo_collapse::kLogoTile * 0.5));
+    DOCTEST_CHECK(nearEq(r2.y, (272.0 - 50.0) / 2.0 - core::logo_collapse::kLogoTile * 0.5));
+    return nearEq(r2.w, core::logo_collapse::kLogoTile);
 })
 
 REGISTER_TEST(logo_transition_no_anchor_fallback, "过渡 logo：未收起过（无锚）回退现窗心", {
     const Rect start{120.0, 80.0, 1000.0, 640.0};
     const Rect r = core::logo_collapse::transitionLogoRect(start, {}, 1.0);
-    DOCTEST_CHECK(near(start.x + r.x + r.w * 0.5, start.x + start.w * 0.5));
-    return near(start.y + r.y + r.h * 0.5, start.y + start.h * 0.5);
+    DOCTEST_CHECK(nearEq(start.x + r.x + r.w * 0.5, start.x + start.w * 0.5));
+    return nearEq(start.y + r.y + r.h * 0.5, start.y + start.h * 0.5);
 })
 
 REGISTER_TEST(logo_clamp_into_workarea, "clamp：越界整体平移入工作区，未越界不动", {
@@ -182,16 +182,16 @@ REGISTER_TEST(logo_clamp_into_workarea, "clamp：越界整体平移入工作区�
     const WorkArea wa{0, 0, 1920, 1080};
     const Rect right = core::logo_collapse::squareAround({1910.0, 100.0}, 72.0);
     const Rect c = core::logo_collapse::clampInto(right, wa);
-    DOCTEST_CHECK(near(c.x, 1920.0 - 72.0));
-    DOCTEST_CHECK(near(c.y, right.y));
-    DOCTEST_CHECK(near(c.w, 72.0));
+    DOCTEST_CHECK(nearEq(c.x, 1920.0 - 72.0));
+    DOCTEST_CHECK(nearEq(c.y, right.y));
+    DOCTEST_CHECK(nearEq(c.w, 72.0));
     const Rect inside{500.0, 500.0, 72.0, 72.0};
-    DOCTEST_CHECK(near(core::logo_collapse::clampInto(inside, wa).x, 500.0));
+    DOCTEST_CHECK(nearEq(core::logo_collapse::clampInto(inside, wa).x, 500.0));
     const Rect above = core::logo_collapse::squareAround({300.0, -40.0}, 72.0);
-    DOCTEST_CHECK(near(core::logo_collapse::clampInto(above, wa).y, 0.0));
+    DOCTEST_CHECK(nearEq(core::logo_collapse::clampInto(above, wa).y, 0.0));
     // 工作区无效 → 原样返回（fail-open，不把窗甩到原点）
     const WorkArea none{0, 0, 0, 0};
-    return near(core::logo_collapse::clampInto(right, none).x, right.x);
+    return nearEq(core::logo_collapse::clampInto(right, none).x, right.x);
 })
 
 REGISTER_TEST(logo_double_click_thresholds, "双击：间隔与位移阈值内成立，超限重新计数", {
@@ -219,14 +219,14 @@ REGISTER_TEST(logo_double_click_cancel_on_drag, "双击：判为拖动后 cancel
 
 REGISTER_TEST(logo_content_opacity_timeline, "内容淡出/淡入：坍缩 120ms 归零，展开 120ms 后起亮", {
     using core::logo_collapse::contentOpacity;
-    DOCTEST_CHECK(near(contentOpacity(State::Expanded, 0.0), 1.0));
-    DOCTEST_CHECK(near(contentOpacity(State::Collapsing, 0.0), 1.0));
-    DOCTEST_CHECK(near(contentOpacity(State::Collapsing, 60.0), 0.5));
-    DOCTEST_CHECK(near(contentOpacity(State::Collapsing, 200.0), 0.0));
-    DOCTEST_CHECK(near(contentOpacity(State::Logo, 0.0), 0.0));
-    DOCTEST_CHECK(near(contentOpacity(State::Expanding, 100.0), 0.0));
-    DOCTEST_CHECK(near(contentOpacity(State::Expanding, 180.0), 0.5));
-    return near(contentOpacity(State::Expanding, 240.0), 1.0);
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Expanded, 0.0), 1.0));
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Collapsing, 0.0), 1.0));
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Collapsing, 60.0), 0.5));
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Collapsing, 200.0), 0.0));
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Logo, 0.0), 0.0));
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Expanding, 100.0), 0.0));
+    DOCTEST_CHECK(nearEq(contentOpacity(State::Expanding, 180.0), 0.5));
+    return nearEq(contentOpacity(State::Expanding, 240.0), 1.0);
 })
 
 REGISTER_TEST(logo_ledger_uses_frozen, "账本：logo 态与动画期取冻结尺寸，展开态取实况", {
@@ -238,12 +238,12 @@ REGISTER_TEST(logo_ledger_uses_frozen, "账本：logo 态与动画期取冻结�
     frozen.valid = true;
     for (State s : {State::Collapsing, State::Logo, State::Expanding}) {
         const auto f = core::logo_collapse::ledgerFrame(s, frozen, 72.0, 72.0, false);
-        DOCTEST_CHECK(near(f.width, 1200.0));
-        DOCTEST_CHECK(near(f.height, 800.0));
+        DOCTEST_CHECK(nearEq(f.width, 1200.0));
+        DOCTEST_CHECK(nearEq(f.height, 800.0));
         DOCTEST_CHECK(f.maximized);
     }
     const auto live = core::logo_collapse::ledgerFrame(State::Expanded, frozen, 1100.0, 700.0, false);
-    return near(live.width, 1100.0) && near(live.height, 700.0) && !live.maximized;
+    return nearEq(live.width, 1100.0) && nearEq(live.height, 700.0) && !live.maximized;
 })
 
 REGISTER_TEST(logo_plate_press_double_click_expands, "plate 按下：物理折逻辑双击计数，Logo 稳态成立→Expand，动画期不武装", {
@@ -275,22 +275,22 @@ REGISTER_TEST(logo_plate_press_double_click_expands, "plate 按下：物理折�
 REGISTER_TEST(logo_collapse_anchor_live_not_snapshot, "坍缩锚点=活窗位置+瓦中心×scale（最大化不得拿工作区快照当锚）", {
     const Rect tile{16.0, 48.0, 48.0, 48.0};
     const Point c = core::logo_collapse::collapseAnchor(Point{300.0, 200.0}, tile, 1.25);
-    DOCTEST_CHECK(near(c.x, 350.0));  // 300 + (16+24)×1.25
-    DOCTEST_CHECK(near(c.y, 290.0));  // 200 + (48+24)×1.25
+    DOCTEST_CHECK(nearEq(c.x, 350.0));  // 300 + (16+24)×1.25
+    DOCTEST_CHECK(nearEq(c.y, 290.0));  // 200 + (48+24)×1.25
     // 工作区原点作锚是另一结果：活位置与快照原点不得混淆
     const Point atOrigin = core::logo_collapse::collapseAnchor(Point{0.0, 0.0}, tile, 1.25);
-    DOCTEST_CHECK(near(atOrigin.x, 50.0));
+    DOCTEST_CHECK(nearEq(atOrigin.x, 50.0));
     const Rect logo = core::logo_collapse::squareAround(c, core::logo_collapse::kLogoWindow * 1.25);
     return core::logo_collapse::contains(logo, c);
 })
 
 REGISTER_TEST(logo_drag_target_total_delta, "拖动移窗：目标=按下时窗位+累计位移（零位移窗不动，符号错必红）", {
     const Point t = core::logo_collapse::dragTarget(Point{200.0, 100.0}, Point{40.0, -30.0});
-    DOCTEST_CHECK(near(t.x, 240.0));
-    DOCTEST_CHECK(near(t.y, 70.0));
+    DOCTEST_CHECK(nearEq(t.x, 240.0));
+    DOCTEST_CHECK(nearEq(t.y, 70.0));
     // 手未动（累计位移 0）→ 窗不得抖动
     const Point still = core::logo_collapse::dragTarget(Point{200.0, 100.0}, Point{0.0, 0.0});
-    return near(still.x, 200.0) && near(still.y, 100.0);
+    return nearEq(still.x, 200.0) && nearEq(still.y, 100.0);
 })
 
 REGISTER_TEST(logo_plate_drag_slop_guard, "plate 拖动：微抖动≤slop 不 cancel 双击半程，超 slop 才 cancel+移窗（仅 Logo 态）", {
@@ -327,14 +327,14 @@ REGISTER_TEST(logo_plate_drag_slop_guard, "plate 拖动：微抖动≤slop 不 c
 REGISTER_TEST(logo_expand_target_anchors_live_window, "展开目标：重锚到活窗位置+逻辑尺寸×单位比", {
     const Point live{400.0, 120.0};
     const Rect t = core::logo_collapse::expandStartRect(live, 1200.0, 800.0, 1.0);
-    DOCTEST_CHECK(near(t.x, 400.0));
-    DOCTEST_CHECK(near(t.y, 120.0));
-    DOCTEST_CHECK(near(t.w, 1200.0));
-    DOCTEST_CHECK(near(t.h, 800.0));
+    DOCTEST_CHECK(nearEq(t.x, 400.0));
+    DOCTEST_CHECK(nearEq(t.y, 120.0));
+    DOCTEST_CHECK(nearEq(t.w, 1200.0));
+    DOCTEST_CHECK(nearEq(t.h, 800.0));
     // 125% DPI：尺寸按单位比放大，位置不缩放
     const Rect d = core::logo_collapse::expandStartRect(live, 1200.0, 800.0, 1.25);
-    DOCTEST_CHECK(near(d.x, 400.0));
-    DOCTEST_CHECK(near(d.w, 1500.0));
-    DOCTEST_CHECK(near(d.h, 1000.0));
+    DOCTEST_CHECK(nearEq(d.x, 400.0));
+    DOCTEST_CHECK(nearEq(d.w, 1500.0));
+    DOCTEST_CHECK(nearEq(d.h, 1000.0));
     return true;
 })

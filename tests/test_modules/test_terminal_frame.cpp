@@ -17,8 +17,8 @@ platform::TerminalCell cell(uint32_t cp, uint32_t fg) {
     return c;
 }
 bool colorNear(const core::Color& a, float r, float g, float b) {
-    auto near = [](float x, float y) { return (x - y) < 0.001f && (y - x) < 0.001f; };
-    return near(a.r, r) && near(a.g, g) && near(a.b, b);
+    auto nearEq = [](float x, float y) { return (x - y) < 0.001f && (y - x) < 0.001f; };
+    return nearEq(a.r, r) && nearEq(a.g, g) && nearEq(a.b, b);
 }
 } // namespace
 

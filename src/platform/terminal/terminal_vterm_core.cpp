@@ -72,11 +72,18 @@ constexpr uint16_t kAttrDoubleUnderline = 1 << 10;
 constexpr uint16_t kAttrCurlyUnderline = 1 << 11;
 
 // 规范化：libvterm 内置默认 pen 是 RGB(240,240,240)（pen.c:162，非 default tag）——
-// 等于 state 默认色的 pen 翻译成 default kind 0，widget 侧主题化契约才成立
+// 等于 state 默认色的 pen 翻译成 default kind 0，widget 侧主题化契约才成立。
+// 比色必须剥掉 DEFAULT_FG/BG 标记位：state 默认色带标记、SGR 显式写出的同值 RGB
+// 不带，vterm_color_is_equal 首行按 type 全等比较会直接判不等 → 显式写出「等于当前
+// 默认」的颜色漏判成 rgb kind，widget 不走主题字色（bug#667 播种后尤为明显）。
 uint32_t translateColor(const VTermColor& c, const VTermColor& def) {
     if (VTERM_COLOR_IS_DEFAULT_FG(&c) || VTERM_COLOR_IS_DEFAULT_BG(&c))
         return kColorKindDefault;
-    if (vterm_color_is_equal(&c, &def)) return kColorKindDefault;
+    VTermColor bare = c;
+    VTermColor bareDef = def;
+    bare.type = uint8_t(bare.type & ~VTERM_COLOR_DEFAULT_MASK);
+    bareDef.type = uint8_t(bareDef.type & ~VTERM_COLOR_DEFAULT_MASK);
+    if (vterm_color_is_equal(&bare, &bareDef)) return kColorKindDefault;
     if (VTERM_COLOR_IS_INDEXED(&c)) return kColorKindIndexed | c.indexed.idx;
     if (VTERM_COLOR_IS_RGB(&c))
         return kColorKindRgb | (uint32_t(c.rgb.red) << 16) | (uint32_t(c.rgb.green) << 8) |
@@ -117,6 +124,93 @@ void appendCodepointUtf8(std::string& out, uint32_t cp) {
         out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
         out.push_back(char(0x80 | (cp & 0x3F)));
     }
+}
+
+// ---- bug#667 OSC 10/11 动态默认色 ----
+// 色 spec 解析与应答格式与 Corta（mac 侧）逐项对齐：Performer+Query.swift
+// parseColorSpecification / colorReport。拒 rgbi: 与 CIELab: 等色彩管理空间——
+// 错转换出黑底黑字不可读，拒绝则保持既有可读色。
+
+// n 位十六进制通道 → 8 位（四舍五入到最近，与 Corta scaleToByte 同式）
+uint8_t scaleChannelToByte(uint32_t value, int hexDigits) {
+    const uint32_t maximum = (1u << (4 * hexDigits)) - 1u;
+    if (maximum == 0) return 0;
+    return static_cast<uint8_t>((value * 255u + maximum / 2u) / maximum);
+}
+
+bool parseHex(const std::string& s, uint32_t& out) {
+    if (s.empty()) return false;
+    uint32_t v = 0;
+    for (char ch : s) {
+        uint32_t d;
+        if (ch >= '0' && ch <= '9') d = uint32_t(ch - '0');
+        else if (ch >= 'a' && ch <= 'f') d = uint32_t(ch - 'a') + 10u;
+        else if (ch >= 'A' && ch <= 'F') d = uint32_t(ch - 'A') + 10u;
+        else return false;
+        v = (v << 4) | d;
+    }
+    out = v;
+    return true;
+}
+
+// `#RGB`…`#RRRRGGGGBBBB`（位数须为 3 的倍数、每通道 ≤4 位）与 `rgb:R/G/B`（1–4 位）
+bool parseColorSpec(const std::string& spec, uint32_t& rgbOut) {
+    uint8_t ch[3] = {0, 0, 0};
+    if (!spec.empty() && spec[0] == '#') {
+        const std::string digits = spec.substr(1);
+        if (digits.empty() || digits.size() % 3 != 0) return false;
+        const size_t width = digits.size() / 3;
+        if (width > 4) return false;
+        for (int i = 0; i < 3; ++i) {
+            uint32_t v = 0;
+            if (!parseHex(digits.substr(size_t(i) * width, width), v)) return false;
+            ch[i] = scaleChannelToByte(v, int(width));
+        }
+    } else if (spec.rfind("rgb:", 0) == 0) {
+        const std::string body = spec.substr(4);
+        size_t start = 0;
+        for (int i = 0; i < 3; ++i) {
+            const size_t slash = body.find('/', start);
+            if (i < 2 && slash == std::string::npos) return false;
+            const std::string part =
+                (i == 2) ? body.substr(start) : body.substr(start, slash - start);
+            if (part.empty() || part.size() > 4) return false;
+            uint32_t v = 0;
+            if (!parseHex(part, v)) return false;
+            ch[i] = scaleChannelToByte(v, int(part.size()));
+            if (i < 2) start = slash + 1;
+        }
+        if (body.find('/', start) != std::string::npos) return false;  // 多余分量
+    } else {
+        return false;
+    }
+    rgbOut = (uint32_t(ch[0]) << 16) | (uint32_t(ch[1]) << 8) | uint32_t(ch[2]);
+    return true;
+}
+
+// xterm 应答体：每 8 位通道翻倍成 16 位（`rgb:fafa/fcfc/fbfb`）
+std::string colorReportBody(uint32_t rgb) {
+    static const char kHex[] = "0123456789abcdef";
+    std::string out = "rgb:";
+    for (int i = 2; i >= 0; --i) {
+        const uint32_t byte = (rgb >> (8 * i)) & 0xffu;
+        const char hi = kHex[(byte >> 4) & 0xfu];
+        const char lo = kHex[byte & 0xfu];
+        out += hi; out += lo; out += hi; out += lo;
+        if (i > 0) out += '/';
+    }
+    return out;
+}
+
+VTermColor colorOfRgb(uint32_t rgb) {
+    VTermColor c;
+    vterm_color_rgb(&c, uint8_t((rgb >> 16) & 0xffu), uint8_t((rgb >> 8) & 0xffu),
+                    uint8_t(rgb & 0xffu));
+    return c;
+}
+
+uint32_t rgbOfColor(const VTermColor& c) {
+    return (uint32_t(c.rgb.red) << 16) | (uint32_t(c.rgb.green) << 8) | uint32_t(c.rgb.blue);
 }
 
 } // namespace
@@ -178,6 +272,19 @@ struct VtermCore::Impl {
     std::string workingDir;
     std::string osc7Accum;
     bool osc7Overflow = false;
+    // ---- bug#667 OSC 10/11 动态默认色 ----
+    // 宿主播种值（页面按色板/主题算好送来）与子进程改写标志分开存：播种不覆盖
+    // 已被子进程改写的分量，OSC 110/111 复位回落播种值（不是 libvterm 内建默认）。
+    uint32_t seedFg = 0;
+    uint32_t seedBg = 0;
+    bool seeded = false;
+    bool seedIsDark = false;
+    bool fgOverridden = false;
+    bool bgOverridden = false;
+    // 分片累积（与 OSC 7 同款：上限防超长序列，末片才解析）
+    std::string dynAccum;
+    int dynCommand = 0;
+    bool dynOverflow = false;
 
     ~Impl() {
         if (vt) vterm_free(vt);
@@ -489,6 +596,66 @@ struct VtermCore::Impl {
     VTermColor defaultFg;   // state 默认 pen 色（init 缓存，translateColor 规范化用）
     VTermColor defaultBg;
 
+    // 把 libvterm state 默认 pen + 本层规范化基线缓存一起换掉，然后全量重转译。
+    // 缓存必须同步：translateColor 拿它判「显式色是否等于默认」——只换 state 不换
+    // 缓存，等于新默认的显式色不归 kind 0（widget 不走主题字色），等于旧默认的
+    // 显式色反被误吞成默认（真彩丢失）。
+    void applyDefaultsLocked(uint32_t fgRGB, uint32_t bgRGB) {
+        VTermColor fg = colorOfRgb(fgRGB);
+        VTermColor bg = colorOfRgb(bgRGB);
+        vterm_state_set_default_colors(state, &fg, &bg);
+        vterm_state_get_default_colors(state, &defaultFg, &defaultBg);
+        syncFullLocked();
+        generation++;
+    }
+
+    // 宿主播种（UI 线程锁内）：已被子进程 OSC 10/11 改写的分量保持子进程值。
+    void seedDefaultsLocked(uint32_t fgRGB, uint32_t bgRGB, bool isDark) {
+        seedFg = fgRGB;
+        seedBg = bgRGB;
+        seedIsDark = isDark;
+        seeded = true;
+        applyDefaultsLocked(fgOverridden ? rgbOfColor(defaultFg) : fgRGB,
+                            bgOverridden ? rgbOfColor(defaultBg) : bgRGB);
+    }
+
+    // 当前生效默认色（查询应答与 frame.dyn* 同源）
+    uint32_t effectiveFg() const { return rgbOfColor(defaultFg); }
+    uint32_t effectiveBg() const { return rgbOfColor(defaultBg); }
+
+    // OSC 10/11 查询应答 / 设值 / 110-111 复位（末片解析后调用）。
+    void handleDynamicColor(int command, const std::string& payload) {
+        if (command == 110 || command == 111) {
+            // 复位回落宿主播种值；未播种则回落 libvterm 内建默认（240 灰 / 黑）
+            if (command == 110) {
+                fgOverridden = false;
+                applyDefaultsLocked(seeded ? seedFg : 0xF0F0F0u, effectiveBg());
+            } else {
+                bgOverridden = false;
+                applyDefaultsLocked(effectiveFg(), seeded ? seedBg : 0x000000u);
+            }
+            return;
+        }
+        const bool isFg = (command == 10);
+        if (payload == "?") {
+            // xterm 口径：ESC ] <code> ; rgb:RRRR/GGGG/BBBB + ST 终结
+            std::string reply = "\x1b]" + std::to_string(command) + ";" +
+                                colorReportBody(isFg ? effectiveFg() : effectiveBg()) +
+                                "\x1b\\";
+            outputCbImpl(reply.data(), reply.size());
+            return;
+        }
+        uint32_t rgb = 0;
+        if (!parseColorSpec(payload, rgb)) return;  // 非法 spec 不改色
+        if (isFg) {
+            fgOverridden = true;
+            applyDefaultsLocked(rgb, effectiveBg());
+        } else {
+            bgOverridden = true;
+            applyDefaultsLocked(effectiveFg(), rgb);
+        }
+    }
+
     void damageCbImpl(VTermRect rect) {
         unionPending(rect);
         generation++;
@@ -589,6 +756,33 @@ struct VtermCore::Impl {
     }
 
     int oscFallbackImpl(int command, VTermStringFragment frag) {
+        // bug#667：OSC 10/11（查询/设值）与 110/111（复位）——libvterm 不内建解析，
+        // 走与 OSC 7 同一条 unrecognised 通道。不接 = TUI 问背景色得不到回答，
+        // 按假定深色背景挑配色，亮色画布上浅灰字不可读（用户 2026-12-17 实测）。
+        if (command == 10 || command == 11 || command == 110 || command == 111) {
+            constexpr std::size_t kOscDynMaxBytes = 256;  // 色 spec 极短，超限即作废
+            if (frag.initial) {
+                dynAccum.clear();
+                dynCommand = command;
+                dynOverflow = false;
+            }
+            if (!dynOverflow && frag.str != nullptr && frag.len > 0) {
+                if (dynAccum.size() + frag.len > kOscDynMaxBytes) {
+                    dynOverflow = true;
+                    dynAccum.clear();
+                } else {
+                    dynAccum.append(frag.str, frag.len);
+                }
+            }
+            if (frag.final) {
+                // 110/111 无 payload 也要执行（复位）；10/11 空 payload 无意义
+                if (!dynOverflow && (command >= 110 || !dynAccum.empty()))
+                    handleDynamicColor(command, dynAccum);
+                dynAccum.clear();
+                dynOverflow = false;
+            }
+            return 1;
+        }
         if (command != 7) return 0;
         constexpr std::size_t kOsc7MaxBytes = 4096;
         if (frag.initial) {
@@ -697,6 +891,11 @@ bool VtermCore::snapshotAll(TerminalReadSnapshot& out) const {
     out.frame.cursorRow = impl_->cursorRow;
     out.frame.cursorCol = impl_->cursorCol;
     out.frame.cells = impl_->cells;
+    // bug#667：动态默认色随帧读回（与查询应答同源 effective*）
+    out.frame.dynFg = impl_->effectiveFg();
+    out.frame.dynBg = impl_->effectiveBg();
+    out.frame.dynFgOverridden = impl_->fgOverridden ? 1 : 0;
+    out.frame.dynBgOverridden = impl_->bgOverridden ? 1 : 0;
     out.scrollbackCount = int(impl_->scrollback.size());
     out.totalPushed = impl_->totalPushed;
     return true;
@@ -723,6 +922,12 @@ void VtermCore::setScrollbackLimit(size_t lines) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->scrollbackLimit = std::max<size_t>(lines, 1);
     while (impl_->scrollback.size() > impl_->scrollbackLimit) impl_->scrollback.pop_front();
+}
+
+// bug#667：宿主播种动态默认色（UI 线程锁内，与 feed/snapshot 同锁）
+void VtermCore::setDefaultColors(uint32_t fgRGB, uint32_t bgRGB, bool isDark) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->seedDefaultsLocked(fgRGB, bgRGB, isDark);
 }
 
 bool VtermCore::scrollbackLine(int index, std::string& out) const {

@@ -47,8 +47,14 @@ sha256sum conpty.dll OpenConsole.exe
 
 | 文件 | 版本 pin | SHA256 |
 |---|---|---|
-| conpty.dll | 1.25.260303002 | `3319b484b80bb53d1f4d0a9eb0ea60fd0f61da69db7280ca43b84215f19245ff` |
-| OpenConsole.exe | 1.25.260303002 | `7f68c840226505004215c0b82d4e502c24b5bc3f4b93c4baaaa19bd679c0def8` |
+| conpty.dll | 1.26.261109003-preview | `82aed4cfb0bed1152fa144ebe8e71ad47b49b6c61586f2dae8f0ea58947badfd` |
+| OpenConsole.exe | 1.26.261109003-preview | `7e04ec7e4691abf5308831d531cc2b7b8ac61e2b2f3ea52b51bda810ddf7ff6a` |
+
+> 回填记录（2026-12-17，主会话）：两文件从 NuGet 包
+> `Microsoft.Windows.Console.ConPTY.1.26.261109003-preview.nupkg` 解包原样取回
+> （x64 目录：`runtimes/win-x64/native/conpty.dll`、
+> `build/native/runtimes/x64/OpenConsole.exe`；DLL 版本资源 ProductVersion =
+> `1.26.261109003-preview`）。
 
 > 回填记录（2026-11-05，主会话）：两文件于 2026-11-05 从 node-pty `main` 的
 > `third_party/conpty/1.25.260303002/win10-x64/` 经 GitHub Blob API 原样取回；

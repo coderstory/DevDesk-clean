@@ -175,5 +175,8 @@ echo "  清单：${TARGET}/install-manifest-sha256.txt"
 
 if [ "$LAUNCH" -eq 1 ]; then
     echo "[重启] 启动装机副本…"
-    ( cd "$TARGET" && cmd //c start "" "$(cygpath -w "$EXE_DST")" )
+    # 经 explorer.exe 拉起（桌面 shell 的完整用户环境），不从本 MSYS2 shell 继承：
+    # MSYS2 PATH 只有 mingw64/usr/bin + 系统目录，缺 %APPDATA%\npm、%LOCALAPPDATA%\omp
+    # 等用户目录；CreateProcessW 逐字继承父环境 → 内嵌终端里 claude/omp 找不到命令。
+    ( cd "$TARGET" && explorer.exe "$(cygpath -w "$EXE_DST")" ) || true
 fi

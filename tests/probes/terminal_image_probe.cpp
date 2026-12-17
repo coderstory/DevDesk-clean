@@ -40,7 +40,7 @@ void check(bool ok, const std::string& what) {
     }
 }
 
-bool near(float a, float b, float tol = 0.6f) { return std::fabs(a - b) <= tol; }
+bool nearEq(float a, float b, float tol = 0.6f) { return std::fabs(a - b) <= tol; }
 
 // 2x2 RGBA PNG（红/绿两行），73 字节。EUI 异步解码；探针只断言元素/几何，不等解码。
 constexpr uint8_t kPng2x2[] = {
@@ -169,13 +169,13 @@ int main(int argc, char* argv[]) {
     check(hasRow, "I1 首行容器在位（几何参照系）");
     check(img != nullptr, "I2 内联图片元素 term.img.1.1.7 存在");
     if (hasRow && img != nullptr) {
-        check(near(img->frame.x, row0X + 3.0f * cellW),
+        check(nearEq(img->frame.x, row0X + 3.0f * cellW),
               "I3 图片 x = 3×cellW（实测=" + std::to_string(img->frame.x) +
                   " 期望=" + std::to_string(row0X + 3.0f * cellW) + "）");
-        check(near(img->frame.y, row0Y),
+        check(nearEq(img->frame.y, row0Y),
               "I4 图片 y 贴第 0 行（实测=" + std::to_string(img->frame.y) +
                   " 期望=" + std::to_string(row0Y) + "）");
-        check(near(img->frame.width, 2.0f * cellW) && near(img->frame.height, cellH),
+        check(nearEq(img->frame.width, 2.0f * cellW) && nearEq(img->frame.height, cellH),
               "I5 图片尺寸 = columns/rows×cell（实测=" +
                   std::to_string(img->frame.width) + "×" +
                   std::to_string(img->frame.height) + "）");

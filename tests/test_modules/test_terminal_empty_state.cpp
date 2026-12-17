@@ -51,7 +51,7 @@ public:
     const char* unavailableReason() const override { return ""; }
 };
 
-bool near(float a, float b) { return std::fabs(a - b) <= 0.51f; }
+bool nearEq(float a, float b) { return std::fabs(a - b) <= 0.51f; }
 
 // 无头 compose 一帧（空态纯静态，一帧即终态）
 void composeEmpty(eui::Ui& ui, terminal::TerminalPage& page,
@@ -103,10 +103,10 @@ REGISTER_TEST(terminalEmptyStateVariants,
         eui::Ui ui;
         composeEmpty(ui, page, ctrl, s, W, H);
         DOCTEST_REQUIRE_FIND(card, ui.find("term.empty.card"));
-        DOCTEST_CHECK(near(card->frame.width, 440.0f));
-        DOCTEST_CHECK(near(card->frame.height, 264.0f));
-        DOCTEST_CHECK(near(card->frame.x, (W - 440.0f) * 0.5f));
-        DOCTEST_CHECK(near(card->frame.y, gridTop + (bodyH - 264.0f) * 0.5f));
+        DOCTEST_CHECK(nearEq(card->frame.width, 440.0f));
+        DOCTEST_CHECK(nearEq(card->frame.height, 264.0f));
+        DOCTEST_CHECK(nearEq(card->frame.x, (W - 440.0f) * 0.5f));
+        DOCTEST_CHECK(nearEq(card->frame.y, gridTop + (bodyH - 264.0f) * 0.5f));
         DOCTEST_CHECK(ui.find("term.empty.icon.bg") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.title") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.guide") != nullptr);
@@ -128,15 +128,15 @@ REGISTER_TEST(terminalEmptyStateVariants,
         eui::Ui ui;
         composeEmpty(ui, page, ctrl, s, W, H);
         DOCTEST_REQUIRE_FIND(card, ui.find("term.empty.card"));
-        DOCTEST_CHECK(near(card->frame.height, 317.0f));
+        DOCTEST_CHECK(nearEq(card->frame.height, 317.0f));
         DOCTEST_REQUIRE_FIND(row0, ui.find("term.empty.dirs.row.0"));
-        DOCTEST_CHECK(near(row0->frame.width, 392.0f));
-        DOCTEST_CHECK(near(row0->frame.height, 36.0f));
-        DOCTEST_CHECK(near(row0->frame.y, card->frame.y + 233.0f));
+        DOCTEST_CHECK(nearEq(row0->frame.width, 392.0f));
+        DOCTEST_CHECK(nearEq(row0->frame.height, 36.0f));
+        DOCTEST_CHECK(nearEq(row0->frame.y, card->frame.y + 233.0f));
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.0.badge") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.1") == nullptr);
         DOCTEST_REQUIRE_FIND(home, ui.find("term.empty.home"));
-        DOCTEST_CHECK(near(home->frame.y, card->frame.y + 281.0f));
+        DOCTEST_CHECK(nearEq(home->frame.y, card->frame.y + 281.0f));
         DOCTEST_CHECK(ui.find("term.empty.shortcut") != nullptr);  // R2 保留
     }
 
@@ -149,12 +149,12 @@ REGISTER_TEST(terminalEmptyStateVariants,
         eui::Ui ui;
         composeEmpty(ui, page, ctrl, s, W, H);
         DOCTEST_REQUIRE_FIND(card, ui.find("term.empty.card"));
-        DOCTEST_CHECK(near(card->frame.height, 389.0f));  // 卡高不随 n 增长
+        DOCTEST_CHECK(nearEq(card->frame.height, 389.0f));  // 卡高不随 n 增长
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.0") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.1") != nullptr);
         DOCTEST_CHECK(ui.find("term.empty.dirs.row.2") == nullptr);
         DOCTEST_REQUIRE_FIND(more, ui.find("term.empty.dirs.more"));
-        DOCTEST_CHECK(near(more->frame.y, card->frame.y + 233.0f + 72.0f));
+        DOCTEST_CHECK(nearEq(more->frame.y, card->frame.y + 233.0f + 72.0f));
         DOCTEST_REQUIRE_FIND(moreLabel, ui.find("term.empty.dirs.more.label"));
         DOCTEST_CHECK(moreLabel->text == "查看全部 4 个目录…");
     }

@@ -35,7 +35,7 @@ void check(bool ok, const std::string& what) {
     if (!ok) g_failures++;
 }
 
-bool near(float a, float b, float tol = 0.6f) { return std::fabs(a - b) <= tol; }
+bool nearEq(float a, float b, float tol = 0.6f) { return std::fabs(a - b) <= tol; }
 
 // 显式 RGB（kind 2），避开主题色表：几何探针同时钉颜色才有确定性。
 constexpr uint32_t rgb(uint32_t v) { return (2u << 24) | (v & 0xFFFFFFu); }
@@ -172,18 +172,18 @@ int main(int argc, char* argv[]) {
         if (row != nullptr && blk != nullptr) {
             const float rowX = row->frame.x;
             const float rowY = row->frame.y;
-            check(near(blk->frame.x, rowX + 2.0f * cellW),
+            check(nearEq(blk->frame.x, rowX + 2.0f * cellW),
                   "G1.2 █ 左缘 x = 2×cellW（实测=" + std::to_string(blk->frame.x) +
                       " 期望=" + std::to_string(rowX + 2.0f * cellW) + "）");
-            check(near(blk->frame.width, cellW) && near(blk->frame.height, cellH),
+            check(nearEq(blk->frame.width, cellW) && nearEq(blk->frame.height, cellH),
                   "G1.3 █ 尺寸 = cellW×cellH（实测=" + std::to_string(blk->frame.width) +
                       "×" + std::to_string(blk->frame.height) + "）");
-            check(near(blk->frame.y, rowY), "G1.4 █ 贴行顶");
+            check(nearEq(blk->frame.y, rowY), "G1.4 █ 贴行顶");
             check(elem("term.grid.row.0.bx.2.f.1") == nullptr,
                   "G1.5 █ 只有一块填充（无多余 fill 元素）");
-            check(near(blk->color.r, 0x11 / 255.0f, 0.002f) &&
-                      near(blk->color.g, 0x22 / 255.0f, 0.002f) &&
-                      near(blk->color.b, 0x33 / 255.0f, 0.002f),
+            check(nearEq(blk->color.r, 0x11 / 255.0f, 0.002f) &&
+                      nearEq(blk->color.g, 0x22 / 255.0f, 0.002f) &&
+                      nearEq(blk->color.b, 0x33 / 255.0f, 0.002f),
                   "G1.6 █ 填充色 = 显式前景 RGB");
         }
     }
@@ -200,21 +200,21 @@ int main(int argc, char* argv[]) {
         if (row != nullptr && upper != nullptr && lower != nullptr) {
             const float rowX = row->frame.x;
             const float rowY = row->frame.y;
-            check(near(upper->frame.x, rowX + 1.0f * cellW) &&
-                      near(upper->frame.width, cellW),
+            check(nearEq(upper->frame.x, rowX + 1.0f * cellW) &&
+                      nearEq(upper->frame.width, cellW),
                   "G2.2 ▀ 覆盖第 1 列整宽");
-            check(near(upper->frame.y, rowY) && near(upper->frame.height, cellH * 0.5f),
+            check(nearEq(upper->frame.y, rowY) && nearEq(upper->frame.height, cellH * 0.5f),
                   "G2.3 ▀ 高 = cellH/2 且贴行顶（实测=" +
                       std::to_string(upper->frame.height) + "）");
-            check(near(lower->frame.x, rowX + 2.0f * cellW) &&
-                      near(lower->frame.width, cellW),
+            check(nearEq(lower->frame.x, rowX + 2.0f * cellW) &&
+                      nearEq(lower->frame.width, cellW),
                   "G2.4 ▄ 覆盖第 2 列整宽");
-            check(near(lower->frame.y, rowY + cellH * 0.5f) &&
-                      near(lower->frame.height, cellH * 0.5f),
+            check(nearEq(lower->frame.y, rowY + cellH * 0.5f) &&
+                      nearEq(lower->frame.height, cellH * 0.5f),
                   "G2.5 ▄ 高 = cellH/2 且贴半格线（实测 y=" +
                       std::to_string(lower->frame.y - rowY) + "）");
-            check(near(upper->frame.y + upper->frame.height, lower->frame.y) &&
-                      near(upper->frame.height + lower->frame.height, cellH),
+            check(nearEq(upper->frame.y + upper->frame.height, lower->frame.y) &&
+                      nearEq(upper->frame.height + lower->frame.height, cellH),
                   "G2.6 两半拼合无缝无重叠（上底 == 下半顶，高和 == cellH）");
         }
     }
@@ -234,19 +234,19 @@ int main(int argc, char* argv[]) {
             cornerR != nullptr) {
             const float rowX = row->frame.x;
             const float rowY = row->frame.y;
-            check(near(horizontal->frame.x, rowX + 4.0f * cellW) &&
-                      near(horizontal->frame.width, cellW),
+            check(nearEq(horizontal->frame.x, rowX + 4.0f * cellW) &&
+                      nearEq(horizontal->frame.width, cellW),
                   "G3.2 ─ 横线精确占满第 4 列（x/宽 = 1×cellW）");
-            check(near(cornerL->frame.x + cornerL->frame.width, horizontal->frame.x),
+            check(nearEq(cornerL->frame.x + cornerL->frame.width, horizontal->frame.x),
                   "G3.3 ┌ 横臂右端 == ─ 左缘（接缝无洞）实测=" +
                       std::to_string(cornerL->frame.x + cornerL->frame.width) + " vs " +
                       std::to_string(horizontal->frame.x));
-            check(near(horizontal->frame.x + horizontal->frame.width, cornerR->frame.x),
+            check(nearEq(horizontal->frame.x + horizontal->frame.width, cornerR->frame.x),
                   "G3.4 ─ 右端 == ┐ 横臂左缘（接缝无洞）实测=" +
                       std::to_string(horizontal->frame.x + horizontal->frame.width) +
                       " vs " + std::to_string(cornerR->frame.x));
-            check(near(horizontal->frame.height, 1.0f, 0.2f) &&
-                      near(horizontal->frame.y + horizontal->frame.height * 0.5f,
+            check(nearEq(horizontal->frame.height, 1.0f, 0.2f) &&
+                      nearEq(horizontal->frame.y + horizontal->frame.height * 0.5f,
                            rowY + cellH * 0.5f),
                   "G3.5 单线横臂厚 1px 且垂直居中");
         }
@@ -266,19 +266,19 @@ int main(int argc, char* argv[]) {
         if (row != nullptr && runLead != nullptr && runNext != nullptr &&
             runHalf != nullptr) {
             const float rowX = row->frame.x;
-            check(near(runLead->frame.x, rowX) && near(runLead->frame.width, 2.0f * cellW),
+            check(nearEq(runLead->frame.x, rowX) && nearEq(runLead->frame.width, 2.0f * cellW),
                   "G4.2 宽字 run 宽 = 2×cellW（lead+spacer 合并，实测=" +
                       std::to_string(runLead->frame.width) + "）");
-            check(near(runNext->frame.x, runLead->frame.x + 2.0f * cellW),
+            check(nearEq(runNext->frame.x, runLead->frame.x + 2.0f * cellW),
                   "G4.3 下一宽字 x = 上一 run 右缘（= x + 2×cellW）实测=" +
                       std::to_string(runNext->frame.x) + " vs " +
                       std::to_string(runLead->frame.x + 2.0f * cellW));
-            check(near(runNext->frame.width, 2.0f * cellW) &&
-                      near(runNext->frame.x + runNext->frame.width, runHalf->frame.x),
+            check(nearEq(runNext->frame.width, 2.0f * cellW) &&
+                      nearEq(runNext->frame.x + runNext->frame.width, runHalf->frame.x),
                   "G4.4 宽字 run 无溢出到下一列（右缘 == 半角 run 左缘）");
-            check(near(runLead->textColor.r, 0x11 / 255.0f, 0.002f) &&
-                      near(runLead->textColor.g, 0x22 / 255.0f, 0.002f) &&
-                      near(runNext->textColor.r, 0x44 / 255.0f, 0.002f),
+            check(nearEq(runLead->textColor.r, 0x11 / 255.0f, 0.002f) &&
+                      nearEq(runLead->textColor.g, 0x22 / 255.0f, 0.002f) &&
+                      nearEq(runNext->textColor.r, 0x44 / 255.0f, 0.002f),
                   "G4.5 两个宽字 run 颜色按 cell 切分（异色不并段）");
         }
     }
@@ -297,15 +297,15 @@ int main(int argc, char* argv[]) {
             const auto* bg = elem("term.grid.row.5.bg.3");
             check(bg != nullptr, "G5.3 显式底色生成 .bg.3");
             if (bg != nullptr) {
-                check(near(bg->frame.x, rowStyled->frame.x + 3.0f * cellW) &&
-                          near(bg->frame.width, 3.0f * cellW) &&
-                          near(bg->frame.height, cellH),
+                check(nearEq(bg->frame.x, rowStyled->frame.x + 3.0f * cellW) &&
+                          nearEq(bg->frame.width, 3.0f * cellW) &&
+                          nearEq(bg->frame.height, cellH),
                       "G5.4 底色 x/宽/高与 cellSpanOf 一致（3 格 = 3×cellW）实测 x=" +
                           std::to_string(bg->frame.x) + " w=" +
                           std::to_string(bg->frame.width));
-                check(near(bg->color.r, 0x33 / 255.0f, 0.002f) &&
-                          near(bg->color.g, 0x44 / 255.0f, 0.002f) &&
-                          near(bg->color.b, 0x22 / 255.0f, 0.002f),
+                check(nearEq(bg->color.r, 0x33 / 255.0f, 0.002f) &&
+                          nearEq(bg->color.g, 0x44 / 255.0f, 0.002f) &&
+                          nearEq(bg->color.b, 0x22 / 255.0f, 0.002f),
                       "G5.5 底色 = 显式背景 RGB");
                 check(elem("term.grid.row.5.bg.6") == nullptr &&
                           elem("term.grid.row.5.bg.0") == nullptr,

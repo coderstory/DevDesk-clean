@@ -53,6 +53,13 @@ public:
     // need250：动态上限（默认 10000 不变；改小即裁最旧行，UI 线程锁内）。
     void setScrollbackLimit(size_t lines);
 
+    // bug#667：宿主播种动态默认色（fg/bg=0xRRGGBB，isDark 仅记录主题档）。
+    // 三件事一起做：① 换 libvterm state 默认 pen ② 刷新 translateColor 的规范化
+    // 基线缓存（不刷新则「等于新默认的显式色」不归 kind 0、「等于旧默认的显式色」
+    // 反被误吞）③ 全量重转译既有网格。子进程已 OSC 10/11 改写的分量不被播种覆盖
+    //（见 .cpp seedDefaultsLocked）。UI 线程调用，锁内。
+    void setDefaultColors(uint32_t fgRGB, uint32_t bgRGB, bool isDark);
+
     // 选区矩形→UTF-8 文本（所见即所得；行列=当前视口系，双端闭区间）。反向拖选由
     // 本函数内部取 min/max 规范化（P1-3①），调用方无需预排序；已接线：page Ctrl+C
     // 复制与 module 级 Cmd+C 兜底两条消费链。

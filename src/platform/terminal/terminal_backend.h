@@ -53,8 +53,8 @@ struct TerminalFrame {
     int cursorCol = 0;
     std::vector<TerminalCell> cells;
     // bug#667：OSC 10/11 动态默认色（0xRRGGBB，宿主播种后的当前生效值）+ 子进程
-    // 改写标志。mac 桥随 readSnapshot 填；Windows libvterm 无 OSC 10/11 → 恒 0/
-    // 未改写（渲染保持宿主色板口径）。消费见 terminal 页 resolveGridDynColors。
+    // 改写标志。两平台都填：mac 桥随 readSnapshot，Windows 随 VtermCore::snapshotAll。
+    // 消费见 terminal 页 resolveGridDynColors。
     uint32_t dynFg = 0;
     uint32_t dynBg = 0;
     uint8_t dynFgOverridden = 0;
@@ -159,7 +159,7 @@ public:
     virtual void setScrollbackLimit(int lines) { (void)lines; }
     // bug#667：播种 OSC 10/11 动态默认色（fg/bg=0xRRGGBB）——核心对子进程的颜色
     // 查询答实际值（「答出的就是画出的」）。页面按色板/主题算好送来，值变化才重播。
-    // 默认空实现 = 该后端无 OSC 10/11 能力（Windows libvterm，缺口记 bug#667 台账）。
+    // 默认空实现 = 该后端无 OSC 10/11 能力；mac（Corta）与 Windows（libvterm）均已实现。
     virtual void setDefaultColors(uint32_t fgRGBA, uint32_t bgRGBA, bool isDark) {
         (void)fgRGBA;
         (void)bgRGBA;
