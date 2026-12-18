@@ -779,26 +779,8 @@ REGISTER_TEST(uiAboutLayout,
     constexpr float kGroupGap = 24.0f;
     constexpr float kRowH = 32.0f;
     constexpr int kGroupCount = 3;
-    constexpr int kRowCount = 10;  // 3+5+2=10 行（构建信息组含内核行，池 #646③）
     constexpr float kFooterH = 20.0f;
     constexpr float kLabelW = 100.0f;
-
-    // 卡内内容高（标题+组间距+三组，组间 24）：100% 档 = 528 → 卡高 560
-    const float contentH = kTitleH + kGroupGap + (kGroupCount - 1) * kGroupGap +
-                           kGroupCount * kGroupHdrH + kRowCount * kRowH;
-    const float kCardH = contentH + 2.0f * kCardPad;  // 560
-
-    // 卡内滚动区原点 = 卡Y+16+标题32+组间距24；组 gi 的组头绝对 y
-    const float contentTop = kCardY + kCardPad + kTitleH + kGroupGap;
-    auto groupHdrY = [&](int gi) {
-        float y = contentTop;
-        for (int g = 0; g < gi; ++g)
-            y += kGroupGap + kGroupHdrH + (g == 0 ? 3 : 5) * kRowH;
-        return y;
-    };
-    const float lastRowBottom = contentTop + kGroupCount * kGroupHdrH +
-                                kRowCount * kRowH +
-                                (kGroupCount - 1) * kGroupGap;  // 末组后无组间距
 
     eui::Ui ui;
     eui::Screen screen{1600.0f, 1000.0f};
@@ -812,6 +794,30 @@ REGISTER_TEST(uiAboutLayout,
     // need357：模块内容左内缩 kContentLeftInset=8 → innerW = 卡宽−32−8（标题与分隔线同宽）
     const float innerW = cardW - 2.0f * kCardPad - 8.0f;
     test_support::composePage(mod, ui, screen, "about_layout");
+    // 内核行仅 Darwin 构建（Windows 有意不建）。compose 用原始 vector 下标编 sid、
+    // 空值行 continue 不建元素 → Windows 组1 sid 集 = {1.0,1.1,1.2,1.4}（1.3 空洞，
+    // C++ 行保持 1.4）；1.3 只有内核行会用，是平台探测键。
+    const bool hasKernelRow = ui.find("about.info.label.1.3") != nullptr;
+    const int gRowCount[kGroupCount] = {3, hasKernelRow ? 5 : 4, 2};
+    const int kRowCount = gRowCount[0] + gRowCount[1] + gRowCount[2];
+
+    // 卡内内容高（标题+组间距+三组，组间 24）：Darwin 10 行=528 → 卡高 560；
+    // Windows 9 行少一行 kRowH，卡高语义带断言仍须容纳。
+    const float contentH = kTitleH + kGroupGap + (kGroupCount - 1) * kGroupGap +
+                           kGroupCount * kGroupHdrH + kRowCount * kRowH;
+    const float kCardH = contentH + 2.0f * kCardPad;
+
+    // 卡内滚动区原点 = 卡Y+16+标题32+组间距24；组 gi 的组头绝对 y
+    const float contentTop = kCardY + kCardPad + kTitleH + kGroupGap;
+    auto groupHdrY = [&](int gi) {
+        float y = contentTop;
+        for (int g = 0; g < gi; ++g)
+            y += kGroupGap + kGroupHdrH + gRowCount[g] * kRowH;
+        return y;
+    };
+    const float lastRowBottom = contentTop + kGroupCount * kGroupHdrH +
+                                kRowCount * kRowH +
+                                (kGroupCount - 1) * kGroupGap;  // 末组后无组间距
     auto px = [](const char* what, const core::dsl::Element* e) {
         return std::string(what) + " 实测 (" +
                std::to_string(e->frame.x) + ", " +
@@ -828,9 +834,10 @@ REGISTER_TEST(uiAboutLayout,
         DOCTEST_CHECK_MESSAGE(nearPx(card->frame.width, cardW),
                               px("about.card.w", card));
         // 卡高随内容行数自适应，行高依赖字体度量（mac=560、win FreeType=496 实测）——
-        // 精确钉 mac 值必在 Windows 红。改语义带：够放内容（≥400）且不越页（≤560）。
+        // 精确钉 mac 值必在 Windows 红。改语义带：够放内容（≥400）且不超
+        // 探测行数推得的卡高上限（Darwin 560 / Windows 528）。
         DOCTEST_CHECK_MESSAGE(card->frame.height >= 400.0f && card->frame.height <= kCardH + 0.5f,
-                              px("about.card.h(语义带 400..560)", card));
+                              px("about.card.h(语义带 400..kCardH)", card));
     }
     {
         // 页标题（卡内 y = 卡Y+16 → 标题整体由 0 下移至 40）
@@ -850,15 +857,20 @@ REGISTER_TEST(uiAboutLayout,
         DOCTEST_CHECK(ui.find("about.card.title") == nullptr);
     }
     {
-        const int gRowCount[kGroupCount] = {3, 5, 2};  // 构建信息组含内核行（Darwin）
+        // 组1 的 sid 按原始下标枚举（Windows 跳过 1.3 空洞），slot 是实际渲染槽位：
+        // Windows 的 1.4（C++ 标准）坐 slot 3，rowY 必须用 slot 而非原始下标。
         for (int gi = 0; gi < kGroupCount; ++gi) {
-            for (int i = 0; i < gRowCount[gi]; ++i) {
+            const int rawCount = gi == 1 ? 5 : gRowCount[gi];
+            int slot = 0;
+            for (int i = 0; i < rawCount; ++i) {
+                if (gi == 1 && i == 3 && !hasKernelRow) continue;
                 const std::string sid = std::to_string(gi) + "." + std::to_string(i);
                 const auto* label = ui.find("about.info.label." + sid);
                 const auto* value = ui.find("about.info.value." + sid);
                 DOCTEST_REQUIRE(label != nullptr);
                 DOCTEST_REQUIRE(value != nullptr);
-                const float rowY = groupHdrY(gi) + kGroupHdrH + i * kRowH;
+                const float rowY = groupHdrY(gi) + kGroupHdrH + slot * kRowH;
+                ++slot;
                 DOCTEST_CHECK_MESSAGE(nearPx(label->frame.x, labelX),
                                       px(("about.info.label." + sid).c_str(), label));
                 DOCTEST_CHECK_MESSAGE(nearPx(label->frame.y, rowY),
@@ -875,6 +887,12 @@ REGISTER_TEST(uiAboutLayout,
                 DOCTEST_CHECK_MESSAGE(nearPx(div->frame.width, innerW),
                                       px(("about.info.divider." + std::to_string(gi)).c_str(), div));
             }
+        }
+        // 会红性：内核行只许 Darwin 建。Windows 误建（value 非空）→ 1.3 出现且
+        // 文本为「内核」→ 本断言红；Darwin 漏建 → 循环里 1.3 的 REQUIRE 红。
+        if (const auto* kernelLabel = ui.find("about.info.label.1.3")) {
+            DOCTEST_CHECK_MESSAGE(kernelLabel->text == "内核" && hasKernelRow,
+                                  "1.3 槽位只许是 Darwin 内核行");
         }
         // 扁平旧 id 不得回潮（批B 前的跨组覆盖载体）
         DOCTEST_CHECK(ui.find("about.info.label.0") == nullptr);
