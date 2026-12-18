@@ -258,6 +258,8 @@ jobs:
           DEVDESK_E2E_BIN: ${{ github.workspace }}\DevDesk\build-release\DevDesk.exe
         run: |
           cd DevDesk/tests/e2e
+          # setup-msys2 minimal PATH 不含 runner 预装 Node，npm ci 会 127；补注入 nodejs 路径
+          export PATH="/c/Program Files/nodejs:$PATH"
           bash run-e2e.sh
 
       - name: 上传字体度量 JSON（need132 F-06）

@@ -896,6 +896,9 @@ if [ "$RUN_TEST" = "1" ]; then
         elif [ -n "$_shard_crash_marker" ]; then
           echo "⚠️ 片 $i 日志含崩溃标记，失败用例虽重试全绿仍按红判（防复合失败洗白）"
         fi
+        # 重试洗白成功（rc 已归 0）必须跳过失败判读，否则落进下方崩溃分支把该片误判红；
+        # 崩溃标记命中时 rc 保持非 0，仍走原失败路径（防洗白链路不变）。
+        if [ "$rc" -eq 0 ]; then continue; fi
         if [ -n "$_shard_still_fail" ]; then
           shard_fail_lines="$_shard_still_fail"
         else
