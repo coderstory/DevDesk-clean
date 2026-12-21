@@ -67,6 +67,8 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-macos-${{ github.sha }}
           restore-keys: ccache-macos-
+          # 失败也保存：防红一次缓存白编、后续全量重编
+          save-always: true
 
       - name: 构建 + 测试
         working-directory: DevDesk
@@ -212,6 +214,7 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ccache-windows-${{ github.sha }}
           restore-keys: ccache-windows-
+          save-always: true
 
       - name: 构建 + 测试
         shell: msys2 {0}
