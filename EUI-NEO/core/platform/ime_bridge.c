@@ -37,6 +37,30 @@ static LONG eui_ime_round_long(double value) {
     return (LONG)(value >= 0.0 ? value + 0.5 : value - 0.5);
 }
 
+/* CANDIDATEFORM.dwStyle 是互斥单选（微软文档 "can be one of the following
+   values"），禁止按位组合：CFS_EXCLUDE|CFS_CANDIDATEPOS (0x00C0) 是未定义值，
+   微软拼音 TSF 路径会整条丢弃 FORM，候选窗回退默认位——窗口化下钉左上角、
+   最大化因客户区原点=(0,0) 恰好掩盖。也禁拆成同 dwIndex 两次调用「先排除后
+   定位」：HIMC 每个 dwIndex 只有一格 FORM，后写覆盖前写，排除区白设。
+   正解 = 单次 CFS_EXCLUDE，ptCurrentPos（光标底部锚点）+ rcArea（排除矩形）
+   一次带齐（winit winit-win32/src/ime.rs set_ime_cursor_area 同款）。 */
+DWORD eui_ime_candidate_style(void) {
+    return CFS_EXCLUDE;
+}
+
+/* 本应用只自绘组合串（input.h hasComposition 路径），候选窗由输入法绘制。
+   WM_IME_SETCONTEXT 清哪个 ISC_SHOWUI* 标志=声明「该 UI 窗我自己画」：只清
+   ISC_SHOWUICOMPOSITIONWINDOW 再透传，防系统组合窗与自绘双通道并存。
+   禁清 ISC_SHOWUIALLCANDIDATEWINDOW——清了走 IMM32 UI 窗的传统输入法
+   （搜狗/QQ 拼音/微软拼音兼容模式）候选窗直接不显示。仅激活（wParam!=0）
+   时清；失活消息原样透传。 */
+LPARAM eui_ime_setcontext_lparam(WPARAM wParam, LPARAM lParam) {
+    if (wParam != 0) {
+        lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
+    }
+    return lParam;
+}
+
 /* ImeTrace 临时诊断 sink（bug245）：桌面双击启动无控制台，stderr 采不到——落文件。
    ≤100 行总量自动停写（含 session 头行）；打不开不重试（避免每帧 fopen 刷盘） */
 void eui_ime_trace_log(const char* line) {
@@ -195,13 +219,13 @@ static void eui_ime_apply_cursor_rect(HWND hwnd,
     composition.ptCurrentPos.y = caretY;
     ImmSetCompositionWindow(context, &composition);
 
+    // ② candidate 窗：单次 CFS_EXCLUDE 带齐 ptCurrentPos + rcArea——排除光标
+    //   rect（候选窗不盖编辑行）且 ptCurrentPos 给出定位锚点。dwStyle 互斥
+    //   单选、同 dwIndex 单格不可分次叠加，反重构警告见 eui_ime_candidate_style。
     CANDIDATEFORM candidate;
     ZeroMemory(&candidate, sizeof(candidate));
     candidate.dwIndex = 0;
-    // ② candidate 窗：CFS_EXCLUDE 排除光标 rect，候选窗不得盖住编辑行
-    //   （日韩 IME 认 rcArea）；CFS_CANDIDATEPOS + ptCurrentPos 是 TSF 开启
-    //   时中文 IME 认的锚点（Chromium imm32_manager.cc 同款）。
-    candidate.dwStyle = CFS_EXCLUDE | CFS_CANDIDATEPOS;
+    candidate.dwStyle = eui_ime_candidate_style();
     candidate.ptCurrentPos.x = caretX;
     candidate.ptCurrentPos.y = caretY;
     candidate.rcArea.left = eui_ime_round_long(x);
@@ -240,6 +264,7 @@ static LRESULT CALLBACK eui_ime_window_proc(HWND hwnd, UINT message, WPARAM wPar
     // 的锚。不在此补推，共享锚会带着旧窗坐标进入新窗的首个组合。
     if (message == WM_IME_SETCONTEXT && wParam != 0) {
         eui_ime_reapply_cursor_rect(hwnd, state);
+        lParam = eui_ime_setcontext_lparam(wParam, lParam);
     }
     const BOOL placementChanged = message == WM_IME_COMPOSITION ||
                                   (message == WM_IME_NOTIFY &&

@@ -10,6 +10,17 @@
 
 #include <cmath>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <imm.h>
+// ime_bridge.c（EUI-NEO）内的纯逻辑缝：候选窗风格单选值 / SETCONTEXT lParam 过滤
+extern "C" DWORD eui_ime_candidate_style(void);
+extern "C" LPARAM eui_ime_setcontext_lparam(WPARAM wParam, LPARAM lParam);
+#endif
+
 namespace {
 
 bool closeTo(float actual, float expected) {
@@ -85,3 +96,28 @@ REGISTER_TEST(ime_anchor_chain_transform_then_clamp,
             core::dsl::imeCursorPixelRect(element, dpi, matrix), 2166.0f, 1354.0f);
     return closeTo(scrolled.y, 0.0f) && closeTo(scrolled.x, visible.x);
 })
+
+#if defined(_WIN32)
+// 防的事故：CANDIDATEFORM.dwStyle 被改回 CFS_EXCLUDE|CFS_CANDIDATEPOS 组合
+// （0x00C0 文档未定义）——微软拼音 TSF 路径整条丢弃 FORM，窗口化下候选框钉
+// 左上角、最大化被客户区原点 (0,0) 掩盖；或被改成 CFS_CANDIDATEPOS 丢掉排除区。
+// dwStyle 是互斥单选：改回组合或换值必红。
+REGISTER_TEST(ime_candidate_style_single_choice,
+              "候选窗风格必须是 CFS_EXCLUDE 单选，禁与 CFS_CANDIDATEPOS 组合", {
+    const DWORD style = eui_ime_candidate_style();
+    return style == CFS_EXCLUDE && (style & CFS_CANDIDATEPOS) == 0;
+})
+
+// 防的事故：WM_IME_SETCONTEXT 原样透传 ISC_SHOWUICOMPOSITIONWINDOW → 系统
+// 组合窗与自绘组合串双通道并存；或清过头把 ISC_SHOWUIALLCANDIDATEWINDOW 也
+// 清掉 → 传统 IMM32 输入法候选窗直接不显示。激活只清组合窗标志、其余位
+// （含候选窗位）必须保留；失活（wParam=0）不得动 lParam。任一违例必红。
+REGISTER_TEST(ime_setcontext_clears_showui_flags,
+              "SETCONTEXT 激活只清组合窗标志，候选窗位保留；失活原样透传", {
+    const LPARAM all = ISC_SHOWUICOMPOSITIONWINDOW | ISC_SHOWUIALLCANDIDATEWINDOW |
+                       ISC_SHOWUIGUIDELINE;
+    const LPARAM cleared = eui_ime_setcontext_lparam(1, all);
+    if (cleared != (ISC_SHOWUIALLCANDIDATEWINDOW | ISC_SHOWUIGUIDELINE)) return false;
+    return eui_ime_setcontext_lparam(0, all) == all;
+})
+#endif
