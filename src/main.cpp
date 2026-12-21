@@ -951,6 +951,11 @@ const DslAppConfig& dslAppConfig() {
         instanceRoot != nullptr && *instanceRoot != '\0') {
         ::platform::single_instance::setSingleInstanceRootForTest(instanceRoot);
     }
+    // Debug（NDEBUG 未定义）跳过整个单实例门：不 acquire、不 notify、不 exit——允许新旧
+    // 构建多实例并行对比测试；平台层 API 语义与测试链不动，旁路只在本应用启动门。多实例
+    // 共写数据根/日志/端口的碰撞由测试者自担（建议独立 DEVDESK_DATA_ROOT）。Release 单实例
+    // 不变式强制不变。此处是应用装配入口的启动策略分支，非平台能力实现。
+#ifdef NDEBUG
     if (!::platform::single_instance::acquireInstanceLock()) {
         // F-01：退出前把 argv 文件路径带给首实例（持发送互斥写共享 section → 唤醒 →
         // 等专名 ack 封顶 5s）。送达失败（首实例僵死等）也要退——单实例不变式优先，
@@ -960,6 +965,7 @@ const DslAppConfig& dslAppConfig() {
         LOG_INFO("已有实例运行中，已发送唤起信号与文件路径，本进程退出");
         std::exit(0);
     }
+#endif
 
     // 顺序敏感：先开库再读主题/字号（themeRestored 先于 config 求值，不先开库读到默认值）
     static const bool themeRestored = []() {
