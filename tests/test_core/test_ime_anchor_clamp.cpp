@@ -16,9 +16,8 @@
 #endif
 #include <windows.h>
 #include <imm.h>
-// ime_bridge.c（EUI-NEO）内的纯逻辑缝：候选窗风格单选值 / SETCONTEXT lParam 过滤
+// ime_bridge.c（EUI-NEO）内的纯逻辑缝：候选窗风格单选值
 extern "C" DWORD eui_ime_candidate_style(void);
-extern "C" LPARAM eui_ime_setcontext_lparam(WPARAM wParam, LPARAM lParam);
 #endif
 
 namespace {
@@ -105,19 +104,6 @@ REGISTER_TEST(ime_anchor_chain_transform_then_clamp,
 REGISTER_TEST(ime_candidate_style_single_choice,
               "候选窗风格必须是 CFS_EXCLUDE 单选，禁与 CFS_CANDIDATEPOS 组合", {
     const DWORD style = eui_ime_candidate_style();
-    return style == CFS_EXCLUDE && (style & CFS_CANDIDATEPOS) == 0;
-})
-
-// 防的事故：WM_IME_SETCONTEXT 原样透传 ISC_SHOWUICOMPOSITIONWINDOW → 系统
-// 组合窗与自绘组合串双通道并存；或清过头把 ISC_SHOWUIALLCANDIDATEWINDOW 也
-// 清掉 → 传统 IMM32 输入法候选窗直接不显示。激活只清组合窗标志、其余位
-// （含候选窗位）必须保留；失活（wParam=0）不得动 lParam。任一违例必红。
-REGISTER_TEST(ime_setcontext_clears_showui_flags,
-              "SETCONTEXT 激活只清组合窗标志，候选窗位保留；失活原样透传", {
-    const LPARAM all = ISC_SHOWUICOMPOSITIONWINDOW | ISC_SHOWUIALLCANDIDATEWINDOW |
-                       ISC_SHOWUIGUIDELINE;
-    const LPARAM cleared = eui_ime_setcontext_lparam(1, all);
-    if (cleared != (ISC_SHOWUIALLCANDIDATEWINDOW | ISC_SHOWUIGUIDELINE)) return false;
-    return eui_ime_setcontext_lparam(0, all) == all;
+    return style == CFS_EXCLUDE;
 })
 #endif

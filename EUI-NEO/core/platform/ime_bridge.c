@@ -48,19 +48,6 @@ DWORD eui_ime_candidate_style(void) {
     return CFS_EXCLUDE;
 }
 
-/* 本应用只自绘组合串（input.h hasComposition 路径），候选窗由输入法绘制。
-   WM_IME_SETCONTEXT 清哪个 ISC_SHOWUI* 标志=声明「该 UI 窗我自己画」：只清
-   ISC_SHOWUICOMPOSITIONWINDOW 再透传，防系统组合窗与自绘双通道并存。
-   禁清 ISC_SHOWUIALLCANDIDATEWINDOW——清了走 IMM32 UI 窗的传统输入法
-   （搜狗/QQ 拼音/微软拼音兼容模式）候选窗直接不显示。仅激活（wParam!=0）
-   时清；失活消息原样透传。 */
-LPARAM eui_ime_setcontext_lparam(WPARAM wParam, LPARAM lParam) {
-    if (wParam != 0) {
-        lParam &= ~ISC_SHOWUICOMPOSITIONWINDOW;
-    }
-    return lParam;
-}
-
 /* ImeTrace 临时诊断 sink（bug245）：桌面双击启动无控制台，stderr 采不到——落文件。
    ≤100 行总量自动停写（含 session 头行）；打不开不重试（避免每帧 fopen 刷盘） */
 void eui_ime_trace_log(const char* line) {
@@ -264,7 +251,6 @@ static LRESULT CALLBACK eui_ime_window_proc(HWND hwnd, UINT message, WPARAM wPar
     // 的锚。不在此补推，共享锚会带着旧窗坐标进入新窗的首个组合。
     if (message == WM_IME_SETCONTEXT && wParam != 0) {
         eui_ime_reapply_cursor_rect(hwnd, state);
-        lParam = eui_ime_setcontext_lparam(wParam, lParam);
     }
     const BOOL placementChanged = message == WM_IME_COMPOSITION ||
                                   (message == WM_IME_NOTIFY &&
