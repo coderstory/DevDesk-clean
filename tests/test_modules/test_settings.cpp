@@ -5293,8 +5293,8 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
 // 164+8+108+8+130=418（4 列 2 行插拔卡 + 提醒|记事本配对行 + 快捷键卡）、日志
 // FillRemainder 恰好填满（= 可用高）、同步 420；可用高 cardsH = 600−140−20−16
 // = 424（池167 tab 40 + tab 内容距 12 后）。85% 档整体随 roundFs 收缩。
-// need:31 取舍（已报）：Windows 多显示器卡（kShowDesktopCardHeight 214）落在模块 tab，
-// 内容 418+8+214=640 > 424 → 该 tab 最小窗必然页级滚动；其余 tab 仍守零滚动。
+// need:31 取舍（已报）：Windows 多显示器卡（kShowDesktopCardHeight 256）落在模块 tab，
+// 内容 418+8+256=682 > 424 → 该 tab 最小窗必然页级滚动；其余 tab 仍守零滚动。
 REGISTER_TEST(settings_min_window_tabs_zero_scroll,
               "settings: 最小窗 1000×640 四 tab 零滚动（100%/85% 档，headless）", {
     test_support::TestEnv env(kCfgPrefix, "zeroscroll", true);

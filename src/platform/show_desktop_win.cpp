@@ -64,7 +64,12 @@ void injectDummyKey() {
     inputs[0].ki.wVk = VK_NONAME;
     inputs[1] = inputs[0];
     inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    SendInput(2, inputs, sizeof(INPUT));
+    const UINT sent = SendInput(2, inputs, sizeof(INPUT));
+    if (sent != 2) {
+        LOG_WARN("show_desktop: injectDummyKey SendInput 仅注入 " +
+                 std::to_string(static_cast<unsigned long>(sent)) + "/2（GetLastError=" +
+                 std::to_string(static_cast<long>(GetLastError())) + "）");
+    }
 }
 
 LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
@@ -77,8 +82,12 @@ LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
             const bool winDown =
                 (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
                 (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-            if (vk == 'D' && (winDown || g_dHeld)) {
-                if (down) {
+            if (vk == 'D') {
+                // D-up 丢失退路：物理态复核未按则复位残留 g_dHeld，不吞下次按下
+                if (down && g_dHeld && (GetAsyncKeyState('D') & 0x8000) == 0) {
+                    g_dHeld = false;
+                }
+                if (down && (winDown || g_dHeld)) {
                     if (!g_dHeld) {
                         g_dHeld = true;
                         // 忽略注入事件（重复计数/脚本合成），避免一次组合多次切换
@@ -87,10 +96,12 @@ LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
                             injectDummyKey();
                         }
                     }
-                } else {
-                    g_dHeld = false;
+                    return 1;  // 吞掉 D 按下/抬起：系统原生 Win+D 不触发
                 }
-                return 1;  // 吞掉 D 按下/抬起：系统原生 Win+D 不触发
+                if (up && g_dHeld) {
+                    g_dHeld = false;
+                    return 1;  // 仅吞掉与已扣 D 配对的抬起，避免先按 D 后按 Win 时目标程序认为 D 仍按住
+                }
             }
         }
     }
@@ -113,6 +124,7 @@ void hookThreadMain() {
         }
     }
     g_hook.store(hook);
+    g_hookThreadAlive.store(hook != nullptr);
     if (const HANDLE ready = g_readyEvent.load(); ready != nullptr) {
         SetEvent(ready);
     }
@@ -122,7 +134,6 @@ void hookThreadMain() {
         g_hookThreadId.store(0);
         return;
     }
-    g_hookThreadAlive.store(true);
     while (!g_hookStop.load() && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
