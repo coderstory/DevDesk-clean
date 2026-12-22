@@ -47,6 +47,7 @@
 #include "module_mcp/mcp_tools_builtin.h"
 #include "platform/autostart.h"
 #include "platform/prevent_sleep.h"  // need575 防系统休眠：启动按 cfg 应用一次
+#include "platform/show_desktop.h"   // need:31 多显示器显示桌面：Win+D 接管/手动触发
 #include "platform/credential_protection.h"
 #include "platform/message_box.h"
 #include "platform/file_open.h"
@@ -749,10 +750,15 @@ std::vector<::core::tray::TrayMenuSpecItem> currentTraySpec() {
         wallpaperTray.present && wallpaperTray.running &&
         module::settings::moduleEnabled(
             gatingConfigSnapshot(), module::settings::kModuleIdWallpaper);
+    const bool showDesktopCap = ::platform::show_desktop::supported();
+    const bool winDTakeover =
+        showDesktopCap &&
+        ::platform::show_desktop::runtime().takeoverActive();
     return ::core::tray::trayMenuSpec(wallpaperGroupOn,
                                       wallpaperTray.manualPaused,
                                       wallpaperTray.canDelete,
-                                      wallpaperTray.currentItemIsImage);
+                                      wallpaperTray.currentItemIsImage,
+                                      showDesktopCap, winDTakeover);
 }
 
 // 托盘菜单唯一数据源 trayMenuSpec；动作→页面映射在 app_assembly（pageForTrayAction）
@@ -781,6 +787,25 @@ void executeTrayAction(::core::tray::TrayMenuAction action) {
             // 先弹确认，不直接删（确认主钮才走 DeleteCurrent 命令）。
             app::wallpaper_delete::openConfirm();
             break;
+        case Action::ShowDesktopCurrentMonitor:
+            // need:31 手动触发等价 Win+D（共用 toggle 状态机，不依赖钩子是否接管）
+            if (::platform::show_desktop::supported()) {
+                ::platform::show_desktop::runtime().toggle();
+            }
+            break;
+        case Action::ToggleWinDTakeover: {
+            // need:31 托盘勾选态切换 Win+D 接管：写平台真值 + 同步持久化
+            if (!::platform::show_desktop::supported()) break;
+            auto& rt = ::platform::show_desktop::runtime();
+            const bool truth = rt.setTakeover(!rt.takeoverActive());
+            module::settings::SettingsStore store(::core::appDatabase());
+            auto cfg = store.load();
+            cfg.showDesktopTakeover = truth;
+            if (const auto saved = store.save(cfg); saved.isFail()) {
+                LOG_WARN("托盘切换 Win+D 接管持久化失败: " + saved.errorMessage());
+            }
+            break;
+        }
         case Action::Exit:
             app::requestExit();
             break;
@@ -916,6 +941,7 @@ bool showTrayStyledMenu(int x, int y) {
         components::StyledMenuItem item;
         item.text = s.text;
         item.iconCodepoint = s.iconCodepoint;
+        item.checked = s.checked;
         items.push_back(std::move(item));
     }
     // M-2（UAT2 一审）：托盘菜单与五模块 toast/菜单统一 wechat 皮肤
@@ -1194,6 +1220,16 @@ const DslAppConfig& dslAppConfig() {
             app::assembly::drainPendingSecondInstanceFiles();
         };
         core::ticker::subscribe(std::move(drainSub));
+        // need:31 多显示器显示桌面：主线程每帧取钩子线程入队的 Win+D 事件并 toggle
+        //（与上一条 ticker 同路径，托盘/隐藏态也推进；钩子回调只入队不碰 UI）
+        core::ticker::Subscription showDesktopSub;
+        showDesktopSub.name = "show_desktop.drain";
+        showDesktopSub.fn = [](core::ticker::Now, void*) {
+            if (::platform::show_desktop::supported()) {
+                ::platform::show_desktop::runtime().drainPending();
+            }
+        };
+        core::ticker::subscribe(std::move(showDesktopSub));
         // --minimized 旗标捕获（UAT6 开机自启动）：命中 → 主窗保持托盘态（compose 首帧执行）
         app::assembly::captureMinimizedFlagFromArgv();
         // need541：logo 坍缩态接线（主窗焦点转发 E3 + 显示请求接管 E5；窗口句柄

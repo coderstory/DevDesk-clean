@@ -14,6 +14,8 @@ add_library(devdesk_platform STATIC
     process_runner.h                    # 进程执行器抽象：注入缝+纯逻辑在头（UAT6），实现按平台拆
     process_host.h                      # 常驻子进程托管抽象：拉起/树杀/探活（memcpp S2），实现按平台拆
     wallpaper_capability.h              # 壁纸宿主能力抽象：实现按平台拆（Windows true / 其余 false）
+    show_desktop.h                      # 多显示器显示桌面抽象：注入缝+纯逻辑，实现按平台拆（need:31）
+    taskbar.h                           # 任务栏按屏显示抽象：注入缝+读写，实现按平台拆（need:31）
     window_visibility.h                 # 主窗可见态抽象：接口平台无关，实现按平台拆（_win/_macos）
     reduced_motion.h                    # 系统减动效查询：接口平台无关，实现按平台拆（_win/_macos）
     file_open_common.cpp
@@ -42,6 +44,8 @@ if(WIN32)
         process_runner_win.cpp          # 进程执行器：CreateProcess + 管道全捕获（UAT6）
         process_host_win.cpp            # 常驻子进程托管：CreateProcessW + taskkill 树杀（memcpp S2）
         wallpaper_capability_win.cpp    # 壁纸宿主能力：WorkerW/mpv 路线可用（true）
+        show_desktop_win.cpp            # 多显示器显示桌面：WH_KEYBOARD_LL 接管 Win+D（need:31）
+        taskbar_win.cpp                 # 任务栏按屏显示：注册表 MMTaskbarEnabled/MMTaskbarMode（need:31）
         window_visibility_win.cpp       # 主窗可见态：EnumWindows 捕获 HWND + IsIconic/IsWindowVisible
         reduced_motion_win.cpp          # 系统减动效：SPI_GETCLIENTAREAANIMATION
         prevent_sleep_win.cpp           # 防系统休眠：SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)（need575）
@@ -76,6 +80,8 @@ elseif(APPLE)
         process_runner_common.cpp       # 排空+收尸 poll 主循环（macos/posix 共用，need:380 批C）
         process_host_posix.cpp          # 常驻子进程托管：fork/setsid + 组杀（memcpp S2）
         wallpaper_capability_macos.cpp  # 壁纸宿主能力：AVFoundation + 桌面层窗口，恒 true
+        show_desktop_macos.cpp          # 多显示器显示桌面兜底：恒 false no-op（need:31）
+        taskbar_macos.cpp               # 任务栏按屏显示兜底：恒 false no-op（need:31）
         window_visibility_macos.cpp     # 主窗可见态：当前 GLFW 上下文窗口的 ICONIFIED/VISIBLE（无句柄 fail-open）
         reduced_motion_macos.cpp        # 系统减动效：NSWorkspace accessibilityDisplayShouldReduceMotion（objc C API）
         prevent_sleep_macos.cpp         # 防系统休眠 no-op：需求仅 Windows（need575），状态照记
@@ -103,6 +109,8 @@ else()
         process_runner_common.cpp       # 排空+收尸 poll 主循环（macos/posix 共用，need:380 批C）
         process_host_posix.cpp          # 常驻子进程托管：fork/setsid + 组杀（memcpp S2）
         wallpaper_capability_posix.cpp  # 壁纸宿主能力：无原生实现，恒 false
+        show_desktop_posix.cpp          # 多显示器显示桌面兜底：恒 false no-op（need:31）
+        taskbar_posix.cpp               # 任务栏按屏显示兜底：恒 false no-op（need:31）
         # 主窗可见态：非 Win/macOS 桌面复用同一 GLFW 查询实现（只依赖 GLFW C
         # 查询 API；SDL2 后端经 EUI_WINDOW_BACKEND_SDL2 编译期走 fail-open true），
         # 保持 POSIX/UNIX 构建链路可链接。

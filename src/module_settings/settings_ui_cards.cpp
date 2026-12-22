@@ -1483,4 +1483,217 @@ void drawLogViewCard(const CardDrawArgs& args) {
         .build();
 }
 
+// need:31 多显示器卡（模块 tab 全宽）：Win+D 接管开关 + 当前屏判定单选 +
+// 任务栏按屏模式下拉/应用 + 提示/重启确认行。仅 Windows 能力支持时整卡可见
+//（visible 门控在 settings_module 注册表）。
+void drawShowDesktopCard(const CardDrawArgs& args) {
+    auto [ui, id, w, h, t, in, a] = args.ctx();
+    const float pageY = args.pageY;
+    const float screenH = args.screenH;
+    const auto compTheme = core::theme::componentTokensWeChat(t);
+
+    const float row1Y = roundFs(50.0f);
+    const float switchRowH = autostartRowHeight();
+    const float rowH = logFieldHeight();
+    const float row2Y = row1Y + switchRowH + roundFs(6.0f);
+    const float row3Y = row2Y + rowH + roundFs(6.0f);
+    const float hintY = row3Y + rowH + roundFs(6.0f);
+    const float hintH = roundFs(28.0f);
+    const float formX = 28.0f;
+    const float formW = w - 56.0f;
+
+    ui.stack(id)
+        .size(w, h)
+        .zIndex(30)  // 下拉弹层压在卡上方（同日志卡）
+        .content([&] {
+            drawCardBg(ui, id, w, h, t, compTheme);
+            cardTitle(ui, id, t, 16.0f, w - 56.0f, 22.0f, 22.0f, "多显示器");
+
+            // 行 1：Win+D 接管开关（wswitch 行盒居中，说明列省略号兜底）
+            {
+                const float labelW = roundFs(112.0f);
+                const float descX = formX + labelW + roundFs(8.0f);
+                const float descW = std::max(
+                    0.0f,
+                    w - 28.0f - kAutostartSwitchW - roundFs(12.0f) - descX);
+                ui.text(id + ".takeover.label")
+                    .position(formX, row1Y)
+                    .size(labelW, switchRowH)
+                    .text("Win+D 接管")
+                    .fontSize(t.sizes.fontSizeBody - 1.0f)
+                    .fontWeight(600)
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .color(t.colors.textPrimary)
+                    .maxWidth(labelW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
+                ui.text(id + ".takeover.desc")
+                    .position(descX, row1Y)
+                    .size(descW, switchRowH)
+                    .text("拦截系统 Win+D，仅最小化当前显示器窗口")
+                    .fontSize(fs(12.0f))
+                    .lineHeight(fs(12.0f) * 1.15f)
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .color(t.colors.textTertiary)
+                    .maxWidth(descW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
+                ui_kit::wswitch(
+                    ui, id + ".takeover.sw", in.showDesktopTakeover,
+                    w - 28.0f - kAutostartSwitchW,
+                    row1Y + std::max(0.0f,
+                                     (switchRowH - kAutostartSwitchH) * 0.5f),
+                    kAutostartSwitchW, kAutostartSwitchH, t,
+                    [f = a.applyShowDesktopTakeover](bool v) { f(v); });
+            }
+
+            // 行 2：当前屏判定单选（两按钮分段，主色 = 当前选中）
+            ui_kit::formRow(
+                ui, id + ".target", "当前屏判定", formX, row2Y, formW, rowH,
+                [&](eui::Ui& ui, float cx, float cy, float cw, float ch) {
+                    const float btnW = 128.0f;
+                    const float gap = 8.0f;
+                    const float ctlH = 28.0f;
+                    const float ctlY = cy + (ch - ctlH) * 0.5f;
+                    const int selected = in.cfg.showDesktopTargetMode;
+                    components::button(ui, id + ".target.fg")
+                        .position(cx, ctlY)
+                        .size(btnW, ctlH)
+                        .text("前台窗口所在屏")
+                        .fontSize(fs(12.0f))
+                        .theme(compTheme, selected == 0)
+                        .radius(t.sizes.radiusSmall)
+                        .onClick([f = a.applyShowDesktopTargetMode] { f(0); })
+                        .build();
+                    components::button(ui, id + ".target.mouse")
+                        .position(cx + btnW + gap, ctlY)
+                        .size(btnW, ctlH)
+                        .text("始终鼠标所在屏")
+                        .fontSize(fs(12.0f))
+                        .theme(compTheme, selected == 1)
+                        .radius(t.sizes.radiusSmall)
+                        .onClick([f = a.applyShowDesktopTargetMode] { f(1); })
+                        .build();
+                },
+                t);
+
+            // 行 3：任务栏模式下拉（0 所有 / 1 主+窗口所在屏 / 2 仅窗口所在屏）+ 应用
+            ui_kit::formRow(
+                ui, id + ".taskbar", "任务栏按屏", formX, row3Y, formW, rowH,
+                [&](eui::Ui& ui, float cx, float cy, float cw, float ch) {
+                    const float applyW = 64.0f;
+                    const float gap = 8.0f;
+                    const float ddW = std::max(120.0f, cw - applyW - gap);
+                    static const char* kTaskbarLabels[] = {
+                        "所有任务栏", "主任务栏 + 窗口所在屏", "仅窗口所在屏"};
+                    const int selected =
+                        (in.taskbarModeDraft >= 0 && in.taskbarModeDraft <= 2)
+                            ? in.taskbarModeDraft
+                            : in.cfg.taskbarPerMonitorMode;
+                    ui.stack(id + ".taskbar.ddwrap")
+                        .position(cx, cy)
+                        .size(ddW, ch)
+                        .content([&] {
+                            const bool openUp = dropdownPopupOverflows(
+                                pageY, row3Y, rowH, 3, screenH);
+                            components::dropdown(ui, id + ".taskbar.dd")
+                                .size(ddW, ch)
+                                .theme(compTheme)
+                                .items(std::vector<std::string>(
+                                    kTaskbarLabels, kTaskbarLabels + 3))
+                                .selected(selected >= 0 && selected <= 2
+                                              ? selected
+                                              : 0)
+                                .openUp(openUp)
+                                .open(isDropdownOpen(in.openDropdown,
+                                                     Dropdown::TaskbarMode))
+                                .onOpenChange([f = a.setDropdownOpen](bool v) {
+                                    f(Dropdown::TaskbarMode, v);
+                                })
+                                .onChange([f = a.setTaskbarModeDraft](int idx) {
+                                    f(idx);
+                                })
+                                .build();
+                        })
+                        .build();
+                    components::button(ui, id + ".taskbar.apply")
+                        .position(cx + cw - applyW,
+                                  cy + (ch - 28.0f) * 0.5f)
+                        .size(applyW, 28.0f)
+                        .text("应用")
+                        .fontSize(fs(12.0f))
+                        .theme(compTheme, /*primary=*/false)
+                        .colors(t.colors.surfaceElevated, t.colors.hover,
+                                t.colors.active)
+                        .textColor(t.colors.textPrimary)
+                        .radius(t.sizes.radiusSmall)
+                        .border(1.0f, t.colors.borderDefault)
+                        .onClick([f = a.applyTaskbarMode] { f(); })
+                        .build();
+                },
+                t);
+
+            // 提示行 / 重启确认行：重启接口只由用户点「确认重启」后调用
+            if (!in.taskbarRestartConfirm) {
+                const std::string text =
+                    in.showDesktopHint.empty()
+                        ? std::string("任务栏按屏显示需重启资源管理器后生效")
+                        : in.showDesktopHint;
+                ui.text(id + ".hint")
+                    .position(formX, hintY)
+                    .size(formW, hintH)
+                    .text(text)
+                    .fontSize(fs(12.0f))
+                    .lineHeight(hintH)
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .color(in.showDesktopHintError ? t.colors.errorText
+                                                   : t.colors.textTertiary)
+                    .maxWidth(formW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
+            } else {
+                const float btnW = 88.0f;
+                const float btnH = 28.0f;
+                const float btnY = hintY + (hintH - btnH) * 0.5f;
+                const float cancelX = w - 28.0f - btnW;
+                const float okX = cancelX - 8.0f - btnW;
+                const float textW = std::max(0.0f, okX - 8.0f - formX);
+                ui.text(id + ".confirm.text")
+                    .position(formX, hintY)
+                    .size(textW, hintH)
+                    .text("已写入注册表，立即重启资源管理器生效？")
+                    .fontSize(fs(12.0f))
+                    .lineHeight(hintH)
+                    .verticalAlign(core::VerticalAlign::Center)
+                    .color(t.colors.textSecondary)
+                    .maxWidth(textW)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .clip()
+                    .build();
+                components::button(ui, id + ".confirm.ok")
+                    .position(okX, btnY)
+                    .size(btnW, btnH)
+                    .text("确认重启")
+                    .fontSize(fs(12.0f))
+                    .theme(compTheme, /*primary=*/true)
+                    .radius(t.sizes.radiusSmall)
+                    .onClick([f = a.confirmTaskbarRestart] { f(); })
+                    .build();
+                components::button(ui, id + ".confirm.cancel")
+                    .position(cancelX, btnY)
+                    .size(btnW, btnH)
+                    .text("稍后")
+                    .fontSize(fs(12.0f))
+                    .theme(compTheme, /*primary=*/false)
+                    .radius(t.sizes.radiusSmall)
+                    .onClick([f = a.cancelTaskbarRestart] { f(); })
+                    .build();
+            }
+        })
+        .build();
+}
+
 } // namespace module::settings

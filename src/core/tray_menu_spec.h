@@ -21,13 +21,16 @@ enum class TrayMenuAction {
     WallpaperNext,        // 壁纸下一张（壁纸托盘桥 → service.next）
     WallpaperStop,        // 停止壁纸（壁纸托盘桥 → service.stop；恢复 = 设置页重拨模块开关）
     WallpaperDeleteCurrent, // 删除当前壁纸素材（need356：先弹确认，不直接删）
-    Exit,                 // app::requestExit
+    ShowDesktopCurrentMonitor, // need:31 手动显示当前屏桌面（等价 Win+D，共用 toggle 状态机）
+    ToggleWinDTakeover,    // need:31 Win+D 接管开关（checked 字段驱动勾选态）
+    Exit,                  // app::requestExit
 };
 
 struct TrayMenuSpecItem {
     std::string text;       // "-" = 分隔线（action 置 None，回调忽略）
     int iconCodepoint = 0;  // FontAwesome 码点，仅 styled 菜单消费
     TrayMenuAction action = TrayMenuAction::None;
+    bool checked = false;   // 勾选态（仅 Win+D 接管项用；原生降级菜单无勾选图形）
 };
 
 // 顺序语义 = styled 菜单 path {i} 的映射基础（need242，2026-11-05 两组整体对调）：
@@ -47,12 +50,26 @@ struct TrayMenuSpecItem {
 inline std::vector<TrayMenuSpecItem> trayMenuSpec(bool wallpaperGroupOn,
                                                   bool wallpaperManualPaused,
                                                   bool canDelete = false,
-                                                  bool currentIsImage = false) {
+                                                  bool currentIsImage = false,
+                                                  bool showDesktopCap = false,
+                                                  bool winDTakeover = false) {
+    // 多显示器项（need:31，Windows 能力支持时才出现）：手动显示当前屏桌面 +
+    // Win+D 接管勾选态切换（顺序固定：显示主窗口之后、退出之前）
+    const auto appendShowDesktopItems = [&](std::vector<TrayMenuSpecItem>& items) {
+        if (!showDesktopCap) return;
+        items.push_back({"显示当前屏桌面", 0xF108,
+                         TrayMenuAction::ShowDesktopCurrentMonitor});  // fa-desktop
+        items.push_back({"Win+D 接管", 0xF11C,
+                         TrayMenuAction::ToggleWinDTakeover,
+                         winDTakeover});  // fa-keyboard
+    };
     if (!wallpaperGroupOn) {
-        return {
+        std::vector<TrayMenuSpecItem> items = {
             {"显示主窗口", 0xF2D2, TrayMenuAction::ShowMainWindow},  // fa-window-restore
-            {"退出 DevDesk", 0xF011, TrayMenuAction::Exit},           // fa-power-off
         };
+        appendShowDesktopItems(items);
+        items.push_back({"退出 DevDesk", 0xF011, TrayMenuAction::Exit});  // fa-power-off
+        return items;
     }
     std::vector<TrayMenuSpecItem> items = {
         {"下一张", 0xF051, TrayMenuAction::WallpaperNext},           // fa-step-forward
@@ -68,6 +85,7 @@ inline std::vector<TrayMenuSpecItem> trayMenuSpec(bool wallpaperGroupOn,
     }
     items.push_back({"-", 0, TrayMenuAction::None});
     items.push_back({"显示主窗口", 0xF2D2, TrayMenuAction::ShowMainWindow});  // fa-window-restore
+    appendShowDesktopItems(items);
     items.push_back({"退出 DevDesk", 0xF011, TrayMenuAction::Exit});          // fa-power-off
     return items;
 }

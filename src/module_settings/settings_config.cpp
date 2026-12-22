@@ -28,6 +28,11 @@ constexpr const char* kKeyProxyAutoStart = "claudeProxyAutoStart";
 constexpr const char* kKeyAutostart = "autostartEnabled";
 // 防系统休眠开关（need575；缺键 = 存量库 → 默认关）；仅 Windows 真实生效
 constexpr const char* kKeyPreventSleep = "preventSleepEnabled";
+// need:31 多显示器（仅 Windows）：Win+D 接管 + 当前屏判定 + 任务栏按屏显示
+constexpr const char* kKeyShowDesktopTakeover = "showDesktopTakeover";
+constexpr const char* kKeyShowDesktopTargetMode = "showDesktopTargetMode";
+constexpr const char* kKeyTaskbarPerMonitorEnabled = "taskbarPerMonitorEnabled";
+constexpr const char* kKeyTaskbarPerMonitorMode = "taskbarPerMonitorMode";
 // 调度全屏弹窗总开关（默认关；缺键 = 存量库 → 默认关）
 constexpr const char* kKeyFullscreenPopup = "fullscreenPopup";
 // 数据库每小时自动备份（need455；缺键 = 存量库 → 默认开）
@@ -231,6 +236,10 @@ constexpr const char* kTopLevelKeys[] = {
     kKeyProxyAutoStart,
     kKeyAutostart,
     kKeyPreventSleep,
+    kKeyShowDesktopTakeover,
+    kKeyShowDesktopTargetMode,
+    kKeyTaskbarPerMonitorEnabled,
+    kKeyTaskbarPerMonitorMode,
     kKeyFullscreenPopup,
     kKeyHourlyBackup,
     kKeyFluidBackground,
@@ -309,6 +318,13 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
     if (out.windowEffect != kWindowEffectTranslucent &&
         out.windowEffect != kWindowEffectFrosted) {
         out.windowEffect = kWindowEffectOff;
+    }
+    // need:31 多显示器：判定方式只认 0/1，任务栏模式只认 0/1/2，越界收敛默认 0
+    if (out.showDesktopTargetMode != 0 && out.showDesktopTargetMode != 1) {
+        out.showDesktopTargetMode = 0;
+    }
+    if (out.taskbarPerMonitorMode < 0 || out.taskbarPerMonitorMode > 2) {
+        out.taskbarPerMonitorMode = 0;
     }
     // 滑杆值域钳制（护栏：下限 = 最透可用值，见 settings_config.h 常量注释）
     out.windowTranslucentOpacityPercent = std::clamp(
@@ -660,6 +676,19 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
     if (auto r = readBool(all, kKeyPreventSleep, cfg.preventSleepEnabled); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
+    // need:31 多显示器设置；缺键（存量库/旧版本升级）→ 默认关/前台窗口判定/全任务栏
+    if (auto r = readBool(all, kKeyShowDesktopTakeover, cfg.showDesktopTakeover); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
+    }
+    if (auto r = readInt(all, kKeyShowDesktopTargetMode, cfg.showDesktopTargetMode); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
+    }
+    if (auto r = readBool(all, kKeyTaskbarPerMonitorEnabled, cfg.taskbarPerMonitorEnabled); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
+    }
+    if (auto r = readInt(all, kKeyTaskbarPerMonitorMode, cfg.taskbarPerMonitorMode); r.isFail()) {
+        return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
+    }
     if (auto r = readBool(all, kKeyFullscreenPopup, cfg.fullscreenPopup); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
@@ -846,6 +875,14 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
         {kKeyProxyAutoStart, platform::json::makeBool(cfg.claudeProxyAutoStart)},
         {kKeyAutostart, platform::json::makeBool(cfg.autostartEnabled)},
         {kKeyPreventSleep, platform::json::makeBool(cfg.preventSleepEnabled)},
+        {kKeyShowDesktopTakeover,
+         platform::json::makeBool(cfg.showDesktopTakeover)},
+        {kKeyShowDesktopTargetMode,
+         platform::json::makeInt(cfg.showDesktopTargetMode)},
+        {kKeyTaskbarPerMonitorEnabled,
+         platform::json::makeBool(cfg.taskbarPerMonitorEnabled)},
+        {kKeyTaskbarPerMonitorMode,
+         platform::json::makeInt(cfg.taskbarPerMonitorMode)},
         {kKeyFullscreenPopup, platform::json::makeBool(cfg.fullscreenPopup)},
         {kKeyHourlyBackup, platform::json::makeBool(cfg.hourlyBackupEnabled)},
         {kKeyFluidBackground, platform::json::makeBool(cfg.fluidBackgroundEnabled)},

@@ -156,6 +156,9 @@ inline constexpr float kAppearanceCardHeight = 279.0f;  // 外观卡（通用 | 
 // 16 ≤ 240）；need578 +1 动态背景浓度滑杆行（行3，紧跟动态背景开关）→ 行底
 // 242 + 16 = 258 ≤ 263，85% 档见 kAppearanceCardHeight 注释压线式。
 inline constexpr float kEditorFontCardHeight = 279.0f;
+// need:31 多显示器卡（模块 tab 全宽）：标题 + 接管开关行 + 判定方式行 + 任务栏
+// 模式行 + 提示/确认行（固定高 214，100% 档）。
+inline constexpr float kShowDesktopCardHeight = 214.0f;
 // 模块插拔卡（模块 | 全宽卡内开关格，UAT4 按用户拍板撑满）：schedule 加入后
 // 开关格恒 7（markdown/todo/定时/claude/agent/memory/release）→ 4 行；
 // 2026-10-27 用户真机拍板：壁纸开关收进本卡作末格（第 8 格，废除独立全宽壁纸卡），
@@ -298,6 +301,7 @@ enum class Dropdown {
     Retention,
     LogLevel,
     EditorFont,
+    TaskbarMode,  // need:31 多显示器任务栏模式下拉
 };
 
 inline bool isDropdownOpen(int openIndex, Dropdown d) {

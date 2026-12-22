@@ -109,6 +109,8 @@ add_executable(devdesk_tests
     test_platform/test_autostart.cpp
     # 防系统休眠平台层（need575）：请求态断言（win 真下发为线程级随进程消亡，mac no-op 同构）
     test_platform/test_prevent_sleep.cpp
+    # 多显示器平台层（need:31）：toggle 状态机/窗口过滤纯逻辑 + 注入缝假 ops/writer
+    test_platform/test_show_desktop_taskbar.cpp
     # .md 文件关联平台层（F-06）：注入缝配置（DevDeskTest.md/.mdtest）实登记链路，禁触真实 .md
     test_platform/test_file_association.cpp
     # .md 文件关联 mac 版本映射（F-09）：纯逻辑（11=LS/12+=NSWorkspace），win 可编译运行

@@ -418,9 +418,9 @@ REGISTER_TEST(settings_fluid_intensity_roundtrip,
 
     // 顶层键数（need#617 删破坏性开关后 33；need#583 绑定面板 webBindDismissed 曾 +1
     // → 34，need#661 剥除验证链随之 −1 回 33。与 save rows static_assert 编译期互锁
-    // 互补，运行期拦 kTopLevelKeys 手滑删行）
+    // 互补，运行期拦 kTopLevelKeys 手滑删行）；need:31 多显示器 +4 → 37
     DOCTEST_CHECK_EQ(ms::SettingsStore::topLevelKeyCount(),
-                     std::size_t{33});
+                     std::size_t{37});
     removeQuietly(path);
     return true;
 })
@@ -443,6 +443,37 @@ REGISTER_TEST(settings_save_load_roundtrip, "settings: save/load roundtrip", {
     DOCTEST_CHECK_FALSE(loaded.darkTheme);
     DOCTEST_CHECK_EQ(loaded.fontScalePercent, 115);
     DOCTEST_CHECK_EQ(loaded.logRetentionDays, 365);
+    removeQuietly(path);
+    return true;
+})
+
+// need:31 多显示器 4 键 save/load roundtrip + sanitized 越界收敛
+REGISTER_TEST(settings_show_desktop_taskbar_roundtrip,
+              "settings: 多显示器 4 键 save/load roundtrip（need:31）", {
+    test_support::TestEnv cfgDbEnv(kCfgPrefix, "cfgShowDesktop", true);
+    const auto path = test_support::tempConfigFile(kCfgPrefix, "showdesktop");
+    removeQuietly(path);
+    module::settings::SettingsStore store(::core::appDatabase());
+
+    module::settings::SettingsConfig cfg;
+    cfg.showDesktopTakeover = true;
+    cfg.showDesktopTargetMode = 1;
+    cfg.taskbarPerMonitorEnabled = true;
+    cfg.taskbarPerMonitorMode = 2;
+    DOCTEST_REQUIRE(store.save(cfg).isOk());
+    const auto loaded = store.load();
+    DOCTEST_CHECK(loaded.showDesktopTakeover);
+    DOCTEST_CHECK_EQ(loaded.showDesktopTargetMode, 1);
+    DOCTEST_CHECK(loaded.taskbarPerMonitorEnabled);
+    DOCTEST_CHECK_EQ(loaded.taskbarPerMonitorMode, 2);
+
+    // sanitized 越界回落默认 0（判定方式只认 0/1，任务栏模式只认 0/1/2）
+    module::settings::SettingsConfig raw;
+    raw.showDesktopTargetMode = 9;
+    raw.taskbarPerMonitorMode = -1;
+    const auto sanitized = module::settings::SettingsStore::sanitized(raw);
+    DOCTEST_CHECK_EQ(sanitized.showDesktopTargetMode, 0);
+    DOCTEST_CHECK_EQ(sanitized.taskbarPerMonitorMode, 0);
     removeQuietly(path);
     return true;
 })

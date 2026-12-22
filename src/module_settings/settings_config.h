@@ -141,6 +141,13 @@ struct SettingsConfig {
     // 自动休眠，不阻息屏）；mac 恒 no-op（设置页行显示，描述标注仅 Windows）。
     // 启动按 cfg 应用一次 + 设置页拨动即时生效（经 platform::prevent_sleep）。
     bool preventSleepEnabled = false;
+    // need:31 多显示器（仅 Windows 真实生效）：Win+D 接管开关 + 当前屏判定
+    //（0 前台窗口所在屏 / 1 始终鼠标屏）+ 任务栏按屏显示（MMTaskbarEnabled /
+    // MMTaskbarMode 镜像：0 所有任务栏 / 1 主+窗口所在屏 / 2 仅窗口所在屏）。
+    bool showDesktopTakeover = false;
+    int showDesktopTargetMode = 0;
+    bool taskbarPerMonitorEnabled = false;
+    int taskbarPerMonitorMode = 0;
     // Claude 代理监听端口：非法值回落默认 8888；运行中改端口自动 stop→start 重启。
     int proxyPort = kDefaultProxyPort;
     // MCP 服务监听端口：非法值回落默认 8931（与 proxyPort 同口径，不钳边界）；

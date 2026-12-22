@@ -23,6 +23,8 @@
 #include "hotkey_card.h"          // drawHotkeyCard + 录制状态机（need556 快捷键卡）
 #include "platform/open_settings.h"  // oneClickAvailable（引导行卡高平台档）
 #include "platform/prevent_sleep.h"  // need575 防系统休眠（仅 Windows 真实生效）
+#include "platform/show_desktop.h"   // need:31 多显示器显示桌面（Win+D 接管）
+#include "platform/taskbar.h"        // need:31 多显示器任务栏按屏（注册表）
 #include "platform/file_open.h"      // openPathOrUrl（网页终端地址点击→系统浏览器）
 
 #include "core/claude_proxy_service.h"
@@ -126,6 +128,11 @@ struct CardSpec {
     bool (*visible)();      // nullptr = 恒显；否则返回 false 时整卡跳过（不占高度）
 };
 
+// need:31 多显示器卡可见性：平台能力支持才建整卡
+static bool showDesktopCardVisible() {
+    return platform::show_desktop::supported() || platform::taskbar::supported();
+}
+
 // 新增/调整字段必须同步**全部行**（聚合初始化按位置匹配，漏补 = 静默错位）。
 const CardSpec kCardSpecs[] = {
     {kTabGeneral, "settings.card.appearance", nullptr, CardHeightKind::Fixed,
@@ -169,6 +176,11 @@ const CardSpec kCardSpecs[] = {
     // 门控——热键是应用级能力，与模块开关分离（F8 联动在行内置灰，不藏整卡）。
     {kTabModules, "settings.card.hotkey", nullptr, CardHeightKind::HotkeyCard,
      0.0f, false, /*half=*/false, &drawHotkeyCard, nullptr},
+    // 多显示器卡（need:31）：模块 tab 全宽；仅 Windows 能力支持时整卡可见
+    //（macOS/POSIX 能力恒 false → 整卡跳过不占位）。
+    {kTabModules, "settings.card.show_desktop", nullptr,
+     CardHeightKind::Fixed, kShowDesktopCardHeight, true, /*half=*/false,
+     &drawShowDesktopCard, &showDesktopCardVisible},
     {kTabLog, "settings.card.log", nullptr, CardHeightKind::Fixed,
      kLogSettingsCardHeight, true, /*half=*/false, &drawLogCard, nullptr},
     // 数据库自动备份卡（need455）：固定高、单开关行；日志 tab 的查看卡是
@@ -291,6 +303,15 @@ public:
                  ", 日志保留=" + retentionLabel(cfg_.logRetentionDays) + "）");
         // 日志 tail 首次装载同步做一次：首帧必须有值，异步首刷会闪一帧「暂无日志内容」。
         applyLogTail(readLogTailLines());
+        // need:31 启动恢复多显示器配置（仅 Windows 能力支持时生效）：判定方式 +
+        // Win+D 接管（必须在 refreshExternalState 回读真值之前按持久化意图安装，
+        // 否则接管真值先被覆盖为关闭）
+        if (platform::show_desktop::supported()) {
+            auto& rt = platform::show_desktop::runtime();
+            rt.setTargetMode(
+                platform::show_desktop::targetModeFromInt(cfg_.showDesktopTargetMode));
+            cfg_.showDesktopTakeover = rt.setTakeover(cfg_.showDesktopTakeover);
+        }
         refreshExternalState();
         // need556 启动装配：登记应用内页面绑定清单 + 按持久化注册已生效全局热键
         ::core::GlobalHotkeyRegistry::instance().seedPageBindings();
@@ -644,6 +665,116 @@ public:
                      : "防系统休眠已关闭（恢复系统默认）");
         LOG_INFO("Settings: preventSleepEnabled → " +
                  std::string(on ? "true" : "false"));
+    }
+
+    // need:31 Win+D 接管开关：先写平台（装/卸 WH_KEYBOARD_LL）再回读真值落库
+    void applyShowDesktopTakeover(bool on) {
+        if (!platform::show_desktop::supported()) {
+            showDesktopHint_ = "当前平台不支持 Win+D 接管";
+            showDesktopHintError_ = true;
+            setStatus(showDesktopHint_, true);
+            return;
+        }
+        const bool truth = platform::show_desktop::runtime().setTakeover(on);
+        cfg_.showDesktopTakeover = truth;
+        showDesktopHintError_ = on != truth;
+        showDesktopHint_ =
+            truth ? "Win+D 接管已开启（仅最小化当前显示器窗口）"
+                  : (on ? "Win+D 接管安装失败（保持系统原生 Win+D）"
+                        : "Win+D 接管已关闭（恢复系统原生 Win+D）");
+        setStatus(showDesktopHint_, showDesktopHintError_);
+        persist();
+        LOG_INFO("Settings: showDesktopTakeover → " +
+                 std::string(truth ? "true" : "false"));
+    }
+
+    // need:31 当前屏判定方式（0 前台窗口所在屏 / 1 始终鼠标屏）：写运行期并回读落库
+    void applyShowDesktopTargetMode(int mode) {
+        if (!platform::show_desktop::supported()) {
+            showDesktopHint_ = "当前平台不支持当前屏判定设置";
+            showDesktopHintError_ = true;
+            setStatus(showDesktopHint_, true);
+            return;
+        }
+        auto& rt = platform::show_desktop::runtime();
+        rt.setTargetMode(platform::show_desktop::targetModeFromInt(mode));
+        const auto truth = rt.targetMode();
+        cfg_.showDesktopTargetMode = static_cast<int>(truth);
+        showDesktopHintError_ = false;
+        showDesktopHint_ =
+            truth == platform::show_desktop::TargetMode::ForegroundWindow
+                ? "当前屏判定：前台窗口所在屏（前台为桌面时取鼠标所在屏）"
+                : "当前屏判定：始终取鼠标所在屏";
+        setStatus(showDesktopHint_, false);
+        persist();
+        LOG_INFO("Settings: showDesktopTargetMode → " +
+                 std::to_string(cfg_.showDesktopTargetMode));
+    }
+
+    // need:31 任务栏按屏模式下拉草稿（不立即写注册表，点「应用」才写）
+    void setTaskbarModeDraft(int idx) {
+        taskbarModeDraft_ = platform::taskbar::isValidMode(idx) ? idx : 0;
+    }
+
+    // need:31 应用任务栏按屏设置：写注册表 → 回读真值 → 落库；重置草稿并进入
+    //「确认后重启资源管理器」态（开发批不自动重启）
+    void applyTaskbarMode() {
+        if (!platform::taskbar::supported()) {
+            showDesktopHint_ = "当前平台不支持任务栏按屏显示设置";
+            showDesktopHintError_ = true;
+            setStatus(showDesktopHint_, true);
+            return;
+        }
+        const int mode = taskbarModeDraft_ >= 0 ? taskbarModeDraft_
+                                                 : cfg_.taskbarPerMonitorMode;
+        platform::taskbar::Controller ctl(platform::taskbar::systemOps());
+        const auto applied = ctl.apply(true, mode);
+        if (applied.isFail()) {
+            showDesktopHint_ = "写入任务栏设置失败：" + applied.errorMessage();
+            showDesktopHintError_ = true;
+            setStatus(showDesktopHint_, true);
+            LOG_ERROR("Settings: applyTaskbarMode 失败: " + applied.errorMessage());
+            return;
+        }
+        cfg_.taskbarPerMonitorEnabled = applied.value().enabled;
+        cfg_.taskbarPerMonitorMode = applied.value().mode;
+        taskbarModeDraft_ = -1;
+        taskbarRestartConfirm_ = true;
+        showDesktopHintError_ = false;
+        showDesktopHint_ =
+            std::string("已写入注册表（") +
+            platform::taskbar::modeLabel(cfg_.taskbarPerMonitorMode) +
+            "），重启资源管理器后生效";
+        setStatus(showDesktopHint_, false);
+        persist();
+        LOG_INFO("Settings: taskbarPerMonitor → enabled=" +
+                 std::string(cfg_.taskbarPerMonitorEnabled ? "true" : "false") +
+                 ", mode=" + std::to_string(cfg_.taskbarPerMonitorMode));
+    }
+
+    // need:31 用户点「确认重启」后才调重启资源管理器接口
+    void confirmTaskbarRestart() {
+        taskbarRestartConfirm_ = false;
+        if (!platform::taskbar::supported()) return;
+        platform::taskbar::Controller ctl(platform::taskbar::systemOps());
+        const auto r = ctl.restartExplorer();
+        if (r.isFail()) {
+            showDesktopHint_ = "重启资源管理器失败：" + r.errorMessage();
+            showDesktopHintError_ = true;
+            setStatus(showDesktopHint_, true);
+            LOG_ERROR("Settings: restartExplorer 失败: " + r.errorMessage());
+            return;
+        }
+        showDesktopHint_ = "已重启资源管理器，任务栏按屏显示生效";
+        showDesktopHintError_ = false;
+        setStatus(showDesktopHint_, false);
+        LOG_INFO("Settings: 已按用户确认重启资源管理器");
+    }
+
+    void cancelTaskbarRestart() {
+        taskbarRestartConfirm_ = false;
+        showDesktopHint_ = "任务栏设置已写入，稍后重启资源管理器后生效";
+        showDesktopHintError_ = false;
     }
 
     // 应用代理端口（need155：反馈位在卡内说明列，机制=MCP 端口行同款；setStatus
@@ -2032,6 +2163,14 @@ private:
         };
         a.applyHomeAnimEnabled = [this](bool on) { applyHomeAnimEnabled(on); };
         a.applyPreventSleepEnabled = [this](bool on) { applyPreventSleepEnabled(on); };
+        a.applyShowDesktopTakeover = [this](bool on) { applyShowDesktopTakeover(on); };
+        a.applyShowDesktopTargetMode = [this](int mode) {
+            applyShowDesktopTargetMode(mode);
+        };
+        a.setTaskbarModeDraft = [this](int idx) { setTaskbarModeDraft(idx); };
+        a.applyTaskbarMode = [this] { applyTaskbarMode(); };
+        a.confirmTaskbarRestart = [this] { confirmTaskbarRestart(); };
+        a.cancelTaskbarRestart = [this] { cancelTaskbarRestart(); };
         a.applyNotepadAssocEnabled = [this](bool on) { applyNotepadAssocEnabled(on); };
         a.requestLogTailReload = [this] { logTailDirty_ = true; };
         a.clearLogFile = [this] {
@@ -2284,6 +2423,13 @@ private:
         in.hotkey.rows = hotkeyRows_;
         in.hotkey.recordingRow = hotkeyRecordingRow_;
         hotkeyCardHeight_ = hotkeyCardHeightFor(in.hotkey);
+        // need:31 多显示器卡快照（接管真值/任务栏草稿/重启确认/提示）
+        in.showDesktopSupported = showDesktopCardVisible();
+        in.showDesktopTakeover = cfg_.showDesktopTakeover;
+        in.taskbarModeDraft = taskbarModeDraft_;
+        in.taskbarRestartConfirm = taskbarRestartConfirm_;
+        in.showDesktopHint = showDesktopHint_;
+        in.showDesktopHintError = showDesktopHintError_;
         const SettingsCardActions a = cardActions();
         // 越界 tab（不可达）回落通用页
         const int tab = (settingsTab_ >= 0 && settingsTab_ < kSettingTabCount)
@@ -2530,6 +2676,11 @@ private:
         autostartRegistered_ = platform::autostart::AutostartController(
             platform::autostart::systemOps()).isRegistered();
         cfg_.autostartEnabled = autostartRegistered_;
+        // need:31 接管真值回读（托盘/外部改动对齐开关显示）
+        if (platform::show_desktop::supported()) {
+            cfg_.showDesktopTakeover =
+                platform::show_desktop::runtime().takeoverActive();
+        }
         externalStateLoaded_ = true;
     }
 
@@ -2644,6 +2795,11 @@ private:
     // 开机自启动（UAT6）：注册真值快照（开关显示源，防漂移）；supported=false → 卡内行整行不建
     bool autostartSupported_ = true;
     bool autostartRegistered_ = false;
+    // need:31 多显示器卡 UI 状态（任务栏模式草稿 -1=未编辑 / 重启确认 / 提示行）
+    int taskbarModeDraft_ = -1;
+    bool taskbarRestartConfirm_ = false;
+    std::string showDesktopHint_;
+    bool showDesktopHintError_ = false;
     float logViewScrollOffset_ = 0.0f;    // 日志查看卡内滚动位置
     std::string statusMessage_;
     bool statusIsError_ = false;
