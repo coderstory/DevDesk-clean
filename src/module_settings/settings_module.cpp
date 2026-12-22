@@ -84,7 +84,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <string>
 #include <system_error>
 #include <thread>
 #include <vector>
@@ -716,6 +715,12 @@ public:
         taskbarModeDraft_ = platform::taskbar::isValidMode(idx) ? idx : 0;
     }
 
+    // need:31 副屏按钮模式（MMTaskbarGlomLevel）下拉草稿，点「应用」才写注册表
+    void setTaskbarGlomDraft(int idx) {
+        taskbarGlomDraft_ =
+            platform::taskbar::isValidGlomLevel(idx) ? idx : 0;
+    }
+
     // need:31 应用任务栏按屏设置：写注册表 → 回读真值 → 落库；重置草稿并进入
     //「确认后重启资源管理器」态（开发批不自动重启）
     void applyTaskbarMode() {
@@ -727,8 +732,10 @@ public:
         }
         const int mode = taskbarModeDraft_ >= 0 ? taskbarModeDraft_
                                                  : cfg_.taskbarPerMonitorMode;
+        const int glom = taskbarGlomDraft_ >= 0 ? taskbarGlomDraft_
+                                                 : cfg_.taskbarGlomLevel;
         platform::taskbar::Controller ctl(platform::taskbar::systemOps());
-        const auto applied = ctl.apply(true, mode);
+        const auto applied = ctl.apply(true, mode, glom);
         if (applied.isFail()) {
             showDesktopHint_ = "写入任务栏设置失败：" + applied.errorMessage();
             showDesktopHintError_ = true;
@@ -736,20 +743,22 @@ public:
             LOG_ERROR("Settings: applyTaskbarMode 失败: " + applied.errorMessage());
             return;
         }
-        cfg_.taskbarPerMonitorEnabled = applied.value().enabled;
         cfg_.taskbarPerMonitorMode = applied.value().mode;
+        cfg_.taskbarGlomLevel = applied.value().glomLevel;
         taskbarModeDraft_ = -1;
+        taskbarGlomDraft_ = -1;
         taskbarRestartConfirm_ = true;
         showDesktopHintError_ = false;
         showDesktopHint_ =
             std::string("已写入注册表（") +
-            platform::taskbar::modeLabel(cfg_.taskbarPerMonitorMode) +
+            platform::taskbar::modeLabel(cfg_.taskbarPerMonitorMode) + " / " +
+            platform::taskbar::glomLevelLabel(cfg_.taskbarGlomLevel) +
             "），重启资源管理器后生效";
         setStatus(showDesktopHint_, false);
         persist();
-        LOG_INFO("Settings: taskbarPerMonitor → enabled=" +
-                 std::string(cfg_.taskbarPerMonitorEnabled ? "true" : "false") +
-                 ", mode=" + std::to_string(cfg_.taskbarPerMonitorMode));
+        LOG_INFO("Settings: taskbarPerMonitor → mode=" +
+                 std::to_string(cfg_.taskbarPerMonitorMode) +
+                 ", glomLevel=" + std::to_string(cfg_.taskbarGlomLevel));
     }
 
     // need:31 用户点「确认重启」后才调重启资源管理器接口
@@ -1188,6 +1197,11 @@ public:
 
     void persist() {
         if (!store_) return;
+        // 托盘/外部改动接管真值后，设置页内存旧值不得把库覆盖回退（refreshExternalState 同口径）
+        if (platform::show_desktop::supported()) {
+            cfg_.showDesktopTakeover =
+                platform::show_desktop::runtime().takeoverActive();
+        }
         auto r = store_->save(cfg_);
         if (r.isFail()) {
             setStatus("配置保存失败：" + r.errorMessage(), true);
@@ -2168,6 +2182,7 @@ private:
             applyShowDesktopTargetMode(mode);
         };
         a.setTaskbarModeDraft = [this](int idx) { setTaskbarModeDraft(idx); };
+        a.setTaskbarGlomDraft = [this](int idx) { setTaskbarGlomDraft(idx); };
         a.applyTaskbarMode = [this] { applyTaskbarMode(); };
         a.confirmTaskbarRestart = [this] { confirmTaskbarRestart(); };
         a.cancelTaskbarRestart = [this] { cancelTaskbarRestart(); };
@@ -2424,9 +2439,9 @@ private:
         in.hotkey.recordingRow = hotkeyRecordingRow_;
         hotkeyCardHeight_ = hotkeyCardHeightFor(in.hotkey);
         // need:31 多显示器卡快照（接管真值/任务栏草稿/重启确认/提示）
-        in.showDesktopSupported = showDesktopCardVisible();
         in.showDesktopTakeover = cfg_.showDesktopTakeover;
         in.taskbarModeDraft = taskbarModeDraft_;
+        in.taskbarGlomDraft = taskbarGlomDraft_;
         in.taskbarRestartConfirm = taskbarRestartConfirm_;
         in.showDesktopHint = showDesktopHint_;
         in.showDesktopHintError = showDesktopHintError_;
@@ -2681,6 +2696,15 @@ private:
             cfg_.showDesktopTakeover =
                 platform::show_desktop::runtime().takeoverActive();
         }
+        // need:31 任务栏按屏：注册表真值回读对齐显示（只读不写）
+        if (platform::taskbar::supported()) {
+            platform::taskbar::Controller ctl(platform::taskbar::systemOps());
+            const auto reg = ctl.read();
+            if (reg.isOk()) {
+                cfg_.taskbarPerMonitorMode = reg.value().mode;
+                cfg_.taskbarGlomLevel = reg.value().glomLevel;
+            }
+        }
         externalStateLoaded_ = true;
     }
 
@@ -2797,6 +2821,7 @@ private:
     bool autostartRegistered_ = false;
     // need:31 多显示器卡 UI 状态（任务栏模式草稿 -1=未编辑 / 重启确认 / 提示行）
     int taskbarModeDraft_ = -1;
+    int taskbarGlomDraft_ = -1;
     bool taskbarRestartConfirm_ = false;
     std::string showDesktopHint_;
     bool showDesktopHintError_ = false;

@@ -17,19 +17,22 @@
 namespace {
 
 using platform::show_desktop::Controller;
+using platform::show_desktop::RecordedWindow;
 using platform::show_desktop::ShowDesktopOps;
 using platform::show_desktop::TargetMode;
 using platform::show_desktop::ToggleStateMachine;
 using platform::show_desktop::WindowMeta;
 using platform::show_desktop::isMinimizableTargetWindow;
+using platform::show_desktop::shouldRestoreRecorded;
 
 struct FakeShowDesktopOps final : public ShowDesktopOps {
     bool hook = false;
     bool hookInstallFails = false;
     int pending = 0;
     std::uintptr_t monitor = 0x100;
-    std::vector<std::uintptr_t> toMinimize{0x11, 0x22};
-    std::vector<std::uintptr_t> restored;
+    std::vector<RecordedWindow> toMinimize{
+        RecordedWindow{0x11, 101}, RecordedWindow{0x22, 202}};
+    std::vector<RecordedWindow> restored;
     int minimizeCalls = 0;
 
     bool setHook(bool on) override {
@@ -41,19 +44,19 @@ struct FakeShowDesktopOps final : public ShowDesktopOps {
         return hook;
     }
     bool hookActive() const override { return hook; }
-    bool takePendingTrigger() override {
-        if (pending <= 0) return false;
+    int takePendingTrigger() override {
+        const int n = pending;
         pending = 0;
-        return true;
+        return n;
     }
     std::uintptr_t targetMonitor(TargetMode) override { return monitor; }
-    std::vector<std::uintptr_t> minimizeMonitorWindows(
+    std::vector<RecordedWindow> minimizeMonitorWindows(
         std::uintptr_t target) override {
         ++minimizeCalls;
         if (target != monitor) return {};
         return toMinimize;
     }
-    void restoreWindows(const std::vector<std::uintptr_t>& windows) override {
+    void restoreWindows(const std::vector<RecordedWindow>& windows) override {
         restored = windows;
     }
 };
@@ -91,19 +94,19 @@ REGISTER_TEST(show_desktop_toggle_state_machine_pure,
     DOCTEST_CHECK_FALSE(machine.active());
     DOCTEST_CHECK(machine.recorded().empty());
 
-    machine.beginMinimize({0x11, 0x22});
+    machine.beginMinimize({RecordedWindow{0x11, 101}, RecordedWindow{0x22, 202}});
     DOCTEST_CHECK(machine.active());
     DOCTEST_CHECK_EQ(machine.recorded().size(), std::size_t{2});
 
     const auto restore = machine.takeRestoreList();
     DOCTEST_CHECK_EQ(restore.size(), std::size_t{2});
-    DOCTEST_CHECK_EQ(restore[0], std::uintptr_t{0x11});
-    DOCTEST_CHECK_EQ(restore[1], std::uintptr_t{0x22});
+    DOCTEST_CHECK_EQ(restore[0].handle, std::uintptr_t{0x11});
+    DOCTEST_CHECK_EQ(restore[1].handle, std::uintptr_t{0x22});
     DOCTEST_CHECK_FALSE(machine.active());
     DOCTEST_CHECK(machine.recorded().empty());
 
     // 再次按下（列表已清）→ 空还原列表，状态不残留
-    machine.beginMinimize({0x33});
+    machine.beginMinimize({RecordedWindow{0x33, 303}});
     machine.reset();
     DOCTEST_CHECK_FALSE(machine.active());
     DOCTEST_CHECK(machine.takeRestoreList().empty());
@@ -166,7 +169,8 @@ REGISTER_TEST(show_desktop_controller_toggle_flow,
     DOCTEST_CHECK_FALSE(controller.active());
     DOCTEST_CHECK_EQ(raw->minimizeCalls, 1);
     DOCTEST_CHECK_EQ(raw->restored.size(), std::size_t{2});
-    DOCTEST_CHECK_EQ(raw->restored[0], std::uintptr_t{0x11});
+    DOCTEST_CHECK_EQ(raw->restored[0].handle, std::uintptr_t{0x11});
+    DOCTEST_CHECK_EQ(raw->restored[0].pid, std::uint32_t{101});
 
     // 钩子队列：无事件零动作；有事件消费一次
     DOCTEST_CHECK_FALSE(controller.drainPending());
@@ -175,21 +179,64 @@ REGISTER_TEST(show_desktop_controller_toggle_flow,
     DOCTEST_CHECK(controller.active());
     DOCTEST_CHECK_EQ(raw->minimizeCalls, 2);
 
-    // 接管开 → 回读真值 true；接管关 → 回读 false 并清账本
+    // 接管开 → 回读真值 true；接管关 → 先还原入账窗口再清账（P1-1）
     DOCTEST_CHECK(controller.setTakeover(true));
     DOCTEST_CHECK(controller.takeoverActive());
+    raw->restored.clear();
     DOCTEST_CHECK_FALSE(controller.setTakeover(false));
     DOCTEST_CHECK_FALSE(controller.takeoverActive());
     DOCTEST_CHECK_FALSE(controller.active());
+    DOCTEST_CHECK_EQ(raw->restored.size(), std::size_t{2});
+    DOCTEST_CHECK_EQ(raw->restored[0].handle, std::uintptr_t{0x11});
 
-    // 安装失败：回读 false（不回显假开）
+    // 安装失败：回读 false（不回显假开）；清失败后可重试成功（P1-2 注入缝覆盖）
     raw->hookInstallFails = true;
     DOCTEST_CHECK_FALSE(controller.setTakeover(true));
     DOCTEST_CHECK_FALSE(controller.takeoverActive());
+    raw->hookInstallFails = false;
+    DOCTEST_CHECK(controller.setTakeover(true));
+    DOCTEST_CHECK(controller.takeoverActive());
+    DOCTEST_CHECK_FALSE(controller.setTakeover(false));
 
     // 目标屏判定方式写后回读
     controller.setTargetMode(TargetMode::MousePosition);
     DOCTEST_CHECK(controller.targetMode() == TargetMode::MousePosition);
+    return true;
+})
+
+REGISTER_TEST(show_desktop_restore_recheck_pure,
+              "show_desktop: 还原复核（窗口已销毁/句柄复用进程不符/非最小化/正常）", {
+    const RecordedWindow rec{0x11, 4242};
+    DOCTEST_CHECK(shouldRestoreRecorded(rec, true, true, 4242));
+    DOCTEST_CHECK_FALSE(shouldRestoreRecorded(rec, false, false, 0));
+    DOCTEST_CHECK_FALSE(shouldRestoreRecorded(rec, true, true, 9999));
+    DOCTEST_CHECK_FALSE(shouldRestoreRecorded(rec, true, false, 4242));
+    return true;
+})
+
+REGISTER_TEST(show_desktop_empty_list_and_burst_pending,
+              "show_desktop: 空列表 toggle 与多次 pending 按计数消费", {
+    auto ops = std::make_unique<FakeShowDesktopOps>();
+    FakeShowDesktopOps* raw = ops.get();
+    Controller controller(std::move(ops));
+
+    // 空列表 toggle：状态机正常进退，不崩
+    raw->toMinimize.clear();
+    DOCTEST_CHECK(controller.toggle());
+    DOCTEST_CHECK(controller.active());
+    DOCTEST_CHECK(controller.toggle());
+    DOCTEST_CHECK_FALSE(controller.active());
+    DOCTEST_CHECK(raw->restored.empty());
+
+    // 一次取到 3 次按下 → 全部消费（最小化/还原/最小化），不丢计数
+    raw->toMinimize = {RecordedWindow{0x11, 101}};
+    raw->minimizeCalls = 0;
+    raw->pending = 3;
+    DOCTEST_CHECK(controller.drainPending());
+    DOCTEST_CHECK_EQ(raw->minimizeCalls, 2);
+    DOCTEST_CHECK(controller.active());
+    DOCTEST_CHECK_EQ(raw->restored.size(), std::size_t{1});
+    DOCTEST_CHECK_EQ(raw->restored[0].handle, std::uintptr_t{0x11});
     return true;
 })
 
@@ -199,23 +246,26 @@ REGISTER_TEST(taskbar_controller_apply_and_restart,
     FakeTaskbarOps* raw = ops.get();
     platform::taskbar::Controller controller(std::move(ops));
 
-    // 非法模式：写之前拒绝
-    DOCTEST_CHECK(controller.apply(true, 7).isFail());
+    // 非法模式/非法副屏按钮模式：写之前拒绝
+    DOCTEST_CHECK(controller.apply(true, 7, 0).isFail());
+    DOCTEST_CHECK(controller.apply(true, 0, 3).isFail());
     DOCTEST_CHECK_EQ(raw->writeCalls, 0);
 
-    // 正常应用：写 MMTaskbarEnabled=1 + mode=2，再回读真值
-    const auto applied = controller.apply(true, 2);
+    // 正常应用：写 MMTaskbarEnabled=1 + mode=2 + glomLevel=1，再回读真值
+    const auto applied = controller.apply(true, 2, 1);
     DOCTEST_REQUIRE(applied.isOk());
     DOCTEST_CHECK_EQ(raw->writeCalls, 1);
     DOCTEST_CHECK(applied.value().enabled);
     DOCTEST_CHECK_EQ(applied.value().mode, 2);
+    DOCTEST_CHECK_EQ(applied.value().glomLevel, 1);
     DOCTEST_CHECK_EQ(raw->restartCalls, 0);  // apply 不触发重启
 
     // 写失败：如实上抛，不假装回读成功
     raw->failWrite = true;
-    const auto failed = controller.apply(true, 1);
+    const auto failed = controller.apply(true, 1, 0);
     DOCTEST_CHECK(failed.isFail());
     DOCTEST_CHECK_EQ(raw->stored.mode, 2);
+    DOCTEST_CHECK_EQ(raw->stored.glomLevel, 1);
 
     // 重启接口只在显式调用时触发（用户确认路径）
     DOCTEST_CHECK(controller.restartExplorer().isOk());
@@ -224,5 +274,8 @@ REGISTER_TEST(taskbar_controller_apply_and_restart,
     DOCTEST_CHECK(platform::taskbar::isValidMode(0));
     DOCTEST_CHECK(platform::taskbar::isValidMode(2));
     DOCTEST_CHECK_FALSE(platform::taskbar::isValidMode(3));
+    DOCTEST_CHECK(platform::taskbar::isValidGlomLevel(0));
+    DOCTEST_CHECK(platform::taskbar::isValidGlomLevel(2));
+    DOCTEST_CHECK_FALSE(platform::taskbar::isValidGlomLevel(3));
     return true;
 })

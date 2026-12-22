@@ -142,12 +142,14 @@ struct SettingsConfig {
     // 启动按 cfg 应用一次 + 设置页拨动即时生效（经 platform::prevent_sleep）。
     bool preventSleepEnabled = false;
     // need:31 多显示器（仅 Windows 真实生效）：Win+D 接管开关 + 当前屏判定
-    //（0 前台窗口所在屏 / 1 始终鼠标屏）+ 任务栏按屏显示（MMTaskbarEnabled /
-    // MMTaskbarMode 镜像：0 所有任务栏 / 1 主+窗口所在屏 / 2 仅窗口所在屏）。
+    //（0 前台窗口所在屏 / 1 始终鼠标屏）+ 任务栏按屏模式（MMTaskbarMode 镜像：
+    // 0 所有任务栏 / 1 主+窗口所在屏 / 2 仅窗口所在屏；应用时固定写 MMTaskbarEnabled=1）
+    // + 副屏按钮模式（MMTaskbarGlomLevel 镜像：0 始终合并隐藏标签 / 1 满时合并 /
+    // 2 从不合并显示标题）。
     bool showDesktopTakeover = false;
     int showDesktopTargetMode = 0;
-    bool taskbarPerMonitorEnabled = false;
     int taskbarPerMonitorMode = 0;
+    int taskbarGlomLevel = 0;
     // Claude 代理监听端口：非法值回落默认 8888；运行中改端口自动 stop→start 重启。
     int proxyPort = kDefaultProxyPort;
     // MCP 服务监听端口：非法值回落默认 8931（与 proxyPort 同口径，不钳边界）；

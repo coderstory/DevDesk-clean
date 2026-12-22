@@ -458,22 +458,24 @@ REGISTER_TEST(settings_show_desktop_taskbar_roundtrip,
     module::settings::SettingsConfig cfg;
     cfg.showDesktopTakeover = true;
     cfg.showDesktopTargetMode = 1;
-    cfg.taskbarPerMonitorEnabled = true;
     cfg.taskbarPerMonitorMode = 2;
+    cfg.taskbarGlomLevel = 1;
     DOCTEST_REQUIRE(store.save(cfg).isOk());
     const auto loaded = store.load();
     DOCTEST_CHECK(loaded.showDesktopTakeover);
     DOCTEST_CHECK_EQ(loaded.showDesktopTargetMode, 1);
-    DOCTEST_CHECK(loaded.taskbarPerMonitorEnabled);
     DOCTEST_CHECK_EQ(loaded.taskbarPerMonitorMode, 2);
+    DOCTEST_CHECK_EQ(loaded.taskbarGlomLevel, 1);
 
-    // sanitized 越界回落默认 0（判定方式只认 0/1，任务栏模式只认 0/1/2）
+    // sanitized 越界回落默认 0（判定方式只认 0/1，任务栏模式与副屏按钮模式只认 0/1/2）
     module::settings::SettingsConfig raw;
     raw.showDesktopTargetMode = 9;
     raw.taskbarPerMonitorMode = -1;
+    raw.taskbarGlomLevel = 5;
     const auto sanitized = module::settings::SettingsStore::sanitized(raw);
     DOCTEST_CHECK_EQ(sanitized.showDesktopTargetMode, 0);
     DOCTEST_CHECK_EQ(sanitized.taskbarPerMonitorMode, 0);
+    DOCTEST_CHECK_EQ(sanitized.taskbarGlomLevel, 0);
     removeQuietly(path);
     return true;
 })
@@ -3958,11 +3960,12 @@ REGISTER_TEST(settings_card_registry_order,
         DOCTEST_CHECK_MESSAGE(pairChildren == wantPairChildren,
                               "配对行子卡 实测：" + join(pairChildren));
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 1));
-        // 模块 tab 序列：插拔卡（全宽）→ 提醒|记事本半宽配对行（pair.0）→ 快捷键卡（全宽，need556 无门控）。
+        // 模块 tab 序列：插拔卡（全宽）→ 提醒|记事本半宽配对行（pair.0）→ 快捷键卡 → 多显示器卡（全宽，need:31；Windows 能力门控）。
         const std::vector<std::string> wantModulesAll = {
             "settings.card.modules",
             "settings.cards.pair.0",
-            "settings.card.hotkey"};
+            "settings.card.hotkey",
+            "settings.card.show_desktop"};
         const auto t1 = cardIdsOf(*mod, screen);
         DOCTEST_CHECK_MESSAGE(t1 == wantModulesAll, "模块 tab（全开） 实测：" + join(t1));
         const auto modulesPairChildren =
@@ -3996,7 +3999,8 @@ REGISTER_TEST(settings_card_registry_order,
         const std::vector<std::string> wantModulesGated = {
             "settings.card.modules",
             "settings.cards.pair.0",   // schedule 默认迁移启用 → reminder|notepad_assoc 配对行
-            "settings.card.hotkey"};   // 应用级热键卡无模块门控，恒显
+            "settings.card.hotkey",    // 应用级热键卡无模块门控，恒显
+            "settings.card.show_desktop"};  // 多显示器卡无模块门控（平台能力门控），Windows 恒显
         const auto g1 = cardIdsOf(*mod, screen);
         DOCTEST_CHECK_MESSAGE(g1 == wantModulesGated, "模块 tab（门控全关） 实测：" + join(g1));
         DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, 0));
@@ -5289,6 +5293,8 @@ REGISTER_TEST(settings_dropdown_fill_available_width,
 // 164+8+108+8+130=418（4 列 2 行插拔卡 + 提醒|记事本配对行 + 快捷键卡）、日志
 // FillRemainder 恰好填满（= 可用高）、同步 420；可用高 cardsH = 600−140−20−16
 // = 424（池167 tab 40 + tab 内容距 12 后）。85% 档整体随 roundFs 收缩。
+// need:31 取舍（已报）：Windows 多显示器卡（kShowDesktopCardHeight 214）落在模块 tab，
+// 内容 418+8+214=640 > 424 → 该 tab 最小窗必然页级滚动；其余 tab 仍守零滚动。
 REGISTER_TEST(settings_min_window_tabs_zero_scroll,
               "settings: 最小窗 1000×640 四 tab 零滚动（100%/85% 档，headless）", {
     test_support::TestEnv env(kCfgPrefix, "zeroscroll", true);
@@ -5307,6 +5313,10 @@ REGISTER_TEST(settings_min_window_tabs_zero_scroll,
             DOCTEST_REQUIRE(clickSettingsTab(*mod, screen, tab));
             eui::Ui ui;
             test_support::composePage(mod, ui, screen, "zeroscroll");
+            // need:31：Windows 多显示器卡在模块 tab 撑高（已报取舍），该 tab 跳过零滚动判据
+            const bool showDesktopCard =
+                ui.find("settings.card.show_desktop") != nullptr;
+            if (showDesktopCard && tab == 1) continue;
             const auto* bar = ui.find("settings.cards.scroll.scroll");
             DOCTEST_CHECK_MESSAGE(
                 bar == nullptr,

@@ -9,12 +9,12 @@ namespace {
 struct NoopOps final : public ShowDesktopOps {
     bool setHook(bool) override { return false; }
     bool hookActive() const override { return false; }
-    bool takePendingTrigger() override { return false; }
+    int takePendingTrigger() override { return 0; }
     std::uintptr_t targetMonitor(TargetMode) override { return 0; }
-    std::vector<std::uintptr_t> minimizeMonitorWindows(std::uintptr_t) override {
+    std::vector<RecordedWindow> minimizeMonitorWindows(std::uintptr_t) override {
         return {};
     }
-    void restoreWindows(const std::vector<std::uintptr_t>&) override {}
+    void restoreWindows(const std::vector<RecordedWindow>&) override {}
 };
 
 } // namespace

@@ -102,10 +102,10 @@ struct SettingsCardsIn {
     // 置于结构尾避免破坏既有聚合初始化序（fixtures 按 cfg/proxyPortDraft/logTail…）
     ::module::settings::HotkeyCardSnapshot hotkey;
 
-    // need:31 多显示器（仅 Windows）：能力/接管真值/任务栏草稿/重启确认/提示
-    bool showDesktopSupported = false;
+    // need:31 多显示器（仅 Windows）：接管真值/任务栏草稿/重启确认/提示
     bool showDesktopTakeover = false;
     int taskbarModeDraft = -1;     // -1 = 未编辑（显示已应用值）
+    int taskbarGlomDraft = -1;     // 副屏按钮模式草稿，-1 = 未编辑
     bool taskbarRestartConfirm = false;
     std::string showDesktopHint;
     bool showDesktopHintError = false;
@@ -178,6 +178,7 @@ struct SettingsCardActions {
     std::function<void(bool)> applyShowDesktopTakeover;  // Win+D 接管开关
     std::function<void(int)> applyShowDesktopTargetMode; // 当前屏判定（0 前台/1 鼠标）
     std::function<void(int)> setTaskbarModeDraft;        // 任务栏模式下拉草稿
+    std::function<void(int)> setTaskbarGlomDraft;        // 副屏按钮模式下拉草稿
     std::function<void()> applyTaskbarMode;              // 应用：写注册表+回读
     std::function<void()> confirmTaskbarRestart;         // 用户确认后重启资源管理器
     std::function<void()> cancelTaskbarRestart;          // 取消重启

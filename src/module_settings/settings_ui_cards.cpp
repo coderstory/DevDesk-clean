@@ -1497,7 +1497,8 @@ void drawShowDesktopCard(const CardDrawArgs& args) {
     const float rowH = logFieldHeight();
     const float row2Y = row1Y + switchRowH + roundFs(6.0f);
     const float row3Y = row2Y + rowH + roundFs(6.0f);
-    const float hintY = row3Y + rowH + roundFs(6.0f);
+    const float row4Y = row3Y + rowH + roundFs(6.0f);
+    const float hintY = row4Y + rowH + roundFs(6.0f);
     const float hintH = roundFs(28.0f);
     const float formX = 28.0f;
     const float formW = w - 56.0f;
@@ -1619,6 +1620,63 @@ void drawShowDesktopCard(const CardDrawArgs& args) {
                         })
                         .build();
                     components::button(ui, id + ".taskbar.apply")
+                        .position(cx + cw - applyW,
+                                  cy + (ch - 28.0f) * 0.5f)
+                        .size(applyW, 28.0f)
+                        .text("应用")
+                        .fontSize(fs(12.0f))
+                        .theme(compTheme, /*primary=*/false)
+                        .colors(t.colors.surfaceElevated, t.colors.hover,
+                                t.colors.active)
+                        .textColor(t.colors.textPrimary)
+                        .radius(t.sizes.radiusSmall)
+                        .border(1.0f, t.colors.borderDefault)
+                        .onClick([f = a.applyTaskbarMode] { f(); })
+                        .build();
+                },
+                t);
+
+            // 行 4：副屏按钮模式（MMTaskbarGlomLevel，0/1/2 三档）+ 应用
+            ui_kit::formRow(
+                ui, id + ".glom", "副屏按钮模式", formX, row4Y, formW, rowH,
+                [&](eui::Ui& ui, float cx, float cy, float cw, float ch) {
+                    const float applyW = 64.0f;
+                    const float gap = 8.0f;
+                    const float ddW = std::max(120.0f, cw - applyW - gap);
+                    static const char* kGlomLabels[] = {
+                        "始终合并隐藏标签", "任务栏满时合并隐藏标签",
+                        "从不合并显示标题"};
+                    const int selected =
+                        (in.taskbarGlomDraft >= 0 && in.taskbarGlomDraft <= 2)
+                            ? in.taskbarGlomDraft
+                            : in.cfg.taskbarGlomLevel;
+                    ui.stack(id + ".glom.ddwrap")
+                        .position(cx, cy)
+                        .size(ddW, ch)
+                        .content([&] {
+                            const bool openUp = dropdownPopupOverflows(
+                                pageY, row4Y, rowH, 3, screenH);
+                            components::dropdown(ui, id + ".glom.dd")
+                                .size(ddW, ch)
+                                .theme(compTheme)
+                                .items(std::vector<std::string>(
+                                    kGlomLabels, kGlomLabels + 3))
+                                .selected(selected >= 0 && selected <= 2
+                                              ? selected
+                                              : 0)
+                                .openUp(openUp)
+                                .open(isDropdownOpen(in.openDropdown,
+                                                     Dropdown::TaskbarGlom))
+                                .onOpenChange([f = a.setDropdownOpen](bool v) {
+                                    f(Dropdown::TaskbarGlom, v);
+                                })
+                                .onChange([f = a.setTaskbarGlomDraft](int idx) {
+                                    f(idx);
+                                })
+                                .build();
+                        })
+                        .build();
+                    components::button(ui, id + ".glom.apply")
                         .position(cx + cw - applyW,
                                   cy + (ch - 28.0f) * 0.5f)
                         .size(applyW, 28.0f)

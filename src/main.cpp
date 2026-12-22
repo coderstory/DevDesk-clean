@@ -41,7 +41,6 @@
 #include "terminal_fullscreen_bridge.h"
 #include "git_open_bridge.h"
 #include "module_git/git_module.h"
-#include "app_sidebar.h"
 #include "app_logo_collapse.h"  // need541：logo 坍缩态接线（install / 热键判向）
 #include "module_mcp/mcp_service.h"
 #include "module_mcp/mcp_tools_builtin.h"
@@ -797,12 +796,16 @@ void executeTrayAction(::core::tray::TrayMenuAction action) {
             // need:31 托盘勾选态切换 Win+D 接管：写平台真值 + 同步持久化
             if (!::platform::show_desktop::supported()) break;
             auto& rt = ::platform::show_desktop::runtime();
-            const bool truth = rt.setTakeover(!rt.takeoverActive());
+            const bool want = !rt.takeoverActive();
+            const bool truth = rt.setTakeover(want);
             module::settings::SettingsStore store(::core::appDatabase());
             auto cfg = store.load();
             cfg.showDesktopTakeover = truth;
             if (const auto saved = store.save(cfg); saved.isFail()) {
                 LOG_WARN("托盘切换 Win+D 接管持久化失败: " + saved.errorMessage());
+            }
+            if (want != truth) {
+                app::showAppNotice("Win+D 接管开启失败", "保持系统原生 Win+D");
             }
             break;
         }

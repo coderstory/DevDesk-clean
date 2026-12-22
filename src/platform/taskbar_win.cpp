@@ -1,5 +1,5 @@
 // Windows 任务栏按屏显示（need:31）：HKCU 的 Explorer\Advanced 键
-// MMTaskbarEnabled/MMTaskbarMode 读写（DWORD），照 autostart_win.cpp 注入缝
+// MMTaskbarEnabled/MMTaskbarMode/MMTaskbarGlomLevel 读写（DWORD），照 autostart_win.cpp 注入缝
 // 模式；重启 explorer 接口只由用户确认后调用。
 #include "taskbar.h"
 
@@ -15,6 +15,7 @@
 #include <tlhelp32.h>  // 重启 explorer：进程快照
 
 #include <string>
+#include <vector>
 
 namespace platform::taskbar {
 
@@ -24,6 +25,7 @@ constexpr wchar_t kAdvancedSubkey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
 constexpr wchar_t kEnabledValueName[] = L"MMTaskbarEnabled";
 constexpr wchar_t kModeValueName[] = L"MMTaskbarMode";
+constexpr wchar_t kGlomValueName[] = L"MMTaskbarGlomLevel";
 
 core::Result<DWORD> readDword(const wchar_t* name) {
     DWORD value = 0;
@@ -73,6 +75,13 @@ struct WinTaskbarOps final : public TaskbarOps {
         const int raw = static_cast<int>(mode.value());
         // 脏值（非 0/1/2）收敛默认 0；读取不造假，回读后由上层显示真值
         settings.mode = isValidMode(raw) ? raw : 0;
+        const auto glom = readDword(kGlomValueName);
+        if (glom.isFail()) {
+            return core::Result<TaskbarSettings>::fail(
+                glom.errorCode(), glom.errorMessage());
+        }
+        const int glomRaw = static_cast<int>(glom.value());
+        settings.glomLevel = isValidGlomLevel(glomRaw) ? glomRaw : 0;
         return core::Result<TaskbarSettings>::ok(settings);
     }
 
@@ -81,6 +90,11 @@ struct WinTaskbarOps final : public TaskbarOps {
             return core::Result<void>::fail(
                 core::ErrorCode::ValidationError,
                 "任务栏模式非法：" + std::to_string(settings.mode));
+        }
+        if (!isValidGlomLevel(settings.glomLevel)) {
+            return core::Result<void>::fail(
+                core::ErrorCode::ValidationError,
+                "副屏按钮模式非法：" + std::to_string(settings.glomLevel));
         }
         HKEY key = nullptr;
         const LSTATUS opened =
@@ -98,6 +112,10 @@ struct WinTaskbarOps final : public TaskbarOps {
             wrote = writeDword(key, kModeValueName,
                                static_cast<DWORD>(settings.mode));
         }
+        if (wrote.isOk()) {
+            wrote = writeDword(key, kGlomValueName,
+                               static_cast<DWORD>(settings.glomLevel));
+        }
         RegCloseKey(key);
         return wrote;
     }
@@ -112,24 +130,46 @@ struct WinTaskbarOps final : public TaskbarOps {
         PROCESSENTRY32W entry{};
         entry.dwSize = sizeof(entry);
         int terminated = 0;
+        std::vector<HANDLE> killed;
         if (Process32FirstW(snapshot, &entry)) {
             do {
                 if (_wcsicmp(entry.szExeFile, L"explorer.exe") == 0) {
-                    HANDLE proc = OpenProcess(PROCESS_TERMINATE, FALSE,
-                                              entry.th32ProcessID);
+                    HANDLE proc = OpenProcess(
+                        PROCESS_TERMINATE | SYNCHRONIZE, FALSE,
+                        entry.th32ProcessID);
                     if (proc != nullptr) {
-                        if (TerminateProcess(proc, 1)) ++terminated;
-                        CloseHandle(proc);
+                        if (TerminateProcess(proc, 1)) {
+                            ++terminated;
+                            killed.push_back(proc);
+                        } else {
+                            CloseHandle(proc);
+                        }
                     }
                 }
             } while (Process32NextW(snapshot, &entry));
         }
         CloseHandle(snapshot);
+        // TerminateProcess 异步：等旧进程真正退出再拉起，避免新旧实例竞态
+        for (HANDLE proc : killed) {
+            if (WaitForSingleObject(proc, 5000) != WAIT_OBJECT_0) {
+                LOG_WARN("taskbar: 等待旧 explorer 退出超时，仍尝试重新拉起");
+            }
+            CloseHandle(proc);
+        }
+        wchar_t systemRoot[MAX_PATH] = {};
+        if (GetEnvironmentVariableW(L"SystemRoot", systemRoot, MAX_PATH) == 0 ||
+            systemRoot[0] == L'\0') {
+            return core::Result<void>::fail(
+                core::ErrorCode::Internal,
+                "读取 SystemRoot 失败（explorer 未重新拉起）");
+        }
+        std::wstring explorerPath =
+            std::wstring(systemRoot) + L"\\explorer.exe";
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION procInfo{};
-        wchar_t command[] = L"explorer.exe";
-        if (CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, 0,
+        if (CreateProcessW(explorerPath.c_str(),
+                           explorerPath.data(), nullptr, nullptr, FALSE, 0,
                            nullptr, nullptr, &startup, &procInfo) == FALSE) {
             return core::Result<void>::fail(
                 core::ErrorCode::Internal,

@@ -28,11 +28,11 @@ constexpr const char* kKeyProxyAutoStart = "claudeProxyAutoStart";
 constexpr const char* kKeyAutostart = "autostartEnabled";
 // 防系统休眠开关（need575；缺键 = 存量库 → 默认关）；仅 Windows 真实生效
 constexpr const char* kKeyPreventSleep = "preventSleepEnabled";
-// need:31 多显示器（仅 Windows）：Win+D 接管 + 当前屏判定 + 任务栏按屏显示
+// need:31 多显示器（仅 Windows）：Win+D 接管 + 当前屏判定 + 任务栏按屏模式
 constexpr const char* kKeyShowDesktopTakeover = "showDesktopTakeover";
 constexpr const char* kKeyShowDesktopTargetMode = "showDesktopTargetMode";
-constexpr const char* kKeyTaskbarPerMonitorEnabled = "taskbarPerMonitorEnabled";
 constexpr const char* kKeyTaskbarPerMonitorMode = "taskbarPerMonitorMode";
+constexpr const char* kKeyTaskbarGlomLevel = "taskbarGlomLevel";
 // 调度全屏弹窗总开关（默认关；缺键 = 存量库 → 默认关）
 constexpr const char* kKeyFullscreenPopup = "fullscreenPopup";
 // 数据库每小时自动备份（need455；缺键 = 存量库 → 默认开）
@@ -223,9 +223,10 @@ std::string aboutEuiNeoLine() {
 
 SettingsStore::SettingsStore(core::data::SqliteDb* db) : db_(db) {}
 
-// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 33 个；
+// save() 写出的顶层键清单（与 save rows[] 由 static_assert 互锁，当前 37 个；
 // #532 删上线提醒键 releaseReminderPopup 后 31→30，need#560 窗口滑杆再加 2，
-// need#575 防休眠开关 +1，need#578 动态背景浓度滑杆 +1，need#617 删破坏性开关 −1）。
+// need#575 防休眠开关 +1，need#578 动态背景浓度滑杆 +1，need#617 删破坏性开关 −1，
+// need:31 多显示器 +4）。
 constexpr const char* kTopLevelKeys[] = {
     kKeyTheme,
     kKeyThemeMode,
@@ -238,8 +239,8 @@ constexpr const char* kTopLevelKeys[] = {
     kKeyPreventSleep,
     kKeyShowDesktopTakeover,
     kKeyShowDesktopTargetMode,
-    kKeyTaskbarPerMonitorEnabled,
     kKeyTaskbarPerMonitorMode,
+    kKeyTaskbarGlomLevel,
     kKeyFullscreenPopup,
     kKeyHourlyBackup,
     kKeyFluidBackground,
@@ -325,6 +326,9 @@ SettingsConfig SettingsStore::sanitized(const SettingsConfig& cfg) {
     }
     if (out.taskbarPerMonitorMode < 0 || out.taskbarPerMonitorMode > 2) {
         out.taskbarPerMonitorMode = 0;
+    }
+    if (out.taskbarGlomLevel < 0 || out.taskbarGlomLevel > 2) {
+        out.taskbarGlomLevel = 0;
     }
     // 滑杆值域钳制（护栏：下限 = 最透可用值，见 settings_config.h 常量注释）
     out.windowTranslucentOpacityPercent = std::clamp(
@@ -683,10 +687,10 @@ core::Result<SettingsConfig> SettingsStore::loadChecked() const {
     if (auto r = readInt(all, kKeyShowDesktopTargetMode, cfg.showDesktopTargetMode); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto r = readBool(all, kKeyTaskbarPerMonitorEnabled, cfg.taskbarPerMonitorEnabled); r.isFail()) {
+    if (auto r = readInt(all, kKeyTaskbarPerMonitorMode, cfg.taskbarPerMonitorMode); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
-    if (auto r = readInt(all, kKeyTaskbarPerMonitorMode, cfg.taskbarPerMonitorMode); r.isFail()) {
+    if (auto r = readInt(all, kKeyTaskbarGlomLevel, cfg.taskbarGlomLevel); r.isFail()) {
         return core::Result<SettingsConfig>::fail(r.errorCode(), r.errorMessage());
     }
     if (auto r = readBool(all, kKeyFullscreenPopup, cfg.fullscreenPopup); r.isFail()) {
@@ -879,10 +883,10 @@ core::Result<void> SettingsStore::save(const SettingsConfig& cfgRaw) const {
          platform::json::makeBool(cfg.showDesktopTakeover)},
         {kKeyShowDesktopTargetMode,
          platform::json::makeInt(cfg.showDesktopTargetMode)},
-        {kKeyTaskbarPerMonitorEnabled,
-         platform::json::makeBool(cfg.taskbarPerMonitorEnabled)},
         {kKeyTaskbarPerMonitorMode,
          platform::json::makeInt(cfg.taskbarPerMonitorMode)},
+        {kKeyTaskbarGlomLevel,
+         platform::json::makeInt(cfg.taskbarGlomLevel)},
         {kKeyFullscreenPopup, platform::json::makeBool(cfg.fullscreenPopup)},
         {kKeyHourlyBackup, platform::json::makeBool(cfg.hourlyBackupEnabled)},
         {kKeyFluidBackground, platform::json::makeBool(cfg.fluidBackgroundEnabled)},

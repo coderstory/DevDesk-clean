@@ -4,8 +4,9 @@
 // 计数入队（atomic）并吞掉按键；主线程每帧经 takePendingTrigger() 取走事件后
 // 执行窗口枚举/最小化/还原（与热键全局钩子同款入队-主线程消费，钩子回调禁碰 UI）。
 //
-// 吞键细节：吞掉 D 的按下/抬起，并吞掉此次组合后的下一次 Win 抬起（防松 Win 键
-// 弹开始菜单，参照 ShowDesktopOneMonitor 的做法）。
+// 吞键细节：吞掉 D 的按下/抬起；不吞 Win 抬起（吞 Win 抬起会让系统 Win 键异步
+// 状态卡在按下，之后所有按键都被拼成 Win 快捷键），改为在 D 按下被吞后注入一个
+// 无害虚拟键（VK_NONAME），打破系统「Win 单独按下又松开」弹开始菜单的判定。
 //
 // 窗口过滤：EnumWindows 可见 + 非本进程 + 任务栏按钮语义（无 owner 或
 // WS_EX_APPWINDOW、非 WS_EX_TOOLWINDOW）+ 非 DWM cloak + 属于目标显示器；
@@ -48,11 +49,23 @@ std::thread g_hookThread;
 std::atomic<HHOOK> g_hook{nullptr};
 std::atomic<HANDLE> g_readyEvent{nullptr};
 std::atomic<DWORD> g_hookThreadId{0};
+std::atomic<bool> g_hookThreadAlive{false};
 std::atomic<int> g_pendingPress{0};
+std::atomic<bool> g_hookStop{false};  // 卸载信号：不依赖线程 ID 已就绪
 
-// 以下两个只在钩子线程读写（回调单线程串行执行）
+// 只在钩子线程读写（回调单线程串行执行）
 bool g_dHeld = false;
-bool g_swallowWinUp = false;
+
+// 注入无害键（VK_NONAME = 0xFC，无系统功能）：让系统认为本次 Win 组合里还有
+// 别的按键，之后 Win 抬起就不会弹开始菜单。
+void injectDummyKey() {
+    INPUT inputs[2] = {};
+    inputs[0].type = INPUT_KEYBOARD;
+    inputs[0].ki.wVk = VK_NONAME;
+    inputs[1] = inputs[0];
+    inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(2, inputs, sizeof(INPUT));
+}
 
 LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION) {
@@ -64,24 +77,20 @@ LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
             const bool winDown =
                 (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
                 (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
-            if (vk == 'D' && (winDown || g_swallowWinUp)) {
+            if (vk == 'D' && (winDown || g_dHeld)) {
                 if (down) {
                     if (!g_dHeld) {
                         g_dHeld = true;
                         // 忽略注入事件（重复计数/脚本合成），避免一次组合多次切换
                         if ((kbd->flags & LLKHF_INJECTED) == 0) {
                             g_pendingPress.fetch_add(1);
+                            injectDummyKey();
                         }
-                        g_swallowWinUp = true;
                     }
                 } else {
                     g_dHeld = false;
                 }
                 return 1;  // 吞掉 D 按下/抬起：系统原生 Win+D 不触发
-            }
-            if (up && g_swallowWinUp && (vk == VK_LWIN || vk == VK_RWIN)) {
-                g_swallowWinUp = false;
-                return 1;  // 吞掉 Win 抬起：防松 Win 键弹开始菜单
             }
         }
     }
@@ -92,26 +101,50 @@ void hookThreadMain() {
     // 先建立线程消息队列，PostThreadMessage(WM_QUIT) 才能送达并退出循环
     MSG msg;
     PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
-    g_hookThreadId.store(GetCurrentThreadId());
-    HHOOK hook =
-        SetWindowsHookExW(WH_KEYBOARD_LL, lowLevelKeyboardProc,
-                          GetModuleHandleW(nullptr), 0);
-    if (hook == nullptr) {
-        LOG_ERROR("show_desktop: WH_KEYBOARD_LL 安装失败（GetLastError=" +
-                  std::to_string(static_cast<long>(GetLastError())) + "）");
+    const DWORD tid = GetCurrentThreadId();
+    g_hookThreadId.store(tid);
+    HHOOK hook = nullptr;
+    if (!g_hookStop.load()) {
+        hook = SetWindowsHookExW(WH_KEYBOARD_LL, lowLevelKeyboardProc,
+                                 GetModuleHandleW(nullptr), 0);
+        if (hook == nullptr) {
+            LOG_ERROR("show_desktop: WH_KEYBOARD_LL 安装失败（GetLastError=" +
+                      std::to_string(static_cast<long>(GetLastError())) + "）");
+        }
     }
     g_hook.store(hook);
     if (const HANDLE ready = g_readyEvent.load(); ready != nullptr) {
         SetEvent(ready);
     }
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (hook == nullptr) {
+        // 安装失败自退：不泵消息循环，由下次 setHook(true) 回收线程后重试
+        g_hookThreadAlive.store(false);
+        g_hookThreadId.store(0);
+        return;
+    }
+    g_hookThreadAlive.store(true);
+    while (!g_hookStop.load() && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    if (hook != nullptr) {
-        UnhookWindowsHookEx(hook);
-        g_hook.store(nullptr);
+    UnhookWindowsHookEx(hook);
+    g_hookThreadAlive.store(false);
+    g_hook.store(nullptr);
+    g_hookThreadId.store(0);
+}
+
+// 信号并回收钩子线程：先置停止标志（线程尚未记下 tid 也能自退），再补一条
+// WM_QUIT 唤醒已阻塞在 GetMessageW 的线程；join 不会因 tid=0 永久阻塞。
+void stopHookThread() {
+    g_hookStop.store(true);
+    if (g_hookThread.joinable()) {
+        const DWORD tid = g_hookThreadId.exchange(0);
+        if (tid != 0) PostThreadMessageW(tid, WM_QUIT, 0, 0);
+        g_hookThread.join();
     }
+    g_hookThreadAlive.store(false);
+    g_hookThreadId.store(0);
+    g_hook.store(nullptr);
 }
 
 bool windowCloaked(HWND hwnd) {
@@ -139,7 +172,7 @@ std::uintptr_t cursorMonitor() {
 
 struct MinimizeEnumCtx {
     HMONITOR target = nullptr;
-    std::vector<std::uintptr_t> minimized;
+    std::vector<RecordedWindow> minimized;
 };
 
 BOOL CALLBACK enumMinimizeProc(HWND hwnd, LPARAM lp) {
@@ -158,10 +191,13 @@ BOOL CALLBACK enumMinimizeProc(HWND hwnd, LPARAM lp) {
     meta.onTargetMonitor =
         MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == ctx->target;
     if (!isMinimizableTargetWindow(meta)) return TRUE;
-    // 提权窗口（UIPI）ShowWindow 静默失败：以最小化后是否真进 iconic 态判定，失败不入账
+    // 提权窗口（UIPI）ShowWindow 静默失败：复核窗口仍在、仍可见且已进 iconic 态才入账
     ShowWindow(hwnd, SW_MINIMIZE);
-    if (IsIconic(hwnd) != FALSE) {
-        ctx->minimized.push_back(reinterpret_cast<std::uintptr_t>(hwnd));
+    if (IsWindow(hwnd) != FALSE && IsWindowVisible(hwnd) != FALSE &&
+        IsIconic(hwnd) != FALSE) {
+        ctx->minimized.push_back(RecordedWindow{
+            reinterpret_cast<std::uintptr_t>(hwnd),
+            static_cast<std::uint32_t>(pid)});
     }
     return TRUE;
 }
@@ -173,36 +209,48 @@ struct WinShowDesktopOps final : public ShowDesktopOps {
         std::lock_guard<std::mutex> lock(g_hookMutex);
         if (on) {
             if (g_hookThread.joinable()) {
-                return g_hook.load() != nullptr;  // 已装：幂等
+                if (hookActive()) return true;  // 已装：幂等
+                // 上次安装失败或线程已退：回收后再重试安装（不留 joinable 死线程）
+                stopHookThread();
             }
             g_pendingPress.store(0);
             g_dHeld = false;
-            g_swallowWinUp = false;
+            g_hookStop.store(false);
             const HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             g_readyEvent.store(ready);
             g_hookThread = std::thread(hookThreadMain);
+            bool ok = false;
             if (ready != nullptr) {
-                WaitForSingleObject(ready, 2000);
+                const DWORD waited = WaitForSingleObject(ready, 2000);
                 g_readyEvent.store(nullptr);
-                CloseHandle(ready);
+                ok = waited == WAIT_OBJECT_0 && g_hook.load() != nullptr;
             }
-            return g_hook.load() != nullptr;
+            if (!ok) {
+                // 超时/安装失败按失败处理：回收线程，下次可重试
+                stopHookThread();
+                if (ready != nullptr) CloseHandle(ready);
+                return false;
+            }
+            CloseHandle(ready);
+            return true;
         }
-        if (g_hookThread.joinable()) {
-            const DWORD tid = g_hookThreadId.exchange(0);
-            if (tid != 0) PostThreadMessageW(tid, WM_QUIT, 0, 0);
-            g_hookThread.join();
-        }
-        g_hook.store(nullptr);
+        stopHookThread();
         g_pendingPress.store(0);
         return false;
     }
 
-    bool hookActive() const override { return g_hook.load() != nullptr; }
-
-    bool takePendingTrigger() override {
-        return g_pendingPress.exchange(0) > 0;
+    bool hookActive() const override {
+        const HHOOK hook = g_hook.load();
+        if (hook == nullptr) return false;
+        // 校验探针：钩子线程已退出（系统撤钩/异常）→ 清掉假真值，下次 setTakeover 重装
+        if (!g_hookThreadAlive.load() || !g_hookThread.joinable()) {
+            g_hook.store(nullptr);
+            return false;
+        }
+        return true;
     }
+
+    int takePendingTrigger() override { return g_pendingPress.exchange(0); }
 
     std::uintptr_t targetMonitor(TargetMode mode) override {
         if (mode == TargetMode::MousePosition) return cursorMonitor();
@@ -217,7 +265,7 @@ struct WinShowDesktopOps final : public ShowDesktopOps {
                               : cursorMonitor();
     }
 
-    std::vector<std::uintptr_t> minimizeMonitorWindows(
+    std::vector<RecordedWindow> minimizeMonitorWindows(
         std::uintptr_t monitor) override {
         MinimizeEnumCtx ctx;
         ctx.target = reinterpret_cast<HMONITOR>(monitor);
@@ -226,14 +274,19 @@ struct WinShowDesktopOps final : public ShowDesktopOps {
         return ctx.minimized;
     }
 
-    void restoreWindows(const std::vector<std::uintptr_t>& windows) override {
-        for (const std::uintptr_t raw : windows) {
-            const HWND hwnd = reinterpret_cast<HWND>(raw);
-            if (hwnd == nullptr || IsWindow(hwnd) == FALSE) continue;
-            if (IsIconic(hwnd) != FALSE) {
-                // 提权窗口还原同样受 UIPI 限制，失败忽略
-                ShowWindow(hwnd, SW_RESTORE);
+    void restoreWindows(const std::vector<RecordedWindow>& windows) override {
+        for (const RecordedWindow& w : windows) {
+            const HWND hwnd = reinterpret_cast<HWND>(w.handle);
+            const bool alive = hwnd != nullptr && IsWindow(hwnd) != FALSE;
+            DWORD currentPid = 0;
+            if (alive) GetWindowThreadProcessId(hwnd, &currentPid);
+            if (!shouldRestoreRecorded(
+                    w, alive, alive && IsIconic(hwnd) != FALSE,
+                    static_cast<std::uint32_t>(currentPid))) {
+                continue;
             }
+            // 提权窗口还原同样受 UIPI 限制，失败忽略
+            ShowWindow(hwnd, SW_RESTORE);
         }
     }
 };
