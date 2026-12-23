@@ -1996,12 +1996,14 @@ REGISTER_TEST(todo_ui_column_scroll_geometry,
               "todo_ui: 列内滚动——H20 虚拟化窗口 + 列几何正确（headless layout）", {
     TestEnv env;
     DOCTEST_REQUIRE(env.ready);
-    // 固定四列：不经 service 造自定义第 5 列；15 张卡落种子「待办」列（col.0）
+    // 固定四列：不经 service 造自定义第 5 列；27 张卡落种子「待办」列（col.0）。
+    // need#12 双列：列可用宽 ≥ 268 且单列溢出 → 双列 14 行，内容高 14×92−8 = 1280，
+    // 可滚约 424px，足够把首卡滚出 3 行虚拟缓冲（276px）验换批。
     auto cols = env.svc->listColumns();
     DOCTEST_REQUIRE(cols.isOk());
     DOCTEST_REQUIRE_EQ(cols.value().size(), 4u);
     const int64_t colId = cols.value()[0].id;
-    for (int i = 1; i <= 15; ++i) {
+    for (int i = 1; i <= 27; ++i) {
         auto r = env.svc->createTask(colId, "任务" + std::to_string(i));
         DOCTEST_REQUIRE(r.isOk());
     }
@@ -2018,18 +2020,17 @@ REGISTER_TEST(todo_ui_column_scroll_geometry,
     };
     layoutFrame();
 
-    // H20 虚拟化：滚动偏移 0 只构建可视区 + 上下各 3 张缓冲。
-    // 列内容可视高 856、卡 pitch 92 → first=0、last=13（索引 0..12）；13/14 不建。
-    for (int i = 0; i < 13; ++i) {
+    // H20 虚拟化（need#12 双列按行开窗）：滚动偏移 0，可视高 ~856 → 可视末行 floor(856/92)=9，
+    // +1 +下缓冲 3 → lastRow=min(13, 14 行)=13 → 卡 0..25 建；卡 26 不建。
+    for (int i = 0; i < 26; ++i) {
         DOCTEST_REQUIRE_FIND(card, ui.find("todo.col.0.card." + std::to_string(i) + ".bg"));
     }
-    DOCTEST_CHECK(ui.find("todo.col.0.card.13.bg") == nullptr);
-    DOCTEST_CHECK(ui.find("todo.col.0.card.14.bg") == nullptr);
-    // 滚动容器存在；内容总高仍按 15 张槽位撑出（占位元素），不随本帧构建张数缩水
+    DOCTEST_CHECK(ui.find("todo.col.0.card.26.bg") == nullptr);
+    // 滚动容器存在；内容总高按双列行数（14 行）撑出，不随本帧构建张数缩水
     DOCTEST_CHECK(ui.find("todo.col.0.scroll") != nullptr);
     DOCTEST_REQUIRE_FIND(spacer, ui.find("todo.col.0.vspacer"));
     DOCTEST_CHECK_EQ(spacer->frame.height,
-                     module::todo::ui::columnContentHeight(15));
+                     module::todo::ui::columnContentHeight(27, true));
 
     // 列头与列背景同 x 起点，卡片在列内纵向排列。
     // 旧缺陷：position() 在 row 流式布局里被忽略，列头/卡片横向排开（col 头 x 偏移一整列宽）
@@ -2052,30 +2053,40 @@ REGISTER_TEST(todo_ui_column_scroll_geometry,
     }
     const auto* card0 = ui.find("todo.col.0.card.0.bg");
     const auto* card1 = ui.find("todo.col.0.card.1.bg");
+    const auto* card2 = ui.find("todo.col.0.card.2.bg");
     DOCTEST_REQUIRE(card0 != nullptr);
     DOCTEST_REQUIRE(card1 != nullptr);
-    // 卡片在列内（不是横向流式排开）。卡左缘 = 列左缘 + 列内容左内边距
-    // kColumnContentInset（16px），两侧 inset 同源派生（见 contentCardWidth）：
-    // 钉成 0 会退回「卡贴列左缘、左零边距」的缺陷形态。
+    DOCTEST_REQUIRE(card2 != nullptr);
+    // 双列：卡宽 = (列宽 − 2×inset − 8)/2；左卡贴列左缘 + inset，右卡 = 左卡 + 卡宽 + 8，
+    // 同行两卡同 y，下一行回左列 + pitch。
+    DOCTEST_CHECK_EQ(card0->frame.width,
+                     module::todo::ui::cardWidthFor(colBg->frame.width, true));
     DOCTEST_CHECK_EQ(card0->frame.x,
                      colBg->frame.x + module::todo::ui::kColumnContentInset);
     DOCTEST_CHECK_EQ(card1->frame.x,
-                     colBg->frame.x + module::todo::ui::kColumnContentInset);
-    DOCTEST_CHECK_EQ(card1->frame.y - card0->frame.y, 84.0f + 8.0f);  // 卡高 + 间距
+                     card0->frame.x + card0->frame.width +
+                         module::todo::ui::kCardGap);
+    DOCTEST_CHECK_EQ(card1->frame.y, card0->frame.y);
+    DOCTEST_CHECK_EQ(card2->frame.x, card0->frame.x);
+    DOCTEST_CHECK_EQ(card2->frame.y - card0->frame.y, 84.0f + 8.0f);  // 下一行 pitch
 
-    // 滚到底（offset = 内容高 1372 − 可视高 856 = 516）→ 窗口换批：
-    // first=floor(516/92)−3=2、last=15；0/1 不再构建、14 进入构建集。
+    // 滚到底（offset = 内容高 1280 − 可视高 ~856 ≈ 424）→ 窗口换批：
+    // floor(424/92)=4 → firstRow=1 → 卡 2 起；0/1 不建、末卡 26 进入构建集。
     DOCTEST_REQUIRE_FIND(scroll, ui.find("todo.col.0.scroll"));
     DOCTEST_REQUIRE(scroll->onScrollOffsetChanged != nullptr);
-    scroll->onScrollOffsetChanged(516.0f);
+    scroll->onScrollOffsetChanged(9999.0f);
     layoutFrame();
     DOCTEST_CHECK(ui.find("todo.col.0.card.0.bg") == nullptr);
     DOCTEST_CHECK(ui.find("todo.col.0.card.1.bg") == nullptr);
-    const auto* card13 = ui.find("todo.col.0.card.13.bg");
-    const auto* card14 = ui.find("todo.col.0.card.14.bg");
-    DOCTEST_REQUIRE(card13 != nullptr);
-    DOCTEST_REQUIRE(card14 != nullptr);
-    DOCTEST_CHECK_EQ(card14->frame.y - card13->frame.y, 84.0f + 8.0f);  // 槽位仍等距
+    const auto* card24 = ui.find("todo.col.0.card.24.bg");
+    const auto* card25 = ui.find("todo.col.0.card.25.bg");
+    const auto* card26 = ui.find("todo.col.0.card.26.bg");
+    DOCTEST_REQUIRE(card24 != nullptr);
+    DOCTEST_REQUIRE(card25 != nullptr);
+    DOCTEST_REQUIRE(card26 != nullptr);
+    DOCTEST_CHECK_EQ(card26->frame.y - card24->frame.y, 84.0f + 8.0f);  // 槽位仍等距
+    DOCTEST_CHECK_EQ(card25->frame.y, card24->frame.y);
+    DOCTEST_CHECK_EQ(card26->frame.x, card24->frame.x);
 
     // 多列不重叠：col.0/col.1 背景横向相邻（x 差 = 前列实际宽 + 间距；变宽列逐列核对）
     const auto* col0Bg = ui.find("todo.col.0.bg");
@@ -6024,7 +6035,8 @@ REGISTER_TEST(todo_ui_drag_edge_autoscroll,
     DOCTEST_REQUIRE(env.ready);
     auto col = env.svc->createColumn("长列");
     DOCTEST_REQUIRE(col.isOk());
-    for (int i = 0; i < 20; ++i) {
+    // 60 卡双列 30 行（内容高 2752，可视 ~856，可滚 ~1896）：可滚距远超 3 行虚拟缓冲 276px
+    for (int i = 0; i < 60; ++i) {
         auto t = env.svc->createTask(col.value().id, "长列任务" + std::to_string(i));
         DOCTEST_REQUIRE(t.isOk());
     }
@@ -6056,14 +6068,15 @@ REGISTER_TEST(todo_ui_drag_edge_autoscroll,
     ev.y = viewBottom - 12.0f;
     card0->onDrag(ev);
 
-    // 每帧 10px；滚过虚拟缓冲（3 张 ≈ 276px）后首卡离开渲染窗、远处卡进入。
+    // 每帧 10px；滚过虚拟缓冲（3 行 ≈ 276px）后首卡离开渲染窗、远处卡进入。
+    DOCTEST_CHECK(ui.find("todo.col.4.card.27.bg") == nullptr);  // 初始未进窗口
     bool card0Gone = false;
     for (int k = 0; k < 80 && !card0Gone; ++k) {
         compose();
         card0Gone = ui.find("todo.col.4.card.0.bg") == nullptr;
     }
     DOCTEST_CHECK(card0Gone);                                   // 滚动确实发生（首卡被滚出窗口）
-    DOCTEST_CHECK(ui.find("todo.col.4.card.15.bg") != nullptr);  // 远处卡进入可视窗
+    DOCTEST_CHECK(ui.find("todo.col.4.card.27.bg") != nullptr);  // 远处卡进入渲染窗
     mod->onStop();
     return true;
 })
