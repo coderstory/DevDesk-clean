@@ -5120,10 +5120,10 @@ REGISTER_TEST(todo_ui_archive_card_title_color,
     return true;
 })
 
-// 列头 / 真卡 / 拖拽副本标题溢出三件套：列头与副本单行 Ellipsis；真卡 need#12 起两行换行硬截断
+// 列头 / 真卡 / 拖拽副本标题溢出三件套：列头单行 Ellipsis；真卡与拖拽副本 need#12 起两行换行硬截断
 //（wrap + maxLines=2 + overflow=Clip，无省略号）
 REGISTER_TEST(todo_ui_title_ellipsis,
-              "todo_ui: 列头+真卡+拖拽副本标题省略号三件套（headless）", {
+              "todo_ui: 列头单行省略号 + 真卡/拖拽副本两行硬截断（headless）", {
     TestEnv env;
     DOCTEST_REQUIRE(env.ready);
     auto list = env.svc->listColumns();
@@ -5148,13 +5148,6 @@ REGISTER_TEST(todo_ui_title_ellipsis,
     auto boundsOf = [](const core::dsl::Element* e) {
         return eui::Rect{e->frame.x, e->frame.y, e->frame.width, e->frame.height};
     };
-    // inline ellipsis check (DOCTEST macros use early-return from test fn, cannot
-    // be in a lambda without tripping -Wreturn-type in -Werror builds)
-    auto checkEllipsis = [](const core::dsl::Element* el) -> bool {
-        return el != nullptr && el->overflow == core::TextOverflow::Ellipsis &&
-               el->maxWidth > 0.0f;
-    };
-
     composeLayout();
 
     // 列头标题
@@ -5188,7 +5181,9 @@ REGISTER_TEST(todo_ui_title_ellipsis,
     DOCTEST_REQUIRE_FIND(ghost, ui.find("todo.dragghost"));
     {
         DOCTEST_REQUIRE_FIND(el, ui.find("todo.dragghost.title"));
-        DOCTEST_CHECK_EQ(el->overflow, core::TextOverflow::Ellipsis);
+        DOCTEST_CHECK(el->wrap);
+        DOCTEST_CHECK_EQ(el->maxLines, module::todo::ui::kCardTitleMaxLines);
+        DOCTEST_CHECK_EQ(el->overflow, core::TextOverflow::Clip);
         DOCTEST_CHECK(el->maxWidth > 0.0f);
     }
 
@@ -6782,11 +6777,11 @@ REGISTER_TEST(todo_ui_overdue_chip_scales_with_font,
 
 // ---- 列自适应双列 + 卡片标题两行硬截断 ----
 
-// 触发判据边界：恰好不溢出/恰好溢出、空列、窄列门槛 260 两侧、高/矮列可视高单↔双切换
+// 触发判据边界：恰好不溢出/恰好溢出、空列、窄列门槛 268 两侧、高/矮列可视高单↔双切换
 REGISTER_TEST(todo_ui_need12_two_column_trigger,
               "todo_ui: need#12 双列触发判据（溢出边界/空列/窄列门槛/动态列视口）", {
     using namespace module::todo::ui;
-    const float wide = 400.0f;   // 内容宽 400 → 可用宽 368 ≥ 260
+    const float wide = 400.0f;   // 内容宽 400 → 可用宽 368 ≥ 268
     const size_t n = 8;
     const float singleNeed = columnContentHeight(n);   // 8×84 + 7×8 = 728
     DOCTEST_CHECK(floatEq(singleNeed, 728.0f));
@@ -6799,19 +6794,21 @@ REGISTER_TEST(todo_ui_need12_two_column_trigger,
     DOCTEST_CHECK(!columnWantsTwoColumn(n, singleNeed, wide));
     DOCTEST_CHECK(columnWantsTwoColumn(n, singleNeed - 1.0f, wide));
 
-    // 窄列门槛 260（可用宽 = 内容宽 − 32）：=260 可双列，<260 保持单列
-    DOCTEST_CHECK(floatEq(contentCardWidth(292.0f), kTwoColumnMinContentW));
-    DOCTEST_CHECK(columnWantsTwoColumn(n, singleNeed - 1.0f, 292.0f));
-    DOCTEST_CHECK(!columnWantsTwoColumn(n, singleNeed - 1.0f, 291.9f));
+    // 窄列门槛 268 = 2×130 + gap（可用宽 = 内容宽 − 32）：=268 可双列（卡宽恰 130），<268 保持单列
+    DOCTEST_CHECK(floatEq(contentCardWidth(300.0f), kTwoColumnMinContentW));
+    DOCTEST_CHECK(floatEq(cardWidthFor(300.0f, true), kTwoColumnMinCardW));
+    DOCTEST_CHECK(columnWantsTwoColumn(n, singleNeed - 1.0f, 300.0f));
+    DOCTEST_CHECK(!columnWantsTwoColumn(n, singleNeed - 1.0f, 299.9f));
     // 窄列即便严重溢出也不进双列（窄列例外）
-    DOCTEST_CHECK(!columnWantsTwoColumn(30, 100.0f, 291.9f));
+    DOCTEST_CHECK(!columnWantsTwoColumn(30, 100.0f, 299.9f));
 
     // 固定卡片数、两种列可视高（窗体高度派生）：高窗单列、矮窗双列
     DOCTEST_CHECK(!columnWantsTwoColumn(n, 800.0f, wide));   // 高窗
     DOCTEST_CHECK(columnWantsTwoColumn(n, 600.0f, wide));    // 矮窗
-    // 判据与当前单/双列态无关（纯函数）：同参两次调用同值（无渲染反馈）
-    DOCTEST_CHECK(columnWantsTwoColumn(n, 600.0f, wide) ==
-                  columnWantsTwoColumn(n, 600.0f, wide));
+    // 判据无状态（纯函数）：高→矮→高 逐次重算，不吃上次调用结果
+    DOCTEST_CHECK(!columnWantsTwoColumn(n, 800.0f, wide));
+    DOCTEST_CHECK(columnWantsTwoColumn(n, 600.0f, wide));
+    DOCTEST_CHECK(!columnWantsTwoColumn(n, 800.0f, wide));
 
     // 退化列可视高 → 单列
     DOCTEST_CHECK(!columnWantsTwoColumn(n, 0.0f, wide));
@@ -6970,6 +6967,15 @@ REGISTER_TEST(todo_ui_need12_viewport_height_switches,
     const float shortColW = shortColBg->frame.width;
     DOCTEST_CHECK(floatEq(shortColW, tallColW));   // 同宽窗、仅高度变（列宽不变）
     DOCTEST_CHECK(floatEq(shortCard->frame.width, cardWidthFor(shortColW, true)));
+
+    // short→tall 回切：同一 module 拉高视口即回单列（判据每帧重算，不 sticky 双列态）
+    Frame tallAgain(mod.get(), 1600.0f, 1000.0f);
+    tallAgain.ui.layout(1600.0f, 1000.0f);
+    DOCTEST_REQUIRE_FIND(tallAgainColBg, tallAgain.ui.find("todo.col.0.bg"));
+    DOCTEST_REQUIRE_FIND(tallAgainCard, tallAgain.ui.find("todo.col.0.card.0.bg"));
+    DOCTEST_CHECK(floatEq(tallAgainColBg->frame.width, tallColW));
+    DOCTEST_CHECK(floatEq(tallAgainCard->frame.width,
+                          tallAgainColBg->frame.width - 2.0f * kColumnContentInset));
 
     mod->onStop();
     return true;

@@ -870,7 +870,7 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
                                                           : std::min(taskCount, kArchiveRenderLimit))
                                                    : (isArchive ? size_t(0) : taskCount);
                     // 双列判据（纯函数）：单列估算高 > 列可视高 → 本列双列；逐列独立。
-                    // 只吃入参、不看当前渲染态（scrollHeight 反馈会振荡），内容宽不足 260 保持单列
+                    // 只吃入参、不看当前渲染态（scrollHeight 反馈会振荡），可用宽不足 268 保持单列
                     const bool twoColumn =
                         columnWantsTwoColumn(renderLimit, viewportHeight, contentWidth);
                     // 卡槽几何（卡与占位条唯一来源）：单列 = 内容宽 − 双侧 inset；双列 = (可用宽 − 8)/2
@@ -1055,10 +1055,11 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
     const bool dueTodayTint = !isArchiveCard && !isDoneCard && !overdueTint &&
                               isDueToday(task);
     const float finalCardOpacity = cardOpacity * (isArchiveCard ? 0.7f : 1.0f);
+    // 锚点 = 卡片中心：单列时 x+width/2 恰为列中线，双列左/右卡各取自己卡位中心
     const float menuAnchorX =
         plate.originX +
         plate.columnX[static_cast<size_t>(colIndex)] +
-        plate.columnWidth[static_cast<size_t>(colIndex)] * 0.5f;
+        x + width * 0.5f;
     // E1-c（need297 批次E）卡果冻：hover 时间线走 jellyFrame 缝（pose/jellyTr 已在
     // wrapper 段计算）。need338：zIndex/scale 迁整卡 wrapper（缩放越出布局矩形时由
     // wrapper 的 z=20 盖过邻卡），.bg 只留 radius 形变（仍随主题半径平移）——bg 不再
@@ -1351,19 +1352,36 @@ void drawDragGhost(eui::Ui& ui, const core::theme::Tokens& t,
                         .border(1.0f, t.colors.borderDefault)
                         .radius(8.0f)
                         .build();
-                    // 标题同真卡居中形态（副本不画 chips = 无 chip 卡：独占整卡居中）。
-                    // 省略号三件套同真卡；序号徽章已移除，真卡与副本标题宽度一致（同 kCardPadX，
-                    // UAT6 misc2 随真卡 40→28 收紧）
+                    // 标题同真卡契约（两行换行硬截断、无省略号），组顶按实测行数居中；副本不画 chips
+                    const float ghostTitleW = w - 2.0f * kCardPadX;
+                    core::TextStyle ghostTitleMeasure;
+                    ghostTitleMeasure.text = task->title;
+                    ghostTitleMeasure.fontSize = t.sizes.fontSizeBody - 1.0f;
+                    ghostTitleMeasure.fontWeight = 600;
+                    ghostTitleMeasure.lineHeight = kCardTitleLineH;
+                    ghostTitleMeasure.wrap = true;
+                    ghostTitleMeasure.maxWidth = ghostTitleW;
+                    ghostTitleMeasure.overflow = core::TextOverflow::Clip;
+                    ghostTitleMeasure.maxLines = kCardTitleMaxLines;
+                    const float ghostMeasuredH =
+                        core::TextPrimitive::measureTextSize(ghostTitleMeasure).y;
+                    const int ghostTitleLines = std::clamp(
+                        static_cast<int>(std::lround(ghostMeasuredH / kCardTitleLineH)), 1,
+                        kCardTitleMaxLines);
+                    const float ghostTitleH =
+                        kCardTitleLineH * static_cast<float>(ghostTitleLines);
                     ui.text("todo.dragghost.title")
-                        .position(kCardPadX, cardContentGroupTop(false))
-                        .size(w - 2.0f * kCardPadX, kCardTitleLineH)
+                        .position(kCardPadX, cardContentGroupTop(false, ghostTitleLines))
+                        .size(ghostTitleW, ghostTitleH)
                         .text(task->title)
                         .fontSize(t.sizes.fontSizeBody - 1.0f)
                         .lineHeight(kCardTitleLineH)
                         .fontWeight(600)
                         .horizontalAlign(eui::HorizontalAlign::Center)
-                        .maxWidth(w - 2.0f * kCardPadX)
-                        .overflow(core::TextOverflow::Ellipsis)
+                        .wrap(true)
+                        .maxLines(kCardTitleMaxLines)
+                        .maxWidth(ghostTitleW)
+                        .overflow(core::TextOverflow::Clip)
                         .color(t.colors.textPrimary)
                         .build();
                 })
