@@ -346,17 +346,30 @@ LRESULT CALLBACK chromeHitTestWindowProc(HWND hwnd, UINT message, WPARAM wParam,
         if (state->surfaceMode && state->surfaceCapturing &&
             (wParam & MK_LBUTTON)) {
             POINT cur{};
+            const UINT dpi = GetDpiForWindow(hwnd);
+            const double dpiScale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+            // 阈值对齐宿主双击容差 kClickSlop（4 逻辑 px）：系统 SM_CXDRAG=4 物理 px
+            // 不随 DPI 缩放（1.5 缩放仅 ~2.7 逻辑 px），真机双击手抖即越线触发拖动
+            const int dragX = std::max(
+                GetSystemMetrics(SM_CXDRAG),
+                static_cast<int>(std::lround(4.0 * dpiScale)));
+            const int dragY = std::max(
+                GetSystemMetrics(SM_CYDRAG),
+                static_cast<int>(std::lround(4.0 * dpiScale)));
             if (GetCursorPos(&cur) != FALSE &&
-                (std::abs(cur.x - state->lastCaptionDownPos.x) >
-                     GetSystemMetrics(SM_CXDRAG) ||
-                 std::abs(cur.y - state->lastCaptionDownPos.y) >
-                     GetSystemMetrics(SM_CYDRAG))) {
+                (std::abs(cur.x - state->lastCaptionDownPos.x) > dragX ||
+                 std::abs(cur.y - state->lastCaptionDownPos.y) > dragY)) {
                 // 交还原生拖动（跨屏/贴边/liveRender 沿用 SC_MOVE 既有链）；
                 // 清双击半程防拖完的按下被判成双击
                 state->surfaceCapturing = false;
                 state->lastCaptionDownTick = 0;
                 ReleaseCapture();
-                SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
+                // SC_MOVE 锚点是 lParam 光标屏幕坐标；传 0 会让 MoveWindow 以 (0,0)
+                // 为锚把窗甩到桌面左上角（真机双击抖动触发拖动时实证）
+                POINT cursor{};
+                GetCursorPos(&cursor);
+                SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION,
+                             MAKELPARAM(cursor.x, cursor.y));
                 return 0;
             }
         }
