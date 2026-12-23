@@ -989,6 +989,25 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
     }
 }
 
+// 标题实测行数（1..kCardTitleMaxLines）：排版契约与绘制一致（wrap+maxLines+Clip），
+// 字体不可用（测高 0）退 1 行。真卡与拖拽副本共用同一测高，防两处漂移
+inline int measureCardTitleLines(const std::string& title, float fontSize,
+                                 float titleW) {
+    core::TextStyle style;
+    style.text = title;
+    style.fontSize = fontSize;
+    style.fontWeight = 600;
+    style.lineHeight = kCardTitleLineH;
+    style.wrap = true;
+    style.maxWidth = titleW;
+    style.overflow = core::TextOverflow::Clip;
+    style.maxLines = kCardTitleMaxLines;
+    const float measuredH = core::TextPrimitive::measureTextSize(style).y;
+    return std::clamp(
+        static_cast<int>(std::lround(measuredH / kCardTitleLineH)), 1,
+        kCardTitleMaxLines);
+}
+
 // x 只作用于卡片容器——卡内元素坐标一律相对卡内容原点，不得再加 x（重复平移 = 双倍偏移）
 void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
               const core::theme::Tokens& t, const Task& task,
@@ -1203,19 +1222,8 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
     // 标题两行硬截断：行数（1..2）由 EUI-NEO 同一排版规则测得（maxLines 封顶），
     // 组顶随真实行数居中；字体不可用（测高 0）退 1 行
     const float titleW = width - 2.0f * kCardPadX;
-    core::TextStyle titleMeasure;
-    titleMeasure.text = task.title;
-    titleMeasure.fontSize = t.sizes.fontSizeBody;
-    titleMeasure.fontWeight = 600;
-    titleMeasure.lineHeight = kCardTitleLineH;
-    titleMeasure.wrap = true;
-    titleMeasure.maxWidth = titleW;
-    titleMeasure.overflow = core::TextOverflow::Clip;
-    titleMeasure.maxLines = kCardTitleMaxLines;
-    const float measuredTitleH = core::TextPrimitive::measureTextSize(titleMeasure).y;
-    const int titleLines = std::clamp(
-        static_cast<int>(std::lround(measuredTitleH / kCardTitleLineH)), 1,
-        kCardTitleMaxLines);
+    const int titleLines =
+        measureCardTitleLines(task.title, t.sizes.fontSizeBody, titleW);
     const float titleH = kCardTitleLineH * static_cast<float>(titleLines);
     const float groupTop = cardContentGroupTop(chipRow, titleLines);
     const float chipY = y + groupTop + titleH + kCardTitleToChipGap;
@@ -1354,20 +1362,8 @@ void drawDragGhost(eui::Ui& ui, const core::theme::Tokens& t,
                         .build();
                     // 标题同真卡契约（两行换行硬截断、无省略号），组顶按实测行数居中；副本不画 chips
                     const float ghostTitleW = w - 2.0f * kCardPadX;
-                    core::TextStyle ghostTitleMeasure;
-                    ghostTitleMeasure.text = task->title;
-                    ghostTitleMeasure.fontSize = t.sizes.fontSizeBody - 1.0f;
-                    ghostTitleMeasure.fontWeight = 600;
-                    ghostTitleMeasure.lineHeight = kCardTitleLineH;
-                    ghostTitleMeasure.wrap = true;
-                    ghostTitleMeasure.maxWidth = ghostTitleW;
-                    ghostTitleMeasure.overflow = core::TextOverflow::Clip;
-                    ghostTitleMeasure.maxLines = kCardTitleMaxLines;
-                    const float ghostMeasuredH =
-                        core::TextPrimitive::measureTextSize(ghostTitleMeasure).y;
-                    const int ghostTitleLines = std::clamp(
-                        static_cast<int>(std::lround(ghostMeasuredH / kCardTitleLineH)), 1,
-                        kCardTitleMaxLines);
+                    const int ghostTitleLines = measureCardTitleLines(
+                        task->title, t.sizes.fontSizeBody - 1.0f, ghostTitleW);
                     const float ghostTitleH =
                         kCardTitleLineH * static_cast<float>(ghostTitleLines);
                     ui.text("todo.dragghost.title")
