@@ -59,6 +59,25 @@ inline std::optional<eui::Color>& clearColorOverride() {
     return override_;
 }
 
+// 主窗口专用运行时覆盖（clearColor / 窗口效果 / 标题栏外观）：只作用于主窗口
+//（app::render 与主循环主窗应用路径），不广播子窗口——子窗口仍跟随全局
+// currentClearColor()/currentWindowEffect()/currentTitleBarAppearance()。
+// 用途：logo 坍缩稳态/动画逐帧改主窗底色 α、去材质、标题栏 α，全局广播会把
+// 跟随的子窗（确认窗/闹钟窗）一并透明化或掉材质。nullopt = 回退全局值。
+// 线程：仅主线程读写（与全局覆盖同）。
+inline std::optional<eui::Color>& mainClearColorOverride() {
+    static std::optional<eui::Color> override_;
+    return override_;
+}
+inline std::optional<core::platform::WindowEffect>& mainWindowEffectOverride() {
+    static std::optional<core::platform::WindowEffect> override_;
+    return override_;
+}
+inline std::optional<core::platform::TitleBarAppearance>& mainTitleBarAppearanceOverride() {
+    static std::optional<core::platform::TitleBarAppearance> override_;
+    return override_;
+}
+
 // 窗口效果的运行时覆盖（std::nullopt = 未覆盖，走 dslAppConfig 启动快照）。
 // 主循环帧内检测变更后应用到主窗口 + 全部存活子窗口。
 inline std::optional<core::platform::WindowEffect>& windowEffectOverride() {
@@ -574,6 +593,54 @@ eui::Color currentClearColor() {
     return dslAppConfig().clearColorValue;
 }
 
+void setMainWindowClearColor(const eui::Color& color) {
+    detail::mainClearColorOverride() = color;
+    detail::requestFullPaint();
+}
+
+void clearMainWindowClearColor() {
+    if (!detail::mainClearColorOverride().has_value()) return;
+    detail::mainClearColorOverride().reset();
+    detail::requestFullPaint();
+}
+
+eui::Color currentMainWindowClearColor() {
+    if (const std::optional<eui::Color>& override_ = detail::mainClearColorOverride()) {
+        return *override_;
+    }
+    return currentClearColor();
+}
+
+void setMainWindowTitleBarAppearance(const core::platform::TitleBarAppearance& appearance) {
+    detail::mainTitleBarAppearanceOverride() = appearance;
+    core::platform::requestUiUpdate();
+}
+
+void clearMainWindowTitleBarAppearance() {
+    if (!detail::mainTitleBarAppearanceOverride().has_value()) return;
+    detail::mainTitleBarAppearanceOverride().reset();
+    core::platform::requestUiUpdate();
+}
+
+core::platform::TitleBarAppearance currentMainWindowTitleBarAppearance() {
+    if (const std::optional<core::platform::TitleBarAppearance>& override_ =
+            detail::mainTitleBarAppearanceOverride()) {
+        return *override_;
+    }
+    return currentTitleBarAppearance();
+}
+
+void setMainWindowEffect(core::platform::WindowEffect effect) {
+    detail::mainWindowEffectOverride() = effect;
+    core::platform::requestUiUpdate();
+}
+
+void clearMainWindowEffect() {
+    if (!detail::mainWindowEffectOverride().has_value()) return;
+    detail::mainWindowEffectOverride().reset();
+    core::platform::requestUiUpdate();
+}
+
 void setWindowEffect(core::platform::WindowEffect effect) {
     detail::windowEffectOverride() = effect;
     // 唤醒可能 glfwWaitEvents 中的主循环，让 backdrop 档位在下一帧应用
@@ -585,6 +652,14 @@ core::platform::WindowEffect currentWindowEffect() {
         return *override_;
     }
     return dslAppConfig().windowEffectValue;
+}
+
+core::platform::WindowEffect currentMainWindowEffect() {
+    if (const std::optional<core::platform::WindowEffect>& override_ =
+            detail::mainWindowEffectOverride()) {
+        return *override_;
+    }
+    return currentWindowEffect();
 }
 
 core::platform::WindowEffect activeWindowEffect() {
@@ -703,8 +778,9 @@ void render(int windowWidth, int windowHeight, float dpiScale) {
     }
 
     const float effectiveScale = dpiScale * uiScale();
-    // clearColor 运行时覆盖优先（app::setClearColor，磨砂 Phase B）
-    detail::dslRuntime().render(windowWidth, windowHeight, effectiveScale, currentClearColor());
+    // clearColor 运行时覆盖优先（app::setClearColor，磨砂 Phase B）；主窗专用
+    // 覆盖（setMainWindowClearColor）再优先——只作用主窗，不广播子窗
+    detail::dslRuntime().render(windowWidth, windowHeight, effectiveScale, currentMainWindowClearColor());
 }
 
 void releaseGraphicsResources() {

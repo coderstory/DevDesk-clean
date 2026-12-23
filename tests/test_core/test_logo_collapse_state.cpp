@@ -131,7 +131,7 @@ REGISTER_TEST(logo_i1_center_always_inside, "I1：任意 t 下 logo 中心都在
     return true;
 })
 
-REGISTER_TEST(logo_transition_size_constant, "过渡 logo：边长恒 48，与动画进度/窗矩形无关", {
+REGISTER_TEST(logo_transition_size_constant, "过渡 logo：边长恒 36，与动画进度/窗矩形无关", {
     const Rect logo{500.0, 400.0, 72.0, 72.0};
     const Rect start{120.0, 80.0, 1000.0, 640.0};
     for (int i = 0; i <= 4; ++i) {
@@ -144,20 +144,23 @@ REGISTER_TEST(logo_transition_size_constant, "过渡 logo：边长恒 48，与�
 })
 
 REGISTER_TEST(logo_transition_center_pinned, "过渡 logo：中心钉在收起态窗中心，展开各进度点不漂移", {
-    // logo 态窗 (500,400) 72×72 → 中心 (536,436)
-    const Rect logo{500.0, 400.0, 72.0, 72.0};
+    // logo 态窗 48×48（kLogoWindow）→ 中心 = 窗位 + 24
+    const Rect logo{500.0, 400.0, core::logo_collapse::kLogoWindow, core::logo_collapse::kLogoWindow};
     const Rect start{120.0, 80.0, 1000.0, 640.0};
+    const double centerX = logo.x + logo.w * 0.5, centerY = logo.y + logo.h * 0.5;
     for (int i = 0; i <= 4; ++i) {
         const Rect cur = core::logo_collapse::lerpRect(start, logo, i / 4.0);
         const Rect r = core::logo_collapse::transitionLogoRect(cur, logo, 1.0);
-        DOCTEST_CHECK(nearEq(cur.x + r.x + r.w * 0.5, 536.0));
-        DOCTEST_CHECK(nearEq(cur.y + r.y + r.h * 0.5, 436.0));
+        DOCTEST_CHECK(nearEq(cur.x + r.x + r.w * 0.5, centerX));
+        DOCTEST_CHECK(nearEq(cur.y + r.y + r.h * 0.5, centerY));
     }
-    // 收起态与 72 窗窗心重合：48 居中 = 12 留白，完整落在窗内（展开起步帧）
+    // 收起态与 48 窗窗心重合：36 居中 = 6 留白（双钉：规格 6 与常量差）
     const Rect s0 = core::logo_collapse::transitionLogoRect(logo, logo, 1.0);
-    DOCTEST_CHECK(nearEq(s0.x, 12.0));
-    DOCTEST_CHECK(nearEq(s0.y, 12.0));
-    DOCTEST_CHECK(s0.x + s0.w <= 72.0 && s0.y + s0.h <= 72.0);
+    const double pad = (core::logo_collapse::kLogoWindow - core::logo_collapse::kLogoTile) * 0.5;
+    DOCTEST_CHECK(nearEq(pad, 6.0));
+    DOCTEST_CHECK(nearEq(s0.x, pad));
+    DOCTEST_CHECK(nearEq(s0.y, pad));
+    DOCTEST_CHECK(s0.x + s0.w <= logo.w && s0.y + s0.h <= logo.h);
     return true;
 })
 

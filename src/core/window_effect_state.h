@@ -7,6 +7,8 @@
 // 线程：仅 UI/主线程读写（applyWindowVisuals 与 compose 同线程），无锁。
 #pragma once
 
+#include "core/theme.h"
+
 #include <string>
 
 namespace core::window_effect_state {
@@ -62,6 +64,38 @@ inline float surfaceAlpha(const std::string& mode) {
     // settings_window_effect_contrast_guard）。
     if (mode == "translucent") return 0.72f;
     return 1.0f;
+}
+
+// 稳态去背景因子 [0,1]：0=窗底按当前档正常显示、1=稳态整窗透明。写者 = app 层
+// logo 坍缩（动画 tick 逐帧 + enterLogoSteadyState/finishExpand）；读者 =
+// settings applyWindowVisuals 与 app 层轻量 α 写口（只调制 clearColor，不重跑
+// 档位/主题/材质链——动画每帧重挂材质不可接受）。放 core 同档位单值：app 与
+// module_settings 互不直接依赖（模块隔离铁律）。baseWindowAlpha 由
+// applyWindowVisuals 落当前档 baseα，轻量写口据此还原（磨砂/半透滑杆值不冲掉）。
+// 线程：仅 UI/主线程读写（同 mode），无锁。
+inline double& logoBgFadeStorage() {
+    static double fade = 0.0;
+    return fade;
+}
+inline double logoBgFade() { return logoBgFadeStorage(); }
+inline void setLogoBgFade(double value) {
+    logoBgFadeStorage() = value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+}
+inline float& baseWindowAlphaStorage() {
+    static float alpha = 1.0f;
+    return alpha;
+}
+inline float baseWindowAlpha() { return baseWindowAlphaStorage(); }
+inline void setBaseWindowAlpha(float value) { baseWindowAlphaStorage() = value; }
+// clearColor α 唯一调制公式 = 当前档 baseα × (1−logoBgFade)
+inline float logoClearAlpha(float baseAlpha) {
+    return baseAlpha * static_cast<float>(1.0 - logoBgFade());
+}
+// 主窗底色合成单一入口：主题背景 + α（settings applyWindowVisuals 的全局 base
+// 与 app 层轻量 α 写口共用，免两处重复构造）
+inline eui::Color themeBackgroundWithAlpha(float alpha) {
+    const eui::Color& bg = core::theme::current().colors.background;
+    return eui::Color{bg.r, bg.g, bg.b, alpha};
 }
 
 } // namespace core::window_effect_state

@@ -305,13 +305,13 @@ int main(int argc, char* argv[]) {
     core::window::getWindowPos(window, wx, wy);
     const float dpiScale = core::window::windowScaleForPoint(
         static_cast<float>(wx + 1), static_cast<float>(wy + 1));
-    const int expectTile = static_cast<int>(std::lround(72.0 * dpiScale));
+    const int expectTile = static_cast<int>(std::lround(48.0 * dpiScale));
     GetClientRect(hwnd, &rc);
     const int cw = rc.right - rc.left, ch = rc.bottom - rc.top;
     std::cout << "  W7 client=" << cw << "x" << ch << " 期望≈" << expectTile
-              << "（72×contentScale，" << dpiScale << "）\n";
+              << "（48×contentScale，" << dpiScale << "）\n";
     check(std::abs(cw - expectTile) <= 4 && std::abs(ch - expectTile) <= 4,
-          "W7 logo 稳态 client≈72×contentScale（动画末帧）");
+          "W7 logo 稳态 client≈48×contentScale（动画末帧）");
     // 锁尺寸有效性：末帧 applyRect 本就把窗口定到 tile，只断上面一条无法区分
     // enterLogoSteadyState 的 min=max 锁是否生效。稳态下强设 200x200，锁在则被
     // WM_GETMINMAXINFO 钳回 tile；随后还原稳态位置，避免破坏 W8 起点。
@@ -326,12 +326,13 @@ int main(int argc, char* argv[]) {
     core::window::setWindowRect(window, wx, wy, expectTile, expectTile);
     probe::pollOnce(window, runtime);
     // W7 稳态 hover：plate 已退化为纯视觉（bug#595），hover 态由 NC 消息驱动。
-    // WM_NCMOUSEMOVE → surface onHover → g_plateHovered → alpha；NCMOUSELEAVE 复位
+    // WM_NCMOUSEMOVE → surface onHover → setPlateHover → 120ms 淡入；NCMOUSELEAVE 淡出复位
     probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
     {
         const auto* steadyPlate = plateUi->find("app.logo.plate");
-        check(steadyPlate != nullptr && steadyPlate->color.a < 0.01f,
-              "W7 稳态未 hover：plate 存在（纯视觉）且 color.a==0");
+        check(steadyPlate != nullptr && steadyPlate->color.a < 0.01f &&
+                  std::abs(steadyPlate->radius - 12.0f) < 0.01f,
+              "W7 稳态未 hover：plate 存在（纯视觉）、color.a==0、圆角 12");
     }
     GetClientRect(hwnd, &rc);
     core::window::getWindowPos(window, wx, wy);
@@ -357,8 +358,25 @@ int main(int argc, char* argv[]) {
         std::cout << "  W7 NC hover 触发计数=" << events << "\n";
         check(events >= 1, "W7 NC 鼠标移动 → surface onHover 回调已触发");
     }
+    {
+        // pumpFrames(3)≈48ms < 120ms 淡入：α 应落在中间区间且圆角 12（未到终态 0.20）
+        const auto* hoverPlate = plateUi->find("app.logo.plate");
+        std::cout << "  W7 hover 中间态：plate=" << (hoverPlate != nullptr)
+                  << " radius=" << (hoverPlate ? hoverPlate->radius : -1.0f)
+                  << " a=" << (hoverPlate ? hoverPlate->color.a : -1.0f)
+                  << " visible=" << visible << "\n";
+        // 隐藏窗 TrackMouseEvent 立即回发 WM_NCMOUSELEAVE 打回 hover（光标无法驻留），
+        // 淡变中态只在可见窗成立（DEVDESK_PROBE_VISIBLE=1）
+        if (visible) {
+            check(hoverPlate != nullptr && std::abs(hoverPlate->radius - 12.0f) < 0.01f &&
+                      hoverPlate->color.a > 0.001f && hoverPlate->color.a <= 0.201f,
+                  "W7 hover 淡变中间态：圆角 12、α∈(0, 0.20]");
+        } else {
+            std::cout << "  SKIP W7 hover 淡变中间态（隐藏窗光标无法驻留）\n";
+        }
+    }
     PostMessageW(hwnd, WM_NCMOUSELEAVE, 0, 0);
-    pumpFrames(3);
+    pumpFrames(12);  // 120ms hover 淡出 + 余量
     probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
     {
         const auto* leftPlate = plateUi->find("app.logo.plate");
@@ -392,20 +410,40 @@ int main(int argc, char* argv[]) {
         check(allCaption, "W8 全窗（含角/边）WM_NCHITTEST=HTCAPTION（原生拖动面）");
     }
 
-    // ---- W9：NC 双击展开（bug#595：双击走 WM_NCLBUTTONDOWN 手动判定）----
-    std::cout << "[W9] NC 双击展开\n";
+    // ---- W9：单击收口 + NC 双击展开（bug#9：按下 SetCapture 期间，抬起走
+    // 客户区 WM_LBUTTONUP 释放捕获；未捕获的第二击抬起才回 NC 消息）----
+    std::cout << "[W9] 单击收口 / NC 双击展开\n";
     {
         GetClientRect(hwnd, &rc);
         core::window::getWindowPos(window, wx, wy);
-        const LPARAM lp = MAKELPARAM(wx + cw / 2, wy + ch / 2);
-        // 成对 down/up ×2（真实鼠标时序；up 兼作 SC_MOVE 环的退出事件）
+        const LPARAM lp = MAKELPARAM(wx + (rc.right - rc.left) / 2,
+                                     wy + (rc.bottom - rc.top) / 2);
+        // 单击：NC 按下 → SetCapture；未超阈值抬起走 WM_LBUTTONUP 收口
         PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp);
         pumpFrames(2);
-        PostMessageW(hwnd, WM_NCLBUTTONUP, 0, lp);
+        const bool captured = GetCapture() == hwnd;
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(rc.right / 2, rc.bottom / 2));
+        pumpFrames(2);
+        std::cout << "  W9 单击：按下后捕获=" << captured << " 抬后捕获="
+                  << (GetCapture() == hwnd) << " logoSteady="
+                  << app::logo_collapse::logoSteady() << "\n";
+        check(captured, "W9 单击按下 SetCapture 建立");
+        check(GetCapture() == nullptr && app::logo_collapse::logoSteady(),
+              "W9 单击抬起收口：释放捕获且仍 Logo 稳态（未误展开）");
+        // 双击隔离：单击遗留 lastCaptionDownTick，时限内同位按下会被拼成双击
+        Sleep(static_cast<DWORD>(GetDoubleClickTime()) + 30);
+        // 双击展开：第一击 down→WM_LBUTTONUP 释捕获；第二击 NC down 命中
+        // withinTime+withinRect → onDoubleClick 直接展开（不 SetCapture）
+        PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp);
+        pumpFrames(2);
+        PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(rc.right / 2, rc.bottom / 2));
         pumpFrames(2);
         PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp);
         pumpFrames(2);
-        PostMessageW(hwnd, WM_NCLBUTTONUP, 0, lp);
+        const bool secondCaptured = GetCapture() == hwnd;
+        std::cout << "  W9 双击第二击 down 后捕获=" << secondCaptured
+                  << "（true=走了普通按下分支，未命中双击）\n";
+        PostMessageW(hwnd, WM_NCLBUTTONUP, 0, lp);  // 第二击无捕获，抬起回 NC 消息
         pumpFrames(40);  // 展开 240ms + 余量
     }
     {

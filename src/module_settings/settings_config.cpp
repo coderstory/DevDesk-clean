@@ -487,9 +487,14 @@ void applyWindowVisuals(const SettingsConfig& cfg) {
     // 档位单值先落 core（sidebar/about 的磨砂铺色按档带 alpha 读它；
     // 启动恢复 / 切档 / 主题切换三处都走本漏斗，写这里即全覆盖）
     core::window_effect_state::setCurrent(mode);
+    const float baseAlpha = windowEffectAlpha(mode, cfg);
+    core::window_effect_state::setBaseWindowAlpha(baseAlpha);
+    // 全局 clear 写当前档 base（不乘 logoBgFade）：主窗稳态透明由主窗专用覆盖
+    // （app::setMainWindowClearColor）掌控，全局值留给主窗展开态与跟随子窗，
+    // 避免稳态期间主题/档位变化时把子窗也广播成透明。
+    app::setClearColor(core::window_effect_state::themeBackgroundWithAlpha(baseAlpha));
     const core::theme::Tokens& theme = core::theme::current();
     const eui::Color& bg = theme.colors.background;
-    app::setClearColor(eui::Color{bg.r, bg.g, bg.b, windowEffectAlpha(mode, cfg)});
     // 标题栏底：同主题色独立 alpha；显式 customColor 避开 EUI-NEO 按 clearColor 推导的兜底（那条把两处 alpha 绑成同值）。
     const auto channel = [](float v) -> unsigned {
         const float c = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);

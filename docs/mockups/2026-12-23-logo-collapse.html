@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>need#11 悬浮 logo 坍缩 demo</title>
+<!-- demo 仅视觉校准，不是实现蓝图；纯 HTML/CSS 无外部依赖 -->
+<style>
+  :root{
+    --bg:#F7F7F7; --card:#FFFFFF; --line:#E5E5E5;
+    --txt:#1A1A1A; --txt2:#666666; --txt3:#999999;
+    --green:#36D399; --greenHover:#2EC48F; --greenPressed:#23B07F;
+    --hover:#EDEDED; --primary:#36D399; --win:#FFFFFF;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    font-size:14px;line-height:1.5}
+  .wrap{max-width:1280px;min-width:0;margin:0 auto;padding:24px}
+  h1{font-size:18px;margin:0 0 4px}
+  .sub{color:var(--txt2);font-size:12px;margin:0 0 16px}
+  .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}
+  .bar label{font-size:12px;color:var(--txt2);display:flex;align-items:center;gap:6px}
+  .bar select,.bar input[type=range]{font:inherit}
+  .bar select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--txt)}
+  .bar input[type=range]{width:160px}
+  .stage{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media (max-width:1000px){.stage{grid-template-columns:1fr}}
+  .pane{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+  .pane h2{font-size:14px;margin:0 0 2px}
+  .pane .meta{font-size:12px;color:var(--txt3);margin:0 0 12px}
+  .desk{position:relative;height:260px;border-radius:10px;
+    background:
+      radial-gradient(circle at 20% 30%, #DFF6EC 0 18%, transparent 18.5%),
+      radial-gradient(circle at 82% 70%, #E8F0EC 0 22%, transparent 22.5%),
+      linear-gradient(135deg,#F2F2F2,#E9E9E9);
+    overflow:hidden}
+  .desk .hint{position:absolute;left:12px;bottom:10px;font-size:12px;color:var(--txt3)}
+  .holder{position:absolute;right:28px;bottom:28px;display:grid;place-items:center}
+  /* Before：72 窗 + clearColor α1.0 实色底 + 48 glyph */
+  .win{position:relative;width:var(--w);height:var(--w);border-radius:12px;display:grid;place-items:center;
+    transition:width 240ms ease-out,height 240ms ease-out,background-color 120ms ease-out}
+  .win.before{background:var(--bg)}
+  .win.after{background:transparent}
+  .win.after:not(.reveal){box-shadow:none}
+  .glyph{position:relative;width:var(--g);height:var(--g);
+    border-radius:calc(var(--g) * 0.22);background:var(--green);
+    transition:width 240ms ease-out,height 240ms ease-out,transform 150ms ease-out}
+  .glyph .w{position:absolute;left:22%;top:22%;width:56%;height:56%;border-radius:calc(var(--g) * 0.08);background:var(--win)}
+  .glyph .w::before,.glyph .w::after{content:"";position:absolute;background:var(--green);border-radius:1px}
+  .glyph .w::before{left:16%;top:22%;width:16%;height:56%}
+  .glyph .w::after{left:40%;top:44%;width:24%;height:12%;transform:skewX(-20deg)}
+  /* hover plate：稳态 after 非悬停 α0，悬停 α0.20 圆角 12 */
+  .plate{position:absolute;inset:0;border-radius:12px;background:var(--hover);opacity:0;
+    transition:opacity 120ms ease-out}
+  .win.after:hover .plate,.win.after.showhover .plate{opacity:.20}
+  /* 展开还原示意：off 档 α1.0、半透/磨砂 α0.5 */
+  .win.after.reveal{background:rgba(247,247,247,var(--basealpha,1));border:1px solid var(--line)}
+  .win.after.reveal .plate{opacity:0}
+  .win.before.press .glyph,.win.after.press .glyph{transform:scale(.96)}
+  .rows{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;overflow-x:auto}
+  table{border-collapse:collapse;width:100%;min-width:560px;font-size:12px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #EDEDED;color:var(--txt2)}
+  th{color:var(--txt);font-weight:600}
+  td b{color:var(--txt);font-weight:600}
+  .footer{font-size:12px;color:var(--txt3);margin-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>need#11 悬浮 logo：缩小 + 去背景（before / after）</h1>
+  <p class="sub">先看构图：left = 现在 72 实色方块底，right = 目标 48 透明边 + 36 绿瓦。<br>
+  demo 仅视觉校准，不是实现蓝图。</p>
+
+  <div class="bar">
+    <label>窗口底板档位
+      <select id="mode">
+        <option value="off">off 实色（windowEffectAlpha=1.0）</option>
+        <option value="translucent">半透 滑杆 50%</option>
+        <option value="frosted">磨砂 滑杆 50%</option>
+      </select>
+    </label>
+    <label>演示展开还原 <input type="checkbox" id="expand"></label>
+    <label>before 窗宽 <input id="ws" type="range" min="48" max="96" value="72"></label>
+    <label>after 窗宽 <input id="ws2" type="range" min="36" max="72" value="48"></label>
+    <label>按下 <input type="checkbox" id="press"></label>
+  </div>
+
+  <div class="stage">
+    <section class="pane">
+      <h2>Before：72 窗 / 48 glyph / 实色底</h2>
+      <p class="meta">off 档整窗 α1.0 铺底，留白 12/边</p>
+      <div class="desk">
+        <div class="holder">
+          <div id="winBefore" class="win before" style="--w:72px;--g:48px">
+            <div class="glyph"><div class="w"></div></div>
+          </div>
+        </div>
+        <div class="hint">桌面（透出区域）</div>
+      </div>
+    </section>
+    <section class="pane">
+      <h2>After：48 窗 / 36 glyph / 透明边 6</h2>
+      <p class="meta">稳态 clearColor α=0；悬停出现 α0.20 轻圆底；移入右侧图标看悬停</p>
+      <div class="desk">
+        <div class="holder">
+          <div id="winAfter" class="win after" style="--w:48px;--g:36px">
+            <div class="plate"></div>
+            <div class="glyph"><div class="w"></div></div>
+          </div>
+        </div>
+        <div class="hint">桌面（透出区域）</div>
+      </div>
+    </section>
+  </div>
+
+  <div class="rows">
+    <table>
+      <thead><tr><th>规格</th><th>Before</th><th>After</th><th>依据</th></tr></thead>
+      <tbody>
+        <tr><td>glyph 边长 <b>kLogoTile</b></td><td>48 px</td><td><b>36 px</b></td><td>托盘/悬浮徽标 32–40 档，36 保白窗清晰</td></tr>
+        <tr><td>窗边长 <b>kLogoWindow</b></td><td>72 px</td><td><b>48 px</b></td><td>36 + 6×2，热区同步缩到 48</td></tr>
+        <tr><td>每边留白</td><td>12 px（25%）</td><td><b>6 px</b>（16.7%）</td><td>留白只服务 hover 底与圆角</td></tr>
+        <tr><td>稳态窗底色 clearColor</td><td>off α1.0 实色</td><td><b>α0</b> 透明</td><td>applyWindowVisuals 单写口覆盖</td></tr>
+        <tr><td>hover plate</td><td>悬停 α1.0</td><td><b>悬停 α0.20</b> 圆角 12</td><td>去背景后改轻反馈</td></tr>
+        <tr><td>展开还原（off / 半透 / 磨砂）</td><td>—</td><td>按当前档 baseAlpha 还原</td><td>不硬编 off，磨砂 α 不冲掉</td></tr>
+        <tr><td>glyph 绿瓦</td><td>保留</td><td>保留</td><td>图标本体识别色</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="footer">演示：拖动 after 窗宽验证 36–72 缩放；勾选「展开还原」切档位看底色 α；缩窄浏览器窗口到 1000 px 验证不破版。</p>
+</div>
+<script>
+  const mode = document.getElementById('mode');
+  const expand = document.getElementById('expand');
+  const ws = document.getElementById('ws'), ws2 = document.getElementById('ws2');
+  const press = document.getElementById('press');
+  const winB = document.getElementById('winBefore'), winA = document.getElementById('winAfter');
+
+  function baseAlpha(){
+    const m = mode.value;
+    return m === 'off' ? 1 : 0.5;
+  }
+  function apply(){
+    winB.style.setProperty('--w', ws.value + 'px');
+    winB.style.setProperty('--g', Math.round(ws.value * 2/3) + 'px');
+    winA.style.setProperty('--w', ws2.value + 'px');
+    winA.style.setProperty('--g', Math.round(ws2.value * 2/3) + 'px');
+    winA.classList.toggle('reveal', expand.checked);
+    winA.style.setProperty('--basealpha', baseAlpha());
+    winB.classList.toggle('press', press.checked);
+    winA.classList.toggle('press', press.checked);
+    // before 档位示意：非 off 档实色底 → 半透/磨砂示意色
+    winB.style.background = mode.value === 'off' ? 'var(--bg)'
+      : mode.value === 'translucent' ? 'rgba(247,247,247,0.5)'
+      : 'rgba(247,247,247,0.5)';
+  }
+  mode.addEventListener('change', apply);
+  expand.addEventListener('change', apply);
+  press.addEventListener('change', apply);
+  ws.addEventListener('input', apply);
+  ws2.addEventListener('input', apply);
+  apply();
+</script>
+</body>
+</html>

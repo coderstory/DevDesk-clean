@@ -240,6 +240,31 @@ void setClearColor(const eui::Color& color);
 /** @brief 当前生效的 clearColor：运行时覆盖优先，否则取 dslAppConfig 启动快照。 */
 eui::Color currentClearColor();
 /**
+ * @brief 主窗口专用 clearColor 覆盖：只作用主窗口，不广播子窗口（子窗口仍
+ * 跟随 app::setClearColor / 自身配置）。用于只动主窗的逐帧视觉（logo 坍缩
+ * 稳态/动画的逐帧底色淡变）——全局广播会把这层 α 同步到跟随的子窗。
+ * 与 app::setClearColor 同样触发主窗口全量重绘。clearMainWindowClearColor()
+ * 撤销覆盖、回退全局 currentClearColor()。
+ */
+void setMainWindowClearColor(const eui::Color& color);
+void clearMainWindowClearColor();
+eui::Color currentMainWindowClearColor();
+/**
+ * @brief 主窗口专用标题栏外观覆盖（同 setMainWindowClearColor 的隔离语义，
+ * 不广播子窗口）。macOS 上窗口背景色（NSWindow backgroundColor）由该外观的
+ * colorAlpha 决定，需随主窗 clearColor 同步调制才能让稳态透明生效。
+ */
+void setMainWindowTitleBarAppearance(const core::platform::TitleBarAppearance& appearance);
+void clearMainWindowTitleBarAppearance();
+core::platform::TitleBarAppearance currentMainWindowTitleBarAppearance();
+/**
+ * @brief 主窗口专用窗口效果覆盖（不广播子窗口；子窗口仍跟随全局
+ * currentWindowEffect / 逐窗配置）。用于主窗 logo 稳态临时去材质、展开还原。
+ */
+void setMainWindowEffect(core::platform::WindowEffect effect);
+void clearMainWindowEffect();
+core::platform::WindowEffect currentMainWindowEffect();
+/**
  * @brief 运行时切换窗口效果（DWM backdrop 档位），下一帧生效。
  *
  * 覆盖主窗口 + 全部存活子窗口，此后新开的子窗口同样跟随；优先于

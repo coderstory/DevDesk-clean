@@ -46,8 +46,15 @@ void openWindow(const char*, int, int, DslWindowCompose) {}
 std::vector<DslWindowRequest> consumeWindowRequests() { return {}; }
 float contentScale() { return 1.0f; }
 void setClearColor(const core::Color&) {}
+void setMainWindowClearColor(const core::Color&) {}
+void clearMainWindowClearColor() {}
 void setWindowEffect(core::platform::WindowEffect) {}
+void setMainWindowEffect(core::platform::WindowEffect) {}
+void clearMainWindowEffect() {}
 core::platform::WindowEffect activeWindowEffect() { return {}; }
+core::platform::TitleBarAppearance currentTitleBarAppearance() { return {}; }
+void setMainWindowTitleBarAppearance(const core::platform::TitleBarAppearance&) {}
+void clearMainWindowTitleBarAppearance() {}
 void closeMainWindow() {}
 void iconifyMainWindow() {}
 bool mainWindowMaximized() { return false; }

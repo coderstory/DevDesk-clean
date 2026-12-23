@@ -3,8 +3,8 @@
 #pragma once
 #include "core/window_layout.h"
 namespace core::logo_collapse {
-// 设计参数：240ms 动画、前 120ms 淡出、72 窗 / 48 logo / 留白 12
-inline constexpr double kAnimMs = 240.0, kFadeMs = 120.0, kLogoTile = 48.0, kLogoWindow = 72.0,
+// 设计参数：240ms 动画、前 120ms 淡出、48 窗 / 36 logo / 留白 6
+inline constexpr double kAnimMs = 240.0, kFadeMs = 120.0, kLogoTile = 36.0, kLogoWindow = 48.0,
                         kClickMs = 500.0, kClickSlop = 4.0, kHitPad = 4.0;  // P-05 瓦热区外扩
 struct Point { double x = 0.0, y = 0.0; };
 struct Rect { double x = 0.0, y = 0.0, w = 0.0, h = 0.0; };  // 屏幕坐标（同 setWindowRect）

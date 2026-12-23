@@ -375,8 +375,10 @@ void* nativeWindowHandle(GLFWwindow* window) {
 
 void applyTitleBarAppearanceToWindow(
     GLFWwindow* window,
-    const std::optional<bool>& titlebarExtendContentOverride = std::nullopt) {
-    core::platform::TitleBarAppearance appearance = app::currentTitleBarAppearance();
+    const std::optional<bool>& titlebarExtendContentOverride = std::nullopt,
+    const std::optional<core::platform::TitleBarAppearance>& appearanceOverride = std::nullopt) {
+    core::platform::TitleBarAppearance appearance =
+        appearanceOverride ? *appearanceOverride : app::currentTitleBarAppearance();
     // 逐窗覆盖（DslWindowConfig::titlebarExtendContent，bug282）：独立普通窗
     // 用它跳出宿主自绘壳的全局 extendContentIntoTitleBar，保住原生标题栏条。
     // 须在 customColor 推导之前改：延伸与否不影响「标题栏底=窗口背景色」推导。
@@ -789,11 +791,13 @@ int eui_app_run() {
     // 必须在首帧 show 之前装（无红绿灯闪现）；Windows/Linux 无操作。
     core::window::installCustomWindowChrome(window);
     // 标题栏外观启动快照（DslAppConfig::darkTitleBar；之后变更走下方帧内联动）
-    applyTitleBarAppearanceToWindow(window);
+    applyTitleBarAppearanceToWindow(window, std::nullopt, app::currentMainWindowTitleBarAppearance());
     core::platform::TitleBarAppearance appliedTitleBar = app::currentTitleBarAppearance();
+    core::platform::TitleBarAppearance appliedMainTitleBar = app::currentMainWindowTitleBarAppearance();
     // 窗口效果启动应用（磨砂 Phase C）：透明 hint 已随 WindowCreateRequest 生效，
     // 这里补 backdrop 档位并回写实际生效值（降级真值，供 app::activeWindowEffect 回查）
-    core::platform::WindowEffect appliedWindowEffectDesired = app::currentWindowEffect();
+    core::platform::WindowEffect appliedWindowEffectDesired = app::currentMainWindowEffect();
+    core::platform::WindowEffect appliedChildWindowEffectDesired = app::currentWindowEffect();
     const core::platform::WindowEffect appliedWindowEffectStartup =
         applyWindowEffectToWindow(window, appliedWindowEffectDesired);
     app::detail::setActiveWindowEffect(appliedWindowEffectStartup);
@@ -1046,15 +1050,19 @@ int eui_app_run() {
             waitForNextFrame(window, windowState);
         }
 
-        // 标题栏外观联动：app::setTitleBarAppearance 的变更在下一帧应用到
-        // 主窗口 + 全部存活子窗口（新子窗口在创建时已应用当前值）
+        // 标题栏外观联动：全局变更（app::setTitleBarAppearance）广播子窗口；主窗口
+        // 另读主窗专用覆盖（setMainWindowTitleBarAppearance，无覆盖时 = 全局值），
+        // 主窗稳态/动画只改主窗外观不牵连子窗（新子窗口创建时已应用全局值）
         if (app::currentTitleBarAppearance() != appliedTitleBar) {
             appliedTitleBar = app::currentTitleBarAppearance();
-            applyTitleBarAppearanceToWindow(window);
             childWindows.updateAll([](ManagedWindow& managed) {
                 applyTitleBarAppearanceToWindow(
                     managed.window, managed.content.request().titlebarExtendContent);
             });
+        }
+        if (app::currentMainWindowTitleBarAppearance() != appliedMainTitleBar) {
+            appliedMainTitleBar = app::currentMainWindowTitleBarAppearance();
+            applyTitleBarAppearanceToWindow(window, std::nullopt, appliedMainTitleBar);
         }
 
         // clearColor 联动（磨砂 Phase B）：app::setClearColor 的变更广播到全部
@@ -1075,7 +1083,8 @@ int eui_app_run() {
             // 变更（主题深浅切换 / 窗口效果切档改 alpha）**必须**重刷标题栏，否则标题栏停在
             // 上一档的颜色与透明度。上面那条 titleBarAppearance 变更检测看不出这种情况——
             // 宿主切窗口效果档只改 clearColor 的 alpha，TitleBarAppearance 的值一字未变。
-            applyTitleBarAppearanceToWindow(window);
+            applyTitleBarAppearanceToWindow(window, std::nullopt,
+                                            app::currentMainWindowTitleBarAppearance());
             childWindows.updateAll([](ManagedWindow& managed) {
                 applyTitleBarAppearanceToWindow(
                     managed.window, managed.content.request().titlebarExtendContent);
@@ -1083,28 +1092,30 @@ int eui_app_run() {
 #endif
         }
 
-        // 窗口效果联动（磨砂 Phase C）：app::setWindowEffect 的变更在下一帧应用到
-        // 主窗口 + 全部存活子窗口（新子窗口在创建时已应用当前值）；实际生效值
-        //（降级后）回写 app::activeWindowEffect()，供设置页回查降级并提示。
-        // 逐窗覆盖（桌宠 sprite 窗的 None）不跟随全局广播。
-        // 材质窗不透明度 revision 变更同样走本漏斗重应用（applyWindowEffect 幂等：
-        // win 侧 SwitchMaterial 重打 LWA_ALPHA、mac 侧 attachMaterialView 幂等更新
-        // alphaValue；None 档两平台均为无操作，非材质窗不受扰）。
-        if (app::currentWindowEffect() != appliedWindowEffectDesired ||
-            core::platform::materialWindowOpacityRevision() !=
-                appliedMaterialOpacityRevision) {
-            appliedWindowEffectDesired = app::currentWindowEffect();
+        // 窗口效果联动（磨砂 Phase C）：主窗口读主窗专用覆盖（setMainWindowEffect，
+        // 无覆盖 = 全局 currentWindowEffect），子窗口只跟全局档位/逐窗覆盖——
+        // 主窗 logo 稳态临时去材质不牵连子窗。材质窗不透明度 revision 变更两路都
+        // 需重应用（applyWindowEffect 幂等：win 侧 SwitchMaterial 重打 LWA_ALPHA、
+        // mac 侧 attachMaterialView 幂等更新 alphaValue；None 档两平台均为无操作，
+        // 非材质窗不受扰）。
+        const bool materialOpacityChanged =
+            core::platform::materialWindowOpacityRevision() != appliedMaterialOpacityRevision;
+        if (app::currentMainWindowEffect() != appliedWindowEffectDesired || materialOpacityChanged) {
+            appliedWindowEffectDesired = app::currentMainWindowEffect();
             appliedMaterialOpacityRevision =
                 core::platform::materialWindowOpacityRevision();
             const core::platform::WindowEffect effective =
                 applyWindowEffectToWindow(window, appliedWindowEffectDesired);
+            app::detail::setActiveWindowEffect(effective);
+            EUI_FX_DIAG("[fxdiag] runtime change: desired=%d mainActive=%d\n",
+                        static_cast<int>(appliedWindowEffectDesired), static_cast<int>(effective));
+        }
+        if (app::currentWindowEffect() != appliedChildWindowEffectDesired || materialOpacityChanged) {
+            appliedChildWindowEffectDesired = app::currentWindowEffect();
             childWindows.updateAll([](ManagedWindow& managed) {
                 applyWindowEffectToWindow(
                     managed.window, desiredChildWindowEffect(managed.content.request()));
             });
-            app::detail::setActiveWindowEffect(effective);
-            EUI_FX_DIAG("[fxdiag] runtime change: desired=%d mainActive=%d (after children sync)\n",
-                        static_cast<int>(appliedWindowEffectDesired), static_cast<int>(effective));
         }
 
         const double currentFrameTime = glfwGetTime();

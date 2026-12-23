@@ -5,6 +5,7 @@
 #include "core/logging.h"
 #include "core/theme.h"
 #include "core/ticker.h"
+#include "core/window_effect_state.h"
 #include "core/window_geometry.h"
 #include "core/window_layout.h"
 #include "platform/reduced_motion.h"
@@ -22,6 +23,8 @@
 namespace app::logo_collapse {
 namespace {
 using namespace core::logo_collapse;
+// 稳态 hover 轻底淡变时长（独立常量，不入 kFadeMs 内容淡出）
+constexpr double kPlateHoverMs = 120.0;
 
 // 主窗句柄无公开查询口，由首次主窗焦点回调回填；未就绪不启动坍缩（不留半截态）
 core::window::Handle g_handle = nullptr, g_styledHandle = nullptr;
@@ -41,6 +44,10 @@ core::ticker::Handle g_animTick = 0, g_hoverTick = 0;
 std::chrono::steady_clock::time_point g_lastTick{}, g_hoverSince{};
 bool g_plateHovered = false, g_brandHovered = false, g_tooltipVisible = false;
 int g_plateHoverInEvents = 0;  // 测试缝：surface onHover 触发计数（探针断言管线用）
+// 稳态 hover 轻底淡变（120ms ease-out）：T 当前进度、From 起点值、At 起点时刻
+double g_plateHoverT = 0.0, g_plateFadeFrom = 0.0;
+std::chrono::steady_clock::time_point g_plateFadeAt{};
+core::ticker::Handle g_plateFadeTick = 0;
 
 double nowMs() {
     static const auto origin = std::chrono::steady_clock::now();
@@ -87,6 +94,50 @@ bool insideTile(double x, double y) {
 void stopTick(core::ticker::Handle& h) { if (h) core::ticker::unsubscribe(h), h = 0; }
 void stopAnimation() { stopTick(g_animTick); }
 void stopHover() { stopTick(g_hoverTick); }
+// 轻量 α 写口：只调制主窗专用覆盖（clearColor + 标题栏 colorAlpha），不重跑
+// 档位/主题/材质链、不广播子窗（全局 clear 保持当前档 base 给子窗与展开态）。
+// 动画每帧走这里；整套 applyWindowVisuals 只在档位/主题/滑杆变化时跑。
+void syncLogoClearAlpha() {
+    const double fade = core::window_effect_state::logoBgFade();
+    if (fade <= 0.0) {
+        // 展开态：撤销覆盖，回退全局值（主题/档位变化自动跟随）
+        app::clearMainWindowClearColor();
+        app::clearMainWindowTitleBarAppearance();
+        return;
+    }
+    const float alpha = core::window_effect_state::logoClearAlpha(
+        core::window_effect_state::baseWindowAlpha());
+    app::setMainWindowClearColor(core::window_effect_state::themeBackgroundWithAlpha(alpha));
+    // mac 窗口背景（NSWindow backgroundColor）由标题栏外观 colorAlpha 决定，宿主显式
+    // customColor 不随 clearColor 推导 → 主窗专用外观同步调制 α（不广播子窗）
+    core::platform::TitleBarAppearance tb = app::currentTitleBarAppearance();
+    tb.customColor = true;
+    tb.colorAlpha = alpha;
+    app::setMainWindowTitleBarAppearance(tb);
+}
+void plateFadeTick(core::ticker::Now, void*);
+void setPlateHover(bool hovered) {
+    if (g_plateHovered == hovered) return;
+    g_plateHovered = hovered;
+    g_plateFadeFrom = g_plateHoverT;
+    g_plateFadeAt = std::chrono::steady_clock::now();
+    if (!g_plateFadeTick)
+        g_plateFadeTick = core::ticker::subscribe(
+            {"logo_collapse.plate", &plateFadeTick, nullptr, 0, 0, 0});
+    app::requestUpdate();
+}
+void plateFadeTick(core::ticker::Now, void*) {
+    if (g_handle == nullptr || g_animator.state() != State::Logo) {
+        g_plateHoverT = 0.0;
+        return stopTick(g_plateFadeTick);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(
+                          std::chrono::steady_clock::now() - g_plateFadeAt).count();
+    const double t = ms <= 0.0 ? 0.0 : (ms >= kPlateHoverMs ? 1.0 : ms / kPlateHoverMs);
+    g_plateHoverT = lerp(g_plateFadeFrom, g_plateHovered ? 1.0 : 0.0, ease(t));
+    if (t >= 1.0) stopTick(g_plateFadeTick);
+    app::requestUpdate();
+}
 void applyRect(const Rect& r) {
     if (g_handle) core::window::setWindowRect(g_handle, units(r.x), units(r.y), units(r.w), units(r.h));
 }
@@ -104,6 +155,9 @@ void tick(core::ticker::Now, void*) {
     const double dtMs = std::chrono::duration<double, std::milli>(now - g_lastTick).count();
     g_lastTick = now;
     const Step step = g_animator.advance(dtMs);
+    // 底色随动画进度淡变（progress：收起 0→1、展开 1→0），与几何同一帧
+    core::window_effect_state::setLogoBgFade(g_animator.progress());
+    syncLogoClearAlpha();
     applyRect(lerpRect(g_animator.snapshot().rect, g_logoRect, g_animator.progress()));
     if (step == Step::Running) return app::requestUpdate();
     stopAnimation();
@@ -140,7 +194,11 @@ void startAnimation() {
         core::window::getWindowPos(g_handle, wx, wy);
         const Point c = collapseAnchor(Point{double(wx), double(wy)}, g_tileAbsolute, u);
         g_logoRect = clampInto(squareAround(c, kLogoWindow * u), workAreaAt(c));
-        // 只降下限：max=tile 会连逐帧 SetWindowPos 一起钳到 72（Windows
+        // 磨砂档材质底（Mica/NSVisualEffectView 不透明度下限约 0.94）不随 clearColor
+        // 淡变：材质 α 是全局共享值（动它会牵连子窗），收起点即卸主窗材质，展开
+        // finishExpand 还原——动画期由 GL clearColor 淡出提供过渡
+        app::setMainWindowEffect(core::platform::WindowEffect::None);
+        // 只降下限：max=tile 会连逐帧 SetWindowPos 一起钳到 48（Windows
         // WM_GETMINMAXINFO 对程序化改尺寸同样生效），动画无从展开
         const int tile = units(kLogoWindow * u);
         core::window::setWindowSizeLimits(g_handle, tile, tile, 0, 0);
@@ -169,7 +227,13 @@ void enterLogoSteadyState() {
     g_styledHandle = g_handle;
     g_plateClick.cancel();  // 清上一 logo 期残留半程，免与本期首击凑成双击
     g_plateHovered = false;  // 坍缩入口双击的动画期 hover 残留不带入稳态底色
-    const int tile = units(kLogoWindow * unitScale());  // 窗口单位：Retina 上仍是 72 点
+    g_plateHoverT = 0.0;
+    stopTick(g_plateFadeTick);
+    core::window_effect_state::setLogoBgFade(1.0);  // 稳态整窗透明
+    syncLogoClearAlpha();
+    // 稳态窗无系统 backdrop 材质（上面收起点已卸；此处对直切路径幂等兜底）
+    app::setMainWindowEffect(core::platform::WindowEffect::None);
+    const int tile = units(kLogoWindow * unitScale());  // 窗口单位：Retina 上仍是 48 点
     core::window::setWindowSizeLimits(g_handle, tile, tile, tile, tile);  // 稳态锁死
     // 悬浮置顶（老板令 2026-12-04）：logo 态是桌面悬浮件，压不住别的窗口就没法
     // 当快速入口用；展开终帧在 finishExpand 对称还原。
@@ -181,10 +245,10 @@ void enterLogoSteadyState() {
     core::window::setCustomWindowChromeSurface(
         g_handle, true,
         core::platform::CustomChromeSurfaceCallbacks{
-            [](double, double) { g_plateHovered = true; ++g_plateHoverInEvents; app::requestUpdate(); },
-            [] { g_plateHovered = true; app::requestUpdate(); },
+            [](double, double) { setPlateHover(true); ++g_plateHoverInEvents; app::requestUpdate(); },
+            [] { setPlateHover(true); app::requestUpdate(); },
             [] { if (g_animator.request(Trigger::DoubleClick) == Action::Expand) startAnimation(); },
-            [] { g_plateHovered = false; app::requestUpdate(); },
+            [] { setPlateHover(false); },
             [](double screenX, double screenY) {
                 if (g_animator.state() != State::Logo || !g_contextMenu) return;
                 // Windows 传屏幕物理像素（托盘菜单锚同口径）
@@ -201,6 +265,11 @@ void enterLogoSteadyState() {
 }
 
 void finishExpand() {
+    // 底色还原按当前档 baseα（不硬编 off，磨砂/半透滑杆值原样回来）；主窗材质
+    // 回全局档位（windowEffectRequest 已随 applyWindowVisuals 落到全局覆盖）
+    core::window_effect_state::setLogoBgFade(0.0);
+    syncLogoClearAlpha();
+    app::clearMainWindowEffect();
     if (g_handle != nullptr) {
         // 置顶还原（老板令 2026-12-04）：展开回主窗 = 回归普通 z 序
         core::window::setWindowAlwaysOnTop(g_handle, false);
@@ -208,7 +277,7 @@ void finishExpand() {
             g_handle, false, core::platform::CustomChromeSurfaceCallbacks{});
         core::window::setWindowMinimizeRequestHandler(g_handle, nullptr);
         core::window::setWindowCaptionDoubleClickHandler(g_handle, nullptr);
-        // 展开终帧后才放开下限（提前放开会把仍在 72 的窗口瞬间顶回）
+        // 展开终帧后才放开下限（提前放开会把仍在 48 的窗口瞬间顶回）
         core::window::setWindowSizeLimits(g_handle, app::minimumWindowWidth(), app::minimumWindowHeight(), 0, 0);
         if (g_animator.snapshot().maximized) core::window::maximizeWindow(g_handle);
         // 快照只服务本次坍缩：不清会让同会话第二次坍缩复用首次矩形
@@ -216,6 +285,8 @@ void finishExpand() {
     }
     g_styledHandle = nullptr;
     g_plateHovered = false;
+    g_plateHoverT = 0.0;
+    stopTick(g_plateFadeTick);
     LOG_INFO("logo 坍缩：已展开");
 }
 }  // namespace
@@ -345,12 +416,14 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
     const bool steady = state == State::Logo;
     // 稳态全透明、hover 才显底色（hover 态由整窗面回调维护，非 EUI hover）：
     // 稳态交互在平台原生层，动画期保留本 rect 回调兜底（见下方分支）
-    const eui::Color plate = (steady && g_plateHovered) ? t.colors.hover : t.colors.sidebarBg;
+    // 稳态非悬停 0、悬停 0.20 轻底（120ms 淡变由 g_plateHoverT 驱动）
+    const eui::Color plate = steady ? t.colors.hover : t.colors.sidebarBg;
     const double plateAlpha =
-        steady ? (g_plateHovered ? 1.0 : 0.0) : (state == State::Expanding ? 1.0 - p : p);
+        steady ? 0.20 * g_plateHoverT : (state == State::Expanding ? 1.0 - p : p);
     auto plateBuilder = ui.rect("app.logo.plate")
         .size(screen.width, screen.height)
         .color(eui::Color{plate.r, plate.g, plate.b, static_cast<float>(plateAlpha)});
+    if (steady) plateBuilder.radius(12.0f);
     if (steady) {
         // bug#595：稳态交互面 = 平台原生层（mac NSView 覆盖层 / Windows chrome
         // proc NC 消息，见 enterLogoSteadyState）——plate 退化为纯视觉底色。
@@ -392,7 +465,7 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
             })
             .build();
     }
-    // 过渡 logo：缩放只给窗体，logo 恒 48 且钉在 logo 屏幕位置；几何口径见
+    // 过渡 logo：缩放只给窗体，logo 恒 36 且钉在 logo 屏幕位置；几何口径见
     // transitionLogoRect 头文件契约，不透明度与主界面淡入/淡出互补。
     const double u = unitScale();
     const Rect current = windowRect(false);
