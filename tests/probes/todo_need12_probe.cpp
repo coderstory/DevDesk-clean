@@ -37,7 +37,7 @@ extern "C" ::core::Module* create_todo_module();
 
 namespace {
 
-bool near(float a, float b, float eps = 0.75f) {
+bool nearlyEq(float a, float b, float eps = 0.75f) {
     return std::fabs(a - b) <= eps;
 }
 
@@ -145,18 +145,18 @@ int main(int argc, char* argv[]) {
         const float expW = cardWidthFor(colW, true);
         if (colW - 2.0f * kColumnContentInset < kTwoColumnMinContentW) {
             fail("窗口宽不足：列0 可用宽 < 268（探针前提不满足）");
-        } else if (!near(card0->frame.width, expW) || !near(card1->frame.width, expW)) {
+        } else if (!nearlyEq(card0->frame.width, expW) || !nearlyEq(card1->frame.width, expW)) {
             fail("双列卡宽 != (列宽−32−8)/2：card0=" +
                  std::to_string(card0->frame.width) + " card1=" +
                  std::to_string(card1->frame.width) + " exp=" + std::to_string(expW));
-        } else if (!near(card0->frame.y, card1->frame.y, 0.5f)) {
+        } else if (!nearlyEq(card0->frame.y, card1->frame.y, 0.5f)) {
             fail("双列同排两卡 y 不齐：c0=" + std::to_string(card0->frame.y) +
                  " c1=" + std::to_string(card1->frame.y));
-        } else if (!near(card1->frame.x - card0->frame.x, expW + kCardGap)) {
+        } else if (!nearlyEq(card1->frame.x - card0->frame.x, expW + kCardGap)) {
             fail("双列卡间距 != 8：dx=" +
                  std::to_string(card1->frame.x - card0->frame.x));
-        } else if (!near(card0->frame.x - col0Bg->frame.x, kColumnContentInset) ||
-                   !near(card1->frame.x + expW, col0Bg->frame.x + colW - kColumnContentInset)) {
+        } else if (!nearlyEq(card0->frame.x - col0Bg->frame.x, kColumnContentInset) ||
+                   !nearlyEq(card1->frame.x + expW, col0Bg->frame.x + colW - kColumnContentInset)) {
             fail("双列卡左右缘未贴列 inset：left=" +
                  std::to_string(card0->frame.x - col0Bg->frame.x) +
                  " rightGap=" +
@@ -181,8 +181,8 @@ int main(int argc, char* argv[]) {
             const float exp2 = cardWidthFor(col2Bg->frame.width, false);
             const bool col0Two =
                 col0Bg != nullptr && card0 != nullptr &&
-                near(card0->frame.width, cardWidthFor(col0Bg->frame.width, true));
-            if (!near(col1Card->frame.width, exp1) || !near(col2Card->frame.width, exp2)) {
+                nearlyEq(card0->frame.width, cardWidthFor(col0Bg->frame.width, true));
+            if (!nearlyEq(col1Card->frame.width, exp1) || !nearlyEq(col2Card->frame.width, exp2)) {
                 fail("未溢出列被误切双列：col1 卡宽=" +
                      std::to_string(col1Card->frame.width) + " exp=" +
                      std::to_string(exp1) + " col2 卡宽=" +
@@ -221,12 +221,12 @@ int main(int argc, char* argv[]) {
                 title->maxLines != kCardTitleMaxLines ||
                 title->overflow != core::TextOverflow::Clip) {
                 fail("标题样式位不是 wrap+maxLines(2)+Clip");
-            } else if (!near(title->frame.height, 2.0f * lineH, 0.5f)) {
+            } else if (!nearlyEq(title->frame.height, 2.0f * lineH, 0.5f)) {
                 fail("标题框高 != 2 行：h=" + std::to_string(title->frame.height) +
                      " exp=" + std::to_string(2.0f * lineH));
             } else if (!(fullH >= 3.0f * lineH - 0.01f)) {
                 fail("对照文本不足 3 行（夹具失效）：fullH=" + std::to_string(fullH));
-            } else if (!near(twoH, 2.0f * lineH, 0.01f)) {
+            } else if (!nearlyEq(twoH, 2.0f * lineH, 0.01f)) {
                 fail("measureTextSize 未按 maxLines=2 封顶：twoH=" +
                      std::to_string(twoH));
             } else {
