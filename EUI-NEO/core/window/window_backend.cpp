@@ -193,6 +193,11 @@ struct ChromeHitTestState {
     core::platform::CustomChromeSurfaceCallbacks surfaceCallbacks;
     // WM_NCMOUSELEAVE 依赖 TrackMouseEvent 订阅（一次性，进 NC 区续订）
     bool ncMouseTracking = false;
+    // 整窗面按下捕获（bug#9）：surfaceMode 左键按下不进 DefWindowProc SC_MOVE
+    // 模态环（环吞快速第二击 → 双击展开永不触发）。先 SetCapture 记按下点，
+    // 位移超 SM_CX/CYDRAG 才 ReleaseCapture + 交原生 SC_MOVE 拖动；未超阈值
+    // 左键抬起即单击结束。同 mac NSView mouseDown/mouseDragged/mouseUp 分发
+    bool surfaceCapturing = false;
 };
 
 std::unordered_map<HWND, ChromeHitTestState*>& chromeHitTestStates() {
@@ -321,13 +326,65 @@ LRESULT CALLBACK chromeHitTestWindowProc(HWND hwnd, UINT message, WPARAM wParam,
             ShowWindow(hwnd, IsZoomed(hwnd) != FALSE ? SW_RESTORE : SW_MAXIMIZE);
             return 0;
         }
-        // 整窗面模式（bug#595）：每次左键按下先报 press（对齐 mac 覆盖层
-        // mouseDown 分发）；单击随后透传 DefWindowProc 起原生 SC_MOVE 拖动
-        if (state->surfaceMode && state->surfaceCallbacks.onPress) {
-            state->surfaceCallbacks.onPress();
+        // 整窗面模式（bug#595/#9）：按下先报 press（对齐 mac 覆盖层 mouseDown），
+        // 并捕获光标、吞掉本消息——不 break 透传 DefWindowProc（SC_MOVE 模态环
+        // 会吞快速第二击，双击展开永不触发）。拖动/单击由 WM_MOUSEMOVE /
+        // WM_LBUTTONUP 收口：位移超阈值才交原生 SC_MOVE
+        if (state->surfaceMode) {
+            if (state->surfaceCallbacks.onPress) {
+                state->surfaceCallbacks.onPress();
+            }
+            state->surfaceCapturing = true;
+            SetCapture(hwnd);
+            return 0;
         }
-        break;  // 单击：透传 → DefWindowProc 起 SC_MOVE 拖拽模态循环
+        break;  // 非整窗面：单击透传 → DefWindowProc 起 SC_MOVE 拖拽模态循环
     }
+    case WM_MOUSEMOVE:
+        // 整窗面按下捕获期（bug#9）：SetCapture 后鼠标移动以客户区 WM_MOUSEMOVE
+        // 到达；位移超系统拖拽阈值才 ReleaseCapture 并交原生 SC_MOVE 拖动
+        if (state->surfaceMode && state->surfaceCapturing &&
+            (wParam & MK_LBUTTON)) {
+            POINT cur{};
+            if (GetCursorPos(&cur) != FALSE &&
+                (std::abs(cur.x - state->lastCaptionDownPos.x) >
+                     GetSystemMetrics(SM_CXDRAG) ||
+                 std::abs(cur.y - state->lastCaptionDownPos.y) >
+                     GetSystemMetrics(SM_CYDRAG))) {
+                // 交还原生拖动（跨屏/贴边/liveRender 沿用 SC_MOVE 既有链）；
+                // 清双击半程防拖完的按下被判成双击
+                state->surfaceCapturing = false;
+                state->lastCaptionDownTick = 0;
+                ReleaseCapture();
+                SendMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, 0);
+                return 0;
+            }
+        }
+        break;
+    case WM_LBUTTONUP:
+        // 整窗面按下捕获期未超拖拽阈值：单击收口，释放捕获（不进任何模态环）
+        if (state->surfaceMode && state->surfaceCapturing) {
+            state->surfaceCapturing = false;
+            ReleaseCapture();
+            return 0;
+        }
+        break;
+    case WM_CAPTURECHANGED:
+        // 仅外部夺捕（Alt-Tab/系统弹窗/菜单）清双击半程，防时限内同位再按下
+        // 被误判双击；主动释捕三路已先置 surfaceCapturing=false，此处跳过保半程
+        if (state->surfaceMode && state->surfaceCapturing) {
+            state->surfaceCapturing = false;
+            state->lastCaptionDownTick = 0;
+        }
+        break;
+    case WM_CANCELMODE:
+        // 系统取消模态/捕获（WM_CANCELMODE 等）：释放捕获并清双击半程
+        if (state->surfaceMode && state->surfaceCapturing) {
+            state->surfaceCapturing = false;
+            state->lastCaptionDownTick = 0;
+            if (GetCapture() == hwnd) ReleaseCapture();
+        }
+        break;
     case WM_NCMOUSEMOVE: {
         // 整窗面模式（bug#595）：NC 区 hover = mac tracking area 的 Windows 等
         // 价。WM_NCMOUSELEAVE 是一次性订阅消息，每次进 NC 区都要续订。
@@ -1152,12 +1209,18 @@ void setCustomWindowChromeSurface(Handle window, bool fullWindow,
     // hover/press/双击/右键四回调由 NC 消息驱动、拖动交系统 SC_MOVE。幂等；
     // 未装 chrome proc 的窗（无 caption 回调）静默无操作
     if (window != nullptr) {
-        if (ChromeHitTestState* state =
-                chromeStateFor(glfwGetWin32Window(static_cast<GLFWwindow*>(window)))) {
+        HWND hwnd = glfwGetWin32Window(static_cast<GLFWwindow*>(window));
+        if (ChromeHitTestState* state = chromeStateFor(hwnd)) {
             state->surfaceMode = fullWindow;
             state->surfaceCallbacks = std::move(callbacks);
             if (!fullWindow) {
                 state->ncMouseTracking = false;
+                // 捕获期被关面（不该留捕获环）：释放并清按下态
+                if (state->surfaceCapturing) {
+                    state->surfaceCapturing = false;
+                    state->lastCaptionDownTick = 0;
+                    if (GetCapture() == hwnd) ReleaseCapture();
+                }
             }
         }
     }
