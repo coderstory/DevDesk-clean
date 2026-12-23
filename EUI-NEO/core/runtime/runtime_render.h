@@ -1111,6 +1111,7 @@ inline void RuntimeRenderer::prepareText(
     instance.primitive->setMaxWidth(maxWidth);
     instance.primitive->setWrap(instance.wrap);
     instance.primitive->setOverflow(instance.overflow);
+    instance.primitive->setMaxLines(instance.maxLines);
     instance.primitive->setHorizontalAlign(instance.horizontalAlign);
     instance.primitive->setVerticalAlign(instance.verticalAlign);
     instance.primitive->setLineHeight(lineHeight);
@@ -1168,6 +1169,7 @@ inline void RuntimeRenderer::renderText(
     instance.primitive->setMaxWidth(maxWidth);
     instance.primitive->setWrap(instance.wrap);
     instance.primitive->setOverflow(instance.overflow);
+    instance.primitive->setMaxLines(instance.maxLines);
     instance.primitive->setHorizontalAlign(instance.horizontalAlign);
     instance.primitive->setVerticalAlign(instance.verticalAlign);
     instance.primitive->setLineHeight(lineHeight);

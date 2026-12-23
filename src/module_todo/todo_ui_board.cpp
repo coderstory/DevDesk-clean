@@ -4,6 +4,7 @@
 #include "todo_ui_common.h"
 
 #include <core/component_theme.h>
+#include <core/render/text.h>
 #include <core/theme.h>
 #include <core/platform_info.h>
 
@@ -458,11 +459,15 @@ void drawBoard(eui::Ui& ui, float contentW, float bodyH,
     plate.height = bodyH;
     plate.columnX.resize(v.columns.size());
     plate.columnWidth.resize(v.columns.size());
+    plate.columnTwo.assign(v.columns.size(), false);
+    plate.columnCardW.resize(v.columns.size());
     float cursorX = 0.0f;
     for (size_t ci = 0; ci < v.columns.size(); ++ci) {
         const float colW = ci < colWs.size() ? colWs[ci] : widths.normal;
         plate.columnX[ci] = cursorX;
         plate.columnWidth[ci] = colW;
+        // 空列/折叠列不跑 scrollView 回调时的兜底（单列卡宽）
+        plate.columnCardW[ci] = cardWidthFor(colW, false);
         cursorX += colW + colGap;
     }
 
@@ -501,12 +506,12 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
     // 拖拽插入位占位条（半透主色条）。barY 在滚动内容坐标系（与卡片同帧）；row=0 顶格、row=列卡数=列尾追加
     const bool showDropBar = v.dragActive &&
         v.dragHoverColumn == static_cast<int>(colIndex) && v.dragHoverRow >= 0;
-    auto drawDropBar = [&](eui::Ui& inner, float barY, float barW) {
+    auto drawDropBar = [&](eui::Ui& inner, float barX, float barY, float barW) {
         eui::Color barColor = t.colors.primary;
         barColor.a = 0.55f;  // 高亮占位（半透微信绿，§4 拖拽绿色占位线）
         // ignoreLayout：scrollView 内容列按流式排布、position 无效；置位后走 overlay 绝对定位
         inner.rect(id + ".dropbar")
-            .position(kColumnContentInset, barY)
+            .position(barX, barY)
             .ignoreLayout()
             .size(barW, kCardGap)
             .color(barColor)
@@ -807,7 +812,8 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
         if (v.dragActive && v.dragHoverColumn == static_cast<int>(colIndex) &&
             v.dragHoverRow >= 0) {
             // 空列 hoverRow 恒 0：条落卡区首卡位（列头下方），宽与非空列卡槽同源
-            drawDropBar(ui, kColumnHeaderHeight, contentCardWidth(width));
+            drawDropBar(ui, kColumnContentInset, kColumnHeaderHeight,
+                        contentCardWidth(width));
         }
         // S2.8：空态走 ui_kit::emptyState；2026-11-07 池170：空列只留单行主句
         //（引导句按老板令移除；搜索无命中态保留 guide——非「空列」语义）
@@ -857,47 +863,67 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
                 })
                 .content([&](eui::Ui& inner, float contentWidth,
                              float viewportHeight) {
-                    // 卡槽几何（卡与占位条唯一来源）：宽 = 内容宽 - 双侧 inset，x = inset
-                    const float cardW = contentCardWidth(contentWidth);
                     // 归档展开最多渲染最近 20 张；其余列全量进入虚拟化窗口
                     const size_t renderLimit = (isArchive && cardsOn)
                                                    ? (v.archiveShowAll
                                                           ? taskCount
                                                           : std::min(taskCount, kArchiveRenderLimit))
                                                    : (isArchive ? size_t(0) : taskCount);
-                    // H20 虚拟化：卡片定高 pitch，只构建可视区 + 上下各 3 张缓冲。
-                    // 内容总高仍按 taskCount×pitch（归档展开按 20 张）由占位元素撑出，
+                    // 双列判据（纯函数）：单列估算高 > 列可视高 → 本列双列；逐列独立。
+                    // 只吃入参、不看当前渲染态（scrollHeight 反馈会振荡），内容宽不足 260 保持单列
+                    const bool twoColumn =
+                        columnWantsTwoColumn(renderLimit, viewportHeight, contentWidth);
+                    // 卡槽几何（卡与占位条唯一来源）：单列 = 内容宽 − 双侧 inset；双列 = (可用宽 − 8)/2
+                    const float cardW = cardWidthFor(contentWidth, twoColumn);
+                    if (colIndex < plate.columnTwo.size()) {
+                        plate.columnTwo[colIndex] = twoColumn;
+                        plate.columnCardW[colIndex] = cardW;
+                    }
+                    // H20 虚拟化：卡片定高 pitch，只构建可视区 + 上下各 3 行缓冲（双列一行两卡）。
+                    // 内容总高仍按行数×pitch（归档展开按 20 张）由占位元素撑出，
                     // 让 scrollView 的滚动范围不受本帧构建多少张影响。
                     const auto visibleCards = virtualCardRange(
                         renderLimit,
                         columnScrollOffset(v.columns, v.columnScrolls, colIndex),
-                        viewportHeight, kCardHeight + kCardGap);
+                        viewportHeight, kCardHeight + kCardGap, twoColumn);
                     const size_t firstCard = visibleCards.first;
                     const size_t lastCard = visibleCards.second;
 
                     // 占位：唯一参与流式布局的子元素，高度 = 全量卡槽高（不含末尾 gap）
                     inner.stack(id + ".vspacer")
-                        .size(contentWidth, columnContentHeight(renderLimit))
+                        .size(contentWidth, columnContentHeight(renderLimit, twoColumn))
                         .build();
 
-                    // 占位条与卡片同帧布局（随列滚动跟手）
+                    // 占位条与卡片同帧布局（随列滚动跟手）；双列时 hoverRow 是任务插入位置，落到对应卡槽
                     if (showDropBar) {
-                        const float barY = std::max(
-                            0.0f, static_cast<float>(v.dragHoverRow) *
-                                      (kCardHeight + kCardGap) - kCardGap);
-                        drawDropBar(inner, barY, cardW);
+                        if (twoColumn) {
+                            const int hoverPos = v.dragHoverRow;
+                            const float barY = std::max(
+                                0.0f, static_cast<float>(hoverPos / 2) *
+                                          (kCardHeight + kCardGap) - kCardGap);
+                            drawDropBar(inner,
+                                        cardSlotX(static_cast<size_t>(hoverPos), true,
+                                                  contentWidth),
+                                        barY, cardW);
+                        } else {
+                            const float barY = std::max(
+                                0.0f, static_cast<float>(v.dragHoverRow) *
+                                          (kCardHeight + kCardGap) - kCardGap);
+                            drawDropBar(inner, kColumnContentInset, barY, cardW);
+                        }
                     }
                     for (size_t i = firstCard; i < lastCard; ++i) {
                         const std::string cardId =
                             id + ".card." + std::to_string(i);
-                        // overlay 定位（ignoreLayout）：卡片不参与流式布局，y 按绝对槽位；
-                        // 容器宽仍占满内容宽，卡在 wrap 内按 inset 落位
+                        // overlay 定位（ignoreLayout）：卡片不参与流式布局，y 按行槽位；
+                        // 容器宽仍占满内容宽，卡在 wrap 内按卡槽 x 落位（双列右卡补一卡宽 + 间距）
                         inner.stack(cardId + ".wrap")
-                            .position(0.0f, cardSlotY(i))
+                            .position(0.0f, cardSlotY(i, twoColumn))
                             .ignoreLayout()
                             .size(contentWidth, kCardHeight)
                             .content([&] {
-                                drawCard(inner, cardId, kColumnContentInset,
+                                drawCard(inner, cardId,
+                                         cardSlotX(i, twoColumn, contentWidth),
                                          0.0f, cardW, t,
                                          *renderTasks[i],
                                          static_cast<int>(colIndex),
@@ -975,7 +1001,8 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
     // B-1：选中态（点击卡片/右键/详情即记录 selectedTaskId）——可见主色描边 + 浅染
     const bool selected = v.selectedTaskId != 0 && v.selectedTaskId == task.id;
     const float cardOpacity = dragging ? 0.45f : 1.0f;
-    plate.cardW = width;  // compose 空间卡宽（拖拽命中 dpi 探针）
+    // 拖拽期只认源卡宽：副本宽度跟源卡，不被后画的卡覆盖；非拖拽期记录最后卡宽（dpi 探针）
+    if (!v.dragActive || task.id == v.dragTaskId) plate.cardW = width;
     const auto componentTheme = core::theme::componentTokensWeChat(t);
 
     // 卡片骨架用 card 组件；选中/未选中边框挂卡内交互层 .bg（挂 card 上会被不透明 .bg 盖住）
@@ -1170,10 +1197,27 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
         }
     }
 
-    // 内容组垂直居中：组 = 标题行 +（有 chip 或文档图标时）chip 行（常量全走 todo_ui_logic.h）
+    // 内容组垂直居中：组 = 标题（1..2 行）+（有 chip 或文档图标时）chip 行（常量全走 todo_ui_logic.h）
     const bool chipRow = !pendingChips.empty() || docIconFits;
-    const float groupTop = cardContentGroupTop(chipRow);
-    const float chipY = y + groupTop + kCardTitleLineH + kCardTitleToChipGap;
+    // 标题两行硬截断：行数（1..2）由 EUI-NEO 同一排版规则测得（maxLines 封顶），
+    // 组顶随真实行数居中；字体不可用（测高 0）退 1 行
+    const float titleW = width - 2.0f * kCardPadX;
+    core::TextStyle titleMeasure;
+    titleMeasure.text = task.title;
+    titleMeasure.fontSize = t.sizes.fontSizeBody;
+    titleMeasure.fontWeight = 600;
+    titleMeasure.lineHeight = kCardTitleLineH;
+    titleMeasure.wrap = true;
+    titleMeasure.maxWidth = titleW;
+    titleMeasure.overflow = core::TextOverflow::Clip;
+    titleMeasure.maxLines = kCardTitleMaxLines;
+    const float measuredTitleH = core::TextPrimitive::measureTextSize(titleMeasure).y;
+    const int titleLines = std::clamp(
+        static_cast<int>(std::lround(measuredTitleH / kCardTitleLineH)), 1,
+        kCardTitleMaxLines);
+    const float titleH = kCardTitleLineH * static_cast<float>(titleLines);
+    const float groupTop = cardContentGroupTop(chipRow, titleLines);
+    const float chipY = y + groupTop + titleH + kCardTitleToChipGap;
 
     // 文档小图标（chip 行首）：纯提示，不挂 onClick（跳转只从详情弹窗进）
     if (docIconFits) {
@@ -1200,17 +1244,19 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
     }
 
     // 序号徽章已移除（§4 卡片构成 = 标题+优先级+截止，不含序号）；标题可用全宽
-    //（UAT6 misc2：左右内边距 40→28，双侧减 12px 让给标题字符；Ellipsis 截断机制不变）
+    // 标题换行最多 2 行，超出整行丢弃（硬截断、无省略号）；overflow 必须 Clip（Ellipsis 只在 !wrap 生效）
     ui.text(id + ".title")
         .position(kCardPadX, y + groupTop)
-        .size(width - 2.0f * kCardPadX, kCardTitleLineH)
+        .size(titleW, titleH)
         .text(task.title)
         .fontSize(t.sizes.fontSizeBody)
         .lineHeight(kCardTitleLineH)
         .fontWeight(600)
         .horizontalAlign(eui::HorizontalAlign::Center)
-        .maxWidth(width - 2.0f * kCardPadX)
-        .overflow(core::TextOverflow::Ellipsis)
+        .wrap(true)
+        .maxLines(kCardTitleMaxLines)
+        .maxWidth(titleW)
+        .overflow(core::TextOverflow::Clip)
         // S3.3：逾期标题红；归档标题二级灰（textSecondary）；常规标题走主题一级文字
         .color(isArchiveCard ? t.colors.textSecondary
                              : (overdueTint ? t.colors.errorText
@@ -1224,7 +1270,7 @@ void drawCard(eui::Ui& ui, const std::string& id, float x, float y, float width,
             .theme(componentTheme)
             .source(id + ".title")
             .value(task.title)
-            .anchor(width * 0.5f, groupTop + kCardTitleLineH * 0.5f)
+            .anchor(width * 0.5f, groupTop + titleH * 0.5f)
             .bounds(width, kCardHeight)
             .minWidth(140.0f)
             .maxWidth(360.0f)

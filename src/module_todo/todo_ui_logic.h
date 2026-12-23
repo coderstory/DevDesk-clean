@@ -30,6 +30,12 @@ constexpr float kCardHeight = 84.0f;
 constexpr float kCardGap = 8.0f;
 constexpr float kColumnHeaderHeight = 56.0f;
 
+// 自适应双列：列内容宽 < 2×130 放不下两张卡 → 保持单列
+constexpr float kTwoColumnMinCardW = 130.0f;
+constexpr float kTwoColumnMinContentW = 2.0f * kTwoColumnMinCardW;
+// 卡片标题最多显示两行，超出整行丢弃（硬截断、无省略号）
+constexpr int kCardTitleMaxLines = 2;
+
 // 序号徽章（每列独立 1..n，纯渲染期计算）。正圆 24px，卡左缘 12px 内缩、8px gap 接标题
 constexpr float kCardOrdinalBadgeSize = 24.0f;
 constexpr float kCardOrdinalBadgeGap = 8.0f;
@@ -136,32 +142,71 @@ inline std::vector<float> boardColumnWidthsFlex(float contentW, float gap,
     return out;
 }
 
-// 虚拟化窗口 [first, last)：按列滚动偏移与可视高算首/末张，上下各 kVirtualCardBuffer 张缓冲。
-// 卡片定高 pitch = kCardHeight + kCardGap，因此索引 = floor(offset / pitch)。
+// 虚拟化窗口 [first, last)：按列滚动偏移与可视高算首/末张，上下各 kVirtualCardBuffer 行缓冲。
+// 卡片定高 pitch = kCardHeight + kCardGap；双列按行排布（一行两卡），行号 = index / 2
 inline std::pair<size_t, size_t> virtualCardRange(size_t taskCount, float scrollOffset,
-                                                  float viewportH, float pitch) {
+                                                  float viewportH, float pitch,
+                                                  bool twoColumn = false) {
     if (taskCount == 0 || !(pitch > 0.0f)) return {0, 0};
     const float offset = std::max(0.0f, scrollOffset);
+    const size_t cols = twoColumn ? 2 : 1;
+    const size_t rowCount = (taskCount + cols - 1) / cols;
     const size_t visibleFirst = static_cast<size_t>(offset / pitch);
-    const size_t first = visibleFirst > kVirtualCardBuffer
-                             ? visibleFirst - kVirtualCardBuffer
-                             : 0;
-    // 可视区末张（含）→ +1；再补下缓冲
-    size_t last = static_cast<size_t>((offset + std::max(0.0f, viewportH)) / pitch) +
-                  1 + kVirtualCardBuffer;
-    last = std::min(last, taskCount);
+    const size_t firstRow = visibleFirst > kVirtualCardBuffer
+                                ? visibleFirst - kVirtualCardBuffer
+                                : 0;
+    // 可视区末行（含）→ +1；再补下缓冲
+    size_t lastRow = static_cast<size_t>((offset + std::max(0.0f, viewportH)) / pitch) +
+                     1 + kVirtualCardBuffer;
+    lastRow = std::min(lastRow, rowCount);
+    const size_t first = std::min(firstRow * cols, taskCount);
+    const size_t last = std::min(lastRow * cols, taskCount);
     return {std::min(first, last), last};
 }
 
-// 列内容总高：n 张卡 + (n−1) 个间距（虚拟化时用等高清单一占位元素撑出同一高度）
-inline float columnContentHeight(size_t taskCount) {
+// 列内容总高：单列 n 张卡 + (n−1) 间距；双列按行（ceil(n/2) 行，行间距同 kCardGap）。
+// 虚拟化时用等高清单一占位元素撑出同一高度。
+inline float columnContentHeight(size_t taskCount, bool twoColumn = false) {
     if (taskCount == 0) return 0.0f;
-    return static_cast<float>(taskCount) * (kCardHeight + kCardGap) - kCardGap;
+    const size_t rows = twoColumn ? (taskCount + 1) / 2 : taskCount;
+    return static_cast<float>(rows) * (kCardHeight + kCardGap) - kCardGap;
 }
 
-// 第 index 张卡的槽位 y（相对列内容原点；等价于旧流式布局的位置）
-inline float cardSlotY(size_t index) {
-    return static_cast<float>(index) * (kCardHeight + kCardGap);
+// 双列触发判据（纯函数）：按 100% 单列估算内容高 > 列可视高 → 该列双列；逐列独立沿用
+// columnContentHeight/实际卡高常量。只吃入参不看当前单/双列态——禁 scrollHeight>clientHeight
+// 实时反馈（双列内容高减半→不溢→回单列→再溢→振荡）。列内容宽不足 260（2×130）保持单列。
+inline bool columnWantsTwoColumn(size_t taskCount, float viewportH, float contentWidth) {
+    if (taskCount == 0 || !(viewportH > 0.0f)) return false;
+    if (contentCardWidth(contentWidth) < kTwoColumnMinContentW) return false;
+    return columnContentHeight(taskCount) > viewportH;
+}
+
+// 卡宽：单列 = 内容可用宽；双列 = (内容可用宽 − 列间距)/2（卡与卡之间 kCardGap）
+inline float cardWidthFor(float contentWidth, bool twoColumn) {
+    const float single = contentCardWidth(contentWidth);
+    return twoColumn ? std::max(0.0f, (single - kCardGap) * 0.5f) : single;
+}
+
+// 卡槽 x（相对列左缘）：单列 = inset；双列偶数 index 左卡、奇数 index 右卡
+inline float cardSlotX(size_t index, bool twoColumn, float contentWidth) {
+    if (!twoColumn || index % 2 == 0) return kColumnContentInset;
+    return kColumnContentInset + cardWidthFor(contentWidth, true) + kCardGap;
+}
+
+// 第 index 张卡的行号（双列一行两卡）
+inline size_t cardRowIndex(size_t index, bool twoColumn) {
+    return twoColumn ? index / 2 : index;
+}
+
+// 第 index 张卡的槽位 y（相对列内容原点；行距与单列同 pitch）
+inline float cardSlotY(size_t index, bool twoColumn = false) {
+    return static_cast<float>(cardRowIndex(index, twoColumn)) * (kCardHeight + kCardGap);
+}
+
+// 双列拖拽落点：行号 + 目标列横向半区 → 任务插入位置（0..taskCount）
+inline int twoColumnInsertIndex(int row, bool rightHalf, int taskCount) {
+    const int idx = row * 2 + (rightHalf ? 1 : 0);
+    return std::clamp(idx, 0, std::max(0, taskCount));
 }
 
 // 键盘移动的目标（columnId + moveTask 的 newPosition 语义）
@@ -230,6 +275,10 @@ struct DragHitInput {
     float pressY = 0.0f;
     float pressWidth = 0.0f;    // 按下时卡片 bounds 宽（dpi 探针的分子）
     float cardWidth = 0.0f;     // compose 空间卡宽（dpi 探针的分母）
+    float pressCardW = 0.0f;    // 按下时刻源卡 compose 宽（双列槽位还原；0 = 退回 cardWidth）
+    bool pressTwoColumn = false;  // 按下时刻源列是否双列（press 卡槽位 x/行号换算）
+    // 每列当帧是否双列；查不到/空 = 单列（旧调用方零改动）
+    std::vector<bool> targetTwoColumn;
     // 逐列实际几何（compose 空间，列左缘 + 当帧宽）：拖拽命中唯一几何来源
     std::vector<float> columnX;
     std::vector<float> columnWidth;
@@ -259,6 +308,23 @@ inline bool hasColumnGeometry(const DragHitInput& in) {
            static_cast<size_t>(in.fromColIndex) < in.columnX.size();
 }
 
+inline bool dragColumnTwo(const DragHitInput& in, int col) {
+    return col >= 0 && static_cast<size_t>(col) < in.targetTwoColumn.size() &&
+           in.targetTwoColumn[static_cast<size_t>(col)];
+}
+
+// 按下卡在列内容内的槽位起点 x：单列 = inset；双列右半卡再让一卡宽 + 间距
+inline float dragPressSlotX(const DragHitInput& in) {
+    const float cardW = in.pressCardW > 0.0f ? in.pressCardW : in.cardWidth;
+    return kColumnContentInset +
+           (in.pressTwoColumn && (in.cardIndex % 2 == 1) ? cardW + kCardGap : 0.0f);
+}
+
+// 按下卡所在行号：单列 = cardIndex；双列 = cardIndex / 2
+inline int dragPressRow(const DragHitInput& in) {
+    return in.pressTwoColumn ? in.cardIndex / 2 : in.cardIndex;
+}
+
 // 指针 → 目标列索引；列间隙 / 板外 / 输入退化 → -1。bounds.y 含列滚动，先还原成未滚动位置再推板面顶边
 inline int dragDropTarget(const DragHitInput& in, double pointerX, double pointerY) {
     if (in.colCount <= 0 || in.cardWidth <= 0.0f || in.pressWidth <= 0.0f ||
@@ -269,15 +335,15 @@ inline int dragDropTarget(const DragHitInput& in, double pointerX, double pointe
     // 逐列几何是命中前置条件：缺向量 / 尺寸不齐 / 未覆盖全部列 → -1（同其他退化入参）
     if (!hasColumnGeometry(in)) return -1;
     const float dpi = in.dpiScale;
-    // 板面原点：按下锚点（卡片左缘 → compose）减 kColumnContentInset 还原列左缘，
-    // 再按源列实际左缘左移回板面原点
+    // 板面原点：按下锚点（卡片左缘 → compose）减按下卡槽位起点还原列左缘，
+    // 再按源列实际左缘左移回板面原点（双列右半卡槽位多让一卡宽 + 间距）
     const float anchorX = ::core::windowToCompose(in.pressX, in.pageOriginX, dpi) -
-                          kColumnContentInset;
+                          dragPressSlotX(in);
     const float originX = anchorX - in.columnX[static_cast<size_t>(in.fromColIndex)];
-    // 板面顶边：卡片未滚动 y = 列头高 + 序号*(卡高+间距) - 滚动偏移
+    // 板面顶边：卡片未滚动 y = 列头高 + 行号*(卡高+间距) - 滚动偏移（双列行号 = index/2）
     const float cardTopInCol =
         kColumnHeaderHeight +
-        static_cast<float>(in.cardIndex) * (kCardHeight + kCardGap) - in.scrollOffset;
+        static_cast<float>(dragPressRow(in)) * (kCardHeight + kCardGap) - in.scrollOffset;
     const float boardTop = ::core::windowToCompose(in.pressY, 0.0f, dpi) - cardTopInCol;
     const float boardBottom = boardTop + in.boardHeight;
 
@@ -309,7 +375,7 @@ inline int dragDropRowIndex(const DragHitInput& in, int targetCol, double pointe
     const float dpi = in.dpiScale;
     // 同 dragDropTarget：由按下锚点回推板面原点
     const float anchorX = ::core::windowToCompose(in.pressX, in.pageOriginX, dpi) -
-                          kColumnContentInset;
+                          dragPressSlotX(in);
     const float originX = anchorX - in.columnX[static_cast<size_t>(in.fromColIndex)];
     const float x = ::core::windowToCompose(static_cast<float>(pointerX),
                                             in.pageOriginX, dpi);
@@ -319,15 +385,23 @@ inline int dragDropRowIndex(const DragHitInput& in, int targetCol, double pointe
     if (x < left || x >= right) return -1;
     const float cardTopInCol =
         kColumnHeaderHeight +
-        static_cast<float>(in.cardIndex) * (kCardHeight + kCardGap) - in.scrollOffset;
+        static_cast<float>(dragPressRow(in)) * (kCardHeight + kCardGap) - in.scrollOffset;
     const float boardTop = ::core::windowToCompose(in.pressY, 0.0f, dpi) - cardTopInCol;
     const float y = ::core::windowToCompose(static_cast<float>(pointerY), 0.0f, dpi);
     if (y < boardTop || y > boardTop + in.boardHeight) return -1;  // 板外
-    // 行 = floor((relY-卡高)/92)+1（指针压着某张卡 = 插其前）
+    // 行 = floor((relY-卡高)/92)+1（指针压着某张卡 = 插其前；双列按行同 pitch）
     const float relY = y - boardTop - kColumnHeaderHeight + targetScroll;
     int row = static_cast<int>(std::floor(
         (relY - kCardHeight) / (kCardHeight + kCardGap))) + 1;
     if (row < 0) row = 0;
+    // 双列目标列：行号 + 列中点分左右半 → 任务插入位置（列尾截到 taskCount）
+    if (dragColumnTwo(in, targetCol)) {
+        const int rowCount = (taskCount + 1) / 2;
+        if (row > rowCount) row = rowCount;
+        const bool rightHalf =
+            x > left + in.columnWidth[static_cast<size_t>(targetCol)] * 0.5f;
+        return twoColumnInsertIndex(row, rightHalf, taskCount);
+    }
     if (row > taskCount) row = taskCount;  // 尾部空白区 → 追加
     return row;
 }
@@ -675,14 +749,15 @@ constexpr float kCardTitleToChipGap = 12.0f;  // 标题行底 → chip 行顶
 // 标题框左右对称内缩 40（总留白 80），右缘 W-40 让开完成角标区间 [W-36, W-12]
 constexpr float kCardTitleBoxInset = 40.0f;
 
-// 内容组高度：有 chip 行 = 18+12+22；无 = 仅标题 18
-inline float cardContentGroupH(bool hasChipRow) {
-    return kCardTitleLineH +
+// 内容组高度：标题 titleLines 行（1..2）+ 可选 chip 行；默认单行 = 旧口径
+inline float cardContentGroupH(bool hasChipRow, int titleLines = 1) {
+    const int lines = std::clamp(titleLines, 1, kCardTitleMaxLines);
+    return kCardTitleLineH * static_cast<float>(lines) +
            (hasChipRow ? kCardTitleToChipGap + kChipHeight : 0.0f);
 }
 
-inline float cardContentGroupTop(bool hasChipRow) {
-    return (kCardHeight - cardContentGroupH(hasChipRow)) / 2.0f;
+inline float cardContentGroupTop(bool hasChipRow, int titleLines = 1) {
+    return (kCardHeight - cardContentGroupH(hasChipRow, titleLines)) / 2.0f;
 }
 
 // 改色预设（与 columnDotColor 映射一一对应）；标签给 UI，token 给 service

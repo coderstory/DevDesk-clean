@@ -204,6 +204,7 @@ struct TextPrimitive::Impl {
     void setMaxWidth(float maxWidth);
     void setWrap(bool wrap);
     void setOverflow(TextOverflow overflow);
+    void setMaxLines(int maxLines);
     void setHorizontalAlign(HorizontalAlign align);
     void setVerticalAlign(VerticalAlign align);
     void setLineHeight(float lineHeight);

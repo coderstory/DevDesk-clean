@@ -70,6 +70,8 @@ public:
     void setWrap(bool wrap);
     /// 单行溢出行为。Ellipsis 只在 wrap == false 且 maxWidth > 0 时生效。
     void setOverflow(TextOverflow overflow);
+    /// 多行上限（0 = 不限）：仅 wrap == true 时生效；超出部分整行丢弃，不画省略号。
+    void setMaxLines(int maxLines);
     void setHorizontalAlign(HorizontalAlign align);
     void setVerticalAlign(VerticalAlign align);
     void setLineHeight(float lineHeight);

@@ -530,3 +530,65 @@ REGISTER_TEST(eui_hover_survives_keyboard_frames,
     DOCTEST_CHECK_MESSAGE(hoverOff == 1, "指针移出未清除悬停（夹具失效）");
     return true;
 })
+
+// ---- EUI-NEO maxLines 契约：wrap 多行后行数上限，超出整行丢弃、无省略号 ----
+// maxLines 仅 wrap==true 生效（非 wrap 单行 Ellipsis 路径原样）。会红性：
+//   ① 删 text_layout.cpp 限行 → 实例 measuredSize 高从 2 行回到 N 行
+//   ② 删 text_measure.cpp 限行 → measureTextSize 高从 2 行回到 N 行
+REGISTER_TEST(eui_text_max_lines_truncates,
+              "EUI-NEO: maxLines 多行硬截断（3 行量只画 2 行、无省略号）", {
+    // 窄宽 20px + 14px 字号：每个汉字独占一行 → 8+ 行；maxLines(2) 只应留 2 行
+    const std::string text = "这是一段会换成很多行的中文标题文本";
+    const float fontSize = 14.0f;
+    const float lineH = 18.0f;
+    const float maxW = 20.0f;
+
+    core::TextStyle style;
+    style.text = text;
+    style.fontSize = fontSize;
+    style.lineHeight = lineH;
+    style.wrap = true;
+    style.maxWidth = maxW;
+    style.overflow = core::TextOverflow::Clip;
+
+    // 基准（maxLines=0 不限行）：真排版成 ≥3 行（构造不足 3 行则截断断言无意义）
+    core::TextPrimitive prim;
+    DOCTEST_REQUIRE(prim.initialize());
+    prim.setText(text);
+    prim.setFontSize(fontSize);
+    prim.setLineHeight(lineH);
+    prim.setWrap(true);
+    prim.setMaxWidth(maxW);
+    prim.setOverflow(core::TextOverflow::Clip);
+    prim.setMaxLines(0);
+    const float fullH = prim.measuredSize().y;
+    DOCTEST_REQUIRE(fullH >= 3.0f * lineH - 0.01f);
+
+    // ① 布局限行（rebuildLayout）：多行 → 2 行；Clip+wrap 不进 U+2026 省略号分支
+    prim.setMaxLines(2);
+    DOCTEST_CHECK(std::fabs(prim.measuredSize().y - 2.0f * lineH) < 0.01f);
+    DOCTEST_CHECK_EQ(prim.style().maxLines, 2);
+    DOCTEST_CHECK(prim.style().wrap);
+    DOCTEST_CHECK_EQ(prim.style().overflow, core::TextOverflow::Clip);
+
+    // maxLines(1) → 1 行（限行不只对 2 生效）
+    prim.setMaxLines(1);
+    DOCTEST_CHECK(std::fabs(prim.measuredSize().y - lineH) < 0.01f);
+    // maxLines=0 → 恢复全行（不限行不被误截）
+    prim.setMaxLines(0);
+    DOCTEST_CHECK(std::fabs(prim.measuredSize().y - fullH) < 0.01f);
+
+    // ② 测量限行（measureTextSize，含缓存键）：同文本不同 maxLines 不得串命中
+    style.maxLines = 0;
+    const float mFull = core::TextPrimitive::measureTextSize(style).y;
+    style.maxLines = 2;
+    const float mTwo = core::TextPrimitive::measureTextSize(style).y;
+    DOCTEST_CHECK(std::fabs(mFull - fullH) < 0.01f);
+    DOCTEST_CHECK(std::fabs(mTwo - 2.0f * lineH) < 0.01f);
+    DOCTEST_CHECK(mFull > mTwo);
+    style.maxLines = 0;
+    DOCTEST_CHECK(std::fabs(core::TextPrimitive::measureTextSize(style).y - fullH) < 0.01f);
+
+    prim.destroy();
+    return true;
+})

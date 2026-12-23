@@ -30,6 +30,9 @@ struct BoardPlate {
     // 拖拽命中优先吃这两条向量——归档折叠窄条与展开宽列都按真实宽度命中
     std::vector<float> columnX;
     std::vector<float> columnWidth;
+    // 逐列当帧是否双列 + 逐列卡宽（判据/滚动上限/拖拽槽位换算唯一来源；每帧刷新）
+    std::vector<bool> columnTwo;
+    std::vector<float> columnCardW;
     // 卡 hover 集（E1-c 果冻，need297 批次E）：写 = bg.onHover（指针事件驱动），
     // 读 = drawCard 每帧。板面是模块常驻成员（非每帧重建），失效 id 残留无害；
     // schedule_ui_list hoveredCardIds_ 同款模式

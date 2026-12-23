@@ -28,6 +28,8 @@ struct TextSizeCacheKey {
     TextOverflow overflow = TextOverflow::Clip;
     /// letterSpacing 同理必须进 key：它改变测宽，漏了同样会命中旧条目拿到错尺寸。
     float letterSpacing = 0.0f;
+    /// maxLines 改变测量行数与高度，同样进 key。
+    int maxLines = 0;
 
     bool operator==(const TextSizeCacheKey& other) const {
         return text == other.text &&
@@ -38,7 +40,8 @@ struct TextSizeCacheKey {
                fontWeight == other.fontWeight &&
                wrap == other.wrap &&
                overflow == other.overflow &&
-               letterSpacing == other.letterSpacing;
+               letterSpacing == other.letterSpacing &&
+               maxLines == other.maxLines;
     }
 };
 
@@ -56,6 +59,7 @@ struct TextSizeCacheKeyHash {
         combine(std::hash<bool>{}(key.wrap));
         combine(std::hash<int>{}(static_cast<int>(key.overflow)));
         combine(std::hash<float>{}(key.letterSpacing));
+        combine(std::hash<int>{}(key.maxLines));
         return value;
     }
 };
@@ -208,7 +212,8 @@ Vec2 TextPrimitive::Impl::measureTextSize(const TextStyle& style) {
         style.fontWeight,
         style.wrap,
         style.overflow,
-        style.letterSpacing
+        style.letterSpacing,
+        style.wrap ? style.maxLines : 0
     };
     const auto cached = cache.entries.find(cacheKey);
     if (cached != cache.entries.end()) {
@@ -221,6 +226,8 @@ Vec2 TextPrimitive::Impl::measureTextSize(const TextStyle& style) {
     const float maxWidth = constrainWidth && style.maxWidth > 0.0f ? style.maxWidth : 0.0f;
     float measuredWidth = 0.0f;
     int lineCount = 0;
+    // 与 rebuildLayout 同口径：wrap + maxLines>0 达上限即截断，高度封顶 maxLines 行
+    bool hitMaxLines = false;
 
     size_t paragraphStart = 0;
     while (paragraphStart <= style.text.size()) {
@@ -259,6 +266,11 @@ Vec2 TextPrimitive::Impl::measureTextSize(const TextStyle& style) {
                     if (linePullCount < 2 && text_detail::isProhibitedLineStart(nextCp)) {
                         ++linePullCount;
                     } else {
+                        if (style.wrap && style.maxLines > 0 && lineCount >= style.maxLines) {
+                            measuredWidth = std::max(measuredWidth, lineWidth);
+                            hitMaxLines = true;
+                            break;
+                        }
                         measuredWidth = std::max(measuredWidth, lineWidth);
                         lineWidth = 0.0f;
                         ++lineCount;
@@ -268,9 +280,15 @@ Vec2 TextPrimitive::Impl::measureTextSize(const TextStyle& style) {
                 lineWidth += advance;
             }
         }
+        if (hitMaxLines) {
+            break;
+        }
         measuredWidth = std::max(measuredWidth, lineWidth);
 
         if (newline == std::string::npos) {
+            break;
+        }
+        if (style.wrap && style.maxLines > 0 && lineCount >= style.maxLines) {
             break;
         }
         paragraphStart = newline + 1;

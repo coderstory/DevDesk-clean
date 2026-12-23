@@ -743,7 +743,8 @@ public:
     void clampColumnScrolls(float viewportH) {
         lastColumnViewportH_ = std::max(0.0f, viewportH);
         const bool searching = !appliedSearchQuery_.empty();
-        for (const auto& col : columns_) {
+        for (size_t ci = 0; ci < columns_.size(); ++ci) {
+            const auto& col = columns_[ci];
             auto it = columnScrolls_.find(col.id);
             if (it == columnScrolls_.end()) continue;
             auto colTasks = ui::tasksInColumn(tasks_, col.id);
@@ -755,8 +756,11 @@ public:
                                                           : std::min(count, size_t{20});
                 count = (st.expanded || st.t >= 0.4f) ? archiveCap : size_t{0};
             }
-            const float maxScroll =
-                std::max(0.0f, ui::columnContentHeight(count) - lastColumnViewportH_);
+            // 双列列内容高减半（上一帧 drawBoard 写入的列态；未画过 = 单列）
+            const bool twoColumn = ci < boardPlate_.columnTwo.size() &&
+                                   boardPlate_.columnTwo[ci];
+            const float maxScroll = std::max(
+                0.0f, ui::columnContentHeight(count, twoColumn) - lastColumnViewportH_);
             const float clamped = std::clamp(it->second, 0.0f, maxScroll);
             if (clamped != it->second) {
                 it->second = clamped;
@@ -837,7 +841,11 @@ void dragEdgeAutoScroll(const core::theme::Tokens& t, float boardTop,
         in.pressX = drag_.pressX;
         in.pressY = drag_.pressY;
         in.pressWidth = drag_.pressWidth;
-        in.cardWidth = boardPlate_.cardW;
+        // 卡宽优先用按下时刻源卡宽（同帧快照，双列/不同列宽下不被后帧覆盖）
+        in.cardWidth = drag_.pressCardW > 0.0f ? drag_.pressCardW : boardPlate_.cardW;
+        in.pressCardW = drag_.pressCardW;
+        in.pressTwoColumn = drag_.pressTwoColumn;
+        in.targetTwoColumn = boardPlate_.columnTwo;
         in.columnX = boardPlate_.columnX;
         in.columnWidth = boardPlate_.columnWidth;
         // 源列左缘钉按下时刻：origin 由 pressX − columnX[from] 反推，读当下值会被归档动画位移污染
@@ -1280,7 +1288,13 @@ void dragEdgeAutoScroll(const core::theme::Tokens& t, float boardTop,
     void openTaskContextMenu(const Task& task, int columnIndex, int cardIndex, float anchorX) {
         selectedTaskId_ = task.id;
         saveViewState();
-        dialogs_.ctx.openTask(task, columnIndex, cardIndex, anchorX);
+        // 双列列里卡片按行落位：ctx 的 cardIndex 只驱动菜单 y（cardTop 行槽位），折成行号
+        const bool twoColumn =
+            columnIndex >= 0 &&
+            static_cast<size_t>(columnIndex) < boardPlate_.columnTwo.size() &&
+            boardPlate_.columnTwo[static_cast<size_t>(columnIndex)];
+        const int rowIndex = twoColumn ? cardIndex / 2 : cardIndex;
+        dialogs_.ctx.openTask(task, columnIndex, rowIndex, anchorX);
         dialogs_.popups.open(ui::Popup::Ctx);
     }
 
@@ -1566,6 +1580,9 @@ private:
         float pressX = 0.0f;       // 按下时卡片 bounds（指针像素空间）
         float pressY = 0.0f;
         float pressWidth = 0.0f;
+        // 双列槽位还原：按下时刻源卡 compose 宽 + 源列是否双列（同帧快照）
+        float pressCardW = 0.0f;
+        bool pressTwoColumn = false;
         // 与 pressX/pressY 同帧的源列滚动快照；dragDropTarget 靠它还原板面顶边
         float pressScrollOffset = 0.0f;
         // 按下时刻源列左缘（板面空间）：归档展开动画会移动列，命中换算钉住按下时原点
@@ -1651,6 +1668,13 @@ private:
                 drag_.pressColumnX =
                     boardPlate_.columnX[static_cast<size_t>(colIndex)];
                 drag_.hasPressColumnX = true;
+            }
+            if (colIndex >= 0 &&
+                static_cast<size_t>(colIndex) < boardPlate_.columnTwo.size()) {
+                drag_.pressTwoColumn =
+                    boardPlate_.columnTwo[static_cast<size_t>(colIndex)];
+                drag_.pressCardW =
+                    boardPlate_.columnCardW[static_cast<size_t>(colIndex)];
             }
         },
         .cardDragged = [this](double x, double y, double totalX, double totalY) {

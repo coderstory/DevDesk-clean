@@ -30,6 +30,8 @@ void TextPrimitive::Impl::rebuildLayout() {
     // need324 CJK 行首禁则：本行已拉回的禁则字符数。钳制 ≤2 次防极端溢出
     // （「。。。。」连续禁则，超出放行换行）；换行/换段即复位。
     int linePullCount = 0;
+    // maxLines 生效（wrap + maxLines>0）后截断：已收满 maxLines 行即停止，末尾不补空行
+    bool hitMaxLines = false;
     while (paragraphStart <= style_.text.size()) {
         const size_t newline = style_.text.find('\n', paragraphStart);
         const size_t paragraphEnd = newline == std::string::npos ? style_.text.size() : newline;
@@ -75,10 +77,19 @@ void TextPrimitive::Impl::rebuildLayout() {
                     currentLine = {};
                     cursorX = 0.0f;
                     linePullCount = 0;
+                    // maxLines 达上限：当前满行已收，后续行整行丢弃（硬截断、不画省略号，等价 CSS max-height+overflow:hidden）
+                    if (style_.wrap && style_.maxLines > 0 &&
+                        lines_.size() >= static_cast<std::size_t>(style_.maxLines)) {
+                        hitMaxLines = true;
+                        break;
+                    }
                 }
             }
 
             appendShapedGlyphToLine(currentLine, glyph, cursorX, static_cast<int>(paragraphStart));
+        }
+        if (hitMaxLines) {
+            break;
         }
         if (truncated) {
             appendEllipsisToLine(currentLine, cursorX, static_cast<int>(paragraphStart),
@@ -94,11 +105,18 @@ void TextPrimitive::Impl::rebuildLayout() {
         currentLine = {};
         cursorX = 0.0f;
         linePullCount = 0;
+        if (style_.wrap && style_.maxLines > 0 &&
+            lines_.size() >= static_cast<std::size_t>(style_.maxLines)) {
+            hitMaxLines = true;
+            break;
+        }
         paragraphStart = newline + 1;
     }
 
-    measuredSize_.x = std::max(measuredSize_.x, currentLine.width);
-    lines_.push_back(currentLine);
+    if (!hitMaxLines) {
+        measuredSize_.x = std::max(measuredSize_.x, currentLine.width);
+        lines_.push_back(currentLine);
+    }
     measuredSize_.y = lines_.empty() ? 0.0f : static_cast<float>(lines_.size()) * lineHeight;
     layoutDirty_ = false;
     invalidateVertices();

@@ -393,6 +393,15 @@ void TextPrimitive::Impl::setOverflow(TextOverflow overflow) {
     invalidateLayout();
 }
 
+void TextPrimitive::Impl::setMaxLines(int maxLines) {
+    maxLines = std::max(0, maxLines);
+    if (style_.maxLines == maxLines) {
+        return;
+    }
+    style_.maxLines = maxLines;
+    invalidateLayout();
+}
+
 void TextPrimitive::Impl::setHorizontalAlign(HorizontalAlign align) {
     if (style_.horizontalAlign == align) {
         return;
@@ -778,6 +787,7 @@ void TextPrimitive::setMaxWidth(float maxWidth) { impl_->setMaxWidth(maxWidth); 
 void TextPrimitive::setWrap(bool wrap) { impl_->setWrap(wrap); }
 
 void TextPrimitive::setOverflow(TextOverflow overflow) { impl_->setOverflow(overflow); }
+void TextPrimitive::setMaxLines(int maxLines) { impl_->setMaxLines(maxLines); }
 void TextPrimitive::setHorizontalAlign(HorizontalAlign align) { impl_->setHorizontalAlign(align); }
 void TextPrimitive::setVerticalAlign(VerticalAlign align) { impl_->setVerticalAlign(align); }
 void TextPrimitive::setLineHeight(float lineHeight) { impl_->setLineHeight(lineHeight); }
