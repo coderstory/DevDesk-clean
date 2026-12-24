@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>need#12 Todo 卡片双列与标题两行截断 demo</title>
+<!-- demo 仅视觉校准，不是实现蓝图；纯 HTML/CSS/JS 自包含，无外部依赖。
+     主线：1080P（1920×1080 画布等比缩放），列内单列自然高度超出可视高度 → 该列切双列，
+     逐列独立判断；卡片标题最多 2 行，第 2 行末尾直接截断，无省略号。
+     截图态可用 URL 参数 counts=<待办>,<进行中>,<已完成>,<已归档> 直达（如 ?counts=14,12,12,11），
+     ?narrow=1 直达窄列例外示例（已归档 220px 宽 + 11 张卡，仍保持单列）。
+     触发判据为纯函数：单列估算高 > 列可视高 → 锁双列（与当前单/双列无关）；列内容宽 < 2×130px 保持单列。 -->
+<style>
+  :root{
+    /* 取 src/core/theme.cpp 浅色 token */
+    --bg:#F5FAF7; --surface:#FFFFFF; --sidebar:#EBF6EF;
+    --hover:#EEF6F1; --active:#E2F0E8;
+    --primary:#07C160; --primary-hover:#06AD56; --primary-pressed:#059048;
+    --primary-soft:#E8F8EE; --primary-text:#157A4E; --accent-text:#0C7A58;
+    --txt:#1F2937; --txt2:#4B5563; --txt3:#6B6D80;
+    --line:#E5E7EB; --line-muted:#F3F4F6;
+    --success:#10B981; --warning:#F59E0B; --error:#EF4444;
+    --success-text:#157E4E; --warning-text:#B45309; --error-text:#B91C1C;
+    /* 卡片优先级 12% 浅染（白底混色）：高=error / 中=warning / 低=success，无档纯白 */
+    --tint-high:#FDEDED; --tint-med:#FEF3E2; --tint-low:#E2F7F0;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#DDE7E2;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    color:var(--txt);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
+  #stage{position:fixed;inset:0;overflow:hidden;background:#DDE7E2}
+
+  /* 固定 1920×1080 画布，窗口缩放时整体等比适配，不破版（绝对居中再缩放，避免溢出轨道偏移） */
+  #app{position:absolute;left:50%;top:50%;width:1920px;height:1080px;flex:none;display:flex;
+    background:var(--bg);transform:translate(-50%,-50%) scale(1);transform-origin:center center;overflow:hidden;
+    box-shadow:0 12px 48px rgba(15,31,24,.18)}
+
+  /* ---------- 侧边栏 208px ---------- */
+  .sidebar{width:208px;flex:none;background:var(--sidebar);border-right:1px solid var(--line);
+    display:flex;flex-direction:column;padding:0 12px 12px}
+  .brand{height:56px;display:flex;align-items:center;gap:10px;padding:0 8px;flex:none}
+  .brand .logo{width:26px;height:26px;flex:none;display:grid;place-items:center}
+  .brand .name{font-size:16px;font-weight:700;letter-spacing:.2px;color:var(--txt)}
+  .nav{display:flex;flex-direction:column;gap:4px;flex:1;min-height:0}
+  .nav-item{height:40px;border-radius:10px;display:flex;align-items:center;gap:10px;
+    padding:0 12px;color:var(--txt2);font-size:14px;cursor:default;user-select:none;
+    transition:background-color 120ms ease-out}
+  .nav-item svg{width:18px;height:18px;flex:none;color:var(--txt3)}
+  .nav-item:hover{background:var(--hover)}
+  .nav-item.active{background:var(--primary-soft);color:var(--primary-text);font-weight:600}
+  .nav-item.active svg{color:var(--primary-text)}
+  .nav-spacer{flex:1}
+  .nav-bottom{display:flex;flex-direction:column;gap:4px;padding-top:8px}
+
+  /* ---------- 主区 ---------- */
+  .main{flex:1;min-width:0;display:flex;flex-direction:column;padding:20px;gap:8px}
+  .page-head{height:40px;flex:none;display:flex;align-items:center;gap:12px}
+  .page-title{margin:0;font-size:24px;line-height:24px;font-weight:600;color:var(--txt);flex:1;min-width:0;white-space:nowrap}
+  .actions{display:flex;align-items:center;gap:8px;flex:none}
+  .search{width:220px;height:40px;border:1px solid var(--line);border-radius:10px;background:var(--surface);
+    display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--txt3);font-size:14px}
+  .search svg{width:16px;height:16px;flex:none}
+  .total{font-size:12px;line-height:40px;color:var(--txt3);white-space:nowrap}
+  .overdue-pill{height:28px;border:0;border-radius:999px;padding:0 10px;background:var(--primary-soft);
+    color:var(--primary-text);font-size:12px;font-weight:600;white-space:nowrap;cursor:default}
+  .overdue-pill[hidden]{display:none}
+  .btn{height:40px;border:0;border-radius:10px;padding:0 16px;font:inherit;font-size:14px;font-weight:600;
+    background:var(--primary);color:#FFFFFF;cursor:pointer;white-space:nowrap;
+    transition:background-color 120ms ease-out,transform 90ms cubic-bezier(.2,.8,.2,1)}
+  .btn:hover{background:var(--primary-hover)}
+  .btn:active{background:var(--primary-pressed);transform:scale(.96)}
+
+  /* demo 页内规则说明（非正式 UI）：触发口径 + 窄列例外 */
+  .rules{height:22px;flex:none;display:flex;align-items:center;gap:8px;font-size:12px;line-height:18px;
+    color:var(--txt3);min-width:0;white-space:nowrap}
+  .rules .tag{height:18px;line-height:18px;padding:0 7px;border-radius:999px;background:var(--primary-soft);
+    color:var(--primary-text);font-weight:600;flex:none}
+  .rules .rtext{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .rules .pbtn{height:22px;flex:none;margin-left:auto}
+
+  /* ---------- 四列看板 ---------- */
+  .board{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+  /* 窄列示例：模拟归档列展开约 220px 的形态 */
+  .board.narrow-demo{grid-template-columns:repeat(3,minmax(0,1fr)) 220px}
+  .column{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;
+    background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:12px}
+  .col-head{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;min-width:0}
+  .dot{width:8px;height:8px;border-radius:4px;flex:none}
+  .col-title{font-size:16px;line-height:20px;font-weight:600;color:var(--txt);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .mode{margin-left:auto;flex:none;height:18px;line-height:16px;padding:0 8px;border-radius:999px;
+    font-size:11px;background:var(--hover);color:var(--txt3);border:1px solid var(--line);white-space:nowrap}
+  .mode.on{background:var(--primary-soft);color:var(--primary-text);border-color:transparent;font-weight:600}
+  .mode.narrow{background:#FDEBCF;color:var(--warning-text);border-color:transparent;font-weight:600}
+  .chev{flex:none;width:32px;height:32px;margin-right:-6px;border:0;border-radius:6px;background:transparent;
+    color:var(--primary);cursor:default;display:grid;place-items:center}
+  .chev:hover{background:var(--primary-soft)}
+  .chev svg{width:12px;height:12px;transform:rotate(180deg)}
+
+  .scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 16px;
+    scrollbar-gutter:auto}
+  .scroll::-webkit-scrollbar{width:6px}
+  .scroll::-webkit-scrollbar-thumb{background:rgba(107,109,128,.35);border-radius:3px}
+  .scroll::-webkit-scrollbar-track{background:transparent}
+
+  .cards{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+  /* 双列：卡片宽 = (列内容宽 − 8px 列间距) / 2 */
+  .column.two .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+  .empty{grid-column:1/-1;height:72px;display:flex;align-items:center;justify-content:center;
+    color:var(--txt3);font-size:13px}
+
+  /* ---------- 卡片（定高 84 / 圆角 10 / 36px 标题区 + 22px chip 行） ---------- */
+  .card{position:relative;height:84px;min-width:0;border-radius:10px;border:1px solid var(--line);
+    background:var(--surface);box-shadow:0 1px 3px rgba(15,31,24,.06);
+    padding:10px 12px;display:flex;flex-direction:column;justify-content:center;gap:6px;overflow:hidden;
+    transition:box-shadow 140ms ease-out,transform 90ms cubic-bezier(.2,.8,.2,1)}
+  .card:hover{box-shadow:0 4px 12px rgba(15,31,24,.10)}
+  .card:active{transform:scale(.985)}
+  .card.p-high{background:var(--tint-high)}
+  .card.p-med{background:var(--tint-med)}
+  .card.p-low{background:var(--tint-low)}
+  .card.overdue{border-color:var(--error)}
+
+  /* 标题：换行最多 2 行，超出直接截取、无省略号（max-height 2×行高 + overflow:hidden；
+     -webkit-line-clamp 在 Chromium 会强制画块省略号「…」，text-overflow:clip 压不掉，故不用） */
+  .card-title{font-size:14px;line-height:18px;font-weight:600;color:var(--txt);text-align:left;
+    overflow:hidden;text-overflow:clip;max-height:36px;word-break:break-all}
+  .card.done .card-title{opacity:.78;padding-right:18px}
+  .card.archive .card-title{color:var(--txt2)}
+  .card.overdue .card-title{color:var(--error-text)}
+
+  .card-meta{height:22px;flex:none;display:flex;align-items:center;gap:4px;overflow:hidden;white-space:nowrap}
+  .chip{height:22px;line-height:22px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:500;
+    background:var(--hover);color:var(--txt2);flex:none}
+  .chip.prio-high{background:#FCE3E3;color:var(--error-text);font-weight:600}
+  .chip.prio-med{background:#FDEBCF;color:var(--warning-text);font-weight:600}
+  .chip.prio-low{background:#D7F2E8;color:var(--success-text);font-weight:600}
+  .chip.due-over{background:#FCE3E3;color:var(--error-text)}
+  .chip.due-today{background:#FDEBCF;color:var(--warning-text)}
+  .chip.due{background:var(--hover);color:var(--txt3)}
+  .done-badge{position:absolute;right:12px;top:10px;width:14px;height:18px;line-height:18px;
+    text-align:center;font-size:14px;font-weight:700;color:var(--success)}
+
+  /* ---------- demo 控制条（浮在页头中部空白区，非正式 UI） ---------- */
+  .ctrl{position:absolute;left:50%;top:20px;transform:translateX(-50%);height:40px;z-index:20;
+    display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:999px;
+    background:rgba(255,255,255,.94);border:1px solid var(--line);
+    box-shadow:0 2px 10px rgba(15,31,24,.10);font-size:12px;color:var(--txt2);white-space:nowrap}
+  .ctrl .tag{height:22px;line-height:22px;padding:0 8px;border-radius:999px;background:var(--primary-soft);
+    color:var(--primary-text);font-weight:600}
+  .ctrl label{display:flex;align-items:center;gap:5px;color:var(--txt2)}
+  .ctrl input[type=range]{width:60px;accent-color:var(--primary);margin:0}
+  .ctrl b{width:18px;text-align:right;color:var(--txt);font-weight:600;font-variant-numeric:tabular-nums}
+  .ctrl .sep{width:1px;height:20px;background:var(--line)}
+  .pbtn{height:26px;border:1px solid var(--line);border-radius:999px;padding:0 10px;background:var(--surface);
+    color:var(--txt2);font:inherit;font-size:12px;cursor:pointer;
+    transition:background-color 120ms ease-out,color 120ms ease-out,border-color 120ms ease-out,transform 90ms cubic-bezier(.2,.8,.2,1)}
+  .pbtn:hover{background:var(--hover)}
+  .pbtn:active{transform:scale(.94)}
+  .pbtn.on{background:var(--primary-soft);border-color:transparent;color:var(--primary-text);font-weight:600}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="logo">
+          <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
+            <rect width="26" height="26" rx="7" fill="#07C160"/>
+            <rect x="7" y="7" width="12" height="12" rx="2.5" fill="#FFFFFF"/>
+            <rect x="9.5" y="9.5" width="2.2" height="7" rx="1" fill="#07C160"/>
+            <rect x="13.2" y="12" width="3.6" height="1.6" rx=".8" fill="#07C160"/>
+          </svg>
+        </span>
+        <span class="name">DevDesk</span>
+      </div>
+      <nav class="nav">
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>首页</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>笔记</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 7.2v9.6"/><path d="M18 11.2c0 4-6 2.6-12 5.6"/></svg>变更管理</div>
+        <div class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.2l2.4 2.4 4.8-5"/></svg>待办</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>定时</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Claude</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>动态壁纸</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M7 8h10v4a5 5 0 01-10 0z"/><path d="M12 17v4"/></svg>MCP</div>
+        <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l4 3-4 3"/><path d="M13 15h4"/></svg>终端</div>
+        <div class="nav-spacer"></div>
+        <div class="nav-bottom">
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.9 2.9l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.9-2.9l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.9-2.9l.1.1a1.7 1.7 0 001.9.3h.1a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5h.1a1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.9 2.9l-.1.1a1.7 1.7 0 00-.3 1.9v.1a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>设置</div>
+          <div class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".8" fill="currentColor"/></svg>关于</div>
+        </div>
+      </nav>
+    </aside>
+
+    <main class="main">
+      <header class="page-head">
+        <h1 class="page-title">Todo 看板</h1>
+        <div class="actions">
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            搜索
+          </div>
+          <button class="overdue-pill" id="overduePill" hidden>逾期 0</button>
+          <span class="total" id="totalText">共 0 项任务</span>
+          <button class="btn" id="addBtn" title="给「待办」添加一张卡片">新建任务</button>
+        </div>
+      </header>
+      <div class="rules">
+        <span class="tag">规则</span>
+        <span class="rtext">触发：单列估算高 = 卡数×84 + (卡数−1)×8 &gt; 列可视高 → 该列锁双列（纯函数，与当前单/双列无关，逐列独立）｜窄列例外：列内容宽 &lt; 2×130 = 260px 保持单列（归档展开约 220px 仅单列）——门槛值待拍板</span>
+        <button class="pbtn" id="narrowBtn" title="切换窄列示例：已归档列 220px + 11 张卡，演示窄列例外">窄列示例</button>
+      </div>
+      <div class="board" id="board"></div>
+    </main>
+
+    <div class="ctrl">
+      <span class="tag">演示控制</span>
+      <label>待办 <input type="range" min="0" max="30" value="12" data-col="0"><b id="n0">12</b></label>
+      <label>进行中 <input type="range" min="0" max="30" value="5" data-col="1"><b id="n1">5</b></label>
+      <label>已完成 <input type="range" min="0" max="30" value="4" data-col="2"><b id="n2">4</b></label>
+      <label>已归档 <input type="range" min="0" max="30" value="2" data-col="3"><b id="n3">2</b></label>
+      <span class="sep"></span>
+      <button class="pbtn" data-preset="4,3,2,1">单列态</button>
+      <button class="pbtn on" data-preset="12,5,4,2">混合态</button>
+      <button class="pbtn" data-preset="14,12,12,11">双列态</button>
+      <button class="pbtn" data-preset="0,0,0,0">清空</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var CARD_H = 84, GAP = 8, MAX_N = 30, APP_W = 1920, APP_H = 1080;
+  var CARD_INSET = 16;                     // 列内左右内边距
+  var CARD_MIN_W = 130;                    // 双列时单卡最小内容宽（建议门槛，待用户拍板）
+  var TWO_COL_MIN_CONTENT_W = 2 * CARD_MIN_W; // 列内容宽 < 260px 保持单列
+
+  // 默认列名/色点取 schema.h 种子（待办色点旧橙 #D97757 已废弃，demo 用主题绿替代）；标题前两条故意超长。
+  var COLUMNS = [
+    { title:'待办', dot:'#07C160', overdueOk:true, titles:[
+      '完成 Todo 看板双列布局与超长标题两行截断的交互细节设计，覆盖混合态与最小窗口适配验证',
+      '整理 need#12 验收清单并补充超长中文标题在 50% 窄卡片下的可读性与截断对照用例',
+      '修复登录态过期后的重定向循环',
+      '评审 1080P 看板信息密度',
+      '补充 MCP 工具调用日志采样',
+      '对接内部 GitLab 合并请求状态同步',
+      '优化 SQLite FTS5 索引重建耗时',
+      '核对绿色主题收敛后的对比度取值'
+    ]},
+    { title:'进行中', dot:'#C29243', overdueOk:true, titles:[
+      '实现卡片双列触发判定：按单列自然高度是否超出可视高度逐列独立判断，避免来回抖动',
+      '接入 Todo 列滚动位置记忆与窗口缩放后的卡片重排，并核对覆盖式滚动条不占内容宽',
+      '重构看板拖拽命中换算',
+      '走查归档列折叠动画',
+      '补单测覆盖空列与单卡边界'
+    ]},
+    { title:'已完成', dot:'#788C5D', done:true, titles:[
+      '废弃旧橙配色并收敛到绿色体系',
+      '补齐 MCP 页任务区只读状态工具',
+      '修复 Windows 高 DPI 卡片文字裁切',
+      '归档列折叠窄条对齐'
+    ]},
+    { title:'已归档', dot:'#9A948A', archive:true, titles:[
+      '清理旧版对话窗口设计稿',
+      '统一安装包图标与启动页版本号'
+    ]}
+  ];
+
+  var counts = [12, 5, 4, 2];
+  var board = document.getElementById('board');
+  var cols = [];
+  var queryCounts = false, queryNarrow = false;
+
+  // URL 直达截图态：?counts=12,5,4,2 / ?narrow=1
+  try {
+    var params = new URLSearchParams(location.search);
+    var q = params.get('counts');
+    queryNarrow = params.get('narrow') === '1';
+    if (q) {
+      queryCounts = true;
+      var arr = q.split(',').map(function(s){ return parseInt(s, 10); });
+      for (var i = 0; i < 4; i++) {
+        if (!isNaN(arr[i])) counts[i] = Math.max(0, Math.min(MAX_N, arr[i]));
+      }
+    }
+  } catch (e) {}
+
+  COLUMNS.forEach(function(def, ci){
+    var col = document.createElement('section');
+    col.className = 'column';
+    col.dataset.col = String(ci);
+    var chev = def.archive
+      ? '<button class="chev" title="收起归档"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>'
+      : '';
+    col.innerHTML =
+      '<div class="col-head">' +
+        '<span class="dot" style="background:' + def.dot + '"></span>' +
+        '<span class="col-title"></span>' +
+        '<span class="mode" title="演示状态标记">单列</span>' + chev +
+      '</div>' +
+      '<div class="scroll"><div class="cards"></div></div>';
+    board.appendChild(col);
+    cols.push(col);
+  });
+
+  function makeCard(ci, idx){
+    var def = COLUMNS[ci];
+    var card = document.createElement('div');
+    var prio = ['high','med','low','none'][idx % 4];
+    var cardCls = 'card';
+    var overlay = [];
+    if (prio !== 'none') cardCls += ' p-' + prio;
+    if (def.archive) cardCls += ' archive';
+    if (def.done) cardCls += ' done';
+
+    var overdue = false;
+    if (def.overdueOk && idx % 5 === 0) { overdue = true; cardCls += ' overdue'; }
+
+    card.className = cardCls;
+
+    var title = def.titles[idx % def.titles.length];
+    if (idx >= def.titles.length) {
+      title += '（补充 ' + (Math.floor(idx / def.titles.length) + 1) + '）';
+    }
+
+    var tEl = document.createElement('div');
+    tEl.className = 'card-title';
+    tEl.textContent = title;
+    card.appendChild(tEl);
+
+    var meta = document.createElement('div');
+    meta.className = 'card-meta';
+    var prioText = { high:'高', med:'中', low:'低' }[prio];
+    if (prioText) {
+      var p = document.createElement('span');
+      p.className = 'chip prio-' + prio;
+      p.textContent = prioText;
+      meta.appendChild(p);
+    }
+    if (!def.archive && !def.done) {
+      var d = document.createElement('span');
+      if (overdue) {
+        d.className = 'chip due-over';
+        d.textContent = '逾期 ' + (1 + idx % 3) + ' 天';
+      } else if (idx % 5 === 2) {
+        d.className = 'chip due-today';
+        d.textContent = '今天到期';
+      } else {
+        d.className = 'chip due';
+        d.textContent = '12-' + (24 + idx % 5);
+      }
+      meta.appendChild(d);
+    }
+    if (idx % 3 !== 2) {
+      var tag = document.createElement('span');
+      tag.className = 'chip';
+      tag.textContent = '#' + ['设计','前端','测试','文档','重构'][idx % 5];
+      meta.appendChild(tag);
+    }
+    card.appendChild(meta);
+
+    if (def.done) {
+      var badge = document.createElement('span');
+      badge.className = 'done-badge';
+      badge.textContent = '\u2713';
+      card.appendChild(badge);
+    }
+    return card;
+  }
+
+  var PRESETS = [
+    [4,3,2,1],
+    [12,5,4,2],
+    [14,12,12,11],
+    [0,0,0,0]
+  ];
+
+  function renderColumn(ci){
+    var def = COLUMNS[ci];
+    var col = cols[ci];
+    var n = counts[ci];
+    var cardsEl = col.querySelector('.cards');
+    cardsEl.innerHTML = '';
+    if (n === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = def.archive ? '暂无归档' : '暂无任务';
+      cardsEl.appendChild(empty);
+    } else {
+      for (var i = 0; i < n; i++) cardsEl.appendChild(makeCard(ci, i));
+    }
+
+    var scroll = col.querySelector('.scroll');
+    // 触发口径（纯函数）：只按 100% 单列估算内容高 = n×84 + (n−1)×8 与列可视高度比较，
+    // 与当前处于单列还是双列无关，逐列独立。禁止用渲染后 scrollHeight 反馈判定——
+    // 切双列后内容高减半→滚动条消失→切回单列→再溢出，会无限振荡。
+    var viewportH = scroll.clientHeight;
+    var contentW = scroll.clientWidth - 2 * CARD_INSET;
+    var singleNeed = n > 0 ? n * CARD_H + (n - 1) * GAP : 0;
+    var overflow = n > 0 && singleNeed > viewportH;
+    var wideEnough = contentW >= TWO_COL_MIN_CONTENT_W; // 窄列例外：放不下两张卡就保持单列
+    var two = overflow && wideEnough;
+    col.classList.toggle('two', two);
+    col.dataset.mode = two ? 'two' : (overflow && !wideEnough ? 'narrow' : 'single');
+    col.dataset.singleNeed = String(singleNeed);
+    col.dataset.contentW = String(contentW);
+
+    // 列头计数与逾期数（沿用应用列头格式：标题 (N) · 逾期 K）
+    var overdueCount = def.overdueOk ? cardsEl.querySelectorAll('.card.overdue').length : 0;
+    col.querySelector('.col-title').textContent =
+      def.title + ' (' + n + ')' + (overdueCount > 0 ? ' · 逾期 ' + overdueCount : '');
+
+    var modeEl = col.querySelector('.mode');
+    modeEl.textContent = two ? '双列' : (overflow && !wideEnough ? '窄列' : '单列');
+    modeEl.classList.toggle('on', two);
+    modeEl.classList.toggle('narrow', overflow && !wideEnough);
+    modeEl.title = two
+      ? '单列估算高 ' + singleNeed + 'px > 列可视高 ' + viewportH + 'px，内容宽 ' + contentW + 'px ≥ 260px → 双列'
+      : (overflow && !wideEnough
+          ? '单列估算高 ' + singleNeed + 'px > 列可视高 ' + viewportH + 'px，但内容宽 ' + contentW + 'px < 260px → 保持单列（窄列例外）'
+          : '单列估算高 ' + singleNeed + 'px ≤ 列可视高 ' + viewportH + 'px → 单列');
+
+    // 当前渲染是否仍有溢出（双列卡再多也会出现滚动条）
+    col.dataset.overflow = scroll.scrollHeight > scroll.clientHeight + 1 ? '1' : '0';
+  }
+
+  function updateHeader(){
+    var total = 0, overdue = 0;
+    for (var ci = 0; ci < 4; ci++) {
+      total += counts[ci];
+      if (COLUMNS[ci].overdueOk) {
+        overdue += cols[ci].querySelectorAll('.card.overdue').length;
+      }
+    }
+    document.getElementById('totalText').textContent = '共 ' + total + ' 项任务';
+    var pill = document.getElementById('overduePill');
+    pill.hidden = overdue === 0;
+    pill.textContent = '逾期 ' + overdue;
+  }
+
+  function syncControls(){
+    for (var ci = 0; ci < 4; ci++) {
+      var input = document.querySelector('.ctrl input[data-col="' + ci + '"]');
+      input.value = String(counts[ci]);
+      document.getElementById('n' + ci).textContent = String(counts[ci]);
+    }
+    var mark = function(key, val){
+      document.querySelector('.pbtn[data-preset="' + key + '"]').classList.toggle('on', val);
+    };
+    PRESETS.forEach(function(p){ mark(p.join(','), p.every(function(v, i){ return v === counts[i]; })); });
+  }
+
+  function renderAll(){
+    for (var ci = 0; ci < 4; ci++) renderColumn(ci);
+    updateHeader();
+    syncControls();
+  }
+
+  // 控制条交互
+  document.querySelectorAll('.ctrl input[type=range]').forEach(function(input){
+    input.addEventListener('input', function(){
+      var ci = parseInt(input.dataset.col, 10);
+      counts[ci] = Math.max(0, Math.min(MAX_N, parseInt(input.value, 10) || 0));
+      document.getElementById('n' + ci).textContent = String(counts[ci]);
+      renderColumn(ci);
+      updateHeader();
+      syncControls();
+    });
+  });
+  var narrowBtn = document.getElementById('narrowBtn');
+  function setNarrowDemo(on){
+    narrowBtn.classList.toggle('on', on);
+    narrowBtn.textContent = on ? '退出窄列示例' : '窄列示例';
+    board.classList.toggle('narrow-demo', on);
+  }
+  narrowBtn.addEventListener('click', function(){
+    var on = !board.classList.contains('narrow-demo');
+    setNarrowDemo(on);
+    counts = on ? [12,5,4,11] : [12,5,4,2];
+    renderAll();
+  });
+
+  document.querySelectorAll('.pbtn[data-preset]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      setNarrowDemo(false);
+      counts = btn.dataset.preset.split(',').map(function(s){ return parseInt(s, 10); });
+      renderAll();
+    });
+  });
+  document.getElementById('addBtn').addEventListener('click', function(){
+    counts[0] = Math.min(MAX_N, counts[0] + 1);
+    renderColumn(0);
+    updateHeader();
+    syncControls();
+  });
+
+  // 1080P 画布等比缩放：小窗不破版
+  function fit(){
+    var app = document.getElementById('app');
+    var scale = Math.min(window.innerWidth / APP_W, window.innerHeight / APP_H);
+    app.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
+  }
+  window.addEventListener('resize', fit);
+
+  fit();
+  if (queryNarrow) {
+    if (!queryCounts) counts = [12, 5, 4, 11];
+    setNarrowDemo(true);
+  }
+  renderAll();
+})();
+</script>
+</body>
+</html>

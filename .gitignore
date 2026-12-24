@@ -86,6 +86,7 @@ tools/.pool-mcp-venv/
 docs/pool/pool.db
 docs/pool/pool.db-journal
 docs/pool/pool.db-wal
+docs/pool/backups/
 
 # 台账生成物出 git（2026-11-05 老板令：台账永远使用本地的；报告由池 MCP 每次写操作重生成）
 docs/pool/pool-report.html
