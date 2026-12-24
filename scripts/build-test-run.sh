@@ -560,10 +560,6 @@ else
   echo "✅ 构建成功"
 fi
 
-# embedding 随包资产解包（need:202 交付链）：构建目录 assets 就位（stamp 幂等；
-# 缺 7z 只告警不阻断——运行时 HF 下载/数据根兜底仍在）
-bash "$(cd "$(dirname "$0")" && pwd)/unpack-memory-assets.sh" "$BUILD_DIR" || true
-
 # 装机提速（debt193）：Windows Debug 构建成功后一次性产出 strip 副本，install-win-debug.sh
 # 优先拷它（装机 ~5min → 秒级）。build/DevDesk.exe 原样不动（构建产物语义与缓存不变）；
 # 发布形态守卫只扫 DevDesk.exe / *.dll / conpty 白名单，副本与其 .sha256 不入扫描面。
@@ -1148,8 +1144,8 @@ if [ "$RUN_TEST" = "1" ]; then
       #     （wallpaper_desktop/image_rotation/rotation/yield 的非 Windows 门 +
       #     wallpaper_probe 的 platform::wallpaper::supported() 门）。
       #   B 小屏/驱动/控制台家族（精确名）：b1_material_probe / home_probes（bug123/183
-      #     采样几何钉死 1000 逻辑高，装不下的屏按 77 诚实跳过）、memory_install_probe
-      #     （bug233：归 QA 显式子命令驱动，argless 即退 77）、terminal_conpty_win_probe /
+      #     采样几何钉死 1000 逻辑高，装不下的屏按 77 诚实跳过）、
+      #     terminal_conpty_win_probe /
       #     ui_driver_terminal-input（need#214：无控制台宿主下 ConPTY 回显链不可验，真
       #     控制台实测全绿）。
       #   C 实弹未准备家族（精确名）：claude_proxy_e2e_probe——ctest 注册形态带 --db 指
@@ -1167,7 +1163,7 @@ if [ "$RUN_TEST" = "1" ]; then
           claude_proxy_e2e_probe)
             "$BUILD_DIR/tests/claude_proxy_e2e_probe$EXE_SUFFIX" \
               --db "$BUILD_DIR_ABS/claude_proxy_e2e_livefire.db" >/dev/null 2>&1 || _prc=$? ;;
-          b1_material_probe|home_probes|memory_install_probe|terminal_conpty_win_probe)
+          b1_material_probe|home_probes|terminal_conpty_win_probe)
             "$BUILD_DIR/tests/$_pname$EXE_SUFFIX" >/dev/null 2>&1 || _prc=$? ;;
           ui_driver_terminal-input)
             # ui_driver_ 前缀家族成员是 ctest 场景名而非可执行名（可执行恒为
@@ -1193,7 +1189,7 @@ PROBESKIPS
       elif [ -z "${PROBE_UNCLASSIFIED_SKIPS}" ] && [ -z "${PROBE_VERIFY_FAILED}" ] && [ -n "$PROBE_SKIPPED_NAMES" ]; then
         echo "⚠️  UI probe 部分跳过（${PROBE_SKIPPED}/${PROBE_TOTAL}），跳过项逐个归属已知家族且复跑均验 rc=77——设计内跳过，不判红"
         echo "   （wallpaper_*：macOS 无壁纸宿主能力的能力门控；b1_material_probe/home_probes：屏装不下 1000 逻辑高采样窗；"
-        echo "     memory_install_probe：归 QA 显式子命令驱动，argless 即退 77；terminal_conpty_win_probe/ui_driver_terminal-input："
+        echo "     terminal_conpty_win_probe/ui_driver_terminal-input："
         echo "     无控制台宿主下 ConPTY 回显链不可验；claude_proxy_e2e_probe：实弹 DB 快照未准备（--db 副本缺失））"
         echo "${PROBE_SKIPPED_NAMES}" | sed 's/^/  · /'
       elif [ -n "${PROBE_UNCLASSIFIED_SKIPS}" ]; then

@@ -161,26 +161,6 @@ else
   echo "⚠️ 打包机未装 llama-server，跳过随包（装机后走 brew/PATH 定位序）"
 fi
 
-# embedding 模型随包（need:241 / debt226）：模型 pkg 定位序 = exe 旁 assets/models（
-# llama_host.cpp locateEmbedModelBetween 序 1，先于数据根与 HF 下载）。随包后首次装机的
-# 记忆模块无需联网下载 26MB 模型；下载链仍保留为最后兜底（老板明确不让动）。
-# 源 = 仓内 assets/models/<gguf>（.gitignore:124 已白名单，随 assets 分发）。
-# 与 Windows 侧 unpack-memory-assets.sh --required 同口径：打包链缺模型即中止——
-# 静默产出无模型的 .app，用户机上记忆模块必走网络下载，比打不了包严重。
-EMBED_MODEL_NAME="bge-small-zh-v1.5-q8_0.gguf"
-EMBED_MODEL_SRC="$PROJECT_DIR/assets/models/$EMBED_MODEL_NAME"
-if [ ! -f "$EMBED_MODEL_SRC" ]; then
-  echo "❌ 缺随包 embedding 模型：$EMBED_MODEL_SRC" >&2
-  echo "   获取：curl -L -o '$EMBED_MODEL_SRC' \\" >&2
-  echo "     https://huggingface.co/CompendiumLabs/bge-small-zh-v1.5-gguf/resolve/main/$EMBED_MODEL_NAME" >&2
-  echo "   （或从仓内 assets/memory-embedding.7z 抽出同路径文件）" >&2
-  exit 1
-fi
-mkdir -p "$MACOS_DIR/assets/models"
-cp -f "$EMBED_MODEL_SRC" "$MACOS_DIR/assets/models/$EMBED_MODEL_NAME"
-# bash 3.2 把紧跟变量的 UTF-8 全角标点首字节并进变量名（实测输出乱码），必须用 ${}
-echo "✅ embedding 模型随包就位（Contents/MacOS/assets/models/${EMBED_MODEL_NAME}，$(wc -c < "$MACOS_DIR/assets/models/$EMBED_MODEL_NAME" | tr -d ' ') 字节）"
-
 # 主二进制非系统依赖随包（bug #239，发布阻断）：mac 侧 OpenSSL 走 Homebrew 动态库
 # （与 Windows 的 DEVDESK_STATIC 静态链不同），未收编时主二进制硬链
 # /opt/homebrew/opt/openssl@3/lib/libssl.3.dylib —— 用户机没装 Homebrew openssl@3
