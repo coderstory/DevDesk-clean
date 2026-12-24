@@ -30,8 +30,8 @@ constexpr float kCardHeight = 84.0f;
 constexpr float kCardGap = 8.0f;
 constexpr float kColumnHeaderHeight = 56.0f;
 
-// 自适应双列：可用宽 < 2 张最小卡 + 卡间距 → 双列卡宽 < 130 → 保持单列
-constexpr float kTwoColumnMinCardW = 130.0f;
+// 自适应双列：可用宽 < 2 张最小卡 + 卡间距 → 双列卡宽 < 120 → 保持单列
+constexpr float kTwoColumnMinCardW = 120.0f;
 constexpr float kTwoColumnMinContentW = 2.0f * kTwoColumnMinCardW + kCardGap;
 // 卡片标题最多显示两行，超出整行丢弃（硬截断、无省略号）
 constexpr int kCardTitleMaxLines = 2;
@@ -174,7 +174,7 @@ inline float columnContentHeight(size_t taskCount, bool twoColumn = false) {
 
 // 双列触发判据（纯函数）：按 100% 单列估算内容高 > 列可视高 → 该列双列；逐列独立沿用
 // columnContentHeight/实际卡高常量。只吃入参不看当前单/双列态——禁 scrollHeight>clientHeight
-// 实时反馈（双列内容高减半→不溢→回单列→再溢→振荡）。可用宽 < 2×130 + 间距（268）保持单列。
+// 实时反馈（双列内容高减半→不溢→回单列→再溢→振荡）。可用宽 < 2×120 + 间距（248）保持单列。
 inline bool columnWantsTwoColumn(size_t taskCount, float viewportH, float contentWidth) {
     if (taskCount == 0 || !(viewportH > 0.0f)) return false;
     if (contentCardWidth(contentWidth) < kTwoColumnMinContentW) return false;

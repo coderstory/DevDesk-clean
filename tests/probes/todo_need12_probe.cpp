@@ -6,7 +6,7 @@
 //   N3: 标题最多 2 行：长标题元素高 = 2×lineH（36）、wrap + maxLines=2 + Clip（无省略号）；
 //       对照不限行的同一文本测量高 ≥3 行（证明截断真的生效）
 //
-// 运行：todo_need12_probe [--size WxH]（列可用宽不足 268 时自动抬宽到 1400 保底）
+// 运行：todo_need12_probe [--size WxH]（列可用宽不足 248 时自动抬宽到 1400 保底）
 #include "probes/probe_harness.h"
 #include <eui/detail/dsl_app_impl.h>
 #include "test_support.h"
@@ -48,7 +48,7 @@ const char* kLongTitle =
 
 int main(int argc, char* argv[]) {
     const auto args = probe::parseProbeArgs(argc, argv);
-    // 列可用宽 ≥ 268（2×130+gap）是双列前提：按 1400 逻辑宽保底（更小窗口普通列会落进窄列例外）
+    // 列可用宽 ≥ 248（2×120+gap）是双列前提：按 1400 逻辑宽保底（更小窗口普通列会落进窄列例外）
     const int winW = std::max(args.windowW, 1400);
     const int winH = args.windowH;
 
@@ -144,7 +144,7 @@ int main(int argc, char* argv[]) {
         const float colW = col0Bg->frame.width;
         const float expW = cardWidthFor(colW, true);
         if (colW - 2.0f * kColumnContentInset < kTwoColumnMinContentW) {
-            fail("窗口宽不足：列0 可用宽 < 268（探针前提不满足）");
+            fail("窗口宽不足：列0 可用宽 < 248（探针前提不满足）");
         } else if (!nearlyEq(card0->frame.width, expW) || !nearlyEq(card1->frame.width, expW)) {
             fail("双列卡宽 != (列宽−32−8)/2：card0=" +
                  std::to_string(card0->frame.width) + " card1=" +

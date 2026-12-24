@@ -1997,7 +1997,7 @@ REGISTER_TEST(todo_ui_column_scroll_geometry,
     TestEnv env;
     DOCTEST_REQUIRE(env.ready);
     // 固定四列：不经 service 造自定义第 5 列；27 张卡落种子「待办」列（col.0）。
-    // need#12 双列：列可用宽 ≥ 268 且单列溢出 → 双列 14 行，内容高 14×92−8 = 1280，
+    // need#12 双列：列可用宽 ≥ 248 且单列溢出 → 双列 14 行，内容高 14×92−8 = 1280，
     // 可滚约 424px，足够把首卡滚出 3 行虚拟缓冲（276px）验换批。
     auto cols = env.svc->listColumns();
     DOCTEST_REQUIRE(cols.isOk());
@@ -6790,11 +6790,11 @@ REGISTER_TEST(todo_ui_overdue_chip_scales_with_font,
 
 // ---- 列自适应双列 + 卡片标题两行硬截断 ----
 
-// 触发判据边界：恰好不溢出/恰好溢出、空列、窄列门槛 268 两侧、高/矮列可视高单↔双切换
+// 触发判据边界：恰好不溢出/恰好溢出、空列、窄列门槛 248 两侧、高/矮列可视高单↔双切换
 REGISTER_TEST(todo_ui_need12_two_column_trigger,
               "todo_ui: need#12 双列触发判据（溢出边界/空列/窄列门槛/动态列视口）", {
     using namespace module::todo::ui;
-    const float wide = 400.0f;   // 内容宽 400 → 可用宽 368 ≥ 268
+    const float wide = 400.0f;   // 内容宽 400 → 可用宽 368 ≥ 248
     const size_t n = 8;
     const float singleNeed = columnContentHeight(n);   // 8×84 + 7×8 = 728
     DOCTEST_CHECK(floatEq(singleNeed, 728.0f));
@@ -6807,13 +6807,13 @@ REGISTER_TEST(todo_ui_need12_two_column_trigger,
     DOCTEST_CHECK(!columnWantsTwoColumn(n, singleNeed, wide));
     DOCTEST_CHECK(columnWantsTwoColumn(n, singleNeed - 1.0f, wide));
 
-    // 窄列门槛 268 = 2×130 + gap（可用宽 = 内容宽 − 32）：=268 可双列（卡宽恰 130），<268 保持单列
-    DOCTEST_CHECK(floatEq(contentCardWidth(300.0f), kTwoColumnMinContentW));
-    DOCTEST_CHECK(floatEq(cardWidthFor(300.0f, true), kTwoColumnMinCardW));
-    DOCTEST_CHECK(columnWantsTwoColumn(n, singleNeed - 1.0f, 300.0f));
-    DOCTEST_CHECK(!columnWantsTwoColumn(n, singleNeed - 1.0f, 299.9f));
+    // 窄列门槛 248 = 2×120 + gap（可用宽 = 内容宽 − 32）：=248 可双列（卡宽恰 120），<248 保持单列
+    DOCTEST_CHECK(floatEq(contentCardWidth(280.0f), kTwoColumnMinContentW));
+    DOCTEST_CHECK(floatEq(cardWidthFor(280.0f, true), kTwoColumnMinCardW));
+    DOCTEST_CHECK(columnWantsTwoColumn(n, singleNeed - 1.0f, 280.0f));
+    DOCTEST_CHECK(!columnWantsTwoColumn(n, singleNeed - 1.0f, 279.9f));
     // 窄列即便严重溢出也不进双列（窄列例外）
-    DOCTEST_CHECK(!columnWantsTwoColumn(30, 100.0f, 299.9f));
+    DOCTEST_CHECK(!columnWantsTwoColumn(30, 100.0f, 279.9f));
 
     // 固定卡片数、两种列可视高（窗体高度派生）：高窗单列、矮窗双列
     DOCTEST_CHECK(!columnWantsTwoColumn(n, 800.0f, wide));   // 高窗
@@ -6826,6 +6826,23 @@ REGISTER_TEST(todo_ui_need12_two_column_trigger,
     // 退化列可视高 → 单列
     DOCTEST_CHECK(!columnWantsTwoColumn(n, 0.0f, wide));
     DOCTEST_CHECK(!columnWantsTwoColumn(n, -10.0f, wide));
+    return true;
+})
+
+// 用户真实场景（150% 屏 + 侧栏 200 口径）：普通列内容宽 296 → 可用宽 264。
+// 回退卡宽下限到旧值（门槛升回旧值）时：264 < 门槛 → columnWantsTwoColumn 与 availW > 门槛 断言必红。
+// 现行门槛 248 下必须双列、卡宽 128 ≥ 120。
+REGISTER_TEST(todo_ui_need12_two_column_150pct_screen,
+              "todo_ui: need#12 150% 屏普通列可用宽 264 → 双列卡宽 128", {
+    using namespace module::todo::ui;
+    const float contentW = 296.0f;
+    const float availW = contentCardWidth(contentW);
+    DOCTEST_CHECK(floatEq(availW, 264.0f));
+    const size_t n = 8;   // 单列估高 728 > 可视 600 → 溢出
+    DOCTEST_CHECK(availW > kTwoColumnMinContentW);
+    DOCTEST_CHECK(columnWantsTwoColumn(n, 600.0f, contentW));
+    DOCTEST_CHECK(floatEq(cardWidthFor(contentW, true), 128.0f));
+    DOCTEST_CHECK(cardWidthFor(contentW, true) >= kTwoColumnMinCardW);
     return true;
 })
 

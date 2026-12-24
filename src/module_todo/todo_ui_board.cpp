@@ -870,7 +870,7 @@ void drawColumnContent(eui::Ui& ui, const std::string& id, const Column& col,
                                                           : std::min(taskCount, kArchiveRenderLimit))
                                                    : (isArchive ? size_t(0) : taskCount);
                     // 双列判据（纯函数）：单列估算高 > 列可视高 → 本列双列；逐列独立。
-                    // 只吃入参、不看当前渲染态（scrollHeight 反馈会振荡），可用宽不足 268 保持单列
+                    // 只吃入参、不看当前渲染态（scrollHeight 反馈会振荡），可用宽不足 248 保持单列
                     const bool twoColumn =
                         columnWantsTwoColumn(renderLimit, viewportHeight, contentWidth);
                     // 卡槽几何（卡与占位条唯一来源）：单列 = 内容宽 − 双侧 inset；双列 = (可用宽 − 8)/2
