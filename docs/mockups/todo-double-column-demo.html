@@ -5,11 +5,13 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>need#12 Todo 卡片双列与标题两行截断 demo</title>
 <!-- demo 仅视觉校准，不是实现蓝图；纯 HTML/CSS/JS 自包含，无外部依赖。
-     主线：1080P（1920×1080 画布等比缩放），列内单列自然高度超出可视高度 → 该列切双列，
-     逐列独立判断；卡片标题最多 2 行，第 2 行末尾直接截断，无省略号。
-     截图态可用 URL 参数 counts=<待办>,<进行中>,<已完成>,<已归档> 直达（如 ?counts=14,12,12,11），
-     ?narrow=1 直达窄列例外示例（已归档 220px 宽 + 11 张卡，仍保持单列）。
-     触发判据为纯函数：单列估算高 > 列可视高 → 锁双列（与当前单/双列无关）；列内容宽 < 2×130px 保持单列。 -->
+     版本：2026-12-25（v2，沿用 need#12 存量文件名升版）。
+     主线：1080P（1920×1080 画布等比缩放，缩放仅作小窗预览，不是真实窗口自适应——真实窗口宽度行为见
+     docs/design/2026-12-25-todo双列自适应.md）。列内单列自然高度 > 可视高度 → 该列切双列，逐列独立；
+     可用宽 < 2×120 + 间距 8 = 248px 保持单列。卡片标题最多 2 行，第 2 行末尾直接截断，无省略号。
+     待办列前 4 张卡 = 标题四样本（短 / 恰好 2 行 / 超 2 行 / 极长），按双列卡宽（标题宽 158px）标定。
+     截图态 URL 参数：counts=<待办>,<进行中>,<已完成>,<已归档>；narrow=1 窄列示例（已归档 220px）；
+     annot=1 打开尺寸标注（含四样本实测行数）。例：?counts=14,12,12,11&annot=1 -->
 <style>
   :root{
     /* 取 src/core/theme.cpp 浅色 token */
@@ -21,8 +23,10 @@
     --line:#E5E7EB; --line-muted:#F3F4F6;
     --success:#10B981; --warning:#F59E0B; --error:#EF4444;
     --success-text:#157E4E; --warning-text:#B45309; --error-text:#B91C1C;
-    /* 卡片优先级 12% 浅染（白底混色）：高=error / 中=warning / 低=success，无档纯白 */
-    --tint-high:#FDEDED; --tint-med:#FEF3E2; --tint-low:#E2F7F0;
+    /* 卡片卡面浅染 = 白底混优先级色 12%（todo_ui_board.cpp kTodoTintAlpha=0.12；
+       need368 已删左侧 3px 色条，优先级只由卡面浅染承载）；逾期/今日到期 = 混 0.26（dueFaceColor） */
+    --tint-high:#FDE9E9; --tint-med:#FDF3E2; --tint-low:#E2F7F0;
+    --tint-over:#FBCECE; --tint-today:#FBE6C0;
   }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;overflow:hidden;background:#DDE7E2;
@@ -83,7 +87,7 @@
   /* 窄列示例：模拟归档列展开约 220px 的形态 */
   .board.narrow-demo{grid-template-columns:repeat(3,minmax(0,1fr)) 220px}
   .column{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;
-    background:rgba(255,255,255,.55);border:1px solid var(--line);border-radius:12px}
+    background:rgba(255,255,255,.55);border:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:12px}
   .col-head{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;min-width:0}
   .dot{width:8px;height:8px;border-radius:4px;flex:none}
   .col-title{font-size:16px;line-height:20px;font-weight:600;color:var(--txt);
@@ -111,20 +115,22 @@
     color:var(--txt3);font-size:13px}
 
   /* ---------- 卡片（定高 84 / 圆角 10 / 36px 标题区 + 22px chip 行） ---------- */
-  .card{position:relative;height:84px;min-width:0;border-radius:10px;border:1px solid var(--line);
-    background:var(--surface);box-shadow:0 1px 3px rgba(15,31,24,.06);
-    padding:10px 12px;display:flex;flex-direction:column;justify-content:center;gap:6px;overflow:hidden;
+  .card{position:relative;height:84px;min-width:0;border-radius:10px;border:0;
+    background:var(--surface);box-shadow:inset 0 0 0 1px var(--line),0 1px 3px rgba(15,31,24,.06);
+    padding:0 12px;display:flex;flex-direction:column;justify-content:center;gap:12px;overflow:hidden;
     transition:box-shadow 140ms ease-out,transform 90ms cubic-bezier(.2,.8,.2,1)}
-  .card:hover{box-shadow:0 4px 12px rgba(15,31,24,.10)}
+  .card:hover{box-shadow:inset 0 0 0 1px var(--line),0 4px 12px rgba(15,31,24,.10)}
   .card:active{transform:scale(.985)}
   .card.p-high{background:var(--tint-high)}
   .card.p-med{background:var(--tint-med)}
   .card.p-low{background:var(--tint-low)}
-  .card.overdue{border-color:var(--error)}
+  /* 截止语义优先于优先级（dueFaceColor）：今日到期 = 整卡混 warning 0.26；逾期 = 混 error 0.26 */
+  .card.due-today-face{background:var(--tint-today)}
+  .card.overdue{background:var(--tint-over)}
 
   /* 标题：换行最多 2 行，超出直接截取、无省略号（max-height 2×行高 + overflow:hidden；
      -webkit-line-clamp 在 Chromium 会强制画块省略号「…」，text-overflow:clip 压不掉，故不用） */
-  .card-title{font-size:14px;line-height:18px;font-weight:600;color:var(--txt);text-align:left;
+  .card-title{font-size:14px;line-height:18px;font-weight:600;color:var(--txt);text-align:center;
     overflow:hidden;text-overflow:clip;max-height:36px;word-break:break-all}
   .card.done .card-title{opacity:.78;padding-right:18px}
   .card.archive .card-title{color:var(--txt2)}
@@ -159,6 +165,24 @@
   .pbtn:hover{background:var(--hover)}
   .pbtn:active{transform:scale(.94)}
   .pbtn.on{background:var(--primary-soft);border-color:transparent;color:var(--primary-text);font-weight:600}
+
+  /* ---------- 尺寸标注层（demo 控制：标注开关打开时叠加在画布上） ---------- */
+  #annotLayer{position:absolute;inset:0;z-index:30;pointer-events:none;display:none;
+    font-size:11px;line-height:16px;color:var(--primary-text);font-variant-numeric:tabular-nums}
+  #app.annot #annotLayer{display:block}
+  #annotLayer .ab{position:absolute;border:1px dashed rgba(7,193,96,.85);border-radius:4px}
+  #annotLayer .ab.sub{border-color:rgba(7,193,96,.45)}
+  #annotLayer .ab.red{border-color:rgba(239,68,68,.85)}
+  #annotLayer .at{position:absolute;white-space:nowrap;height:18px;line-height:18px;padding:0 6px;
+    border-radius:4px;background:rgba(255,255,255,.94);border:1px solid var(--primary);
+    color:var(--primary-text);font-weight:600;box-shadow:0 2px 6px rgba(15,31,24,.12)}
+  #annotLayer .at.warn{border-color:var(--error);color:var(--error-text)}
+  #annotLayer .at.dim{color:var(--txt2);border-color:var(--line)}
+  #annotLayer .summary{position:absolute;left:220px;bottom:10px;padding:6px 10px;
+    border-radius:6px;background:rgba(255,255,255,.96);border:1px solid var(--primary);
+    color:var(--primary-text);font-weight:600;line-height:18px;white-space:nowrap;
+    box-shadow:0 2px 8px rgba(15,31,24,.12)}
+  #annotLayer .summary div+div{margin-top:2px}
 </style>
 </head>
 <body>
@@ -209,8 +233,9 @@
       </header>
       <div class="rules">
         <span class="tag">规则</span>
-        <span class="rtext">触发：单列估算高 = 卡数×84 + (卡数−1)×8 &gt; 列可视高 → 该列锁双列（纯函数，与当前单/双列无关，逐列独立）｜窄列例外：列内容宽 &lt; 2×130 = 260px 保持单列（归档展开约 220px 仅单列）——门槛值待拍板</span>
+        <span class="rtext">触发：单列估算高 = 卡数×84 + (卡数−1)×8 &gt; 列可视高 → 该列锁双列（纯函数，与当前单/双列无关，逐列独立）｜窄列例外：可用宽 = 列内容宽 − 2×16 &lt; 2×120 + 8 = 248px 保持单列（归档展开 220px 仅单列）</span>
         <button class="pbtn" id="narrowBtn" title="切换窄列示例：已归档列 220px + 11 张卡，演示窄列例外">窄列示例</button>
+        <button class="pbtn" id="annotBtn" title="显示/隐藏尺寸标注与四标题样本实测行数">尺寸标注</button>
       </div>
       <div class="board" id="board"></div>
     </main>
@@ -227,6 +252,8 @@
       <button class="pbtn" data-preset="14,12,12,11">双列态</button>
       <button class="pbtn" data-preset="0,0,0,0">清空</button>
     </div>
+
+    <div id="annotLayer" aria-hidden="true"></div>
   </div>
 </div>
 
@@ -234,16 +261,19 @@
 (function(){
   'use strict';
   var CARD_H = 84, GAP = 8, MAX_N = 30, APP_W = 1920, APP_H = 1080;
-  var CARD_INSET = 16;                     // 列内左右内边距
-  var CARD_MIN_W = 130;                    // 双列时单卡最小内容宽（建议门槛，待用户拍板）
-  var TWO_COL_MIN_CONTENT_W = 2 * CARD_MIN_W; // 列内容宽 < 260px 保持单列
+  var CARD_INSET = 16;                     // 列内左右内边距（kColumnContentInset）
+  var CARD_MIN_W = 120;                    // 双列时单卡最小宽（todo_ui_logic.h kTwoColumnMinCardW）
+  var TWO_COL_MIN_CONTENT_W = 2 * CARD_MIN_W + GAP; // 可用卡宽 < 2×120 + 8 = 248 保持单列
 
-  // 默认列名/色点取 schema.h 种子（待办色点旧橙 #D97757 已废弃，demo 用主题绿替代）；标题前两条故意超长。
+  // 默认列名/色点取 schema.h 种子（待办色点旧橙 #D97757 已废弃，demo 用主题绿替代）；
+  // 待办前 4 条 = 标题四样本，按双列卡宽（标题宽 158px = 182−24）标定：
+  // ①短 1 行 ②恰好 2 行（22 汉字）③超 2 行（应截断）④极长（应截断），标注模式显示实测行数。
   var COLUMNS = [
     { title:'待办', dot:'#07C160', overdueOk:true, titles:[
-      '完成 Todo 看板双列布局与超长标题两行截断的交互细节设计，覆盖混合态与最小窗口适配验证',
-      '整理 need#12 验收清单并补充超长中文标题在 50% 窄卡片下的可读性与截断对照用例',
-      '修复登录态过期后的重定向循环',
+      '修复登录重定向',                                                           // 样本① 短：1 行
+      '整理双列验收清单并核对窄卡片标题两行截断效果',                             // 样本② 恰好 2 行：22 字
+      '需要逐条验证双列触发阈值与标题截断在三档窗口缩放下的表现稳定性与滚动衔接', // 样本③ 超 2 行：应截断
+      '完成 Todo 看板双列布局与超长标题两行截断的交互细节设计，覆盖混合态与最小窗口适配验证以及不同 DPI 缩放档位的渲染回归对照', // 样本④ 极长：应截断
       '评审 1080P 看板信息密度',
       '补充 MCP 工具调用日志采样',
       '对接内部 GitLab 合并请求状态同步',
@@ -272,13 +302,14 @@
   var counts = [12, 5, 4, 2];
   var board = document.getElementById('board');
   var cols = [];
-  var queryCounts = false, queryNarrow = false;
+  var queryCounts = false, queryNarrow = false, queryAnnot = false;
 
-  // URL 直达截图态：?counts=12,5,4,2 / ?narrow=1
+  // URL 直达截图态：?counts=12,5,4,2 / ?narrow=1 / ?annot=1
   try {
     var params = new URLSearchParams(location.search);
     var q = params.get('counts');
     queryNarrow = params.get('narrow') === '1';
+    queryAnnot = params.get('annot') === '1';
     if (q) {
       queryCounts = true;
       var arr = q.split(',').map(function(s){ return parseInt(s, 10); });
@@ -318,6 +349,7 @@
 
     var overdue = false;
     if (def.overdueOk && idx % 5 === 0) { overdue = true; cardCls += ' overdue'; }
+    if (!overdue && def.overdueOk && idx % 5 === 2) cardCls += ' due-today-face';
 
     card.className = cardCls;
 
@@ -360,7 +392,7 @@
       tag.textContent = '#' + ['设计','前端','测试','文档','重构'][idx % 5];
       meta.appendChild(tag);
     }
-    card.appendChild(meta);
+    if (meta.childNodes.length) card.appendChild(meta);
 
     if (def.done) {
       var badge = document.createElement('span');
@@ -418,9 +450,9 @@
     modeEl.classList.toggle('on', two);
     modeEl.classList.toggle('narrow', overflow && !wideEnough);
     modeEl.title = two
-      ? '单列估算高 ' + singleNeed + 'px > 列可视高 ' + viewportH + 'px，内容宽 ' + contentW + 'px ≥ 260px → 双列'
+      ? '单列估算高 ' + singleNeed + 'px > 列可视高 ' + viewportH + 'px，可用卡宽 ' + contentW + 'px ≥ 248px → 双列（卡宽 ' + ((contentW - GAP) / 2).toFixed(0) + 'px）'
       : (overflow && !wideEnough
-          ? '单列估算高 ' + singleNeed + 'px > 列可视高 ' + viewportH + 'px，但内容宽 ' + contentW + 'px < 260px → 保持单列（窄列例外）'
+          ? '单列估算高 ' + singleNeed + 'px > 列可视高 ' + viewportH + 'px，但可用卡宽 ' + contentW + 'px < 248px → 保持单列（窄列例外）'
           : '单列估算高 ' + singleNeed + 'px ≤ 列可视高 ' + viewportH + 'px → 单列');
 
     // 当前渲染是否仍有溢出（双列卡再多也会出现滚动条）
@@ -457,17 +489,103 @@
     for (var ci = 0; ci < 4; ci++) renderColumn(ci);
     updateHeader();
     syncControls();
+    buildAnnotations();
   }
+
+  // ---------- 尺寸标注层（demo 控制，非正式 UI） ----------
+  var annotLayer = document.getElementById('annotLayer');
+  var annotBtn = document.getElementById('annotBtn');
+
+  function relRect(el){
+    var ar = document.getElementById('app').getBoundingClientRect();
+    var r = el.getBoundingClientRect();
+    var s = ar.width / APP_W || 1;
+    return { x: (r.left - ar.left) / s, y: (r.top - ar.top) / s, w: r.width / s, h: r.height / s };
+  }
+
+  function buildAnnotations(){
+    annotLayer.innerHTML = '';
+    if (!document.getElementById('app').classList.contains('annot')) return;
+    var col0 = cols[0];
+    if (!col0) return;
+    var addBox = function(r, cls){
+      if (!r || r.w <= 0 || r.h <= 0) return;
+      var d = document.createElement('div');
+      d.className = 'ab' + (cls ? ' ' + cls : '');
+      d.style.left = r.x + 'px'; d.style.top = r.y + 'px';
+      d.style.width = r.w + 'px'; d.style.height = r.h + 'px';
+      annotLayer.appendChild(d);
+    };
+    var addTag = function(x, y, text, cls){
+      var t = document.createElement('div');
+      t.className = 'at' + (cls ? ' ' + cls : '');
+      t.textContent = text;
+      t.style.left = x + 'px'; t.style.top = y + 'px';
+      annotLayer.appendChild(t);
+    };
+
+    var two = col0.classList.contains('two');
+    var cr = relRect(col0);
+    var head = col0.querySelector('.col-head');
+    addBox(relRect(head));
+    addTag(cr.x + cr.w - 148, cr.y + 19, '列头 56px');
+
+    // 待办列前 4 张 = 标题四样本：卡框 + 标题框（红虚线）+ 序号徽标 + 实测行数
+    var cards = col0.querySelectorAll('.card');
+    var marks = ['①', '②', '③', '④'];
+    var lines = [];
+    for (var i = 0; i < Math.min(4, cards.length); i++) {
+      var c = cards[i];
+      var cRect = relRect(c);
+      addBox(cRect);
+      var tEl = c.querySelector('.card-title');
+      if (tEl) {
+        addBox(relRect(tEl), 'red');
+        var actual = Math.max(1, Math.round(tEl.scrollHeight / 18));
+        lines.push(marks[i] + actual + '行' + (actual > 2 ? '→截' : ''));
+        addTag(cRect.x - 7, cRect.y - 7, marks[i], 'dim');
+      }
+    }
+
+    var contentW = parseInt(col0.dataset.contentW || '0', 10);
+    var twoW = ((contentW - GAP) / 2).toFixed(0);
+    var titleEl = cards.length ? cards[0].querySelector('.card-title') : null;
+    var titleW = titleEl ? Math.round(relRect(titleEl).w) : 0;
+    var sum = document.createElement('div');
+    sum.className = 'summary';
+    sum.innerHTML =
+      '<div>列 ' + Math.round(cr.w) + '×' + Math.round(cr.h) + '｜列头 56｜列内边距 16｜列距 16</div>' +
+      '<div>双列卡宽 = (可用 ' + contentW + ' − 8) / 2 = ' + twoW + 'px｜卡高 84 · 行距 8 · 圆角 10｜当前：' +
+        (two ? '双列（卡 ' + twoW + 'px）' : '单列（卡 ' + contentW + 'px）') + '</div>' +
+      '<div>标题区 ' + titleW + '×36（行高 18 × 2 行，硬截无省略号）｜四样本实测：' + lines.join(' ') + '</div>';
+    annotLayer.appendChild(sum);
+
+    // 窄列例外：可用宽 < 248 的列保持单列
+    for (var ci = 1; ci < cols.length; ci++) {
+      var cEl = cols[ci];
+      if (cEl.dataset.mode === 'narrow') {
+        var rr = relRect(cEl);
+        addBox(rr, 'red');
+        addTag(rr.x + 8, rr.y + rr.h - 30, '窄列例外：可用 ' + cEl.dataset.contentW + 'px < 248px → 保持单列', 'warn');
+      }
+    }
+  }
+
+  function setAnnot(on){
+    annotBtn.classList.toggle('on', on);
+    document.getElementById('app').classList.toggle('annot', on);
+    buildAnnotations();
+  }
+  annotBtn.addEventListener('click', function(){
+    setAnnot(!document.getElementById('app').classList.contains('annot'));
+  });
 
   // 控制条交互
   document.querySelectorAll('.ctrl input[type=range]').forEach(function(input){
     input.addEventListener('input', function(){
       var ci = parseInt(input.dataset.col, 10);
       counts[ci] = Math.max(0, Math.min(MAX_N, parseInt(input.value, 10) || 0));
-      document.getElementById('n' + ci).textContent = String(counts[ci]);
-      renderColumn(ci);
-      updateHeader();
-      syncControls();
+      renderAll();
     });
   });
   var narrowBtn = document.getElementById('narrowBtn');
@@ -492,9 +610,7 @@
   });
   document.getElementById('addBtn').addEventListener('click', function(){
     counts[0] = Math.min(MAX_N, counts[0] + 1);
-    renderColumn(0);
-    updateHeader();
-    syncControls();
+    renderAll();
   });
 
   // 1080P 画布等比缩放：小窗不破版
@@ -502,6 +618,7 @@
     var app = document.getElementById('app');
     var scale = Math.min(window.innerWidth / APP_W, window.innerHeight / APP_H);
     app.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
+    buildAnnotations();
   }
   window.addEventListener('resize', fit);
 
@@ -511,6 +628,7 @@
     setNarrowDemo(true);
   }
   renderAll();
+  if (queryAnnot) setAnnot(true);
 })();
 </script>
 </body>
