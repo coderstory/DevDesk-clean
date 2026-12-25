@@ -592,3 +592,176 @@ REGISTER_TEST(eui_text_max_lines_truncates,
     prim.destroy();
     return true;
 })
+
+// bug#8：方向键移动光标后光标渲染停旧位。机制级用例：按真 app::update 同序驱动
+//（update → composeRequested 补 compose + requestFullPaint + update(0)），再用记录型
+// RenderBackend 真渲染取光标竖条 x，断言逻辑光标与渲染光标同帧一致。
+namespace {
+class CursorProbeBackend final : public core::render::RenderBackend {
+public:
+    bool initialize() override { return true; }
+    bool valid() const override { return true; }
+    void makeCurrent() override {}
+    void beginFrame(const core::render::RenderSurface&) override {}
+    void present() override {}
+    bool ensureRenderCache(int, int) override { return true; }
+    bool renderCacheWasRecreated() const override { return false; }
+    void releaseRenderCache() override {}
+    void beginRenderCacheFrame(int, int, const std::vector<core::Rect>&) override {}
+    void endRenderCacheFrame() override {}
+    void blitRenderCache(int, int, core::render::RenderCacheBlitMode,
+                         const std::vector<core::Rect>&) override {}
+    LayerHandle createLayer(int, int) override { return reinterpret_cast<LayerHandle>(1); }
+    bool resizeLayer(LayerHandle, int, int) override { return true; }
+    void destroyLayer(LayerHandle) override {}
+    bool beginLayerFrame(LayerHandle, int, int) override { return true; }
+    void endLayerFrame() override {}
+    TextureHandle layerTexture(LayerHandle) override { return reinterpret_cast<TextureHandle>(1); }
+    void clear(const core::Color&) override { cursorX.clear(); }
+    void setScissor(bool, const core::Rect&, int) override {}
+    void prepareBackdropBlur(const core::Rect&, float, int, int) override {}
+    void drawRoundedRect(const core::render::RoundedRectDrawCommand& command, int, int) override {
+        if (command.rect.width > 0.0f && command.rect.width <= 2.0f && command.rect.height >= 8.0f) {
+            cursorX.push_back(command.rect.x);
+        }
+    }
+    void drawPolygon(const core::render::PolygonDrawCommand&, int, int) override {}
+    void drawText(const core::render::TextDrawCommand&, int, int) override {}
+    std::vector<float> cursorX;
+};
+}  // namespace
+
+REGISTER_TEST(eui_arrow_key_moves_rendered_cursor_same_frame,
+              "eui: 方向键移动光标后渲染光标同帧跟随（bug#8）", {
+    core::dsl::Runtime rt;
+    eui::Ui* lastUi = nullptr;
+    const auto composeInput = [&](eui::Ui& ui, const eui::Screen&) {
+        lastUi = &ui;
+        components::input(ui, "probe.input")
+            .position(100.0f, 100.0f)
+            .size(200.0f, 40.0f)
+            .value("abcdef")
+            .build();
+    };
+    rt.compose("cursorbug", 800.0f, 400.0f, 1.0f, composeInput);
+
+    const auto renderCursorX = [&]() -> float {
+        CursorProbeBackend backend;
+        {
+            core::render::ScopedRenderBackend scoped(backend);
+            rt.render(800, 400, 1.0f, core::Color{0.0f, 0.0f, 0.0f, 1.0f});
+        }
+        DOCTEST_REQUIRE(!backend.cursorX.empty());
+        return backend.cursorX.back();
+    };
+
+    // 真 app::update 同序：update → composeRequested 时 requestFullPaint+compose+update(0)
+    const auto runFrame = [&]() {
+        float dt = 1.0f / 60.0f;
+        rt.update(nullptr, dt, 1.0f, 1.0f);
+        if (rt.composeRequested()) {
+            rt.requestFullPaint();
+            rt.compose("cursorbug", 800.0f, 400.0f, 1.0f, composeInput);
+            rt.update(nullptr, 0.0f, 1.0f, 1.0f);
+        }
+    };
+
+    // 点击聚焦 + End 把逻辑光标放到文本末尾
+    core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                             core::PointerAction::Press, {});
+    core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                             core::PointerAction::Release, {});
+    runFrame();
+
+    core::KeyEvent endKey;
+    endKey.key = core::InputKey::End;
+    endKey.action = core::KeyAction::Press;
+    core::queueKeyInput(nullptr, endKey);
+    runFrame();
+    DOCTEST_REQUIRE(lastUi != nullptr);
+    auto& st = lastUi->state<components::input_detail::InputModel::InputState>("cursorbug.probe.input");
+    DOCTEST_REQUIRE_EQ(st.cursor, static_cast<int>(st.text.size()));
+    const float cursorAtEnd = renderCursorX();
+
+    // 裸方向键 Left：逻辑光标左移 1，渲染光标必须同帧左移
+    core::KeyEvent leftKey;
+    leftKey.key = core::InputKey::Left;
+    leftKey.action = core::KeyAction::Press;
+    core::queueKeyInput(nullptr, leftKey);
+    runFrame();
+    DOCTEST_CHECK_EQ(st.cursor, static_cast<int>(st.text.size()) - 1);
+    const float cursorAfterLeft = renderCursorX();
+    DOCTEST_CHECK_MESSAGE(cursorAfterLeft < cursorAtEnd - 0.5f,
+                          "方向键后渲染光标停旧位（end=" + std::to_string(cursorAtEnd) +
+                              " left=" + std::to_string(cursorAfterLeft) + "）");
+    return true;
+})
+
+// bug#8 扩展场景：快击批处理（Press+Release 同帧）、UTF-8 中文文本。
+REGISTER_TEST(eui_arrow_key_cursor_scenarios,
+              "eui: 方向键光标渲染场景（快击批处理/中文，bug#8）", {
+    auto runScenario = [](const std::string& text, int stepsBack) -> bool {
+        core::dsl::Runtime rt;
+        eui::Ui* lastUi = nullptr;
+        const char* pageId = "cursorbug2";
+        const auto composeInput = [&](eui::Ui& ui, const eui::Screen&) {
+            lastUi = &ui;
+            components::input(ui, "probe.input")
+                .position(100.0f, 100.0f)
+                .size(400.0f, 40.0f)
+                .value(text)
+                .build();
+        };
+        rt.compose(pageId, 800.0f, 400.0f, 1.0f, composeInput);
+        const auto renderCursorX = [&]() -> float {
+            CursorProbeBackend backend;
+            {
+                core::render::ScopedRenderBackend scoped(backend);
+                rt.render(800, 400, 1.0f, core::Color{0.0f, 0.0f, 0.0f, 1.0f});
+            }
+            DOCTEST_REQUIRE(!backend.cursorX.empty());
+            return backend.cursorX.back();
+        };
+        const auto runFrame = [&]() {
+            rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+            if (rt.composeRequested()) {
+                rt.requestFullPaint();
+                rt.compose(pageId, 800.0f, 400.0f, 1.0f, composeInput);
+                rt.update(nullptr, 0.0f, 1.0f, 1.0f);
+            }
+        };
+        core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                                 core::PointerAction::Press, {});
+        core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                                 core::PointerAction::Release, {});
+        runFrame();
+        core::KeyEvent endKey;
+        endKey.key = core::InputKey::End;
+        endKey.action = core::KeyAction::Press;
+        core::queueKeyInput(nullptr, endKey);
+        runFrame();
+        const float cursorAtEnd = renderCursorX();
+        // 快击：Press+Release 同一 update（快速点按/高负载事件合批）
+        for (int i = 0; i < stepsBack; ++i) {
+            core::KeyEvent press;
+            press.key = core::InputKey::Left;
+            press.action = core::KeyAction::Press;
+            core::queueKeyInput(nullptr, press);
+            core::KeyEvent release = press;
+            release.action = core::KeyAction::Release;
+            core::queueKeyInput(nullptr, release);
+            runFrame();
+        }
+        auto& st = lastUi->state<components::input_detail::InputModel::InputState>(
+            std::string(pageId) + ".probe.input");
+        DOCTEST_CHECK(st.cursor > 0 && st.cursor < static_cast<int>(st.text.size()));
+        const float after = renderCursorX();
+        DOCTEST_CHECK_MESSAGE(after < cursorAtEnd - 0.5f,
+                              "快击方向键后渲染光标停旧位（end=" + std::to_string(cursorAtEnd) +
+                                  " left=" + std::to_string(after) + "）");
+        return true;
+    };
+    DOCTEST_CHECK(runScenario("abcdefghij", 1));
+    DOCTEST_CHECK(runScenario("你好世界", 1));
+    return true;
+})
