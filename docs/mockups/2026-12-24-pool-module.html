@@ -1,0 +1,1588 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>池台账可视化模块 · 视觉校准演示（need#14）</title>
+<!--
+  demo 仅视觉校准与先验验证，不是实现蓝图。
+  依据：PRD v5（错误文案唯一源 §7）+ 设计稿 v5（docs/design/2026-12-24-池台账可视化模块.md）。
+  画面中带「（演示）」「（演示原文）」字样的错误副行/工具原文，以及「缓存命中（30 秒内复用）」角标，均为 mock 标注，不属于 PRD §7 文案。
+  纯 HTML/CSS/内联 JS，零外部依赖；图标用 Unicode 符号。
+-->
+<style>
+/* ===== 设计稿 §2 token：浅/深成对 ===== */
+:root{
+  --background:#F5FAF7; --surface:#FFFFFF; --surface-elev:#FFFFFF;
+  --hover:#EEF6F1; --active:#E2F0E8;
+  --primary:#07C160; --primary-text:#157A4E; --primary-soft:#E8F8EE; --primary-ring:#2EC48F;
+  --text-1:#1F2937; --text-2:#4B5563; --text-3:#6B6D80; --text-dis:#6B6D80;
+  --border:#E5E7EB; --border-muted:#F3F4F6;
+  --error:#EF4444; --error-text:#B91C1C; --error-soft:rgba(239,68,68,.12);
+  --warning:#F59E0B; --warning-text:#B45309; --warning-soft:rgba(245,158,11,.14);
+  --success:#10B981; --success-text:#157E4E;
+  --info:#3B82F6; --info-soft:rgba(59,130,246,.12);
+  --purple:#71639B; --purple-soft:rgba(113,99,155,.12);
+  --pink:#C05E86; --pink-soft:rgba(192,94,134,.12);
+  --sidebar:#EBF6EF; --on-accent:#06251A;
+  --radius:6px; --radius-s:4px; --radius-p:10px;
+  --font: -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --mono: "Cascadia Mono",Consolas,Menlo,"Courier New",monospace;
+  --demo-bg:#1E242B; --demo-panel:#2A323C; --demo-text:#E6EDF3;
+}
+body.dark{
+  --background:#1A1816; --surface:#232120; --surface-elev:#2C2A28;
+  --hover:#353231; --active:#3E3B39;
+  --primary:#36D399; --primary-text:#36D399; --primary-soft:#0D3326; --primary-ring:#36D399;
+  --text-1:#FAF9F5; --text-2:#C9C5BD; --text-3:#9A948A; --text-dis:#908A82;
+  --border:#3A3735; --border-muted:#2A2826;
+  --error:#F87171; --error-text:#F87171; --error-soft:rgba(248,113,113,.18);
+  --warning:#FBBF24; --warning-text:#FBBF24; --warning-soft:rgba(251,191,36,.18);
+  --success:#34D399; --success-text:#34D399;
+  --info:#60A5FA; --info-soft:rgba(96,165,250,.18);
+  --purple:#A18FC8; --purple-soft:rgba(161,143,200,.18);
+  --pink:#DE8FB4; --pink-soft:rgba(222,143,180,.18);
+  --sidebar:#0F1F18; --on-accent:#06251A;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--demo-bg);color:var(--demo-text);font-family:var(--font);font-size:13px}
+button{font-family:inherit}
+.demo-bar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;background:var(--demo-panel);border-bottom:1px solid #3a434f}
+.demo-bar .title{font-weight:700;font-size:13px;margin-right:8px;color:#fff}
+.demo-bar .grp{display:flex;align-items:center;gap:4px;padding:3px 6px;border:1px solid #3d4855;border-radius:6px;background:#222a33}
+.demo-bar .grp label{color:#9fb0c2;font-size:11px}
+.demo-bar button{background:#323d4a;color:#e6edf3;border:1px solid #445060;border-radius:5px;padding:3px 8px;font-size:12px;cursor:pointer}
+.demo-bar button:hover{background:#3d4958}
+.demo-bar button.on{background:var(--primary);color:#06251A;border-color:var(--primary);font-weight:600}
+.demo-bar input[type=range]{width:90px}
+.demo-bar .readout{font-family:var(--mono);font-size:11px;color:#8fb3a5;margin-left:auto;white-space:nowrap}
+.demo-main{display:flex;gap:10px;padding:10px;align-items:flex-start}
+.workspace{flex:1;min-width:0;overflow:auto;background:#161b20;border-radius:8px;padding:16px;display:flex;justify-content:center;align-items:flex-start;min-height:calc(100vh - 90px)}
+.stage-frame{position:relative;flex:none}
+.stage{position:relative;transform-origin:top left;background:var(--background);color:var(--text-1);overflow:hidden;font-size:13px;box-shadow:0 8px 30px rgba(0,0,0,.45);border-radius:8px}
+.stage *{box-sizing:border-box}
+/* ===== App shell ===== */
+.app{display:flex;width:100%;height:100%;background:var(--background)}
+.sidebar{width:200px;flex:none;background:var(--sidebar);border-right:1px solid var(--border);padding:8px 0;display:flex;flex-direction:column;gap:2px}
+.side-item{height:32px;display:flex;align-items:center;gap:8px;padding:0 14px;font-size:13px;color:var(--text-2);border-left:2px solid transparent;cursor:default;white-space:nowrap;overflow:hidden}
+.side-item .sym{width:16px;text-align:center;font-size:13px;color:var(--text-3)}
+.side-item.active{background:var(--active);color:var(--text-1);font-weight:600;border-left-color:var(--primary)}
+.side-item.active .sym{color:var(--primary)}
+.page{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;background:var(--background)}
+/* ===== A/B/C 三行头 ===== */
+.barA{height:48px;flex:none;display:flex;align-items:center;gap:12px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+.proj-name{font-size:14px;font-weight:700;color:var(--text-1);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.proj-path{font-size:12px;color:var(--text-3);font-family:var(--mono);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.barA .actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:none}
+.barB{height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--background)}
+.tabs{display:flex;align-items:center;gap:4px}
+.tab{height:32px;padding:0 12px;border:0;background:transparent;font-size:14px;color:var(--text-2);cursor:pointer;border-bottom:2px solid transparent;border-radius:0}
+.tab:hover{color:var(--text-1)}
+.tab.active{color:var(--text-1);font-weight:600;border-bottom-color:var(--primary)}
+.searchbox{margin-left:auto;position:relative;display:flex;align-items:center;height:32px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:0 8px;gap:6px}
+.searchbox:focus-within{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.searchbox .ico{color:var(--text-3);font-size:12px}
+.searchbox input{flex:1;min-width:0;border:0;outline:none;background:transparent;font-size:13px;color:var(--text-1);height:28px}
+.searchbox input::placeholder{color:var(--text-3)}
+.searchbox .clr{border:0;background:transparent;color:var(--text-3);cursor:pointer;font-size:13px;padding:0 2px}
+.barC{height:40px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;background:var(--background);border-bottom:1px solid var(--border-muted);white-space:nowrap}
+.sel{height:28px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text-1);font-size:13px;padding:0 6px;outline:none}
+.sel:focus{border-color:var(--primary)}
+.switch-wrap{display:flex;align-items:center;gap:4px;height:28px;flex:none}
+.switch{position:relative;width:32px;height:18px;border-radius:9px;background:var(--border);border:0;padding:0;cursor:pointer;transition:background .12s ease-out}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--surface);transition:left .12s ease-out}
+.switch.on{background:var(--primary)}
+.switch.on::after{left:16px}
+.switch-label{font-size:13px;color:var(--text-2)}
+.owner-in{height:28px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text-1);font-size:13px;padding:0 8px;outline:none}
+.owner-in:focus{border-color:var(--primary)}
+/* ===== buttons ===== */
+.btn{height:32px;padding:0 12px;border-radius:var(--radius);border:0;font-size:14px;font-weight:500;color:var(--text-1);background:var(--hover);cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.btn:hover{background:var(--active)}
+.btn:active{transform:scale(.96)}
+.btn.primary{background:var(--primary);color:var(--on-accent);font-weight:600;padding:0 16px}
+.btn.primary:hover{background:var(--primary-ring)}
+.btn:disabled,.btn[disabled]{background:var(--hover);color:var(--text-dis);cursor:not-allowed;transform:none}
+.btn.text{background:transparent;color:var(--primary-text);height:24px;padding:0 8px;font-size:13px}
+.btn.text:hover{background:var(--primary-soft)}
+.btn.icon{width:24px;height:24px;padding:0;justify-content:center;font-size:14px;background:transparent;color:var(--text-2)}
+.btn.icon:hover{background:var(--hover)}
+.btn.danger{color:var(--error-text)}
+/* ===== bars ===== */
+.errbar{flex:none;min-height:44px;padding:6px 16px;display:flex;align-items:center;gap:8px;font-size:13px;border-bottom:1px solid var(--border)}
+.errbar.error{background:var(--error-soft);color:var(--error-text)}
+.errbar.warning{background:var(--warning-soft);color:var(--warning-text)}
+.errbar .e-ico{font-size:14px;flex:none}
+.errbar .e-main{font-weight:600;font-size:13px;flex:none}
+.errbar .e-sub{font-size:12px;color:var(--text-2);flex:1;min-width:0}
+.errbar.warning .e-main,.errbar.warning .e-sub{color:var(--warning-text)}
+.errbar .e-actions{display:flex;gap:6px;margin-left:auto;flex:none}
+.errbar .btn{height:28px;font-size:12px;padding:0 10px}
+/* ===== content ===== */
+.content{flex:1;min-height:0;display:flex;position:relative;background:var(--background)}
+.content.loading-old{opacity:0;pointer-events:none}
+.list-col{flex:none;display:flex;flex-direction:column;min-width:0;background:var(--surface);position:relative}
+.l0{height:28px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:12px;color:var(--text-2);border-bottom:1px solid var(--border-muted);background:var(--surface);white-space:nowrap;overflow:hidden;gap:8px}
+.l0 .l0-left{font-weight:500;color:var(--text-2);flex:none}
+.l0 .l0-right{color:var(--text-3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.l1{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;background:var(--surface)}
+.l1::-webkit-scrollbar,.r1::-webkit-scrollbar,.panel-body::-webkit-scrollbar,.workspace::-webkit-scrollbar{width:8px;height:8px}
+.l1::-webkit-scrollbar-thumb,.r1::-webkit-scrollbar-thumb,.panel-body::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
+.l2{height:36px;flex:none;display:flex;align-items:center;justify-content:center;border-top:1px solid var(--border-muted);background:var(--surface);font-size:12px;color:var(--text-3);gap:6px}
+/* list rows */
+.row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--border-muted);background:var(--surface);color:var(--text-1);cursor:pointer;padding:10px 12px;position:relative;font-family:var(--font)}
+.row:hover{background:var(--hover)}
+.row.selected{background:var(--active);box-shadow:inset 2px 0 0 var(--primary)}
+.row.selected::before{background:transparent!important}
+.row-item{height:64px}
+.row-item .prio-stripe{position:absolute;left:0;top:0;bottom:0;width:3px}
+.row-line1{display:flex;align-items:center;gap:6px;height:22px;min-width:0}
+.row-line2{display:flex;align-items:center;gap:6px;height:18px;margin-top:4px;min-width:0}
+.row-line3{display:flex;align-items:center;gap:6px;height:18px;margin-top:2px;min-width:0;font-size:13px;color:var(--text-2)}
+.badge{flex:none;height:20px;display:inline-flex;align-items:center;gap:4px;padding:0 6px;border-radius:var(--radius);font-size:12px;font-weight:600;white-space:nowrap}
+.badge .sym{font-size:11px}
+.pool-badge{background:var(--hover);color:var(--text-1);font-weight:600}
+.pool-badge .dot{width:6px;height:6px;border-radius:50%;flex:none}
+.badge-sm{height:18px;border-radius:4px;padding:0 4px;font-size:12px;font-weight:700;font-family:var(--mono);flex:none}
+.count-badge{flex:none;min-width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px;border-radius:10px;font-size:12px;font-weight:500;background:var(--primary-soft);color:var(--primary-text)}
+.count-badge.zero{background:var(--hover);color:var(--text-3)}
+.mono{font-family:var(--mono)}
+.id-tag{font-family:var(--mono);font-size:12px;color:var(--text-3);flex:none}
+.row-title{flex:1;min-width:0;font-size:14px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-title-sm{flex:1;min-width:0;font-size:13px;font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-sub{font-size:12px;color:var(--text-2);flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row-meta{font-size:12px;color:var(--text-3);flex:none;white-space:nowrap}
+.row-owner{font-size:12px;color:var(--text-3);max-width:96px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;flex:none}
+.row-doc{height:64px}
+.row-doc.search{height:80px;padding-top:8px;padding-bottom:8px}
+.row-clue{height:96px;padding:8px 12px}
+.clue-fact{height:38px;margin-top:2px;font-size:13px;color:var(--text-2);line-height:19px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.sup-badge{flex:none;height:18px;border-radius:4px;padding:0 4px;font-size:12px;font-weight:500;background:var(--warning-soft);color:var(--warning-text);border:0;cursor:pointer}
+/* ===== detail ===== */
+.detail-col{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--surface);position:relative}
+.r0{flex:none;padding:16px;background:var(--surface)}
+.r0 .backbar{height:32px;margin:-16px -16px 8px;background:var(--background);border-bottom:1px solid var(--border-muted);display:flex;align-items:center;padding:0 12px}
+.r0 .title-line{display:flex;align-items:center;gap:6px;height:20px}
+.r0 .title-line .spacer{flex:1}
+.r0 .d-title{font-size:16px;font-weight:700;color:var(--text-1);line-height:24px;margin-top:8px;margin-bottom:12px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.r0 .prop-row{display:flex;align-items:center;height:24px;font-size:13px;gap:0;min-width:0}
+.r0 .prop-row .k{width:72px;flex:none;font-size:12px;color:var(--text-3)}
+.r0 .prop-row .v{flex:1;min-width:0;color:var(--text-1);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.r1{flex:1;min-height:0;overflow-y:auto;padding:0 16px;border-top:1px solid var(--border)}
+.detail-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:24px}
+.detail-empty .big{font-size:14px;font-weight:500;color:var(--text-2)}
+.detail-empty .small{font-size:12px;color:var(--text-3);max-width:400px;line-height:18px}
+.detail-loading,.detail-error{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:100%;color:var(--text-3);font-size:13px}
+.detail-error .etitle{color:var(--error-text);font-size:13px}
+.detail-loading .sub,.detail-error .sub{font-size:12px;color:var(--text-3)}
+.detail-body-title{height:32px;display:flex;align-items:center;font-size:14px;font-weight:600;color:var(--text-1)}
+.detail-text{font-size:14px;line-height:22px;color:var(--text-1);white-space:pre-wrap;overflow-wrap:anywhere;padding-bottom:12px}
+.detail-text p{margin:0 0 8px}
+.md{font-size:14px;line-height:22px;color:var(--text-1);overflow-wrap:anywhere;padding-bottom:16px}
+.md h1{font-size:18px;font-weight:700;margin:12px 0 8px}
+.md h2{font-size:16px;font-weight:700;margin:12px 0 8px}
+.md h3{font-size:14px;font-weight:700;margin:10px 0 6px}
+.md p{margin:0 0 8px}
+.md li{margin:0 0 4px 18px}
+.md pre{background:var(--background);border:1px solid var(--border-muted);border-radius:6px;padding:8px 10px;font-family:var(--mono);font-size:12px;line-height:18px;overflow:auto;white-space:pre}
+.md code{font-family:var(--mono);font-size:12px;background:var(--hover);padding:1px 4px;border-radius:3px}
+.panel{border-bottom:1px solid var(--border-muted)}
+.panel-head{height:36px;display:flex;align-items:center;gap:6px;padding:0 12px;margin:0 -12px;background:transparent;border:0;width:calc(100% + 24px);cursor:pointer;text-align:left;font-size:14px;font-weight:600;color:var(--text-1)}
+.panel-head:hover{background:var(--hover)}
+.panel-head:active{transform:scale(.99)}
+.panel-arrow{font-size:10px;color:var(--text-3);width:12px;display:inline-block;transition:transform .2s ease-out}
+.panel.open .panel-arrow{transform:rotate(90deg)}
+.panel-body{max-height:0;overflow:hidden;transition:max-height .2s ease-out;padding:0 0 0 0}
+.panel.open .panel-body{max-height:240px;overflow-y:auto}
+.panel-empty{padding:8px 12px;font-size:12px;color:var(--text-3)}
+.prow{height:28px;display:flex;align-items:center;gap:6px;padding:0 12px;font-size:13px;color:var(--text-1);border-top:1px solid var(--border-muted)}
+.prow.click{width:100%;border-left:0;border-right:0;border-bottom:0;background:transparent;cursor:pointer;text-align:left}
+.prow.click:hover{background:var(--hover)}
+.prow .dot{width:6px;height:6px;border-radius:50%;flex:none}
+.prow .time{font-family:var(--mono);font-size:12px;color:var(--text-3);width:96px;flex:none}
+.prow .txt{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.prow.line32{height:32px}
+.prow.line32 .txt{font-size:13px;font-weight:500}
+.prow .bt{flex:none}
+.evt{min-height:44px;padding:6px 12px;border-top:1px solid var(--border-muted)}
+.evt .e1{display:flex;align-items:center;gap:6px;height:20px}
+.evt .e2{font-size:13px;color:var(--text-2);line-height:20px;margin-top:2px;overflow-wrap:anywhere}
+.type-chip{height:18px;border-radius:4px;padding:0 4px;font-size:12px;font-weight:500;display:inline-flex;align-items:center}
+.type-status{background:var(--hover);color:var(--text-2)}
+.type-progress{background:var(--primary-soft);color:var(--primary-text)}
+.type-bug{background:var(--error-soft);color:var(--error-text)}
+/* doc/clue detail */
+.r0 .doc-meta{font-family:var(--mono);font-size:12px;color:var(--text-3)}
+.rel-block{display:flex;align-items:center;gap:8px;height:32px;border-top:1px solid var(--border-muted);font-size:12px;color:var(--text-3)}
+/* ===== empty / degraded / loading ===== */
+.empty-wrap{flex:1;display:flex;align-items:center;justify-content:center;background:var(--background);padding:24px;position:relative}
+.empty-card{width:min(420px,100%);display:flex;flex-direction:column;gap:10px}
+.empty-card .etitle{font-size:16px;font-weight:600;color:var(--text-1)}
+.empty-card .esub{font-size:12px;color:var(--text-3);line-height:18px}
+.recent-mini{border:1px solid var(--border);border-radius:6px;background:var(--surface);overflow:hidden}
+.recent-mini .rrow{height:48px;display:flex;flex-direction:column;justify-content:center;padding:4px 12px;border-bottom:1px solid var(--border-muted);cursor:pointer;gap:1px}
+.recent-mini .rrow:last-child{border-bottom:0}
+.recent-mini .rrow:hover{background:var(--hover)}
+.recent-mini .rrow.invalid{color:var(--text-3);cursor:not-allowed}
+.recent-mini .rrow .r1n{font-size:14px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.recent-mini .rrow .r1p{font-size:12px;color:var(--text-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.unavail{font-size:12px;font-weight:500;color:var(--error-text);background:var(--error-soft);border-radius:6px;height:20px;display:inline-flex;align-items:center;padding:0 6px}
+.l-empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:24px}
+.l-empty .t{font-size:14px;font-weight:500;color:var(--text-2)}
+.l-empty .s{font-size:12px;color:var(--text-3);max-width:300px;line-height:18px}
+.l-empty .t.err{color:var(--error-text);font-size:13px}
+.l-empty.degrade .t{color:var(--error-text);font-size:13px}
+.l-error-row{height:36px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--error-text)}
+/* spinner */
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--border);border-top-color:var(--primary);animation:sp 800ms linear infinite;display:inline-block;flex:none}
+.spin.lg{width:20px;height:20px}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* ===== popover ===== */
+.popover{position:absolute;top:48px;right:16px;width:320px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.22);z-index:40;overflow:hidden}
+.pop-row{height:48px;display:flex;flex-direction:column;justify-content:center;padding:4px 12px;gap:1px;border-bottom:1px solid var(--border-muted);cursor:pointer;position:relative}
+.pop-row:hover{background:var(--hover)}
+.pop-row.current{background:var(--active);box-shadow:inset 2px 0 0 var(--primary)}
+.pop-row.invalid{color:var(--text-3);cursor:not-allowed}
+.pop-row.invalid:hover{background:transparent}
+.pop-row .n{font-size:14px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pop-row .p{font-size:12px;color:var(--text-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pop-foot{height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 8px;border-top:1px solid var(--border-muted);background:var(--surface)}
+/* ===== modal dialog ===== */
+.mask{position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:60;display:flex;align-items:center;justify-content:center;animation:fadein .15s ease-out}
+.dialog{background:var(--surface-elev);border-radius:8px;max-height:90%;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 16px 48px rgba(0,0,0,.4);animation:fadein .15s ease-out}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.dl-head{height:56px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px}
+.dl-head .tt{font-size:16px;font-weight:600;color:var(--text-1)}
+.dl-body{flex:1;min-height:0;overflow-y:auto;padding:0 16px}
+.iterstrip{min-height:40px;display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:10px;line-height:18px}
+.iterstrip.green{background:var(--primary-soft);color:var(--text-1)}
+.iterstrip.orange{background:var(--warning-soft);color:var(--warning-text)}
+.iterstrip .sym{flex:none}
+.form-err{display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border-radius:6px;background:var(--error-soft);color:var(--error-text);margin-bottom:10px;font-size:13px}
+.form-err .fm{font-weight:600;line-height:18px}
+.form-err .fs{font-size:12px;color:var(--text-2);line-height:17px;margin-top:2px}
+.form-err .fx{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+.field{margin-bottom:12px}
+.field .lab{font-size:13px;font-weight:500;color:var(--text-2);margin-bottom:4px;display:block}
+.field .lab .req{color:var(--error);margin-left:2px}
+.seg{display:inline-flex;background:var(--hover);border-radius:6px;padding:2px;gap:2px}
+.seg button{height:28px;padding:0 10px;border:1px solid transparent;border-radius:4px;background:transparent;font-size:13px;font-weight:500;color:var(--text-2);cursor:pointer}
+.seg button.on{background:var(--surface);color:var(--text-1);border-color:var(--border);font-weight:600}
+.inp{width:100%;height:36px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text-1);font-size:14px;padding:0 12px;outline:none}
+.inp:focus{border-color:var(--primary);box-shadow:0 0 0 1px var(--primary)}
+.inp.err{border-color:var(--error)}
+.inp.area{height:120px;padding:8px 12px;line-height:22px;resize:none;overflow-y:auto}
+.field .ferr{height:18px;font-size:12px;color:var(--error-text);margin-top:2px;line-height:18px}
+.field .fhint{height:18px;font-size:12px;color:var(--text-3);margin-top:2px}
+.dl-foot{height:56px;flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:0 16px;border-top:1px solid var(--border-muted)}
+.foot-note{font-size:12px;color:var(--text-3);padding:0 0 6px}
+/* toast */
+.toast{position:absolute;left:50%;bottom:48px;transform:translateX(-50%);background:rgba(0,0,0,.75);color:#fff;border-radius:6px;padding:8px 16px;font-size:13px;z-index:80;animation:fadein .15s ease-out;transition:opacity .15s ease-out;white-space:nowrap;max-width:80%;overflow:hidden;text-overflow:ellipsis}
+.toast.out{opacity:0}
+/* loading overlay for switch */
+.content-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--background);z-index:30;color:var(--text-3);font-size:13px}
+.dim{opacity:.55;pointer-events:none}
+/* ===== annotation layer ===== */
+.anno-layer{position:absolute;inset:0;pointer-events:none;z-index:100}
+.anno-box{position:absolute;border:1px dashed #ff7a45;border-radius:3px}
+.anno-label{position:absolute;background:#ff7a45;color:#111;font-size:10px;font-family:var(--mono);font-weight:700;padding:1px 4px;border-radius:3px;white-space:nowrap;transform-origin:top left;line-height:14px}
+.anno-label.blue{background:#4aa8ff}
+.anno-label.green{background:#36d399}
+.anno-ruler{position:absolute;background:repeating-linear-gradient(90deg,#ff7a45 0 1px,transparent 1px 8px);height:4px;opacity:.7}
+/* ===== verification panel ===== */
+.vpanel{width:330px;flex:none;background:var(--demo-panel);border-radius:8px;padding:10px;max-height:calc(100vh - 90px);overflow-y:auto;color:#d8e2ec;font-size:12px}
+.vpanel h3{margin:0 0 6px;font-size:13px;color:#fff}
+.vpanel .hint{color:#8b9bad;font-size:11px;margin-bottom:8px;line-height:16px}
+.vitem{border:1px solid #3c4755;border-radius:6px;padding:6px 8px;margin-bottom:6px;background:#252d36}
+.vitem .vhead{display:flex;align-items:center;gap:6px}
+.vitem .vnum{font-family:var(--mono);font-size:11px;color:#7fc7a8;width:20px;flex:none}
+.vitem .vname{flex:1;font-size:12px;color:#e6edf3;line-height:16px}
+.vitem .vbtn{background:#35485a;border:1px solid #4a6278;color:#fff;border-radius:4px;padding:2px 7px;font-size:11px;cursor:pointer;flex:none}
+.vitem .vbtn:hover{background:#46607a}
+.vitem .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.vitem .chip{background:#2b3642;border:1px solid #415063;color:#c7d4e1;border-radius:4px;padding:1px 6px;font-size:11px;cursor:pointer}
+.vitem .chip:hover{background:#3a4a5c}
+.vpanel.hidden{display:none}
+.voverlay{position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:120;display:flex;align-items:center;justify-content:center}
+.voverlay .card{width:min(560px,86%);max-height:80%;overflow:auto;background:var(--surface-elev);border-radius:8px;padding:16px;color:var(--text-1);box-shadow:0 16px 48px rgba(0,0,0,.4)}
+.voverlay h4{margin:0 0 8px;font-size:16px}
+.voverlay table{width:100%;border-collapse:collapse;font-size:12px}
+.voverlay td,.voverlay th{border-bottom:1px solid var(--border-muted);padding:4px 6px;text-align:left}
+.demo-tag{position:absolute;right:8px;bottom:6px;background:var(--primary-soft);color:var(--primary-text);border:1px dashed var(--primary);border-radius:4px;font-size:11px;padding:2px 6px;z-index:5;pointer-events:none}
+.tip{position:absolute;z-index:90;background:var(--surface-elev);color:var(--text-1);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;line-height:17px;box-shadow:0 6px 18px rgba(0,0,0,.25);max-width:360px;pointer-events:none;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<div class="demo-bar">
+  <span class="title">池台账模块 · 视觉校准 demo（need#14）</span>
+  <div class="grp" id="presets">
+    <label>模拟视口</label>
+    <button data-size="1000x640">1000×640</button>
+    <button data-size="1280x720">1280×720</button>
+    <button data-size="1440x900" class="on">1440×900</button>
+    <button data-size="1920x1080">1920×1080</button>
+    <button data-size="2560x1440">2560×1440</button>
+  </div>
+  <div class="grp">
+    <label>宽</label><input type="range" id="rngW" min="1000" max="2560" step="8" value="1440"><span id="valW" class="mono">1440</span>
+    <label>高</label><input type="range" id="rngH" min="640" max="1600" step="8" value="900"><span id="valH" class="mono">900</span>
+  </div>
+  <div class="grp">
+    <button id="btnAnno">尺寸标注</button>
+    <button id="btnTheme">深色主题</button>
+    <button id="btnPanel" class="on">验证面板</button>
+  </div>
+  <span class="readout" id="readout"></span>
+</div>
+<div class="demo-main">
+  <div class="workspace" id="workspace">
+    <div class="stage-frame" id="stageFrame"><div class="stage" id="stage"></div></div>
+  </div>
+  <aside class="vpanel" id="vpanel">
+    <h3>先验验证清单（27 格，对齐设计稿 §13）</h3>
+    <div class="hint">主按钮直达该格主场景；含多变的格在主按钮下方列出变体标签。格号与设计稿 §13 一致。</div>
+    <div id="vlist"></div>
+  </aside>
+</div>
+<script>
+'use strict';
+/* ================================================================
+   1) 文案单源：PRD v5 §7（7.1 迭代门 / 7.2 降级 / 7.3 写错误 / 7.4 读与项目错误）
+   ================================================================ */
+const PRD7 = {
+  iter: {
+    REQUIRED: {m:'这个项目当前没有可用的迭代，暂时不能新增条目。', s:'请先用池工具新建一个当前迭代，再回来重试。', act:'刷新迭代'},
+    EXPIRED:  {m:'当前迭代已经过期（<迭代名>，结束日 <日期>）。', s:'请在池工具里开一个新迭代，或命令行显式允许写入过期迭代（界面不提供该选项）。', act:'刷新迭代'},
+    FALLBACK: {m:'提交失败：<工具原文>', s:'原样透出工具原文，不造替身文案。', act:null}
+  },
+  write: {
+    TIMEOUT:  {m:'写入超时（10 秒），结果未知', s:'先点刷新确认是否已写入，再决定是否重试；不自动重试，保留输入，弹窗不关。', act:'刷新'},
+    READONLY: {m:'这个项目的池库当前不可写。', s:'副行显示工具原文；不重试；页面其余可继续浏览。', act:null}
+  },
+  degrade: {
+    python:  {label:'工具降级 · python 缺失', m:'池工具不可用：没有找到可用的 Python 3.9 及以上运行环境', s:'无法读取或新增；请安装 Python 3.9 及以上后重试，最近项目仍可浏览。', act:'重试'},
+    tool:    {label:'工具降级 · 插件工具缺失（含版本不匹配）', m:'池工具不可用：插件中缺少池工具文件或版本不匹配', s:'请升级插件后重试。', act:'重试'},
+    db:      {label:'工具降级 · 池库缺失', m:'池工具不可用：没有找到这个项目的池库文件', s:'请先用池工具初始化该项目，再重试。', act:'重试'},
+    timeout: {label:'工具降级 · 启动或探测超时', m:'池工具不可用：工具启动或探测超时', s:'可重试；不自动循环重启。', act:'重试'}
+  },
+  proj: {
+    switchFail: (t, r) => ({m:`切换到 ${t} 失败：${r}`, s:'已保留当前项目；不更新上次项目记录。', actions:['重试','取消']}),
+    openFail:   (n, r) => ({m:`无法打开 ${n}：${r}`, s:'最近项目仍可浏览与清理；不更新 lastProjectPath。', actions:['重试']}),
+    refreshFail:(r) => ({m:`刷新失败：${r}`, s:'保留当前已显示内容。', actions:['重试']}),
+    readTimeout: {m:'读取超时，请重试', s:'保留当前已显示内容与界面状态。', actions:['重试']},
+    db: {
+      DB_NOT_INITIALIZED:  {m:'库文件存在但还没有结构，先用一次写工具或初始化', s:'不迁移、不展示半截列表。', actions:['重新选择']},
+      DB_VERSION_MISMATCH: {m:'这个项目的池库版本较旧（v1 需升级），请先用池工具升级，本模块不会自动改库', s:'不迁移、不展示半截列表。', actions:['重新选择']},
+      DB_TOO_OLD:          {m:'池库版本过旧，请升级插件或池工具后用池工具升级', s:'不迁移、不展示半截列表。', actions:['重新选择']},
+      DB_NEWER_THAN_PLUGIN:{m:'池库版本比当前插件新，请升级插件后再用', s:'不迁移、不展示半截列表。', actions:['重新选择']}
+    },
+    noDir:  {m:'找不到这个目录，可能已移动或删除', s:'重新选一个项目目录。', actions:['重新选择']},
+    noPool: {m:'这个项目还没有池库（未初始化），请先用池工具初始化', s:'按 `poolDir` 解析后的池目录下未找到 `pool.db`；不迁移。', actions:['重新选择']},
+    noPerm: {m:'没有权限读取这个目录或池库', s:'检查目录与池库文件权限后重选。', actions:['重新选择']},
+    otherRead: (msg) => ({m:`读取失败：${msg}`, s:'原样透出工具原文。', actions:['重试']}),
+    notFound: (id) => ({m:`读取失败：条目 #${id} 不存在或已删除`, s:'不展示详情与关联、不写缓存。', actions:['返回']})
+  }
+};
+
+/* ================================================================
+   2) 样本数据（本仓 need#14 真实形态 + zcode 量级仿造；长文本极值）
+   ================================================================ */
+const LONG_TITLE_108 = (() => { let s = '超长标题用于校准列表行单行截断与详情标题最多两行省略口径'; while (s.length < 108) s += s; return s.slice(0, 108); })();
+function repeatText(seed, n) { let s = ''; while (s.length < n) s += seed; return s.slice(0, n); }
+const LONG_DETAIL_2124 = repeatText('长正文用于验证详情全文在 R1 内滚动不截断；包含背景、目标、验收点与风险说明，重复填充至 2124 字符。', 2124);
+const LONG_DOC_78K = (() => {
+  let out = '# 池台账可视化模块 技术方案\n\n本文档用于验证 78KB 级 Markdown 正文在 R1 内完整渲染并滚动（v1 只显示当前版本号，不提供历史版本回看）。\n\n';
+  let i = 0;
+  while (out.length < 78000) {
+    i++;
+    out += `## 第 ${i} 节 · 模块约定与验证要点\n\n- 读写一律经池工具：默认一次性启动本机 python 调 pool_mcp.py（stdio JSON-RPC），启动前注入绝对 POOL_DB。\n- 一次性启动触发 on_start 的 _write_state()，全量扫未删 needs 并按需重写授权投影；本模块不读不展示投影。\n- 条目列表走 pool_search / pool_fetch，每页最多 10 条；文档与线索一次全量无分页。\n- 详情走 pool_trace(id, events_limit=0)；事件按 id 倒序最新置顶，events_truncated 恒假。\n\n\`\`\`\nPOOL_DB=D:\\\\project\\\\DevDesk-clean\\\\docs\\\\pool\\\\pool.db\n\`\`\`\n\n`;
+  }
+  return out;
+})();
+const LONG_CLUE_FACT = repeatText('线索事实长文本示例：用于验证线索列表固定两行摘要与右栏全文滚动；事实内容涉及工具通道、授权投影与写入副作用口径。', 1402);
+const LONG_DOC_CONTENT = '# 池台账可视化模块 PRD\n\n## 1. 目标\n在一个页面里选一个项目，看清池台账全貌；点进一条能顺着关联看缺陷、文档、线索、验收证据和事件；能检索；能登记新条目。\n\n## 2. 功能矩阵\n- F-01 选择项目并识别池库\n- F-03 条目列表可视化（全部走工具原生参数）\n- F-07 五类关联分区 + 数量徽章\n- F-09 新增条目后直接用返回 id 打开详情\n\n## 3. 错误文案\n全部错误文案唯一源为 PRD §7；设计稿只做载体与位置映射。\n';
+const DOC_TECH_CONTENT = LONG_DOC_78K;
+function mkItem(id, pool, title, priority, status, owner, iteration, updated, extra) {
+  return Object.assign({
+    id, pool, title, priority, status, owner, iteration, updated,
+    created: '2026-12-01 09:00',
+    blocker: '', detail: `条目 #${id} 的详情正文：说明背景、目标与验收点（演示样本文本）。`,
+    deleted: false
+  }, extra || {});
+}
+const ITEMS = [
+  mkItem(14, 'need', '池台账可视化模块：侧栏新增「池台账」页并可视化展示条目、文档、线索与关联', 'P0', '进行中', '张三', '2026-12 终端修复', '2026-12-24 18:20', {
+    created: '2026-12-22 10:00',
+    detail: '目标：在一个页面里选一个项目，看清池台账全貌。点进一条条目，能顺着关联看到缺陷子记录、文档、线索、验收证据与事件时间线；支持全文检索与组合筛选；能登记新条目且与命令行工具写入结果一致。设计稿 v5 已吸收 matt 三轮与 ponytail 审计口径，错误文案单源 PRD §7；条目过滤全走工具原生参数，不做本地筛；文档与线索一次全量无分页。硬约束：EUI 无 dataTable/tree/关系图，用固定行高虚拟列表 + 主从详情分区 + 折叠面板；弱网/工具不可用走降级错误态且不保留旧数据。',
+    blocker: '', iteration: '2026-12 终端修复'
+  }),
+  mkItem(1, 'need', '终端启动路径改为异步探测并清理失效项', 'P2', '关闭', '李四', '2026-11 池模块', '2026-11-30 10:00'),
+  mkItem(2, 'need', '悬浮 logo 坍缩稳态缩小并去背景', 'P1', '关闭', '王五', '2026-11 池模块', '2026-11-28 16:40'),
+  mkItem(3, 'bug', 'iOS 端登录态过期后未刷新 refresh token', 'P1', '进行中', '张三', '2026-12 终端修复', '2026-12-24 11:05', {blocker:'等待第三方 SDK 修复'}),
+  mkItem(5, 'debt', '删除已废弃的 pool-report 依赖与旧快照', 'P3', '在池', '王五', '2026-12 终端修复', '2026-12-23 09:30'),
+  mkItem(6, 'bug', '切换仓库失败后错误条未写目标仓库名', 'P2', '待验收', '李四', '2026-12 终端修复', '2026-12-23 15:20'),
+  mkItem(7, 'need', 'Git 管理器只读两栏视图重构', 'P1', '关闭', '张三', '2026-10 历史批次', '2026-10-28 18:00'),
+  mkItem(8, 'temp', '临时：排障日志抓取', 'P3', '在池', '赵六', '2026-12 终端修复', '2026-12-20 08:10'),
+  mkItem(9, 'bug', '列表加载更多后筛选条件被重置', 'P0', '进行中', '李四', '2026-12 终端修复', '2026-12-24 14:45'),
+  mkItem(10, 'need', '待办看板归档列折叠状态持久化', 'P2', '挂起', '王五', '2026-10 历史批次', '2026-10-15 11:00', {blocker:'等 UI 框架折叠能力'}),
+  mkItem(11, 'debt', '补齐模块隔离静态守卫覆盖新模块', 'P2', '排产', '张三', '2026-12 终端修复', '2026-12-21 17:00'),
+  mkItem(12, 'bug', '详情标题超长撑破属性头', 'P1', '待编译测试', '赵六', '2026-12 终端修复', '2026-12-24 09:15'),
+  mkItem(13, 'need', '最近项目上限 8 条与规范化去重', 'P2', '拒绝', '李四', '2026-10 历史批次', '2026-10-10 10:00'),
+  mkItem(15, 'need', '线索全文检索走附件检索', 'P1', '待验收', '张三', '2026-12 终端修复', '2026-12-23 19:10'),
+  mkItem(16, 'bug', '文档列表未按更新时间倒序', 'P2', '关闭', '王五', '2026-11 池模块', '2026-11-20 13:00'),
+  mkItem(17, 'debt', '统一错误条关闭行为与复提交结果', 'P2', '在池', '李四', '2026-12 终端修复', '2026-12-22 20:00'),
+  mkItem(18, 'need', '预算按整次调用实测回填', 'P1', '排产', '张三', '2026-12 终端修复', '2026-12-21 11:30'),
+  mkItem(19, 'bug', '线索行缺关联条目号', 'P2', '在池', '赵六', '2026-12 终端修复', '2026-12-19 15:00'),
+  mkItem(20, 'temp', '临时：补一条测试种子数据', 'P3', '在池', '赵六', '2026-12 终端修复', '2026-12-18 09:00'),
+  mkItem(21, 'need', '事件时间线全量取并按最新置顶', 'P1', '关闭', '王五', '2026-11 池模块', '2026-11-25 10:30'),
+  mkItem(22, 'bug', '降级态仍展示旧列表数据', 'P0', '待验收', '张三', '2026-12 终端修复', '2026-12-24 16:00'),
+  mkItem(23, 'debt', '移除文档历史版本回看分支并入 F-16', 'P3', '在池', '李四', '2026-12 终端修复', '2026-12-17 14:00'),
+  mkItem(24, 'need', '最小窗 1000×640 尺寸自洽复核', 'P1', '进行中', '王五', '2026-12 终端修复', '2026-12-24 12:00'),
+  mkItem(25, 'bug', '行高线索 80 溢出 2px', 'P2', '关闭', '赵六', '2026-11 池模块', '2026-11-18 09:00'),
+  mkItem(26, 'need', '迭代说明条漏判当前迭代已过期', 'P1', '排产', '张三', '2026-12 终端修复', '2026-12-20 17:30'),
+  mkItem(141, 'need', LONG_TITLE_108, 'P2', '在池', '李四', '2026-12 终端修复', '2026-12-24 13:00', {detail:'本条目用于验证 108 字符超长标题：列表行单行尾截断+悬停全文，详情标题最多 2 行+省略号+悬停全文。'}),
+  mkItem(142, 'need', '长正文条目：详情 2124 字符滚动校验', 'P1', '进行中', '张三', '2026-12 终端修复', '2026-12-24 13:30', {detail: LONG_DETAIL_2124}),
+  mkItem(143, 'need', '极值条目：超长标题用于复现 R0 属性头 T=2 与 A=5，请勿缩短本标题（负责人、迭代、阻塞原因、创建时间、更新时间五行齐全）', 'P1', '进行中', '李四', '2026-12 终端修复', '2026-12-24 14:10', {created: '2026-12-23 09:00', blocker: '等待跨团队评审确认（演示阻塞原因）'}),
+  mkItem(145, 'need', '已软删条目（演示）：不进列表与计数，仅作软删关联跳转目标', 'P2', '关闭', '李四', '2026-12 终端修复', '2026-12-20 11:00', { deleted: true }),
+];
+const ITERATIONS = [
+  {name:'2026-12 终端修复', state:'当前', start:'2026-12-17', end:''},
+  {name:'2027-01 视觉收敛', state:'未开始', start:'2027-01-05', end:''},
+  {name:'2026-11 池模块', state:'已过期', start:'2026-11-01', end:'2026-11-30'},
+  {name:'2026-10 历史批次', state:'已过期', start:'2026-10-01', end:'2026-10-31'}
+];
+const EVENTS_14 = [
+  {id:1,kind:'status',from:'在池',to:'排产',text:'排产确认',time:'2026-12-22 10:05'},
+  {id:2,kind:'status',from:'排产',to:'进行中',text:'开始实现',time:'2026-12-22 11:00'},
+  {id:3,kind:'bug',text:'记录缺陷：切换失败后项目栏显示目标名',time:'2026-12-22 15:00'},
+  {id:4,kind:'progress',text:'完成页面级构图与滚动模型，等审计意见',time:'2026-12-22 18:20'},
+  {id:5,kind:'status',from:'进行中',to:'在池',text:'等待规格确认，暂回池',time:'2026-12-22 19:00'},
+  {id:6,kind:'progress',text:'吸收 matt 第一轮审计 19 条',time:'2026-12-23 10:00'},
+  {id:7,kind:'bug',text:'修复：线索行补关联条目号，行高改 96',time:'2026-12-23 11:30'},
+  {id:8,kind:'status',from:'在池',to:'进行中',text:'继续设计修订',time:'2026-12-23 13:00'},
+  {id:9,kind:'progress',text:'吸收 matt 第二轮复审 N1–N7',time:'2026-12-23 16:00'},
+  {id:10,kind:'bug',text:'修复：切换失败行标记仅限本地探测原因',time:'2026-12-23 17:10'},
+  {id:11,kind:'progress',text:'吸收 ponytail 21 条并瘦身正文',time:'2026-12-24 09:30'},
+  {id:12,kind:'bug',text:'修复：迭代门收敛 REQUIRED/EXPIRED 两码+兜底',time:'2026-12-24 10:00'},
+  {id:13,kind:'progress',text:'删除文档历史版本回看整链（并入 F-16）',time:'2026-12-24 11:00'},
+  {id:14,kind:'bug',text:'修复：负责人筛选提示精确匹配',time:'2026-12-24 12:00'},
+  {id:15,kind:'progress',text:'第一轮双审计通过，进入 HTML 演示校准',time:'2026-12-24 14:00'},
+  {id:16,kind:'progress',text:'修复 N1 引用断链与 N4 关联条目直达',time:'2026-12-24 16:30'},
+  {id:17,kind:'status',from:'进行中',to:'待验收',text:'设计稿 v5 与演示页交付',time:'2026-12-24 18:20'}
+];
+const BUGS = [
+  {needId:14, id:1, time:'2026-12-22 15:00', note:'切换失败后项目栏显示目标名（已修）', resolved:true, deleted:false},
+  {needId:14, id:2, time:'2026-12-23 17:10', note:'切换失败行标记未区分瞬时故障（已修）', resolved:true, deleted:false},
+  {needId:9, id:3, time:'2026-12-24 14:45', note:'加载更多后筛选重置', resolved:false, deleted:false},
+  {needId:14, id:4, time:'2026-12-24 16:00', note:'待复验：最小窗 R1 保底', resolved:false, deleted:false}
+];
+const ACCEPTANCE = [
+  {needId:1, time:'2026-11-30 10:00', evidence:'验收通过：终端目录弹层与失效清理回归 12 项'},
+  {needId:2, time:'2026-11-28 17:00', evidence:'验收通过：悬浮 logo 稳态 48×48、glyph 36'}
+];
+const DOCS = [
+  {id:1, slug:'2026-12-24-pool-module-visual', type:'prd', title:'池台账可视化模块 PRD', needId:14, version:5, updated:'2026-12-24 18:00', content: LONG_DOC_CONTENT},
+  {id:2, slug:'2026-12-24-pool-module-tech', type:'tech', title:'池台账可视化模块 技术方案（78KB 长文）', needId:14, version:2, updated:'2026-12-24 17:30', content: DOC_TECH_CONTENT},
+  {id:3, slug:'2026-12-24-pool-module-design', type:'audit', title:'池台账可视化模块 设计稿 v5', needId:14, version:5, updated:'2026-12-24 18:10', content:'# 池台账可视化模块 设计稿 v5\n\n正文只留规格；过程档案见 evidence/20261224-pool-module-design/design-change-log.md。\n\n- 三行头 48/44/40；列表宽 clamp(360, round8(32%), 480)\n- 详情 R0 固定 + R1 唯一内滚；五个关联分区\n- round8 四舍五入到最近 8 的倍数（中点向上）'},
+  {id:4, slug:'a11y-checklist', type:'policy', title:'辅助功能与对比度约定', needId:null, version:1, updated:'2026-12-10 10:00', content:'# 辅助功能约定\n\n- 彩色小字使用加深档，≥4.5:1\n- 折叠与按压尊重系统减弱动效\n- 仅图标按钮必须有悬停全称提示'},
+  {id:5, slug:'onboarding-copy', type:'prd', title:'空态与错误文案语气约定', needId:null, version:2, updated:'2026-12-08 09:00', content:'# 文案约定\n\n失败与空态是指引不是情绪：说清出了什么错、怎么修。全部错误文案单源见 PRD §7。'},
+  {id:6, slug:'2026-12-02-git-readonly', type:'tech', title:'Git 管理器只读两栏技术记录', needId:6, version:1, updated:'2026-12-02 11:00', content:'# Git 管理器只读两栏\n\n顶栏 h48 + 左栏 w300 + 右栏 flex，外壳不滚、四区内滚。'},
+  {id:7, slug:'release-gate-notes', type:'audit', title:'发布门禁审计记录', needId:null, version:3, updated:'2026-11-30 15:00', content:'# 发布门禁\n\n全量用例只在批次收口跑一次；修复阶段只跑定向用例。'},
+  {id:8, slug:'2026-12-10-bug-review', type:'prd', title:'缺陷池登记规范', needId:22, version:1, updated:'2026-12-10 16:00', content:'# 缺陷登记规范\n\n必填标题、优先级、负责人；详情可选；不提供状态字段。'},
+  {id:9, slug:'pool-state-boundary', type:'policy', title:'授权投影边界说明', needId:null, version:1, updated:'2026-12-01 08:00', content:'# 授权投影边界\n\n本模块不读不展示 pool-state.json；一次性启动时工具 on_start 会按需重写，本模块不感知。'}
+];
+const CLUES = [
+  {id:1, domain:'启动/路径', needId:14, fact:'池目录解析与工具 resolve_pool_dir 同口径：读 .claude/devflow.json 的 poolDir（绝对直接用、相对拼根），缺省 docs/pool；pool.db 存在才认项目。', source:'pool_common.py:49-63', keyword:'poolDir', created:'2026-12-24 09:00', status:'open', isCurrent:true, supersededBy:null},
+  {id:2, domain:'工具契约', needId:14, fact:'一次性启动 pool_mcp.py 时 on_start 无条件执行 _write_state()：全量扫未删 needs，内容变化才写授权投影；预算按整次调用计。', source:'pool_mcp.py:67-79', keyword:'on_start', created:'2026-12-24 09:10', status:'open', isCurrent:true, supersededBy:null},
+  {id:3, domain:'工具契约', needId:14, fact:'旧口径：启动池工具不写任何文件（已被 #2 取代）。', source:'旧记录', keyword:'投影', created:'2026-12-20 09:00', status:'stale', isCurrent:false, supersededBy:2},
+  {id:4, domain:'UI/组件', needId:14, fact:'EUI 无 dataTable/tree/关系图：列表用固定行高 virtualList，关联用主从详情 + 数量徽章 + 折叠分区。', source:'recon D.1', keyword:'EUI', created:'2026-12-22 10:20', status:'open', isCurrent:true, supersededBy:null},
+  {id:5, domain:'数据模型', needId:9, fact:'pool_fetch 排序为优先级升序（P0→P3）再 id 升序；pool_search 为 id 升序。', source:'pool_ops.py:193-196,501', keyword:'排序', created:'2026-12-23 11:00', status:'open', isCurrent:true, supersededBy:null},
+  {id:6, domain:'UI/组件', needId:145, fact:'toast 单实例无队列，新提示替换旧提示；错误与警告走错误条/提示条。', source:'docs/EUI-NEO-CAPABILITIES.md:100', keyword:'toast', created:'2026-12-21 15:00', status:'open', isCurrent:true, supersededBy:null},
+  {id:7, domain:'视觉/基线', needId:null, fact:'软底 = 对应色 token 12% 透明度（深色 18%）；彩色小字用加深档保证对比度。', source:'ui-style-baseline.md', keyword:'token', created:'2026-12-20 16:00', status:'open', isCurrent:true, supersededBy:null},
+  {id:8, domain:'工具契约', needId:null, fact:'旧口径：线索全文检索用 clue_fetch(keyword)（仅 LIKE keyword 列）。', source:'旧记录', keyword:'检索', created:'2026-12-19 10:00', status:'open', isCurrent:false, supersededBy:9},
+  {id:9, domain:'工具契约', needId:null, fact:'线索正文全文检索走 pool_search(keyword, attachments=true) 的 .clues；clue_fetch(keyword) 不搜 fact。', source:'pool_ops.py:510-530', keyword:'检索', created:'2026-12-23 10:00', status:'open', isCurrent:true, supersededBy:null},
+  {id:10, domain:'启动/路径', needId:null, fact:'Windows 路径用盘符与反斜杠，macOS 家目录前缀显示为 ~；布局与功能双平台一致。', source:'PRD R-33', keyword:'路径', created:'2026-12-18 09:00', status:'open', isCurrent:true, supersededBy:null},
+  {id:11, domain:'性能/预算', needId:18, fact:'五维预算数字与实测列单源 PRD §9；设计稿只写界面落点。', source:'PRD §9', keyword:'预算', created:'2026-12-24 08:30', status:'open', isCurrent:true, supersededBy:null},
+  {id:12, domain:'启动/路径', needId:null, fact: LONG_CLUE_FACT, source:'长文本样例', keyword:'长文本', created:'2026-12-17 08:00', status:'open', isCurrent:true, supersededBy:null}
+];
+const RECENT_DEFAULT = [
+  {name:'DevDesk-clean', path:'D:/project/DevDesk-clean', valid:true, current:true},
+  {name:'zcode-plugins', path:'D:/project/zcode-plugins', valid:true},
+  {name:'lsposed-plugin', path:'D:/project/lsposed-plugin', valid:false}
+];
+/* ================================================================
+   3) 状态与工具函数
+   ================================================================ */
+const S = {
+  simW: 1440, simH: 900, theme: 'light', anno: false, panelVisible: true,
+  screen: 'app',
+  project: { name: 'DevDesk-clean', path: 'D:/project/DevDesk-clean', poolDb: 'D:/project/DevDesk-clean/docs/pool/pool.db' },
+  recent: JSON.parse(JSON.stringify(RECENT_DEFAULT)),
+  view: 'items',
+  filters: { pool: 'all', status: 'allOpen', showAll: false, iteration: 'all', priority: 'all', owner: '' },
+  search: { items: '', docs: '', clues: '' },
+  items: ITEMS.map(it => Object.assign({}, it)),
+  docs: DOCS, clues: CLUES,
+  docFilter: { type: 'all', link: 'all' },
+  clueFilter: { domain: 'all', showStale: false },
+  loaded: 10, loadingMore: false, moreError: false,
+  sel: null, detailMode: 'none', detailLoading: false, detailError: null, navBack: null,
+  panels: { bugs: false, docs: false, clues: false, accept: false, events: true },
+  showStaleInDetail: false,
+  searchPending: false, listLoading: false,
+  detailCache: {}, cacheHit: false,
+  recentOpen: false,
+  degrade: null, pageError: null, warningBar: null,
+  dialog: null, currentIter: { name: '2026-12 终端修复', state: '当前', end: '' },
+  switching: false, switchTarget: null, nextSwitchFail: null,
+  pathMode: 'win', infoModal: null, toastText: null
+};
+const PRI_ORDER = ['P0', 'P1', 'P2', 'P3'];
+const POOL_META = {
+  need: { label: '需求', color: 'var(--primary)', soft: 'var(--primary-soft)' },
+  bug: { label: '缺陷', color: 'var(--error)', soft: 'var(--error-soft)' },
+  debt: { label: '待办', color: 'var(--warning)', soft: 'var(--warning-soft)' },
+  temp: { label: '临时', color: 'var(--purple)', soft: 'var(--purple-soft)' }
+};
+const ST_META = {
+  '在池': { sym: '○', ic: 'var(--text-2)', tx: 'var(--text-2)', bg: 'var(--hover)' },
+  '排产': { sym: '◔', ic: 'var(--info)', tx: 'var(--text-1)', bg: 'var(--info-soft)' },
+  '进行中': { sym: '▶', ic: 'var(--primary)', tx: 'var(--primary-text)', bg: 'var(--primary-soft)' },
+  '待编译测试': { sym: '⚙', ic: 'var(--purple)', tx: 'var(--text-1)', bg: 'var(--purple-soft)' },
+  '待验收': { sym: '☑', ic: 'var(--warning)', tx: 'var(--warning-text)', bg: 'var(--warning-soft)' },
+  '关闭': { sym: '✓', ic: 'var(--text-3)', tx: 'var(--text-3)', bg: 'var(--hover)' },
+  '挂起': { sym: 'Ⅱ', ic: 'var(--pink)', tx: 'var(--text-1)', bg: 'var(--pink-soft)' },
+  '拒绝': { sym: '✕', ic: 'var(--error)', tx: 'var(--error-text)', bg: 'var(--error-soft)' }
+};
+const PRI_META = {
+  P0: { c: 'var(--error)', t: 'var(--error-text)', b: 'var(--error-soft)' },
+  P1: { c: 'var(--warning)', t: 'var(--warning-text)', b: 'var(--warning-soft)' },
+  P2: { c: 'var(--info)', t: 'var(--text-1)', b: 'var(--info-soft)' },
+  P3: { c: 'var(--text-3)', t: 'var(--text-3)', b: 'var(--hover)' }
+};
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp = (a, v, b) => Math.max(a, Math.min(b, v));
+const round8 = x => Math.round(x / 8) * 8;
+function pageW() { return S.simW - 200; }
+function listW() { return clamp(360, round8(pageW() * 0.32), 480); }
+function detailW() { return pageW() - listW() - 1; }
+function searchW() { return clamp(200, round8(pageW() * 0.22), 320); }
+function iterW() { return clamp(176, round8(pageW() * 0.22), 260); }
+function ownerW() { return clamp(88, round8(pageW() * 0.10), 120); }
+function dialogW() { return clamp(480, round8(S.simW * 0.5), 760); }
+
+function poolBadge(pool) {
+  const m = POOL_META[pool];
+  return `<span class="badge pool-badge" style="background:${m.soft}"><span class="dot" style="background:${m.color}"></span>${m.label}</span>`;
+}
+function statusBadge(status) {
+  const m = ST_META[status];
+  return `<span class="badge" style="background:${m.bg};color:${m.tx}"><span class="sym" style="color:${m.ic}">${m.sym}</span>${status}</span>`;
+}
+function prioBadge(p) {
+  const m = PRI_META[p];
+  return `<span class="badge-sm" style="background:${m.b};color:${m.t}">${p}</span>`;
+}
+function spin() { return '<span class="spin"></span>'; }
+function pathDisplay(p) {
+  let s = p;
+  if (S.pathMode === 'mac' && s.startsWith('~')) return s;
+  const parts = s.split(/[\\/]/);
+  if (s.length <= 36 || parts.length <= 3) return s;
+  return parts[0] + '/…/' + parts.slice(-2).join('/');
+}
+
+/* ================================================================
+   4) 过滤 / 排序（模拟 PRD §6.6 配方；条目不做本地筛）
+   ================================================================ */
+function itemPass(it, f, kw) {
+  if (!f.showAll) {
+    if (it.status === '关闭' || it.status === '拒绝') return false;
+    if (f.status !== 'allOpen' && it.status !== f.status) return false;
+  } else if (f.status !== 'all' && it.status !== f.status) return false;
+  if (f.pool !== 'all' && it.pool !== f.pool) return false;
+  if (f.iteration !== 'all' && it.iteration !== f.iteration) return false;
+  if (f.priority !== 'all' && it.priority !== f.priority) return false;
+  const ow = (f.owner || '').trim();
+  if (ow && it.owner !== ow) return false;
+  const k = (kw || '').trim().toLowerCase();
+  if (k && !((it.title + ' ' + it.detail).toLowerCase().includes(k))) return false;
+  return true;
+}
+function useFetch(f) { return f.pool !== 'all' || f.priority !== 'all' || (f.owner || '').trim() !== ''; }
+function itemRows() {
+  const f = S.filters, kw = S.search.items;
+  const arr = S.items.filter(it => !it.deleted && itemPass(it, f, kw));
+  if (useFetch(f)) arr.sort((a, b) => (PRI_ORDER.indexOf(a.priority) - PRI_ORDER.indexOf(b.priority)) || (a.id - b.id));
+  else arr.sort((a, b) => a.id - b.id);
+  return arr;
+}
+function sortLabel() { return useFetch(S.filters) ? '排序：优先级→编号' : '排序：编号升序'; }
+function activeFilterText() {
+  const t = [];
+  const f = S.filters;
+  if (f.pool !== 'all') t.push('池种：' + POOL_META[f.pool].label);
+  if (!f.showAll && f.status !== 'allOpen') t.push('状态：' + f.status);
+  if (f.showAll && f.status !== 'all') t.push('状态：' + f.status);
+  if (f.iteration !== 'all') t.push('迭代：' + f.iteration);
+  if (f.priority !== 'all') t.push('优先级：' + f.priority);
+  if ((f.owner || '').trim()) t.push('负责人：' + f.owner.trim() + '（精确匹配）');
+  if (S.search.items.trim()) t.push('关键词：' + S.search.items.trim());
+  return t.join(' · ');
+}
+function isDefaultFilters() {
+  const f = S.filters;
+  return !f.showAll && f.status === 'allOpen' && f.pool === 'all' && f.iteration === 'all' && f.priority === 'all' && !(f.owner || '').trim() && !S.search.items.trim();
+}
+function docRows() {
+  const kw = S.search.docs.trim().toLowerCase();
+  let arr = S.docs.slice();
+  if (S.docFilter.type !== 'all') arr = arr.filter(d => d.type === S.docFilter.type);
+  if (S.docFilter.link === 'linked') arr = arr.filter(d => d.needId != null);
+  if (S.docFilter.link === 'generic') arr = arr.filter(d => d.needId == null);
+  if (kw) {
+    arr = arr.filter(d => (d.title + ' ' + d.content).toLowerCase().includes(kw));
+    arr.sort((a, b) => a.id - b.id);
+  } else {
+    arr.sort((a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0));
+  }
+  return arr;
+}
+function docSnippet(d, kw) {
+  const k = kw.trim().toLowerCase();
+  if (!k) return '';
+  const idx = d.content.toLowerCase().indexOf(k);
+  if (idx < 0) return d.content.slice(0, 400);
+  const start = Math.max(0, idx - 60);
+  return d.content.slice(start, start + 400).replace(/\s+/g, ' ').trim();
+}
+function clueRows() {
+  const kw = S.search.clues.trim().toLowerCase();
+  const dom = S.clueFilter.domain, showStale = S.clueFilter.showStale;
+  let arr = S.clues.slice();
+  if (kw) arr = arr.filter(c => (c.fact + ' ' + c.keyword + ' ' + c.domain).toLowerCase().includes(kw));
+  if (dom !== 'all') arr = arr.filter(c => c.domain === dom);
+  if (!showStale) arr = arr.filter(c => c.isCurrent);
+  if (kw) arr.sort((a, b) => a.id - b.id);
+  else if (showStale) arr.sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : 0) || (a.id - b.id));
+  else arr.sort((a, b) => (a.created < b.created ? 1 : a.created > b.created ? -1 : 0) || (b.id - a.id));
+  return arr;
+}
+function eventsFor(id) {
+  if (id === 14) return EVENTS_14.slice();
+  const base = [
+    { id: 1, kind: 'status', from: '在池', to: id % 2 ? '排产' : '进行中', text: '状态推进', time: '2026-12-22 09:00' },
+    { id: 2, kind: 'progress', text: '记录进展：' + id + ' 号条目处理中', time: '2026-12-23 10:00' }
+  ];
+  if (id === 9) base.push({ id: 3, kind: 'bug', text: '记录缺陷：加载更多后筛选重置', time: '2026-12-24 14:45' });
+  return base;
+}
+function docsFor(id) { return S.docs.filter(d => d.needId === id); }
+function cluesFor(id) {
+  const all = S.clues.filter(c => c.needId === id);
+  return { valid: all.filter(c => c.isCurrent), stale: all.filter(c => !c.isCurrent) };
+}
+function bugsFor(id) { return BUGS.filter(b => b.needId === id && !b.deleted); }
+function accFor(id) { return ACCEPTANCE.filter(a => a.needId === id); }
+function itemById(id) { return S.items.find(i => i.id === id); }
+function docById(id) { return S.docs.find(d => d.id === id); }
+function clueById(id) { return S.clues.find(c => c.id === id); }
+/* ================================================================
+   5) 渲染
+   ================================================================ */
+function sidebarHTML() {
+  const items = [['首页','⌂'],['笔记','✎'],['变更管理','⑂'],['待办','☑'],['池台账','▤'],['定时','◷'],['Claude','⟳'],['动态壁纸','▧'],['MCP','⊞'],['终端','⌨'],['设置','⚙'],['关于','ⓘ']];
+  return '<aside class="sidebar">' + items.map(([n, s]) => `<div class="side-item${n === '池台账' ? ' active' : ''}"><span class="sym">${s}</span><span>${n}</span></div>`).join('') + '</aside>';
+}
+function iterOptions(sel) {
+  let rows = S.currentIter ? [Object.assign({}, S.currentIter)] : [];
+  const names = new Set(rows.map(r => r.name));
+  ITERATIONS.forEach(it => { if (!names.has(it.name)) rows.push(it); });
+  rows.sort((a, b) => (a.state === '当前' ? -1 : b.state === '当前' ? 1 : 0));
+  return rows.map(r => {
+    const tail = r.state === '当前' ? `当前${r.start ? ' · ' + r.start + ' 起' : ''}` : r.state === '未开始' ? `未开始${r.start ? ' · ' + r.start + ' 起' : ''}` : `已过期${r.end ? ' · ' + r.end + ' 止' : ''}`;
+    return { name: r.name, label: `${r.name}（${tail}）` };
+  });
+}
+function iterSelectHTML() {
+  const opts = iterOptions();
+  let html = `<option value="all"${S.filters.iteration === 'all' ? ' selected' : ''}>全部迭代</option>`;
+  opts.forEach(o => { html += `<option value="${esc(o.name)}"${S.filters.iteration === o.name ? ' selected' : ''}>${esc(o.label)}</option>`; });
+  return `<select class="sel" style="width:${iterW()}px" ${S.degrade ? 'disabled' : ''} onchange="setFilter('iteration',this.value)">${html}</select>`;
+}
+function barAHTML() {
+  const disabled = S.degrade ? 'disabled' : '';
+  const addTitle = S.degrade ? ` title="池工具不可用：${PRD7.degrade[S.degrade].m.replace('池工具不可用：', '')}，暂时不能新增"` : '';
+  return `<div class="barA">
+    <span class="proj-name" title="${esc(S.project.name)}">${esc(S.project.name)}</span>
+    <span class="proj-path" title="项目根：${esc(S.project.path)}&#10;池库：${esc(S.project.poolDb)}">${esc(pathDisplay(S.project.path))}</span>
+    <div class="actions">
+      <button class="btn" ${S.switching ? 'disabled' : ''} onclick="toggleRecent()">切换项目 <span style="font-size:10px">▾</span></button>
+      <button class="btn icon" title="刷新" ${disabled} onclick="hardRefresh()">⟳</button>
+      ${S.view === 'items' ? `<button class="btn primary" ${disabled}${addTitle} onclick="openDialog()">＋ 新增条目</button>` : ''}
+    </div>
+  </div>`;
+}
+function barBHTML() {
+  const tabs = ['items', 'docs', 'clues'].map((v, i) => `<button class="tab${S.view === v ? ' active' : ''}" onclick="setView('${v}')">${['条目','文档','线索'][i]}</button>`).join('');
+  const ph = { items: '搜索条目标题与详情', docs: '搜索文档', clues: '搜索线索' }[S.view];
+  const val = S.search[S.view] || '';
+  return `<div class="barB">
+    <div class="tabs">${tabs}</div>
+    <div class="searchbox" style="width:${searchW()}px">
+      <span class="ico">⌕</span>
+      <input id="searchInput" type="text" placeholder="${ph}" value="${esc(val)}" ${S.degrade ? 'disabled' : ''} oninput="onSearchInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onSearchEnter();}">
+      ${val ? `<button class="clr" title="清空" onclick="clearSearch()">✕</button>` : ''}
+    </div>
+  </div>`;
+}
+function barCHTML() {
+  const dis = S.degrade ? 'disabled' : '';
+  if (S.view === 'items') {
+    const statusOpts = S.filters.showAll
+      ? ['all', ...Object.keys(ST_META)]
+      : ['allOpen', ...Object.keys(ST_META).filter(s => s !== '关闭' && s !== '拒绝')];
+    const statusLabels = { all: '全部状态', allOpen: '全部未关闭' };
+    let st = statusOpts.map(s => `<option value="${s}"${S.filters.status === s ? ' selected' : ''}>${statusLabels[s] || s}</option>`).join('');
+    const pools = [['all','全部池种'],['need','需求'],['bug','缺陷'],['debt','待办'],['temp','临时']];
+    let po = pools.map(([v,l]) => `<option value="${v}"${S.filters.pool === v ? ' selected' : ''}>${l}</option>`).join('');
+    const pris = [['all','全部优先级'],['P0','P0'],['P1','P1'],['P2','P2'],['P3','P3']];
+    let pr = pris.map(([v,l]) => `<option value="${v}"${S.filters.priority === v ? ' selected' : ''}>${l}</option>`).join('');
+    return `<div class="barC">
+      <select class="sel" style="width:104px" ${dis} onchange="setFilter('pool',this.value)">${po}</select>
+      <select class="sel" style="width:128px" ${dis} onchange="setFilter('status',this.value)">${st}</select>
+      <div class="switch-wrap" style="width:132px"><button class="switch${S.filters.showAll ? ' on' : ''}" ${dis} onclick="toggleShowAll()" aria-label="显示全部状态"></button><span class="switch-label" style="width:96px">显示全部状态</span></div>
+      ${iterSelectHTML()}
+      <select class="sel" style="width:88px" ${dis} onchange="setFilter('priority',this.value)">${pr}</select>
+      <input class="owner-in" style="width:${ownerW()}px" type="text" placeholder="负责人·精确" title="精确匹配：输入完整负责人姓名才命中，半名、模糊词不命中" value="${esc(S.filters.owner || '')}" ${dis} oninput="onOwnerInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();onOwnerEnter();}">
+    </div>`;
+  }
+  if (S.view === 'docs') {
+    const types = [['all','全部类型'],['prd','prd'],['tech','tech'],['audit','audit'],['policy','policy']];
+    const links = [['all','全部文档'],['linked','挂在条目上'],['generic','通用文档']];
+    return `<div class="barC">
+      <select class="sel" style="width:104px" onchange="S.docFilter.type=this.value;render()">${types.map(([v,l])=>`<option value="${v}"${S.docFilter.type===v?' selected':''}>${l}</option>`).join('')}</select>
+      <select class="sel" style="width:140px" onchange="S.docFilter.link=this.value;render()">${links.map(([v,l])=>`<option value="${v}"${S.docFilter.link===v?' selected':''}>${l}</option>`).join('')}</select>
+    </div>`;
+  }
+  const domains = ['all', ...new Set(S.clues.map(c => c.domain))];
+  return `<div class="barC">
+    <select class="sel" style="width:150px" ${dis} onchange="S.clueFilter.domain=this.value;resetDetail();render()">${domains.map(d=>`<option value="${esc(d)}"${S.clueFilter.domain===d?' selected':''}>${d==='all'?'全部领域':esc(d)}</option>`).join('')}</select>
+    <div class="switch-wrap" style="width:160px"><button class="switch${S.clueFilter.showStale ? ' on' : ''}" ${dis} onclick="toggleClueStale()" aria-label="显示已失效"></button><span class="switch-label" style="width:128px">显示已失效</span></div>
+  </div>`;
+}
+function pageBarsHTML() {
+  let h = '';
+  if (S.pageError) {
+    const e = S.pageError;
+    const acts = (e.actions || []).map(a => `<button class="btn" onclick="pageAction('${esc(a)}')">${esc(a)}</button>`).join('');
+    h += `<div class="errbar error"><span class="e-ico">▲</span><span class="e-main">${esc(e.m)}</span><span class="e-sub">${esc(e.s || '')}</span><div class="e-actions">${acts}<button class="btn icon" title="关闭" onclick="closePageError()">✕</button></div></div>`;
+  }
+  if (S.warningBar) {
+    h += `<div class="errbar warning"><span class="e-ico">ⓘ</span><span class="e-main">${esc(S.warningBar.m)}</span><span class="e-sub">${esc(S.warningBar.s || '')}</span><div class="e-actions"><button class="btn icon" title="关闭" onclick="closeWarning()">✕</button></div></div>`;
+  }
+  return h;
+}
+function rowItemHTML(it) {
+  const pm = PRI_META[it.priority];
+  const selected = S.sel && S.sel.type === 'item' && S.sel.id === it.id;
+  return `<div class="row row-item${selected ? ' selected' : ''}" onclick="selectItem(${it.id})">
+    <span class="prio-stripe" style="background:${pm.c}"></span>
+    <div class="row-line1">${poolBadge(it.pool)}<span class="id-tag">#${it.id}</span><span class="row-title" title="${esc(it.title)}">${esc(it.title)}</span>${statusBadge(it.status)}</div>
+    <div class="row-line2">${prioBadge(it.priority)}<span class="row-sub" title="${esc(it.iteration)}">${esc(it.iteration)}</span><span class="row-owner" title="${esc(it.owner)}">${esc(it.owner)}</span><span class="row-meta mono">${esc(it.updated)}</span></div>
+  </div>`;
+}
+function rowDocHTML(d, searchMode) {
+  const kw = S.search.docs.trim();
+  const selected = S.sel && S.sel.type === 'doc' && S.sel.id === d.id;
+  const link = d.needId != null ? `<span class="id-tag" style="color:var(--text-2)">#${d.needId}</span>` : `<span class="badge-sm" style="background:var(--primary-soft);color:var(--primary-text)">通用文档</span>`;
+  if (searchMode) {
+    return `<div class="row row-doc search${selected ? ' selected' : ''}" onclick="openDocFromList(${d.id})">
+      <div class="row-line1"><span class="badge-sm" style="background:var(--hover);color:var(--text-2)">${d.type}</span><span class="row-title">${esc(d.title)}</span><span class="row-meta mono">v${d.version}</span></div>
+      <div class="row-line2">${link}<span class="row-sub mono" style="font-family:var(--mono);color:var(--text-3)">${esc(d.slug)}</span><span class="row-meta mono">${esc(d.updated)}</span></div>
+      <div class="row-line3" title="${esc(docSnippet(d, kw))}">${esc(docSnippet(d, kw))}</div>
+    </div>`;
+  }
+  return `<div class="row row-doc${selected ? ' selected' : ''}" onclick="openDocFromList(${d.id})">
+    <div class="row-line1"><span class="badge-sm" style="background:var(--hover);color:var(--text-2)">${d.type}</span><span class="row-title">${esc(d.title)}</span><span class="row-meta mono">v${d.version}</span></div>
+    <div class="row-line2"><span class="row-sub mono" style="font-family:var(--mono);color:var(--text-3)" title="${esc(d.slug)}">${esc(d.slug)}</span>${link}<span class="row-meta mono">${esc(d.updated)}</span></div>
+  </div>`;
+}
+function rowClueHTML(c) {
+  const selected = S.sel && S.sel.type === 'clue' && S.sel.id === c.id;
+  const cur = c.isCurrent;
+  const sb = cur
+    ? `<span class="badge" style="background:var(--primary-soft);color:var(--primary-text)"><span class="sym" style="color:var(--primary)">●</span>有效</span>`
+    : `<span class="badge" style="background:var(--hover);color:var(--text-3)"><span class="sym" style="color:var(--text-3)">●</span>已失效</span>`;
+  const link = c.needId != null ? `<span class="id-tag" style="color:var(--text-2)">#${c.needId}</span>` : `<span class="id-tag" style="color:var(--text-3)">无关联</span>`;
+  const sup = c.supersededBy != null ? `<button class="sup-badge" onclick="event.stopPropagation();jumpToClue(${c.supersededBy})">已被 #${c.supersededBy} 取代</button>` : '';
+  return `<div class="row row-clue${selected ? ' selected' : ''}" onclick="openClueFromList(${c.id})">
+    <div class="row-line1"><span style="font-size:12px;font-weight:600;color:var(--text-2);max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.domain)}">${esc(c.domain)}</span>${link}<span style="flex:1"></span>${sb}</div>
+    <div class="row-line2"><span style="flex:1;min-width:0">${sup}</span><span class="row-meta mono">${esc(c.created)}</span></div>
+    <div class="clue-fact" title="${esc(c.fact)}">${esc(c.fact)}</div>
+  </div>`;
+}
+function listEmptyHTML(kind, msg, actionLabel, actionFn) {
+  return `<div class="l-empty"><div class="t">${esc(msg)}</div>${actionLabel ? `<button class="btn text" onclick="${actionFn}">${esc(actionLabel)}</button>` : ''}</div>`;
+}
+function listColHTML() {
+  const lw = listW();
+  if (S.degrade) {
+    return `<div class="list-col" style="width:${lw}px">
+      <div class="l0"><span class="l0-left">— 条</span><span class="l0-right"></span></div>
+      <div class="l1"><div class="l-empty degrade"><div class="t">池工具不可用，无法读取台账</div><div class="s">详见页面顶部错误说明</div></div></div>
+    </div>`;
+  }
+  const dis = S.switching;
+  if (S.view === 'items') {
+    const rows = itemRows(); const total = rows.length; const shown = rows.slice(0, S.loaded);
+    const l0Left = total === 0 ? '0 条' : (shown.length >= total ? `共 ${total} 条` : `已加载 ${shown.length} / 共 ${total} 条`);
+    const right = S.searchPending ? `${spin()} 读取中…` : sortLabel();
+    let body;
+    if (S.listLoading) body = `<div class="l-empty">${spin()}<div class="s">正在读取…</div></div>`;
+    else if (total === 0) {
+      if (isDefaultFilters()) body = listEmptyHTML('project', '这个项目还没有条目', '新增条目', 'openDialog()');
+      else {
+        const cond = activeFilterText();
+        const onlyKw = cond && cond.startsWith('关键词：') && cond.indexOf('·') < 0;
+        body = `<div class="l-empty"><div class="t">没有符合条件的条目</div><div class="s">${esc(cond)}</div><button class="btn text" onclick="${onlyKw ? 'clearSearch()' : 'clearFilters()'}">${onlyKw ? '清空检索' : '清空筛选与检索'}</button></div>`;
+      }
+    } else body = shown.map(rowItemHTML).join('');
+    let l2 = '';
+    if (total > 0 && !S.listLoading) {
+      if (S.moreError) l2 = `<div class="l2"><div class="l-error-row">加载更多失败：读取超时（演示）<button class="btn text" onclick="retryMore()">重试</button></div></div>`;
+      else if (S.loadingMore) l2 = `<div class="l2">${spin()} 读取中…</div>`;
+      else if (shown.length < total) l2 = `<div class="l2"><button class="btn text" onclick="loadMore()">加载更多</button></div>`;
+      else l2 = `<div class="l2">已全部加载（共 ${total} 条）</div>`;
+    }
+    return `<div class="list-col" style="width:${lw}px"><div class="l0"><span class="l0-left">${l0Left}</span><span class="l0-right">${right}</span></div><div class="l1">${body}</div>${l2}</div>`;
+  }
+  if (S.view === 'docs') {
+    const rows = docRows(); const total = rows.length; const kw = S.search.docs.trim();
+    const right = S.searchPending ? `${spin()} 读取中…` : (kw ? '排序：文档编号' : '排序：最近更新');
+    let body;
+    if (total === 0) {
+      const emptyBase = S.docFilter.type === 'all' && S.docFilter.link === 'all' && !kw;
+      if (emptyBase) body = listEmptyHTML('empty', '这个项目还没有文档', '', '');
+      else {
+        const cond = [S.docFilter.type !== 'all' ? '类型：' + S.docFilter.type : '', S.docFilter.link !== 'all' ? (S.docFilter.link === 'linked' ? '挂在条目上' : '通用文档') : '', kw ? '关键词：' + kw : ''].filter(Boolean).join(' · ');
+        body = `<div class="l-empty"><div class="t">没有符合条件的文档</div><div class="s">${esc(cond)}</div><button class="btn text" onclick="clearDocFilters()">清空筛选与检索</button></div>`;
+      }
+    } else body = rows.map(d => rowDocHTML(d, !!kw)).join('');
+    return `<div class="list-col" style="width:${lw}px"><div class="l0"><span class="l0-left">共 ${total} 篇</span><span class="l0-right">${right}</span></div><div class="l1">${body}</div></div>`;
+  }
+  const rows = clueRows(); const total = rows.length; const kw = S.search.clues.trim();
+  const right = S.searchPending ? `${spin()} 读取中…` : (kw ? '排序：工具返回序' : (S.clueFilter.showStale ? '排序：创建顺序' : '排序：最新创建'));
+  let body;
+  if (total === 0) {
+    const emptyBase = S.clueFilter.domain === 'all' && !S.clueFilter.showStale && !kw;
+    if (emptyBase) body = listEmptyHTML('empty', '这个项目还没有线索', '', '');
+    else {
+      const cond = [S.clueFilter.domain !== 'all' ? '领域：' + S.clueFilter.domain : '', S.clueFilter.showStale ? '含已失效' : '', kw ? '关键词：' + kw : ''].filter(Boolean).join(' · ');
+      body = `<div class="l-empty"><div class="t">没有符合条件的线索</div><div class="s">${esc(cond)}</div><button class="btn text" onclick="clearClueFilters()">清空筛选与检索</button></div>`;
+    }
+  } else body = rows.map(rowClueHTML).join('');
+  return `<div class="list-col" style="width:${lw}px"><div class="l0"><span class="l0-left">共 ${total} 条</span><span class="l0-right">${right}</span></div><div class="l1">${body}</div></div>`;
+}
+/* ---------- 详情 ---------- */
+function mdHTML(md) {
+  let s = esc(md);
+  let out = '', inCode = false, code = [];
+  const lines = s.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.trim().startsWith('```')) {
+      if (!inCode) { inCode = true; code = []; }
+      else { inCode = false; out += '<pre>' + esc(code.join('\n')) + '</pre>'; }
+      continue;
+    }
+    if (inCode) { code.push(l); continue; }
+    if (/^### /.test(l)) out += '<h3>' + l.slice(4) + '</h3>';
+    else if (/^## /.test(l)) out += '<h2>' + l.slice(3) + '</h2>';
+    else if (/^# /.test(l)) out += '<h1>' + l.slice(2) + '</h1>';
+    else if (/^- /.test(l)) out += '<li>' + l.slice(2) + '</li>';
+    else if (l.trim() === '') out += '';
+    else out += '<p>' + l + '</p>';
+  }
+  return '<div class="md">' + out + '</div>';
+}
+function backBarHTML() {
+  if (!S.navBack) return '';
+  return `<div class="backbar"><button class="btn text" onclick="goBack()">← ${esc(S.navBack.label)}</button></div>`;
+}
+function panelHTML(key, title, count, bodyHTML) {
+  const open = !!S.panels[key];
+  return `<div class="panel${open ? ' open' : ''}">
+    <div class="panel-head" onclick="togglePanel('${key}')"><span class="panel-arrow">▸</span><span>${title}</span><span class="count-badge${count === 0 ? ' zero' : ''}">${count}</span></div>
+    <div class="panel-body">${bodyHTML}</div>
+  </div>`;
+}
+function itemDetailHTML(it) {
+  const docs = docsFor(it.id), cl = cluesFor(it.id), bugs = bugsFor(it.id), acc = accFor(it.id), evs = eventsFor(it.id);
+  const props = [
+    ['负责人', it.owner], ['迭代', it.iteration], ['阻塞原因', it.blocker], ['创建时间', it.created], ['更新时间', it.updated]
+  ].filter(([, v]) => v != null && String(v) !== '');
+  const r0 = `<div class="r0">${backBarHTML()}
+    <div class="title-line"><span class="id-tag">#${it.id}</span>${poolBadge(it.pool)}<span class="spacer"></span>${statusBadge(it.status)}${prioBadge(it.priority)}</div>
+    <div class="d-title" title="${esc(it.title)}">${esc(it.title)}</div>
+    ${props.map(([k, v]) => `<div class="prop-row"><span class="k">${k}</span><span class="v" title="${esc(v)}">${esc(v)}</span></div>`).join('')}
+  </div>`;
+  const bugBody = bugs.length ? bugs.map(b => `<div class="prow"><span class="dot" style="background:${b.resolved ? 'var(--success)' : 'var(--error)'}"></span><span class="time">${esc(b.time)}</span><span class="txt" title="${esc(b.note)}">${esc(b.note)}</span></div>`).join('') : '<div class="panel-empty">暂无缺陷</div>';
+  const docBody = docs.length ? docs.map(d => `<div class="prow line32 click" onclick="openDocFromDetail(${d.id})"><span class="badge-sm" style="background:var(--hover);color:var(--text-2)">${d.type}</span><span class="txt">${esc(d.title)}</span><span class="meta mono" style="font-size:12px;color:var(--text-3)">v${d.version}</span></div>`).join('') : '<div class="panel-empty">暂无文档</div>';
+  const clueRow = c => `<div class="prow line32 click" onclick="openClueFromDetail(${c.id})"><span class="dot" style="background:${c.isCurrent ? 'var(--primary)' : 'var(--text-3)'}"></span><span style="font-size:12px;color:var(--text-2);flex:none">${esc(c.domain)}</span><span class="txt">${esc(c.fact)}</span>${c.supersededBy != null ? `<button class="btn text danger bt" style="height:24px;padding:0 4px;font-size:12px" onclick="event.stopPropagation();jumpFromItemClue(${c.supersededBy})">已被 #${c.supersededBy} 取代</button>` : ''}</div>`;
+  let clueBody = '';
+  if (!cl.valid.length && !cl.stale.length) clueBody = '<div class="panel-empty">暂无线索</div>';
+  else {
+    clueBody += cl.valid.map(clueRow).join('');
+    if (cl.stale.length) {
+      clueBody += `<div class="prow"><button class="btn text" style="font-size:12px" onclick="event.stopPropagation();S.showStaleInDetail=!S.showStaleInDetail;render()">${S.showStaleInDetail ? '收起已失效' : '显示已失效'}（${cl.stale.length}）</button></div>`;
+      if (S.showStaleInDetail) clueBody += cl.stale.map(clueRow).join('');
+    }
+  }
+  const accBody = acc.length ? acc.map(a => `<div class="prow"><span class="time" style="width:auto;margin-right:6px">${esc(a.time)}</span><span class="txt" title="${esc(a.evidence)}">${esc(a.evidence)}</span></div>`).join('') : '<div class="panel-empty">暂无验收证据</div>';
+  const evsDesc = evs.sort((a, b) => b.id - a.id);
+  const evType = k => k === 'status' ? '<span class="type-chip type-status">状态</span>' : k === 'progress' ? '<span class="type-chip type-progress">进展</span>' : '<span class="type-chip type-bug">缺陷</span>';
+  const evBody = evsDesc.length ? evsDesc.map(e => `<div class="evt"><div class="e1"><span class="mono" style="font-size:12px;color:var(--text-3)">${esc(e.time)}</span>${evType(e.kind)}${e.from ? `<span style="font-size:12px;color:var(--text-1)">${esc(e.from)} → ${esc(e.to)}</span>` : ''}</div><div class="e2">${esc(e.text)}</div></div>`).join('') : '<div class="panel-empty">暂无事件</div>';
+  const r1 = S.detailError
+    ? `<div class="detail-error"><div class="etitle">${esc(S.detailError.m)}</div><div class="sub">${esc(S.detailError.s || '')}</div><button class="btn" onclick="retryDetail()">重试</button></div>`
+    : `<div class="detail-body-title">详情</div><div class="detail-text">${it.detail ? esc(it.detail) : '<span style="color:var(--text-3);font-size:12px">暂无详情</span>'}</div>
+       ${panelHTML('bugs', '缺陷子记录', bugs.length, bugBody)}
+       ${panelHTML('docs', '文档', docs.length, docBody)}
+       ${panelHTML('clues', '线索', cl.valid.length, clueBody)}
+       ${panelHTML('accept', '验收证据', acc.length, accBody)}
+       ${panelHTML('events', '事件时间线', evs.length, evBody)}`;
+  return { r0, r1 };
+}
+function docDetailHTML(d) {
+  const link = d.needId != null ? `<button class="btn text" style="height:24px;padding:0 4px" onclick="jumpItemFromRelated(${d.needId})">#${d.needId}</button>` : `<span class="badge-sm" style="background:var(--primary-soft);color:var(--primary-text)">通用文档</span>`;
+  const r0 = `<div class="r0">${backBarHTML()}
+    <div class="title-line"><span class="badge-sm" style="background:var(--hover);color:var(--text-2)">${d.type}</span><span class="spacer"></span></div>
+    <div class="d-title" title="${esc(d.title)}">${esc(d.title)}</div>
+    <div class="prop-row"><span class="k">slug</span><span class="v mono" title="${esc(d.slug)}">${esc(d.slug)}</span></div>
+    <div class="prop-row"><span class="k">关联条目</span><span class="v">${link}</span></div>
+    <div class="prop-row"><span class="k">当前版本号</span><span class="v mono">v${d.version}</span></div>
+    <div class="prop-row"><span class="k">更新时间</span><span class="v">${esc(d.updated)}</span></div>
+  </div>`;
+  const r1 = S.detailLoading
+    ? `<div class="detail-loading">${spin()}<div>正在读取文档正文…</div></div>`
+    : mdHTML(d.content);
+  return { r0, r1 };
+}
+function clueDetailHTML(c) {
+  const link = c.needId != null ? `<button class="btn text" style="height:24px;padding:0 4px" onclick="jumpItemFromRelated(${c.needId})">#${c.needId}</button>` : `<span style="font-size:12px;color:var(--text-3)">无关联</span>`;
+  const sb = c.isCurrent ? `<span class="badge" style="background:var(--primary-soft);color:var(--primary-text)"><span class="sym" style="color:var(--primary)">●</span>有效</span>` : `<span class="badge" style="background:var(--hover);color:var(--text-3)"><span class="sym" style="color:var(--text-3)">●</span>已失效</span>`;
+  const r0 = `<div class="r0">${backBarHTML()}
+    <div class="title-line"><span style="font-size:14px;font-weight:600;color:var(--text-2)">${esc(c.domain)}</span><span class="spacer"></span>${sb}</div>
+    <div class="prop-row" style="margin-top:8px"><span class="k">关联条目</span><span class="v">${link}</span></div>
+    <div class="prop-row"><span class="k">来源</span><span class="v">${esc(c.source)}</span></div>
+  </div>`;
+  const rel = c.supersededBy != null
+    ? `<button class="btn text danger" style="height:28px" onclick="jumpToClue(${c.supersededBy})">已被 #${c.supersededBy} 取代</button>`
+    : `<span>未被取代</span>`;
+  const r1 = `<div class="detail-body-title" style="margin-top:8px">线索事实</div><div class="detail-text">${esc(c.fact)}</div><div class="rel-block">${rel}</div>`;
+  return { r0, r1 };
+}
+function detailColHTML() {
+  const emptyHTML = `<div class="detail-col"><div class="detail-empty"><div class="big">从左侧选一条查看详情与关联</div><div class="small">包含属性、全文，以及缺陷 / 文档 / 线索 / 验收证据 / 事件五个关联分区</div></div></div>`;
+  if (S.degrade || S.detailMode === 'none') return emptyHTML;
+  let r0 = '', r1 = '';
+  if (S.detailMode === 'item') {
+    const it = S.sel ? itemById(S.sel.id) : null;
+    if (!it || it.deleted) {
+      if (S.detailError && S.detailError.actions && S.detailError.actions[0] === '返回') return `<div class="detail-col"><div class="detail-error"><div class="etitle">${esc(S.detailError.m)}</div><div class="sub">${esc(S.detailError.s || '')}</div><button class="btn" onclick="goBack()">返回</button></div></div>`;
+      return emptyHTML;
+    }
+    const parts = itemDetailHTML(it);
+    if (S.detailLoading) {
+      r0 = parts.r0;
+      r1 = S.detailError ? `<div class="detail-error"><div class="etitle">${esc(S.detailError.m)}</div><div class="sub">${esc(S.detailError.s || '')}</div><button class="btn" onclick="retryDetail()">重试</button></div>` : `<div class="detail-loading">${spin()}<div>正在读取…</div></div>`;
+    } else { r0 = parts.r0; r1 = parts.r1; }
+  } else if (S.detailMode === 'doc') {
+    const d = S.sel ? docById(S.sel.id) : null;
+    if (!d) return emptyHTML;
+    const parts = docDetailHTML(d); r0 = parts.r0; r1 = parts.r1;
+  } else {
+    const c = S.sel ? clueById(S.sel.id) : null;
+    if (!c) return emptyHTML;
+    const parts = clueDetailHTML(c); r0 = parts.r0; r1 = parts.r1;
+  }
+  const cacheTag = (S.cacheHit && S.detailMode === 'item') ? `<div class="demo-tag">缓存命中（30 秒内复用）</div>` : '';
+  return `<div class="detail-col">${cacheTag}${r0}<div class="r1">${r1}</div></div>`;
+}
+/* ---------- 弹层 / 弹窗 ---------- */
+function recentRowsHTML() {
+  let h = S.recent.map(r => {
+    const cur = r.name === S.project.name;
+    const badge = r.valid ? (cur ? '<span style="font-size:12px;color:var(--primary)">✓</span>' : '') : '<span class="unavail">不可用</span>';
+    const rp = pathDisplay(r.path);
+    return `<div class="pop-row${cur ? ' current' : ''}${r.valid ? '' : ' invalid'}" ${r.valid ? `onclick="clickRecent('${esc(r.name)}')"` : ''}><div class="n"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</span>${badge}</div><div class="p" title="${esc(r.path)}">${esc(rp)}</div></div>`;
+  }).join('');
+  if (!S.recent.length) h = '<div style="padding:10px 12px;font-size:12px;color:var(--text-3)">还没有最近项目</div>';
+  const invalidN = S.recent.filter(r => !r.valid).length;
+  return `<div class="popover">
+    ${h}
+    <div class="pop-foot">
+      <button class="btn text" onclick="browseDir()">浏览目录…</button>
+      ${invalidN ? `<button class="btn text danger" onclick="cleanInvalid()">清理失效项（${invalidN}）</button>` : '<span></span>'}
+    </div>
+  </div>`;
+}
+function dialogHTML() {
+  const d = S.dialog;
+  if (!d) return '';
+  let strip;
+  const ci = S.currentIter;
+  if (ci && ci.state === '当前') strip = `<div class="iterstrip green"><span class="sym" style="color:var(--primary)">ⓘ</span><span>写入迭代：${esc(ci.name)}</span></div>`;
+  else if (!ci) strip = `<div class="iterstrip orange"><span class="sym">ⓘ</span><span>当前没有可用的迭代，提交会被工具拒绝</span></div>`;
+  else strip = `<div class="iterstrip orange"><span class="sym">ⓘ</span><span>当前迭代已过期：${esc(ci.name)}（结束日 ${esc(ci.end || '2026-11-30')}），提交会被工具拒绝</span></div>`;
+  const te = d.topError;
+  const topErr = te ? `<div class="form-err"><span>▲</span><div style="flex:1;min-width:0"><div class="fm">${esc(te.m)}</div><div class="fs">${esc(te.s || '')}</div></div><div class="fx">${te.act ? `<button class="btn" style="height:28px;font-size:12px" onclick="dialogTopAction()">${esc(te.act)}</button>` : ''}<button class="btn icon" title="关闭" onclick="S.dialog.topError=null;render()">✕</button></div></div>` : '';
+  const err = (f) => d.errors && d.errors[f] ? d.errors[f] : '';
+  const segPool = [['need','需求'],['bug','缺陷'],['debt','待办'],['temp','临时']].map(([v, l]) => `<button class="${d.pool === v ? 'on' : ''}" onclick="setDialogPool('${v}')">${l}</button>`).join('');
+  const segPrio = ['P0', 'P1', 'P2', 'P3'].map(v => `<button class="${d.priority === v ? 'on' : ''}" onclick="setDialogPrio('${v}')">${v}</button>`).join('');
+  const ownerTemp = d.pool === 'temp';
+  const ownerLabel = ownerTemp ? '负责人（可留空）' : '负责人<span class="req">*</span>';
+  const ownerHint = ownerTemp ? '<div class="fhint">留空时工具记为 temp</div>' : '';
+  return `<div class="mask" onclick="event.stopPropagation()">
+    <div class="dialog" style="width:${dialogW()}px">
+      <div class="dl-head"><span class="tt">新增条目</span><button class="btn icon" title="取消" onclick="closeDialog()">✕</button></div>
+      <div class="dl-body">
+        ${strip}
+        ${topErr}
+        <div class="field">
+          <label class="lab">池种<span class="req">*</span></label>
+          <div class="seg" ${err('pool') ? 'style="box-shadow:0 0 0 1px var(--error)"' : ''}>${segPool}</div>
+          <div class="ferr" id="ferr-pool">${esc(err('pool'))}</div>
+        </div>
+        <div class="field">
+          <label class="lab">标题<span class="req">*</span></label>
+          <input class="inp${err('title') ? ' err' : ''}" id="f-title" value="${esc(d.title || '')}" placeholder="一句话说清要做什么" oninput="onDialogField('title',this.value,this)">
+          <div class="ferr" id="ferr-title">${esc(err('title'))}</div>
+        </div>
+        <div class="field">
+          <label class="lab">优先级<span class="req">*</span></label>
+          <div class="seg" ${err('priority') ? 'style="box-shadow:0 0 0 1px var(--error)"' : ''}>${segPrio}</div>
+          <div class="ferr" id="ferr-priority">${esc(err('priority'))}</div>
+        </div>
+        <div class="field">
+          <label class="lab">${ownerLabel}</label>
+          <input class="inp${err('owner') ? ' err' : ''}" id="f-owner" value="${esc(d.owner || '')}" placeholder="填负责人名字" oninput="onDialogField('owner',this.value,this)">
+          ${ownerHint}
+          <div class="ferr" id="ferr-owner">${esc(err('owner'))}</div>
+        </div>
+        <div class="field">
+          <label class="lab">详情</label>
+          <textarea class="inp area" id="f-detail" placeholder="背景、目标、验收点…" oninput="onDialogField('detail',this.value,this)">${esc(d.detail || '')}</textarea>
+        </div>
+        <div class="foot-note">新增后状态固定为「在池」，由池工具写入</div>
+      </div>
+      <div class="dl-foot">
+        <button class="btn" ${d.submitting ? 'disabled' : ''} onclick="closeDialog()">取消</button>
+        <button class="btn primary" ${d.submitting ? 'disabled' : ''} onclick="submitDialog()">${d.submitting ? `${spin()} 提交中…` : '新增条目'}</button>
+      </div>
+    </div>
+  </div>`;
+}
+function infoModalHTML() {
+  if (!S.infoModal) return '';
+  return `<div class="voverlay" onclick="S.infoModal=null;render()"><div class="card" onclick="event.stopPropagation()"><h4>${esc(S.infoModal.title)}</h4>${S.infoModal.html}<button class="btn" style="margin-top:12px" onclick="S.infoModal=null;render()">关闭</button></div></div>`;
+}
+function emptyPageHTML() {
+  const errH = S.pageError ? `<div class="errbar error" style="border-radius:6px;border:1px solid var(--border)"><span class="e-ico">▲</span><span class="e-main">${esc(S.pageError.m)}</span><span class="e-sub" style="color:var(--text-2)">${esc(S.pageError.s || '')}</span><div class="e-actions">${(S.pageError.actions || []).map(a => `<button class="btn" onclick="pageAction('${esc(a)}')">${esc(a)}</button>`).join('')}<button class="btn icon" title="关闭" onclick="closePageError()">✕</button></div></div>` : '';
+  if (S.screen === 'validate') {
+    return `<div class="empty-wrap"><div class="empty-card" style="align-items:center;text-align:center">${spin()}<div class="esub">正在校验项目…</div></div></div>`;
+  }
+  const rows = S.recent.length
+    ? `<div class="recent-mini">${S.recent.map(r => {
+        const badge = r.valid ? '' : '<span class="unavail">不可用</span>';
+        return `<div class="rrow${r.valid ? '' : ' invalid'}" ${r.valid ? `onclick="clickRecent('${esc(r.name)}')"` : ''}><div class="r1n"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.name)}</span>${badge}</div><div class="r1p" title="${esc(r.path)}">${esc(r.path)}</div></div>`;
+      }).join('')}</div>`
+    : `<div class="esub">还没有最近项目</div>`;
+  return `<div class="empty-wrap"><div class="empty-card">${errH}<div class="etitle">还没有选择项目</div><div class="esub">选一个项目的目录，读取它的池台账</div><button class="btn primary" style="align-self:flex-start" onclick="startValidate()">选择项目</button>${rows}</div></div>`;
+}
+function appPageHTML() {
+  const content = `<div style="flex:1;min-height:0;display:flex;position:relative">
+    <div class="content${S.switching ? ' loading-old' : ''}">${listColHTML()}<div style="width:1px;flex:none;background:var(--border)"></div>${detailColHTML()}</div>
+    ${S.switching ? `<div class="content-overlay">${spin()}<div>正在读取项目…</div></div>` : ''}
+  </div>`;
+  return `<div class="page" style="position:relative">${barAHTMLWithSwitch()}${barBHTML()}${barCHTML()}${pageBarsHTML()}${content}${S.recentOpen ? recentRowsHTML() : ''}</div>`;
+}
+function render() {
+  const stage = document.getElementById('stage');
+  stage.style.width = S.simW + 'px';
+  stage.style.height = S.simH + 'px';
+  document.body.classList.toggle('dark', S.theme === 'dark');
+  const _ae = document.activeElement; const _aid = (_ae && _ae.id) ? _ae.id : null; const _s0 = (_ae && typeof _ae.selectionStart === "number") ? _ae.selectionStart : null; const _s1 = (_ae && typeof _ae.selectionEnd === "number") ? _ae.selectionEnd : null;
+  let html = '<div class="app">' + sidebarHTML() + ((S.screen === 'app') ? appPageHTML() : `<div class="page" style="position:relative">${emptyPageHTML()}${S.recentOpen ? recentRowsHTML() : ''}</div>`) + '</div>';
+  html += dialogHTML();
+  html += infoModalHTML();
+  if (S.toastText) html += `<div class="toast" id="toast">${esc(S.toastText)}</div>`;
+  stage.innerHTML = html;
+  if (_aid) { const _n = document.getElementById(_aid); if (_n) { _n.focus(); try { _n.setSelectionRange(_s0, _s1); } catch (e) {} } }
+  fitStage();
+  updateReadout();
+  if (S.anno) drawAnnotations();
+  document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('on', b.dataset.size === `${S.simW}x${S.simH}`));
+  document.getElementById('valW').textContent = S.simW;
+  document.getElementById('valH').textContent = S.simH;
+  document.getElementById('rngW').value = S.simW;
+  document.getElementById('rngH').value = S.simH;
+  document.getElementById('btnAnno').classList.toggle('on', S.anno);
+  document.getElementById('btnTheme').classList.toggle('on', S.theme === 'dark');
+  document.getElementById('btnPanel').classList.toggle('on', S.panelVisible);
+  document.getElementById('vpanel').classList.toggle('hidden', !S.panelVisible);
+}
+function fitStage() {
+  const ws = document.getElementById('workspace');
+  const frame = document.getElementById('stageFrame');
+  const stage = document.getElementById('stage');
+  const availW = ws.clientWidth - 32;
+  const fit = Math.max(0.25, Math.min(0.95, availW / S.simW));
+  stage.style.transform = `scale(${fit})`;
+  stage.style.setProperty('--inv', (1 / fit).toFixed(4));
+  frame.style.width = Math.round(S.simW * fit) + 'px';
+  frame.style.height = Math.round(S.simH * fit) + 'px';
+  stage.dataset.fit = fit;
+}
+function updateReadout() {
+  const pw = pageW(), lw = listW(), dw = detailW();
+  document.getElementById('readout').textContent = `pageW=${pw} · listW=${lw} (round8(0.32·pageW)) · detailW=${dw} · iterW=${iterW()} · ownerW=${ownerW()} · dialogW=${dialogW()}`;
+}
+function drawAnnotations() {
+  const stage = document.getElementById('stage');
+  const oldLayer = stage.querySelector(".anno-layer"); if (oldLayer) oldLayer.remove();
+  const layer = document.createElement('div');
+  layer.className = 'anno-layer';
+  const fit = Number(stage.dataset.fit || 1);
+  const inv = (1 / fit).toFixed(3);
+  const pos = el => { let x = 0, y = 0, e = el; while (e && e !== stage) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent; } return { x, y }; };
+  const addBox = (sel, label, colorClass) => {
+    const el = stage.querySelector(sel);
+    if (!el) return;
+    const p = pos(el);
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const box = document.createElement('div');
+    box.className = 'anno-box';
+    box.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;height:${h}px`;
+    const lb = document.createElement('div');
+    lb.className = 'anno-label ' + (colorClass || '');
+    lb.style.left = (p.x + 2) + 'px';
+    lb.style.top = Math.max(0, p.y - 15) + 'px';
+    lb.style.transform = `scale(${inv})`;
+    lb.textContent = label;
+    layer.appendChild(box);
+    layer.appendChild(lb);
+  };
+  if (S.screen === 'app' && !S.switching) {
+    addBox('.barA', `A 项目栏 h48 · w${pageW()}`); addBox('.barB', `B 视图与检索条 h44 · 搜索框 w${searchW()}`);
+    addBox('.barC', `C 筛选栏 h40 · 控件间距 8`);
+    addBox('.list-col', `L 列表栏 w${listW()}`);
+    addBox('.l0', `L0 h28`);
+    addBox('.l1', `L1 内滚 · 行高 ${S.view === 'items' ? 64 : S.view === 'docs' ? (S.search.docs.trim() ? 80 : 64) : 96}`);
+    addBox('.l2', `L2 h36`);
+    addBox('.detail-col', `R 详情栏 w${detailW()}`);
+    addBox('.r0', `R0 属性头 h${(stage.querySelector('.r0') || { offsetHeight: 0 }).offsetHeight}`);
+    addBox('.r1', `R1 内滚 h${(stage.querySelector('.r1') || { offsetHeight: 0 }).offsetHeight}`);
+    const info = document.createElement('div');
+    info.className = 'anno-label green';
+    info.style.cssText = `left:8px;top:${S.simH - 22}px;transform:scale(${inv});transform-origin:top left`;
+    info.textContent = `round8(x)=四舍五入到最近 8 倍数(中点向上) · pageW=${pageW()} · L=${listW()} · R=${detailW()} · 最小窗 1000×640：筛选栏 788 · R1≥220`;
+    layer.appendChild(info);
+  } else if (S.screen === 'empty' || S.screen === 'validate') {
+    addBox('.empty-wrap', `空态区 · 卡片宽 min(420, 页面宽−48)`);
+  }
+  stage.appendChild(layer);
+}
+/* ================================================================
+   6) 交互处理
+   ================================================================ */
+let searchTimer = null, ownerTimer = null, toastTimer = null, toastOutTimer = null;
+function resetDetail() { S.sel = null; S.detailMode = 'none'; S.detailError = null; S.navBack = null; S.detailLoading = false; S.cacheHit = false; S.showStaleInDetail = false; S.panels = { bugs: false, docs: false, clues: false, accept: false, events: true }; }
+function showToast(t) {
+  S.toastText = t; render(); clearTimeout(toastTimer); clearTimeout(toastOutTimer);
+  toastTimer = setTimeout(() => {
+    const el = document.getElementById('toast'); if (el) el.classList.add('out');
+    toastOutTimer = setTimeout(() => { S.toastText = null; render(); }, 150);
+  }, 1500);
+}
+function resetAll() {
+  S.view = 'items';
+  S.filters = { pool: 'all', status: 'allOpen', showAll: false, iteration: 'all', priority: 'all', owner: '' };
+  S.search = { items: '', docs: '', clues: '' };
+  S.docFilter = { type: 'all', link: 'all' };
+  S.clueFilter = { domain: 'all', showStale: false };
+  S.loaded = 10; S.loadingMore = false; S.moreError = false; S.searchPending = false; S.listLoading = false;
+  resetDetail();
+}
+function startItemDetail(id) {
+  const cached = S.detailCache[id] && (Date.now() - S.detailCache[id].t < 30000);
+  if (cached) { S.detailLoading = false; S.cacheHit = true; render(); return; }
+  S.detailLoading = true; S.cacheHit = false; render();
+  setTimeout(() => { S.detailCache[id] = { t: Date.now() }; S.detailLoading = false; render(); }, 220);
+}
+function selectItem(id) {
+  S.sel = { type: 'item', id }; S.detailMode = 'item'; S.detailError = null; S.navBack = null; S.showStaleInDetail = false;
+  S.panels = { bugs: false, docs: false, clues: false, accept: false, events: true };
+  startItemDetail(id);
+}
+function retryDetail() { if (S.sel && S.detailMode === 'item') selectItem(S.sel.id); }
+function togglePanel(k) { S.panels[k] = !S.panels[k]; render(); }
+function goBack() {
+  const b = S.navBack; if (!b) return;
+  S.navBack = null;
+  if (b.mode === 'item') selectItem(b.id);
+  else if (b.mode === 'doc') openDocFromList(b.id);
+  else openClueFromList(b.id);
+}
+function startDocDetail(id, back) {
+  S.navBack = back || null;
+  S.sel = { type: 'doc', id }; S.detailMode = 'doc'; S.detailLoading = true; S.detailError = null; S.cacheHit = false; render();
+  setTimeout(() => { S.detailLoading = false; render(); }, 160);
+}
+function openDocFromList(id) { S.recentOpen = false; startDocDetail(id, null); }
+function openClueFromList(id) {
+  S.recentOpen = false; S.sel = { type: 'clue', id }; S.detailMode = 'clue'; S.navBack = null; S.detailLoading = false; S.detailError = null; S.cacheHit = false; render();
+}
+function openDocFromDetail(id) {
+  const from = S.sel && S.sel.id;
+  startDocDetail(id, { mode: 'item', id: from, label: `返回 #${from} 详情` });
+}
+function openClueFromDetail(id) {
+  const from = S.sel && S.sel.id;
+  S.navBack = { mode: 'item', id: from, label: `返回 #${from} 详情` };
+  S.sel = { type: 'clue', id }; S.detailMode = 'clue'; S.detailLoading = false; render();
+}
+function jumpToClue(n) {
+  S.sel = { type: 'clue', id: n }; S.detailMode = 'clue'; S.detailLoading = false; S.detailError = null; render();
+}
+function jumpFromItemClue(n) {
+  const from = S.sel && S.sel.id;
+  S.navBack = { mode: 'item', id: from, label: `返回 #${from} 详情` };
+  jumpToClue(n);
+}
+/* N4：关联条目按 id 直达 pool_trace(id, events_limit=0)；失败原样透出工具原文 */
+function jumpToItem(id, fromMode, fromId, fromLabel) {
+  S.navBack = fromMode ? { mode: fromMode, id: fromId, label: fromLabel } : null;
+  S.sel = { type: 'item', id }; S.detailMode = 'item'; S.showStaleInDetail = false;
+  S.panels = { bugs: false, docs: false, clues: false, accept: false, events: true };
+  const it = itemById(id);
+  if (!it || it.deleted) { S.detailLoading = false; S.cacheHit = false; delete S.detailCache[id]; S.detailError = PRD7.proj.notFound(id); render(); return; }
+  S.detailError = null;
+  startItemDetail(id);
+}
+function jumpItemFromRelated(needId) {
+  let fromMode = S.detailMode, fromId = S.sel && S.sel.id, fromLabel = S.detailMode === 'doc' ? '返回文档' : `返回线索 #${fromId}`;
+  jumpToItem(needId, fromMode, fromId, fromLabel);
+}
+/* 列表/筛选/检索 */
+function setFilter(k, v) { S.filters[k] = v; S.loaded = 10; resetDetail(); render(); }
+function toggleShowAll() { S.filters.showAll = !S.filters.showAll; S.filters.status = S.filters.showAll ? 'all' : 'allOpen'; S.loaded = 10; resetDetail(); render(); }
+function onOwnerInput(v) { S.filters.owner = v; clearTimeout(ownerTimer); ownerTimer = setTimeout(() => { S.loaded = 10; resetDetail(); render(); }, 300); }
+function onOwnerEnter() { clearTimeout(ownerTimer); S.loaded = 10; resetDetail(); render(); }
+function setView(v) { if (S.view === v) return; S.view = v; S.searchPending = false; S.recentOpen = false; resetDetail(); render(); }
+function toggleClueStale() { S.clueFilter.showStale = !S.clueFilter.showStale; resetDetail(); render(); }
+function onSearchInput(v) {
+  S.search[S.view] = v; S.searchPending = true; clearTimeout(searchTimer); render();
+  searchTimer = setTimeout(() => { S.searchPending = false; S.loaded = 10; resetDetail(); render(); }, 300);
+}
+function onSearchEnter() { clearTimeout(searchTimer); S.searchPending = false; S.loaded = 10; resetDetail(); render(); }
+function clearSearch() { S.search[S.view] = ''; S.searchPending = false; clearTimeout(searchTimer); resetDetail(); render(); }
+function clearFilters() { resetAll(); render(); }
+function clearDocFilters() { S.docFilter = { type: 'all', link: 'all' }; S.search.docs = ''; S.searchPending = false; resetDetail(); render(); }
+function clearClueFilters() { S.clueFilter = { domain: 'all', showStale: false }; S.search.clues = ''; S.searchPending = false; resetDetail(); render(); }
+function loadMore() { if (S.loadingMore) return; S.moreError = false; S.loadingMore = true; render(); setTimeout(() => { S.loadingMore = false; S.loaded += 10; render(); }, 360); }
+function retryMore() { S.moreError = false; loadMore(); }
+/* 最近项目 / 切换 */
+function toggleRecent() { if (S.switching) return; S.recentOpen = !S.recentOpen; render(); }
+function clickRecent(name) {
+  const r = S.recent.find(x => x.name === name); if (!r || !r.valid) return;
+  S.recentOpen = false;
+  switchToProject(name);
+}
+function switchToProject(name) {
+  S.switching = true; S.switchTarget = name; render();
+  setTimeout(() => {
+    S.switching = false;
+    const rec = S.recent.find(x => x.name === name);
+    if (S.degrade) { S.pageError = Object.assign(PRD7.proj.switchFail(name, PRD7.degrade[S.degrade].m), { source: 'switchFail', target: name }); render(); return; }
+    if (S.nextSwitchFail) { const f = S.nextSwitchFail; S.nextSwitchFail = null; S.pageError = Object.assign(PRD7.proj.switchFail(name, f), { source: 'switchFail', target: name }); if (f === '池库缺失') { if (rec) rec.valid = false; } render(); return; }
+    const path = rec ? rec.path : S.project.path;
+    S.project = { name, path, poolDb: path.split(String.fromCharCode(92)).join('/') + '/docs/pool/pool.db' };
+    S.recent.forEach(x => x.current = (x.name === name));
+    S.recent.sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0));
+    resetAll(); S.detailCache = {}; S.currentIter = { name: '2026-12 终端修复', state: '当前', end: '' };
+    showToast(`已切换到 ${name}`);
+  }, 850);
+}
+function browseDir() {
+  S.recentOpen = false; S.pageError = null; S.screen = 'validate'; render();
+  setTimeout(() => { S.screen = 'app'; S.degrade = null; resetAll(); render(); }, 700);
+}
+function cleanInvalid() {
+  const n = S.recent.filter(r => !r.valid).length; if (!n) return;
+  S.recent = S.recent.filter(r => r.valid);
+  showToast(`已清理 ${n} 个失效项目`);
+}
+function startValidate() {
+  S.pageError = null; S.screen = 'validate'; render();
+  setTimeout(() => { S.screen = 'app'; S.project = { name: 'DevDesk-clean', path: 'D:/project/DevDesk-clean', poolDb: 'D:/project/DevDesk-clean/docs/pool/pool.db' }; S.degrade = null; resetAll(); render(); }, 750);
+}
+/* 刷新 */
+function hardRefresh() {
+  if (S.degrade) return;
+  S.detailCache = {}; S.cacheHit = false;
+  const keepSel = S.sel, mode = S.detailMode;
+  render(); showToast('已刷新');
+  if (keepSel && mode === 'item') setTimeout(() => selectItem(keepSel.id), 30);
+}
+/* 页面错误条 */
+function closePageError() { S.pageError = null; render(); }
+function closeWarning() { S.warningBar = null; render(); }
+function pageAction(act) {
+  const e = S.pageError; if (!e) return;
+  if (e.source === 'degrade') { if (act === '重试') { S.degrade = null; S.pageError = null; resetDetail(); render(); return; } S.pageError = null; render(); return; }
+  if (e.source === 'switchFail') {
+    if (act === '重试' && e.target) { S.pageError = null; switchToProject(e.target); return; }
+    S.pageError = null; render(); return;
+  }
+  if (e.source === 'refreshFail') { if (act === '重试') { S.pageError = null; hardRefresh(); return; } S.pageError = null; render(); return; }
+  if (e.source === 'readTimeout') { if (act === '重试') { S.pageError = null; if (S.detailMode === 'item' && S.sel) { delete S.detailCache[S.sel.id]; selectItem(S.sel.id); } else render(); return; } S.pageError = null; render(); return; }
+  if (e.source === 'openFail') { if (act === '重试') { S.pageError = null; startValidate(); return; } S.pageError = null; render(); return; }
+  if (act === '重新选择') { S.pageError = null; S.screen = 'empty'; S.recentOpen = false; resetDetail(); render(); return; }
+  S.pageError = null; render();
+}
+/* 新增弹窗 */
+function openDialog(pre) {
+  S.recentOpen = false;
+  S.dialog = Object.assign({ pool: '', title: '', priority: '', owner: '', detail: '', errors: {}, topError: null, submitting: false, forceWarn: false, nextError: null }, pre || {});
+  S.dialog.forceWarn = !!(pre && pre.forceWarn);
+  S.dialog.nextError = (pre && pre.nextError) || null;
+  render();
+}
+function closeDialog() { if (S.dialog && S.dialog.submitting) return; S.dialog = null; render(); }
+function setDialogPool(v) { if (!S.dialog || S.dialog.submitting) return; S.dialog.pool = v; if (S.dialog.errors) { delete S.dialog.errors.pool; if (v === 'temp') delete S.dialog.errors.owner; } render(); }
+function setDialogPrio(v) { if (!S.dialog || S.dialog.submitting) return; S.dialog.priority = v; if (S.dialog.errors) delete S.dialog.errors.priority; render(); }
+function onDialogField(f, v, el) {
+  if (!S.dialog) return; S.dialog[f] = v;
+  if (S.dialog.errors && S.dialog.errors[f]) {
+    S.dialog.errors[f] = null; if (el) el.classList.remove('err');
+    const fe = document.getElementById('ferr-' + f); if (fe) fe.textContent = '';
+  }
+}
+function submitDialog() {
+  const d = S.dialog; if (!d || d.submitting) return;
+  const errs = {};
+  if (!d.pool) errs.pool = '请选择池种';
+  if (!String(d.title || '').trim()) errs.title = '标题不能为空';
+  if (!d.priority) errs.priority = '请选择优先级';
+  if (d.pool !== 'temp' && !String(d.owner || '').trim()) errs.owner = '负责人不能为空';
+  if (Object.keys(errs).length) {
+    d.errors = errs; d.topError = null; render();
+    const order = ['pool', 'title', 'priority', 'owner'];
+    for (const f of order) {
+      if (!errs[f]) continue;
+      if (f === 'pool') { const b = document.querySelector('.dialog .seg button'); if (b) b.focus(); }
+      else { const n = document.getElementById('f-' + f); if (n) n.focus(); }
+      break;
+    }
+    return;
+  }
+  d.errors = {}; d.submitting = true; render();
+  setTimeout(() => {
+    if (!S.dialog || S.dialog !== d) return;
+    d.submitting = false;
+    if (d.nextError) {
+      const ne = d.nextError; d.nextError = null;
+      let m = ne.m;
+      if (ne.code === 'ITERATION_EXPIRED') { const ci = S.currentIter; m = m.replace('<迭代名>', ci ? ci.name : '当前迭代').replace('<日期>', (ci && ci.end) || '2026-11-30'); }
+      d.topError = { m, s: ne.s, act: ne.act || null };
+      render(); return;
+    }
+    const warn = d.forceWarn ? (d.warnText || '同迭代已有他人进行中的条目：李四「列表加载更多后筛选条件被重置」') : null;
+    doAddSuccess(d, warn);
+  }, 450);
+}
+function dialogTopAction() {
+  if (!S.dialog || !S.dialog.topError) return;
+  const act = S.dialog.topError.act;
+  S.dialog.topError = null; S.dialog.submitting = false;
+  showToast(act === '刷新迭代' ? '已重读迭代列表' : '已刷新确认状态');
+}
+function doAddSuccess(d, warn) {
+  const id = Math.max.apply(null, S.items.map(i => i.id)) + 1;
+  const owner = (d.pool === 'temp' && !String(d.owner || '').trim()) ? 'temp' : String(d.owner || '').trim();
+  const itObj = mkItem(id, d.pool, String(d.title).trim(), d.priority, '在池', owner, (S.currentIter && S.currentIter.state === '当前') ? S.currentIter.name : '2026-12 终端修复', '2026-12-24 19:00', { detail: String(d.detail || ''), created: '2026-12-24 19:00' });
+  S.items.push(itObj);
+  S.dialog = null;
+  S.warningBar = warn ? { m: warn, s: '工具返回 warning 原文（演示）' } : null;
+  S.detailCache = {}; S.detailCache[id] = { t: Date.now() };
+  S.sel = { type: 'item', id };
+  S.detailMode = 'item'; S.detailError = null; S.navBack = null; S.detailLoading = false; S.cacheHit = false; S.showStaleInDetail = false;
+  S.panels = { bugs: false, docs: false, clues: false, accept: false, events: true };
+  showToast(`已新增 #${id}`);
+}
+/* 降级 */
+function showDegrade(key) {
+  S.degrade = key; S.pageError = Object.assign({}, PRD7.degrade[key], { source: 'degrade', actions: ['重试'] });
+  resetDetail(); S.recentOpen = false; render();
+}
+/* 尺寸 / 主题 / 面板 */
+function setSize(w, h) { S.simW = w; S.simH = h; render(); }
+function toggleAnno() { S.anno = !S.anno; render(); }
+function toggleTheme() { S.theme = S.theme === 'dark' ? 'light' : 'dark'; render(); }
+function togglePanelVisible() { S.panelVisible = !S.panelVisible; render(); }
+/* ================================================================
+   7) 先验验证 27 格场景（编号 = 设计稿 §13）
+   ================================================================ */
+function resetToApp() {
+  S.screen = 'app'; S.degrade = null; S.pageError = null; S.warningBar = null; S.switching = false; S.recentOpen = false; S.dialog = null;
+  S.project = { name: 'DevDesk-clean', path: 'D:/project/DevDesk-clean', poolDb: 'D:/project/DevDesk-clean/docs/pool/pool.db' };
+  S.recent = JSON.parse(JSON.stringify(RECENT_DEFAULT));
+  S.currentIter = { name: '2026-12 终端修复', state: '当前', end: '' };
+  S.pathMode = 'win'; S.detailCache = {}; resetAll(); render();
+}
+function ensureEmpty(withRecent) {
+  S.screen = 'empty'; S.recent = withRecent ? JSON.parse(JSON.stringify(RECENT_DEFAULT)) : [];
+  S.pageError = null; S.degrade = null; S.dialog = null; S.recentOpen = false; S.switching = false; S.detailMode = 'none'; S.sel = null; render();
+}
+function v4(kind) {
+  ensureEmpty(true);
+  let e;
+  if (PRD7.proj.db[kind]) e = Object.assign({}, PRD7.proj.db[kind], { source: 'openFail' });
+  else e = Object.assign({}, { noDir: PRD7.proj.noDir, noPool: PRD7.proj.noPool, noPerm: PRD7.proj.noPerm }[kind], { source: 'openFail' });
+  S.pageError = e; render();
+}
+function switchLoadingDemo() {
+  resetToApp(); S.switching = true; S.switchTarget = 'zcode-plugins'; render();
+  setTimeout(() => { S.switching = false; S.project = { name: 'zcode-plugins', path: 'D:/project/zcode-plugins', poolDb: 'D:/project/zcode-plugins/docs/pool/pool.db' }; S.recent.forEach(x => x.current = (x.name === 'zcode-plugins')); resetAll(); showToast('已切换到 zcode-plugins'); }, 1000);
+}
+function switchFailDemo(kind) {
+  resetToApp();
+  S.pageError = Object.assign(PRD7.proj.switchFail('zcode-plugins', kind === 'local' ? '池库缺失' : '读取超时'), { source: 'switchFail', target: 'zcode-plugins' });
+  if (kind === 'local') { const r = S.recent.find(x => x.name === 'zcode-plugins'); if (r) r.valid = false; S.nextSwitchFail = '池库缺失'; }
+  render();
+}
+function switchRestoreFail() {
+  ensureEmpty(true);
+  const r = S.recent.find(x => x.name === 'lsposed-plugin'); if (r) r.valid = false;
+  S.pageError = Object.assign(PRD7.proj.openFail('lsposed-plugin', '找不到目录'), { source: 'openFail' });
+  render();
+}
+const PREFILL = { pool: 'need', title: '演示新增条目：校准提交与直达详情', priority: 'P1', owner: '张三', detail: '演示用详情文本：提交成功后关闭弹窗、轻提示，并直接用返回 id 打开新条目详情。' };
+function tryWriteError(code) {
+  resetToApp();
+  let ne;
+  if (code === 'ITERATION_REQUIRED') { S.currentIter = null; ne = { code, m: PRD7.iter.REQUIRED.m, s: PRD7.iter.REQUIRED.s, act: '刷新迭代' }; }
+  else if (code === 'ITERATION_EXPIRED') { S.currentIter = { name: '2026-11 池模块', state: '已过期', end: '2026-11-30' }; ne = { code, m: PRD7.iter.EXPIRED.m, s: PRD7.iter.EXPIRED.s, act: '刷新迭代' }; }
+  else if (code === 'READONLY') ne = { m: PRD7.write.READONLY.m, s: '工具原文：attempt to write a readonly database（演示）', act: null };
+  else if (code === 'TIMEOUT') ne = { m: PRD7.write.TIMEOUT.m, s: PRD7.write.TIMEOUT.s, act: '刷新' };
+  else ne = { m: '提交失败：工具内部错误（演示原文）', s: PRD7.iter.FALLBACK.s, act: null };
+  openDialog(Object.assign({}, PREFILL, { nextError: ne }));
+  setTimeout(() => submitDialog(), 30);
+}
+function pathDemo(mode) {
+  resetToApp(); S.pathMode = mode;
+  if (mode === 'win') {
+    S.project = { name: 'DevDesk-clean-long-workspace', path: 'D:/project/very-long-workspace-name/DevDesk-clean-extended-path-demo', poolDb: 'D:/project/very-long-workspace-name/DevDesk-clean-extended-path-demo/docs/pool/pool.db' };
+  } else {
+    S.project = { name: 'omp-zh', path: '~/DevDesk/omp-zh-long-name-demo', poolDb: '~/DevDesk/omp-zh-long-name-demo/docs/pool/pool.db' };
+  }
+  render();
+}
+function v3Continue() { S.infoModal = null; startValidate(); }
+const VERIFY = [
+  { n: 1, name: '首次进入无最近项目', main: ['查看空态', () => ensureEmpty(false)], chips: [] },
+  { n: 2, name: '首次进入有最近项目（含1失效）', main: ['查看有最近空态', () => ensureEmpty(true)], chips: [] },
+  { n: 3, name: '选择项目与池目录解析', main: ['池库解析序画板 → 校验中 → 默认视图', () => { ensureEmpty(true); S.infoModal = { title: '池目录解析序（R-38 / PRD §8.2）', html: `<table><tr><th>步</th><th>规则（只读，不写配置文件）</th></tr><tr><td>1</td><td>读 <code>&lt;项目根&gt;/.claude/devflow.json</code> 的 <code>poolDir</code>：绝对路径直接用；相对路径拼项目根；文件缺失 / 坏 JSON / 缺键 / 空串 → 回退缺省</td></tr><tr><td>2</td><td>缺省池目录 = <code>&lt;项目根&gt;/docs/pool</code></td></tr><tr><td>3</td><td>池库 = <code>&lt;池目录&gt;/pool.db</code>，存在才认该项目</td></tr><tr><td>4</td><td>调工具前注入其绝对路径为 <code>POOL_DB</code>（工具拒绝相对路径）</td></tr></table><p style="font-size:12px;color:var(--text-3)">下一步：点「继续」进入「正在校验项目…」→ 默认视图（A 悬停可看项目根与池库绝对路径）。</p><button class="btn primary" onclick="v3Continue()">继续：正在校验项目… → 默认视图</button>` }; render(); }], chips: [] },
+  { n: 4, name: '选项目失败（七种）', main: ['目录不存在', () => v4('noDir')], chips: [
+      ['无池库', () => v4('noPool')], ['无权限', () => v4('noPerm')], ['DB_NOT_INITIALIZED', () => v4('DB_NOT_INITIALIZED')], ['DB_VERSION_MISMATCH', () => v4('DB_VERSION_MISMATCH')], ['DB_TOO_OLD', () => v4('DB_TOO_OLD')], ['DB_NEWER_THAN_PLUGIN', () => v4('DB_NEWER_THAN_PLUGIN')]
+    ] },
+  { n: 5, name: '最近项目弹层', main: ['打开弹层', () => { resetToApp(); S.recentOpen = true; render(); }], chips: [] },
+  { n: 6, name: '切换项目全流程', main: ['切换加载态', switchLoadingDemo], chips: [
+      ['瞬时失败（不落标记）', () => switchFailDemo('transient')], ['本地类失败（标目标不可用）', () => switchFailDemo('local')], ['重启恢复失效', switchRestoreFail]
+    ] },
+  { n: 7, name: '默认视图与显示全部状态', main: ['默认视图', () => { resetToApp(); render(); }], chips: [
+      ['打开「显示全部状态」', () => { resetToApp(); S.filters.showAll = true; S.filters.status = 'all'; render(); }]
+    ] },
+  { n: 8, name: '五筛选组合', main: ['pool_fetch 排序（缺陷/P1/张三）', () => { resetToApp(); S.filters.pool = 'bug'; S.filters.priority = 'P1'; S.filters.owner = '张三'; render(); }], chips: [
+      ['负责人精确（半名不命中）', () => { resetToApp(); S.filters.owner = '张'; render(); }]
+    ] },
+  { n: 9, name: '加载更多三态', main: ['加载更多（读取中→追加）', () => { resetToApp(); S.loadingMore = true; render(); setTimeout(() => { S.loadingMore = false; S.loaded = 20; render(); }, 450); }], chips: [
+      ['加载失败', () => { resetToApp(); S.moreError = true; render(); }], ['已全部加载', () => { resetToApp(); S.loaded = 99; render(); }]
+    ] },
+  { n: 10, name: '检索三视图与四态', main: ['条目检索（有结果）', () => { resetToApp(); S.search.items = '错误条'; S.searchPending = true; render(); setTimeout(() => { S.searchPending = false; render(); }, 350); }], chips: [
+      ['输入中（防抖）', () => { resetToApp(); S.search.items = '池台'; S.searchPending = true; render(); }], ['无结果', () => { resetToApp(); S.search.items = '不存在关键词xyz'; render(); }], ['清空恢复', () => resetToApp()]
+    ] },
+  { n: 11, name: '列表行齐全、截断与超长内容', main: ['108字标题（列表单行/详情2行）', () => { resetToApp(); S.loaded = 99; render(); setTimeout(() => selectItem(141), 50); }], chips: [
+      ['2124字正文', () => { resetToApp(); S.loaded = 99; render(); setTimeout(() => selectItem(142), 50); }], ['78KB文档', () => { resetToApp(); setView('docs'); setTimeout(() => openDocFromList(2), 60); }], ['1402字线索', () => { resetToApp(); setView('clues'); S.clueFilter.showStale = true; render(); setTimeout(() => openClueFromList(12), 60); }], ['R0 极值 T=2,A=5（240 · #143）', () => { resetToApp(); S.loaded = 99; render(); setTimeout(() => selectItem(143), 50); }]] },
+  { n: 12, name: '线索视图（一次全量）', main: ['线索视图', () => { resetToApp(); setView('clues'); }], chips: [
+      ['显示已失效', () => { resetToApp(); setView('clues'); S.clueFilter.showStale = true; resetDetail(); render(); }], ['已被取代跳转', () => { resetToApp(); setView('clues'); S.clueFilter.showStale = true; render(); setTimeout(() => { openClueFromList(8); setTimeout(() => jumpToClue(9), 250); }, 60); }], ['关联条目按id直达', () => { resetToApp(); setView('clues'); setTimeout(() => { openClueFromList(1); setTimeout(() => jumpItemFromRelated(14), 250); }, 60); }], ['已删关联条目直达（右栏错误态）', () => { resetToApp(); setView('clues'); setTimeout(() => { openClueFromList(6); setTimeout(() => jumpItemFromRelated(145), 250); }, 60); }]
+    ] },
+  { n: 13, name: '文档视图（一次全量）', main: ['文档视图', () => { resetToApp(); setView('docs'); }], chips: [
+      ['文档检索（摘要行 h80）', () => { resetToApp(); setView('docs'); S.search.docs = '错误文案'; S.searchPending = true; render(); setTimeout(() => { S.searchPending = false; render(); }, 320); }], ['通用文档', () => { resetToApp(); setView('docs'); S.docFilter.link = 'generic'; render(); }], ['关联条目按id直达', () => { resetToApp(); setView('docs'); setTimeout(() => { openDocFromList(1); setTimeout(() => jumpItemFromRelated(14), 260); }, 60); }]
+    ] },
+  { n: 14, name: '详情五分区', main: ['打开 #14 详情', () => { resetToApp(); setTimeout(() => selectItem(14), 60); }], chips: [] },
+  { n: 15, name: '事件时间线口径', main: ['#14 事件（id 倒序）', () => { resetToApp(); setTimeout(() => selectItem(14), 60); }], chips: [] },
+  { n: 16, name: '新增弹窗默认态与临时池联动', main: ['新增弹窗默认态', () => { resetToApp(); openDialog(); }], chips: [
+      ['临时池联动', () => { resetToApp(); openDialog(); setDialogPool('temp'); }], ['迭代条-无当前迭代', () => { resetToApp(); S.currentIter = null; openDialog(); }], ['迭代条-已过期', () => { resetToApp(); S.currentIter = { name: '2026-11 池模块', state: '已过期', end: '2026-11-30' }; openDialog(); }]
+    ] },
+  { n: 17, name: '本地校验四项', main: ['空表单提交拦截', () => { resetToApp(); openDialog(); setTimeout(() => submitDialog(), 30); }], chips: [] },
+  { n: 18, name: '提交中 / 成功直达 / 带提醒', main: ['成功直达详情', () => { resetToApp(); openDialog(Object.assign({}, PREFILL)); setTimeout(() => submitDialog(), 30); }], chips: [
+      ['带并发提醒', () => { resetToApp(); openDialog(Object.assign({}, PREFILL, { forceWarn: true })); setTimeout(() => submitDialog(), 30); }]
+    ] },
+  { n: 19, name: '提交失败与迭代门', main: ['ITERATION_REQUIRED', () => tryWriteError('ITERATION_REQUIRED')], chips: [
+      ['ITERATION_EXPIRED', () => tryWriteError('ITERATION_EXPIRED')], ['只读拒绝', () => tryWriteError('READONLY')], ['写入超时', () => tryWriteError('TIMEOUT')], ['未知错误兜底', () => tryWriteError('UNKNOWN')]
+    ] },
+  { n: 20, name: '超时两类 / 切换失败 / 刷新失败 / 首次打开失败', main: ['运行中读超时（保留内容）', () => { resetToApp(); setTimeout(() => { selectItem(14); setTimeout(() => { S.pageError = Object.assign({}, PRD7.proj.readTimeout, { source: 'readTimeout' }); render(); }, 320); }, 40); }], chips: [
+      ['启动/探测超时（降级）', () => { resetToApp(); showDegrade('timeout'); }], ['刷新失败', () => { resetToApp(); S.pageError = Object.assign(PRD7.proj.refreshFail('无法连接池工具（演示）'), { source: 'refreshFail' }); render(); }], ['首次打开失败', () => { ensureEmpty(true); S.pageError = Object.assign(PRD7.proj.openFail('zcode-plugins', '池库缺失'), { source: 'openFail' }); render(); }]
+    ] },
+  { n: 21, name: '降级错误态四类原因', main: ['python 缺失', () => { resetToApp(); showDegrade('python'); }], chips: [
+      ['插件工具缺失', () => { resetToApp(); showDegrade('tool'); }], ['池库缺失', () => { resetToApp(); showDegrade('db'); }], ['启动/探测超时', () => { resetToApp(); showDegrade('timeout'); }], ['重试恢复', () => { resetToApp(); showDegrade('python'); setTimeout(() => pageAction('重试'), 200); }]
+    ] },
+  { n: 22, name: '轻提示单实例', main: ['连续两条只显示最新', () => { resetToApp(); setTimeout(() => { showToast('已清理 1 个失效项目'); setTimeout(() => showToast('已刷新'), 120); }, 60); }], chips: [] },
+  { n: 23, name: '详情 30 秒缓存', main: ['缓存命中（直出无加载态）', () => { resetToApp(); S.loaded = 99; render(); setTimeout(() => { selectItem(14); setTimeout(() => selectItem(14), 360); }, 60); }], chips: [
+      ['硬刷新失效', () => { resetToApp(); S.loaded = 99; render(); setTimeout(() => { selectItem(14); setTimeout(() => hardRefresh(), 330); }, 60); }]
+    ] },
+  { n: 24, name: '长路径与平台显示', main: ['Win 长路径缩略', () => pathDemo('win')], chips: [['macOS 家目录 ~ 前缀', () => pathDemo('mac')]] },
+  { n: 25, name: '最小窗与四档缩放', main: ['1000×640 最小窗 + 标注', () => { resetToApp(); S.anno = true; setSize(1000, 640); }], chips: [
+      ['1280×720', () => { S.anno = true; setSize(1280, 720); }], ['1440×900', () => { S.anno = true; setSize(1440, 900); }], ['1920×1080', () => { S.anno = true; setSize(1920, 1080); }], ['2560×1440', () => { S.anno = true; setSize(2560, 1440); }]
+    ] },
+  { n: 26, name: '动效参数', main: ['查看动效参数表', () => { resetToApp(); S.infoModal = { title: '动效参数（设计稿 §8）', html: `<table><tr><th>动作</th><th>时长 / 缓动</th></tr><tr><td>按钮/卡片按压</td><td>按下 100ms 缓出缩至 0.96；松手 160ms 弹性回弹（列表行 0.98）</td></tr><tr><td>悬停底色</td><td>100ms 线性</td></tr><tr><td>视图页签切换</td><td>120ms 缓出</td></tr><tr><td>折叠分区展开/收起</td><td>200ms 缓出（先快后收），只改高度</td></tr><tr><td>新增弹窗出现/关闭</td><td>150ms 淡入 / 120ms 淡出</td></tr><tr><td>轻提示</td><td>淡入 150ms → 停 1.5s → 淡出 150ms</td></tr><tr><td>切换覆盖加载态</td><td>120ms 淡入 / 还原 120ms</td></tr><tr><td>环形指示器</td><td>800ms 线性；持续不足 300ms 不显示，完成即收起</td></tr></table>` }; render(); }], chips: [] },
+  { n: 27, name: 'v1 边界', main: ['查看边界检查', () => { resetToApp(); S.infoModal = { title: 'v1 边界检查（R-37）', html: `<table><tr><th>不做</th><th>界面核对</th></tr><tr><td>候选扩展入口（状态流转/进展备注/缺陷解决/软删/文档编辑/线索管理）</td><td>三个视图均无入口按钮</td></tr><tr><td>关系图 / 连线 / 树</td><td>关联只用列表 + 徽章 + 折叠分区</td></tr><tr><td>手机 / 窄屏布局</td><td>仅桌面窗口档位；最小窗 1000×640</td></tr><tr><td>跨项目汇总</td><td>一次只看一个项目</td></tr><tr><td>pool-report / 展示 pool-state</td><td>不读取不展示；不直连 SQLite</td></tr><tr><td>文档历史版本回看</td><td>并入 F-16 后置，详情只显示当前版本号</td></tr></table>` }; render(); }], chips: [] }
+];
+function runVerify(i, key) {
+  const v = VERIFY[i]; if (!v) return;
+  if (key === 'main') v.main[1]();
+  else if (typeof key === 'number' && v.chips[key]) v.chips[key][1]();
+}
+function buildPanel() {
+  const host = document.getElementById('vlist');
+  host.innerHTML = VERIFY.map((v, i) => `<div class="vitem">
+    <div class="vhead"><span class="vnum">${String(v.n).padStart(2, '0')}</span><span class="vname">${esc(v.name)}</span><button class="vbtn" onclick="runVerify(${i},'main')">▶ ${esc(v.main[0])}</button></div>
+    ${v.chips.length ? `<div class="chips">${v.chips.map((c, j) => `<button class="chip" onclick="runVerify(${i},${j})">${esc(c[0])}</button>`).join('')}</div>` : ''}
+  </div>`).join('');
+}
+/* ================================================================
+   8) 初始化
+   ================================================================ */
+document.getElementById('presets').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !b.dataset.size) return;
+  const [w, h] = b.dataset.size.split('x').map(Number); setSize(w, h);
+});
+document.getElementById('rngW').addEventListener('input', e => setSize(Number(e.target.value), S.simH));
+document.getElementById('rngH').addEventListener('input', e => setSize(S.simW, Number(e.target.value)));
+document.getElementById('btnAnno').addEventListener('click', toggleAnno);
+document.getElementById('btnTheme').addEventListener('click', toggleTheme);
+document.getElementById('btnPanel').addEventListener('click', togglePanelVisible);
+window.addEventListener('resize', () => { fitStage(); if (S.anno) drawAnnotations(); });
+/* 补：切换中项目栏右侧提示 */
+function barAHTMLWithSwitch() {
+  const base = barAHTML();
+  if (!S.switching) return base;
+  return base.replace('<div class="actions">', `<span style="font-size:12px;color:var(--text-3);margin-left:8px;white-space:nowrap">正在切换到 ${esc(S.switchTarget || '')}… ${spin()}</span><div class="actions">`);
+}
+resetToApp();
+buildPanel();
+</script>
+</body>
+</html>
