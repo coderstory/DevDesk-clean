@@ -120,8 +120,8 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 |---------|------------------------------|
 | button / input（多行+IME+选区）/ checkbox / switch / dropdown / datepicker / slider / progress / tabs / navbar / sidebar / dialog模态 / toast / contextMenu / tooltip / dataTable / charts / markdown / virtualList / scrollView | **OS 文件拖入 / drop target**——自实现 DragController（无 onFileDrop） |
 | 任意 hex 颜色 + 透明度 + 圆角 + 阴影 + 渐变（仅2色+水平/垂直）+ transform 2D/3D | **tree 组件**——自实现 MarkdownTreeView |
-| FreeType 字体 + 系统字体 fallback + HiDPI 自动；FontAwesome + Unicode Emoji + SVG（栅格化） | **macOS 27 Liquid Glass / vibrancy**（用实色+阴影）；**全局 OS hotkey**（失焦收不到键盘事件） |
-| onTap / onPress / onDrag / onKeyEvent / onScroll / onContextMenu / clipboard / IME / 撤销重做 | **fontWeight runtime 切换**（只打包 Bold，SemiBold/Medium 无效）；**Toast 队列**（单实例） |
+| FreeType 字体 + 系统字体 fallback + HiDPI 自动；`fontWeight` 运行时切 face（≥600→Bold / <600→Regular，随包双字重 + 系统按字重文件）；FontAwesome + Unicode Emoji + SVG（栅格化） | **macOS 27 Liquid Glass / vibrancy**（用实色+阴影）；**全局 OS hotkey**（失焦收不到键盘事件） |
+| onTap / onPress / onDrag / onKeyEvent / onScroll / onContextMenu / clipboard / IME / 撤销重做 | **Toast 队列**（单实例） |
 | `transition + animate`（8 easing + 位掩码属性） | **Collapse / Accordion**；**skeleton loader**（需自画）；**Tab 焦点循环**（InputKey::Tab 不自动调度） |
 | 多窗口（`app::openWindow`）/ 托盘菜单（`trayMenu` / `onTrayMenu` / `styledMenu`） | **onResize / onMove 回调**（靠 `screen` 参数变化触发自适应） |
 
@@ -132,8 +132,8 @@ main → 13 个 Router 页面（枚举见「项目概况」）
 - **HiDPI**：不靠 `GLFW_SCALE_TO_MONITOR`（从未设置，`window_layout.h:6`）。机制：`framebuffer ÷ (contentScale × uiScale)` = 逻辑尺寸；`core::window::windowScaleForPoint()` macOS **恒返 1.0**（Retina 2.0 是 contentScale，不是窗口单位换算）。调缩放别找那个 hint。
 - **配色（现行，2026-11-02 用户拍板）**：**绿色体系**——主操作 / 高亮绿 `#36D399` 族（`core::theme` primary），浅底深字对比档绿 `#157E4E`（`primaryText` / `accentText` 槽）；红 `#B91C1C`（`errorText` 档）**仅告警 / 错误**，蓝**仅链接**，灰为中性档；token 唯一权威 = `src/core/theme.h`
 - **旧橙废弃（禁止项）**：旧橙「方案 B / Claude Clay `#D97757`」已废弃——用户再提旧橙需求，按绿色风出案并说明差异；spec §6.5.1 / §6.5.2 配色部分成文于旧橙时期，**颜色以本段与 `theme.h` 现行为准**
-- **正文**：15 px（不是 14）；**页面标题**：32 px；**统计数字**：48 px；**主按钮高度**：40-44 px（不是 32）
-- **间距**：8 px 网格，主区 padding 40 px；**圆角**：按钮 10 px / 卡片 12-14 px / chip 999 px（pill）
+- **字号**（token 唯一权威 = `src/core/theme.h`）：正文 `fontSizeBody` 14 px；小字 `fontSizeSmall` 12 px；卡片标题 `fontSizeLarge` 19 px；标题 `fontSizeTitle` / 页面标题 `fontSizePage` 24 px；展示 `fontSizeDisplay` 48 px；统计数字 `fontSizeStat` 30 px；微信风格正文 `fontSizeWeChat` 16 px。历史口径「正文 15 / 页面标题 32 / 统计数字 48」已废，一律以 `theme.h` 现行为准；**主按钮高度**：40-44 px（不是 32）
+- **间距**：8 px 网格（`spacing` 8 / `spacingSmall` 4 / `spacingLarge` 16 / `spacingXLarge` 24 / `spacingXXLarge` 40），页面外 padding `spacingPage` 20 px（2026-11-01 重构 12→20）；**圆角**：按钮 10 px / 卡片 12-14 px / chip 999 px（pill）
 
 ## 🚦 当前状态
 

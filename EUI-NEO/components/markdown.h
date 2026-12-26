@@ -890,11 +890,11 @@ inline std::shared_ptr<const MarkdownDocument> cachedMarkdownDocument(const std:
     // bug399 round9 / debt398 P1-B：条目口径对齐真实工作集。旧 256KB 单条上限使
     // 53KB 夹具的展开体（blocks/runs/单元格逐项计费，实测 338KB）被判超限 → 不
     // 入缓存 → 每帧 miss 重 parse+重建（round7 log parse hit=0 miss=1/帧）。
-    // 现口径：单条上限 2MB（kEntryByteCapacity，超限不入缓存、直接返回），总量
-    // 上限 8MB（kCacheByteCapacity，超限按 lastUsed 逐出）；两者只是准入/逐出
+    // 现口径：单条上限 8MB（kEntryByteCapacity，超限不入缓存、直接返回），总量
+    // 上限 32MB（kCacheByteCapacity，超限按 lastUsed 逐出）；两者只是准入/逐出
     // 闸，不预分配（实际占用 = 条目真实字节）。
-    constexpr std::size_t kCacheByteCapacity = 8 * 1024 * 1024;
-    constexpr std::size_t kEntryByteCapacity = 2 * 1024 * 1024;
+    constexpr std::size_t kCacheByteCapacity = 32 * 1024 * 1024;
+    constexpr std::size_t kEntryByteCapacity = 8 * 1024 * 1024;
     MarkdownDocumentCache& cache = sharedMarkdownDocumentCache();
     MarkdownPerfStats& perf = markdownPerfStats();
     const auto lookupT0 = std::chrono::steady_clock::now();
@@ -2789,7 +2789,9 @@ private:
                 detail::addMarkdownCacheBytes(bytes, inlineLayoutCacheBytes(*entry.second, 0));
             }
         }
-        constexpr std::size_t budget = 8 * 1024 * 1024;
+        // 计划字节含整篇文档字节（见上），闸口 budget/2 须 ≥ 文档缓存单条上限，
+        // 否则大文档计划被拒 → 每帧重建；与 kCacheByteCapacity 同值对齐。
+        constexpr std::size_t budget = 32 * 1024 * 1024;
         if (bytes > budget / 2) return plan;
         while (!cache.entries.empty() && (cache.entries.size() >= 8 || bytes > budget - cache.bytes)) {
             const auto oldest =
