@@ -272,7 +272,7 @@ tokens.primary = core::Color("#D97757");
 
 ### 默认字体（bundled assets）
 
-- UI 默认：`JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf`（中文 display Bold）
+- UI 默认：`DevDeskSansSC-Regular.otf`（DevDesk 启动注入，`src/main.cpp:1020`）
 - 图标默认：`Font Awesome 7 Free-Solid-900.otf`
 - 备用：`YouSheBiaoTiHei-2.ttf`
 - **打包 Regular + Bold 两份字重**（`DevDeskSansSC-Regular.otf` / `DevDeskSansSC-Bold.otf`）

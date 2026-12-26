@@ -19,6 +19,7 @@
 #include "wallpaper_delete_bridge.h"  // 壁纸素材删除结果 drain（need356）
 #include "settings_config.h"
 #include <components/scrollview.h>  // need186 §11：导航滚动区（EUI 全站 scrollView idiom）
+#include <components/tooltip.h>  // 折叠态导航项 hover 补模块名（缺口见 USER_GUIDE）
 #include <ui_kit/logo.h>  // 图标批 2026-10-20：brand 行/标题栏几何 logo（C 方案终端窗 >_）
 #include <ui_kit/metrics.h>
 #include <ui_kit/selection_bar.h>  // W3：SelectionBar 选中态 helper（§4.3）
@@ -744,6 +745,46 @@ void drawSidebar(eui::Ui& ui, const eui::Screen& screen, float bodyTop) {
                 for (auto* m : systemModules) {
                     renderNavItem(ui, rowY, m, 0.0f);
                     rowY += itemH + gap;
+                }
+            }
+
+            // 折叠态只画图标、模块名不可见 → hover 补 tooltip（USER_GUIDE 旧记
+            // 「折叠态暂无悬停提示」即此缺口）。tooltip 必须建在滚动区之外：
+            // scrollView 根 .clip() 会把子树 tooltip 一起裁掉；源取 .hit 命中面
+            //（hover 态非全透明，否则 hoverOpacity 恒 0 不显形）。
+            if (collapsed) {
+                auto itemTooltip = [&](const std::string& id,
+                                       const std::string& name, float centerY) {
+                    components::tooltip(ui, id + ".tooltip")
+                        .theme(core::theme::componentTokensWeChat(t))
+                        .source(id + ".hit")
+                        .value(name)
+                        .anchor(kWidth * 0.5f, centerY)
+                        .bounds(kWidth, screen.height)
+                        .zIndex(40)
+                        .build();
+                };
+                float tipRowY = navStart - g_navScrollOffset;
+                for (const auto& plan : navPlan) {
+                    if (plan.groupHeader) {
+                        itemTooltip(
+                            std::string("app.sidebar.item.") +
+                                ::core::pageIdToString(plan.entry->page),
+                            plan.entry->shortName, tipRowY + itemH * 0.5f);
+                    } else if (plan.module != nullptr) {
+                        itemTooltip(
+                            std::string("app.sidebar.item.") +
+                                ::core::pageIdToString(plan.module->pageId()),
+                            plan.module->displayName(), tipRowY + itemH * 0.5f);
+                    }
+                    tipRowY += itemH + gap;
+                }
+                float sysRowY = footerTop + 17.0f;
+                for (auto* m : systemModules) {
+                    itemTooltip(std::string("app.sidebar.item.") +
+                                    ::core::pageIdToString(m->pageId()),
+                                m->displayName(), sysRowY + itemH * 0.5f);
+                    sysRowY += itemH + gap;
                 }
             }
 
