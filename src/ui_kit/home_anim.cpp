@@ -128,25 +128,25 @@ void drawTyper(eui::Ui& ui, float cx, float cy, float maxW, const Typer& typer,
     const float plateH = 76.0f;
     const float px = cx - plateW * 0.5f;
     const float py = cy - plateH * 0.5f - 8.0f;
-    // 垫板：白 rgba(.74)（无 blur → 提高不透明度 .9 降级）圆角 999 阴影描边
+    // 垫板：surface token 半透明（无 blur → 提高不透明度 .9 降级）圆角 999 阴影描边
     ui.rect("home.anim.typer.plate")
         .position(px, py)
         .size(plateW, plateH)
-        .color(withOpacity(eui::Color("#FFFFFF"), reduced ? 0.9f : 0.74f))
+        .color(withOpacity(t.colors.surface, reduced ? 0.9f : 0.74f))
         .radius(plateH * 0.5f)
-        .border(1.0f, withOpacity(eui::Color("#FFFFFF"), 0.95f))
+        .border(1.0f, withOpacity(t.colors.borderDefault, 0.95f))
         .shadow(components::theme::shadow(core::theme::componentTokensWeChat(t), 3.0f, 1.0f, 0.12f, 0.02f))
         .build();
     // 上标签（垫板内水平居中，风格与主行统一）
     const float labelW =
-        core::TextPrimitive::measureTextWidth("TODAY · 今日一句", {}, 15.0f, 600.0f);
+        core::TextPrimitive::measureTextWidth("TODAY · 今日一句", {}, core::theme::scaled(15.0f), 600.0f);
     ui.text("home.anim.typer.label")
         .position(px + (plateW - labelW) * 0.5f, py - 26.0f)
         .size(labelW + 8.0f, 18.0f)
         .text("TODAY · 今日一句")
-        .fontSize(15.0f)
+        .fontSize(core::theme::scaled(15.0f))
         .fontWeight(600)
-        .color(eui::Color("#6B7280"))
+        .color(t.colors.textSecondary)
         .build();
     // 主行（28px/600/#157E4E）+ 光标（1100ms 闪烁 steps(2)：相位前半亮）
     const std::string text = reduced ? typer.staticFull() : typer.visibleText();
@@ -156,14 +156,14 @@ void drawTyper(eui::Ui& ui, float cx, float cy, float maxW, const Typer& typer,
     const float rowH = 40.0f;
     // 主行居中（UAT 第 ⑥ 件）：锚 x = 垫板中心 − 已打前缀实测宽/2，随打字微移
     const float prefixW =
-        core::TextPrimitive::measureTextWidth(text, {}, 28.0f, 600.0f);
+        core::TextPrimitive::measureTextWidth(text, {}, core::theme::scaled(28.0f), 600.0f);
     const float anchorX =
         px + (plateW - std::min(prefixW, plateW - 68.0f)) * 0.5f;
     ui.text("home.anim.typer.row")
         .position(anchorX, rowY)
         .size(std::min(prefixW, plateW - 68.0f) + 8.0f, rowH)
         .text(text)
-        .fontSize(28.0f)
+        .fontSize(core::theme::scaled(28.0f))
         .fontWeight(600)
         .lineHeight(rowH)
         .color(t.colors.primaryText)
@@ -172,21 +172,21 @@ void drawTyper(eui::Ui& ui, float cx, float cy, float maxW, const Typer& typer,
         // 光标贴已打前缀末尾（居中锚 + 前缀宽；空前缀=锚点）
         ui.rect("home.anim.typer.cursor")
             .position(anchorX + std::min(prefixW, plateW - 68.0f), rowY + 6.0f)
-            .size(3.0f, 28.0f * 1.15f)
+            .size(3.0f, core::theme::scaled(28.0f) * 1.15f)
             .color(t.colors.primary)
             .radius(2.0f)
             .build();
     }
-    // 副语 + 轮换指示条（4 条 24×4，静 #DDEBE3 / 活 #36D399）
+    // 副语 + 轮换指示条（4 条 24×4，静 primarySoftBg / 活 primary）
     if (!subtitle.empty()) {
         const float subW =
-            core::TextPrimitive::measureTextWidth(subtitle, {}, 16.0f, 400.0f);
+            core::TextPrimitive::measureTextWidth(subtitle, {}, t.sizes.fontSizeWeChat, 400.0f);
         ui.text("home.anim.typer.sub")
             .position(px + (plateW - subW) * 0.5f, py + plateH + 10.0f)
             .size(subW + 8.0f, 18.0f)
             .text(subtitle)
-            .fontSize(16.0f)
-            .color(eui::Color("#6B7280"))
+            .fontSize(t.sizes.fontSizeWeChat)
+            .color(t.colors.textSecondary)
             .build();
     }
     if (typer.rotating()) {
@@ -199,7 +199,7 @@ void drawTyper(eui::Ui& ui, float cx, float cy, float maxW, const Typer& typer,
             ui.rect("home.anim.typer.bar." + std::to_string(i))
                 .position(bx + i * 34.0f, barY)
                 .size(24.0f, 4.0f)
-                .color(active ? t.colors.primary : eui::Color("#DDEBE3"))
+                .color(active ? t.colors.primary : t.colors.primarySoftBg)
                 .radius(2.0f)
                 .build();
         }

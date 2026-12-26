@@ -3484,7 +3484,7 @@ REGISTER_TEST(todo_ui_column_color_dot_and_menu,
         Frame frame(mod.get());
         // 迁移种子：待办列 color='claude-clay' → 色点且色值正确
         DOCTEST_REQUIRE_FIND(dot, frame.ui.find("todo.col.0.dot"));
-        const eui::Color clay("#D97757");
+        const eui::Color clay = core::theme::current().colors.primaryText;
         DOCTEST_CHECK_EQ(dot->color.r, clay.r);
         DOCTEST_CHECK_EQ(dot->color.g, clay.g);
         DOCTEST_CHECK_EQ(dot->color.b, clay.b);
@@ -3513,7 +3513,7 @@ REGISTER_TEST(todo_ui_feature_pure_helpers,
     DOCTEST_CHECK(!columnDotColor(std::optional<std::string>("unknown")).has_value());
     const auto clay = columnDotColor(std::optional<std::string>("claude-clay"));
     DOCTEST_REQUIRE(clay.has_value());
-    const eui::Color expect("#D97757");
+    const eui::Color expect = core::theme::current().colors.primaryText;
     DOCTEST_CHECK_EQ(clay->r, expect.r);
     DOCTEST_CHECK_EQ(clay->g, expect.g);
     DOCTEST_CHECK_EQ(clay->b, expect.b);

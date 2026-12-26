@@ -22,6 +22,7 @@
 #include <core/ui_geometry.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -39,18 +40,13 @@ constexpr float kListMinH = 96.0f;             // 列表视口保底高
 constexpr float kHeadBtnSize = 28.0f;
 constexpr float kNewBtnW = 52.0f;
 
-// 头像圆圈色按 profile id 稳定派生（FNV-1a 取色板下标）：compose 每帧跑真随机会闪烁。色板 9 个低饱和暖色。
+// 头像圆圈色按 profile id 稳定派生（FNV-1a 取色板下标）：compose 每帧跑真随机会闪烁。
+// 色板 9 槽全部取 theme.h 绿系 token（禁旧橙 #D97757），随主题换档；末槽 textTertiary 为中性档。
 constexpr size_t kAvatarPaletteSize = 9;
-const eui::Color kAvatarPalette[kAvatarPaletteSize] = {
-    eui::Color("#D97757"),  // clay（与主题主色同族）
-    eui::Color("#C2846B"),  // 陶土
-    eui::Color("#B08D57"),  // 赭石
-    eui::Color("#A8977A"),  // 沙棕
-    eui::Color("#8F9779"),  // 灰绿
-    eui::Color("#7E9B8B"),  // 桉叶
-    eui::Color("#7A93A8"),  // 雾蓝
-    eui::Color("#9C8AA5"),  // 藕紫
-    eui::Color("#B37E85"),  // 豆沙
+std::array<eui::Color, kAvatarPaletteSize> avatarPalette(const core::theme::Tokens& t) {
+    const auto& c = t.colors;
+    return {c.primary, c.primaryHover, c.primaryPressed, c.primaryText, c.accentText,
+            c.success, c.successText, c.primarySoftBg, c.textTertiary};
 };
 
 // FNV-1a 64：无依赖、跨帧跨启动一致；std::hash 整型实现未定义，不赌它
@@ -240,8 +236,8 @@ void drawProfileCard(eui::Ui& ui,
     // 头像：按 profile id 稳定派生的圆 + 1.5px 同色系包边；垂直居中由 (h - 头像径) 推导
     const float avatarY = y + (h - kAvatar) * 0.5f;
     const AvatarColors avatar = avatarColorsFor(
-        kAvatarPalette[avatarHash(static_cast<std::uint64_t>(p.id)) %
-                       kAvatarPaletteSize],
+        avatarPalette(t)[avatarHash(static_cast<std::uint64_t>(p.id)) %
+                          kAvatarPaletteSize],
         t.isDark);
     ui.rect(id + ".avatar")
         .position(kPadX, avatarY)

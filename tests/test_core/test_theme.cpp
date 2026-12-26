@@ -110,7 +110,7 @@ REGISTER_TEST(theme_component_tokens_light_source, "theme: componentTokens deriv
     const auto ct = core::theme::componentTokens(t);
 
     DOCTEST_CHECK(sameRgb(ct.background, t.colors.background));   // #FAF9F5
-    DOCTEST_CHECK(sameRgb(ct.primary, t.colors.primary));         // #D97757
+    DOCTEST_CHECK(sameRgb(ct.primary, t.colors.primary));         // #07C160
     DOCTEST_CHECK(sameRgb(ct.surface, t.colors.surface));         // #FFFFFF
     DOCTEST_CHECK(sameRgb(ct.surfaceHover, t.colors.hover));
     DOCTEST_CHECK(sameRgb(ct.surfaceActive, t.colors.active));
@@ -146,7 +146,7 @@ REGISTER_TEST(theme_component_tokens_light_source, "theme: componentTokens deriv
     const auto ctd = core::theme::componentTokens(td);
     DOCTEST_CHECK(sameRgb(ctd.background, td.colors.background));  // #1A1816
     DOCTEST_CHECK(sameRgb(ctd.surface, td.colors.surface));        // #232120
-    DOCTEST_CHECK(sameRgb(ctd.primary, td.colors.primary));        // #D97757（内置是蓝！）
+    DOCTEST_CHECK(sameRgb(ctd.primary, td.colors.primary));        // #36D399（内置是蓝！）
     DOCTEST_CHECK(sameRgb(ctd.text, td.colors.textPrimary));
     const components::InputStyle inputD(ctd);
     DOCTEST_CHECK(sameRgb(inputD.background, td.colors.surface));

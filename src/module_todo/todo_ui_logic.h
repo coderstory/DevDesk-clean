@@ -449,7 +449,7 @@ inline bool epochToYmd(int64_t epoch, int& year, int& month, int& day) {
 // 列颜色 token → 色点 hex（与 kColorPresets 对应）；空/未知 → nullopt
 inline std::optional<eui::Color> columnDotColor(const std::optional<std::string>& token) {
     if (!token.has_value()) return std::nullopt;
-    if (*token == "claude-clay") return eui::Color("#D97757");
+    if (*token == "claude-clay") return core::theme::current().colors.primaryText;
     if (*token == "warm-amber")  return eui::Color("#C29243");
     if (*token == "muted-sage")  return eui::Color("#788C5D");
     if (*token == "warm-gray")   return eui::Color("#9A948A");
@@ -766,7 +766,7 @@ struct ColorPreset {
     const char* label;
 };
 inline constexpr ColorPreset kColorPresets[] = {
-    {"claude-clay", "Claude 橘"},
+    {"claude-clay", "Claude 绿"},
     {"warm-amber",  "暖琥珀"},
     {"muted-sage",  "鼠尾草绿"},
     {"warm-gray",   "暖灰"},
