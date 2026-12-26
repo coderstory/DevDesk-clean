@@ -115,13 +115,14 @@ REGISTER_TEST(wallpaper_registry_row,
     const ::core::PageId kEnumOrder[] = {
         ::core::PageId::Home,         ::core::PageId::Markdown,
         ::core::PageId::Git,          ::core::PageId::Todo,
+        ::core::PageId::Pool,
         ::core::PageId::Schedule,     ::core::PageId::ClaudeProxy,
         ::core::PageId::Wallpaper,
         ::core::PageId::Mcp,
         ::core::PageId::Terminal,     ::core::PageId::Settings,
         ::core::PageId::About,
     };
-    DOCTEST_REQUIRE_EQ(kRegistrySize, static_cast<std::size_t>(11));
+    DOCTEST_REQUIRE_EQ(kRegistrySize, static_cast<std::size_t>(12));
     for (std::size_t i = 0; i < kRegistrySize; ++i) {
         DOCTEST_CHECK(::app::registry::kModuleRegistry[i].page == kEnumOrder[i]);
     }
@@ -150,10 +151,10 @@ REGISTER_TEST(wallpaper_registry_row,
 
 // 防：默认被打开，首次启动冒出壁纸页。
 REGISTER_TEST(wallpaper_default_off,
-              "wallpaper: 默认清单 8 项含 git/terminal/schedule 不含 wallpaper、moduleEnabled false、sanitized 不自动补", {
+              "wallpaper: 默认清单 9 项含 git/terminal/schedule/pool 不含 wallpaper、moduleEnabled false、sanitized 不自动补", {
     using namespace module::settings;
     const SettingsConfig cfg;
-    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<std::size_t>(8));
+    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<std::size_t>(9));
     DOCTEST_CHECK(std::find(cfg.enabledModules.begin(), cfg.enabledModules.end(),
                             kModuleIdWallpaper) == cfg.enabledModules.end());
     DOCTEST_CHECK(!moduleEnabled(cfg, kModuleIdWallpaper));
@@ -229,7 +230,7 @@ REGISTER_TEST(wallpaper_toggle_persist,
     const SettingsConfig raw = store.load();
     DOCTEST_CHECK(moduleEnabled(raw, kModuleIdWallpaper));
     DOCTEST_CHECK(!moduleEnabled(raw, "bogus_module"));
-    DOCTEST_CHECK_EQ(raw.enabledModules.size(), static_cast<std::size_t>(3));
+    DOCTEST_CHECK_EQ(raw.enabledModules.size(), static_cast<std::size_t>(4));
     return true;
 })
 
@@ -417,7 +418,7 @@ REGISTER_TEST(wallpaper_card_geometry,
         DOCTEST_REQUIRE(desc != nullptr);
         DOCTEST_REQUIRE(track != nullptr);
 
-        // 壁纸恒末格：列数与生产同源（modulesCardCols；池#371 修后常规 4 列、
+        // 壁纸格位：列数与生产同源（modulesCardCols；池#371 修后常规 4 列、
         // >1.15 档降单列），末格行/列同源派生
         const int cols = ms::modulesCardCols(ms::kModuleToggleCellCount(true));
         const int cells = ms::kModuleToggleCellCount(true);
@@ -439,6 +440,10 @@ REGISTER_TEST(wallpaper_card_geometry,
                      static_cast<float>(cols - 1) * 16.0f) /
                     static_cast<float>(cols);
         }
+        // 池模块插在壁纸前一格：9 格 / 4 列 → 壁纸为孤行末格（跨整行 effCellW）
+        const bool orphanLast =
+            cols >= 2 && (cells % cols) == 1 && cells > cols;
+        const float effCellW = orphanLast ? (w - 56.0f) : cellW;
         const float cellX =
             cols == 2 ? (lastCol == 0 ? 0.0f : cell2X)
                       : static_cast<float>(lastCol) * (cellW + 16.0f);
@@ -459,7 +464,7 @@ REGISTER_TEST(wallpaper_card_geometry,
         DOCTEST_CHECK_EQ(track->frame.width, 44.0f);
         DOCTEST_CHECK_EQ(track->frame.height, 24.0f);
         DOCTEST_CHECK(std::fabs(track->frame.x -
-                                (28.0f + cellX + cellW - 44.0f)) < 0.5f);
+                                (28.0f + cellX + effCellW - 44.0f)) < 0.5f);
         // 开关行内偏移 +6：track y = 格 y + 6
         DOCTEST_CHECK(std::fabs(track->frame.y - name->frame.y - 6.0f) <
                       0.5f);

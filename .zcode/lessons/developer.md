@@ -21,3 +21,7 @@ bash 3.2 (macOS)：双引号串内 $var 紧跟全角字符（，/）等）会被
 - 2026-11-07（need169）：EUI 元素 onClick/onKeyEvent 存 lambda 禁捕获 &BoardView（compose 栈上每帧临时，元素跨帧调用=UAF，无头用例实崩）——回调必须按值拷贝 std::function；普通列折叠泛化走 std::map<列id,状态> 与归档列同映射（colState 缺省按 kind 分口径），列宽用 boardColumnWidthsFlex 纯函数（Σ宽恒=span，回流无空洞靠构造不靠 clamp）。
 - 2026-11-13（need:8）：本机（Windows）rm -rf build 后**新 configure** 需要自备 ninja PATH：ninja 装在 D:/software/ninja（build-test-run.sh 探测清单只覆盖 MSYS2 bin 与 cmake 目录，且「ninja 由 CMakeCache 绝对路径引用」的前提是缓存还在）——`PATH="/d/software/ninja:$PATH" bash scripts/build-test-run.sh …`；未删缓存的增量构建不受影响。
 - 2026-11-22（need381）：验收口径的计数断言先核「注册条件」维度再硬编码——ITool 随模块启停动态进出（claude 三工具走 claude_module onStart/onStop，且 onStart 内 ClaudeService::global() 为 null 早退跳过注册），39/46/7 实为全模块启用态，probe 临时库未走通该链实测 36/43/6 触发停工裁决；计数前提要么附门控条件括注、要么改机制断言（逐字段 diff 类），probe 验全量态须显式装配依赖（ClaudeService 构造 + setGlobal）。
+- 2026-12-26（need#14 R2 修复批，自报并池 note 在案）：探针/调参类子任务必须内化「失败计数自停」——PR-09 探针连败 4 次才停，超硬停 2 两倍；每次重试前先写一句「第 N 次失败＋新假设」，第 2 次失败即停手上报，不第 3 次盲调。
+- 2026-12-26（need#14 R2 修复批墙钟复盘）：含 EUI-NEO 头改动的派单预算必须预留 vendor 头级联编译成本——改共享头触发 541 目标重编 ~13min，是修复批超预算主因；派单前先估级联目标数，能局部化（不改头）就不改头。
+- 2026-12-26（need#14 R3 code-review P1，code-review-r3.md:50）：生产节点禁为探针可达性加语义伪属性——详情事件行无 onClick/onHover/光标语义却加 `.interactive(true)` 只为让 `hitTestInteractiveAt` 命中；探针可达性查询应走 `hitTest(predicate)`/按 id 查询或改探针口径，测试需求不得反向漂移生产语义（同族：测试不基于业务）。
+- 2026-12-26（need#14 预算计数，budget-calib-prep.md §八.7）：行数预算取数前先固化「单命令＋单口径」并照抄卡面命令（文件清单边界、注释剔除规则、空行处理）——prep 5900/5031 与 dev 5872/5373 同树不同法打架，根因=各自临时拼命令；v7 卡已嵌统一 perl 命令单源。

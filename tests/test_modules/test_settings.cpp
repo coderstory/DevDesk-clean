@@ -3816,16 +3816,22 @@ REGISTER_TEST(settings_ui_logic_equivalence,
     // 外观卡统一（两卡同值，配对行高不再由外观卡单方掌）；need575 行 4
     DOCTEST_CHECK_EQ(ms::kEditorFontCardHeight, 279.0f);
     DOCTEST_CHECK_EQ(ms::kAppearanceCardHeight, ms::kEditorFontCardHeight);
-    // 模块卡：#532/#533 删 memory/release/agent 后常规 7 格 + 壁纸 = 8 格，>6 格走 4 列 2 行 = 164
-    //（64 顶 + 48 行距 + 36 格高 + 16 底距；模块 tab 164+8+108+8+130=418 ≤ 424 零滚动）
+    // 模块卡：need#14 增池台账后常规 8 格 + 壁纸 = 9 格，9 格走 5 列 2 行 = 164
+    //（64 顶 + 48 行距 + 36 格高 + 16 底距；模块 tab 164+8+108+8+130=418 ≤ 424，零滚动保持）
     DOCTEST_CHECK_EQ(ms::kModulesCardHeight, 310.0f);
-    DOCTEST_CHECK_EQ(ms::kModuleToggleCellCount(false), 7);
-    DOCTEST_CHECK_EQ(ms::kModuleToggleCellCount(true), 8);
+    DOCTEST_CHECK_EQ(ms::kModuleToggleCellCount(false), 8);
+    DOCTEST_CHECK_EQ(ms::kModuleToggleCellCount(true), 9);
+    DOCTEST_CHECK_EQ(ms::modulesCardCols(9), 5);
     DOCTEST_CHECK_EQ(ms::modulesCardCols(8), 4);
     DOCTEST_CHECK_EQ(ms::modulesCardCols(7), 4);
     DOCTEST_CHECK_EQ(ms::modulesCardCols(6), 2);
     DOCTEST_CHECK_EQ(ms::modulesCardHeightFor(ms::kModuleToggleCellCount(true)),
                      164.0f);
+    // 5 列格宽下界（mac 32 内边距、窗 1000 最窄）：cellW ≥ 开关 44 + 间距 12 + 文案 40
+    {
+        const float minCellW = ((1000.0f - 64.0f) - 56.0f - 4.0f * 16.0f) / 5.0f;
+        DOCTEST_CHECK(minCellW >= 44.0f + 12.0f + 40.0f);
+    }
     // bug#524：#532 后提醒卡仅留调度全屏单行，卡高 108 / 窄窗 124
     DOCTEST_CHECK_EQ(ms::kReminderCardHeight, 108.0f);
     DOCTEST_CHECK_EQ(ms::kReminderCardHeightNarrow, 124.0f);
@@ -4562,7 +4568,7 @@ REGISTER_TEST(app_read_settings_tool_sanitizes_and_whitelists_fields,
             // enabledModules，污染下面的条目数/顺序断言。
             "\"moduleDefaultsVersion\": " +
             std::to_string(module::settings::kModuleDefaultsVersion) + ",\n" +
-            "\"userDisabledModules\": [\"schedule\", \"terminal\", \"git\"],\n" +
+            "\"userDisabledModules\": [\"schedule\", \"terminal\", \"git\", \"pool\"],\n" +
             "\"fontScalePercentV3\": 9999,\n" +
             "\"logRetentionDays\": -5,\n" +
             "\"claudeProxyPort\": 70000,\n" + "\"themeMode\": \"neon\",\n" +

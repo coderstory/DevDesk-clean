@@ -624,6 +624,8 @@ public:
     Derived& visualStateFrom(const std::string& id, float pressedScaleValue = 0.965f);
     /** @brief 根据指定节点的 hover 状态驱动透明度。 */
     Derived& hoverOpacityFrom(const std::string& id, float hiddenOpacity = 0.0f, float visibleOpacity = 1.0f);
+    /** @brief 悬停保持指定秒数后才生效；0 = 立即。 */
+    Derived& hoverDelay(float seconds);
     /** @brief 让 Runtime 根据指针状态更新视觉变换，避免每次移动重新 compose。 */
     Derived& runtimePointerTransformFrom(const std::string& id,
                                          float maxRotateXRadians = 0.0f,

@@ -72,7 +72,7 @@ std::string currentVersionSeed(const std::string& body) {
 REGISTER_TEST(gating_config_defaults, "gating: enabledModules 缺省默认清单（agent 默认关）+ 恒启用项", {
     using namespace module::settings;
     const SettingsConfig cfg;  // 默认构造 = 字段缺失的回退语义
-    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<size_t>(8));
+    DOCTEST_CHECK_EQ(cfg.enabledModules.size(), static_cast<size_t>(9));
     for (const char* id : {module::settings::kModuleIdHome,
                            module::settings::kModuleIdMarkdown,
                            module::settings::kModuleIdGit,
@@ -124,7 +124,7 @@ REGISTER_TEST(gating_terminal_full_chain,
     const SettingsConfig upgraded = store.load();
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdTerminal));
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdSchedule));
-    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(8));
+    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(9));
     DOCTEST_CHECK_EQ(test_support::readRawConfigRow(::core::appDatabase(),
                                                     (std::string(SettingsStore::keyNamespace()) +
                                                      "moduleDefaultsVersion")
@@ -167,7 +167,7 @@ REGISTER_TEST(gating_module_defaults_migration,
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdSchedule));
     // need:7 批次二：git 登迁移行 v4 → 存量升级即并入
     DOCTEST_CHECK(moduleEnabled(upgraded, kModuleIdGit));
-    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(8));
+    DOCTEST_CHECK_EQ(upgraded.enabledModules.size(), static_cast<size_t>(9));
     // 迁移标记已回写 → 下次 load 不再迁移
     DOCTEST_CHECK_EQ(test_support::readRawConfigRow(::core::appDatabase(),
                                                     versionKey.c_str()),
@@ -186,7 +186,7 @@ REGISTER_TEST(gating_module_defaults_migration,
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdSchedule));
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdTerminal));
     DOCTEST_CHECK_FALSE(moduleEnabled(reloaded, kModuleIdGit));
-    DOCTEST_CHECK_EQ(reloaded.enabledModules.size(), static_cast<size_t>(5));
+    DOCTEST_CHECK_EQ(reloaded.enabledModules.size(), static_cast<size_t>(6));  // 5 + pool 新默认
 
     // ③ 旧配置里用户关掉的既有模块也不得被迁移连带重开
     DOCTEST_REQUIRE(writeRawConfig(
@@ -216,7 +216,7 @@ REGISTER_TEST(gating_reconcile_when_version_up_to_date,
     const SettingsConfig loaded = store.load();
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTerminal));   // 补回
     DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdGit));        // 同批迁移行一并补回
-    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(8));
+    DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(9));
     // 内存态之外还要真回写：重启后不再依赖再次自校验
     const std::string modsRow =
         test_support::readRawConfigRow(
@@ -355,7 +355,7 @@ REGISTER_TEST(gating_config_load_semantics,
         cfg.enabledModules = {kModuleIdMarkdown, kModuleIdHome,
                               kModuleIdSettings};
         cfg.userDisabledModules = {kModuleIdSchedule, kModuleIdTerminal,
-                                   kModuleIdGit};
+                                   kModuleIdGit, kModuleIdPool};
         const SettingsStore store(::core::appDatabase());
         DOCTEST_CHECK(store.save(cfg).isOk());
         const SettingsConfig loaded = store.load();
@@ -384,7 +384,7 @@ REGISTER_TEST(gating_config_load_semantics,
          currentVersionSeed("\"enabledModules\": [\"home\", \"todo\", \"bogus\", "
                             "\"todo\"], \"userDisabledModules\": "
                             "[\"schedule\", \"terminal\", \"git\"]"),
-         3,
+         4,  // pool 新默认（userDisabled 未豁免）并入 + settings 补齐
          {{kModuleIdTodo, true},
           {kModuleIdHome, true},
           {kModuleIdSettings, true},   // 补齐
@@ -432,7 +432,7 @@ REGISTER_TEST(gating_config_load_semantics,
             "{not json at all"));
         const SettingsConfig loaded =
             SettingsStore(::core::appDatabase()).load();
-        DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(8));
+        DOCTEST_CHECK_EQ(loaded.enabledModules.size(), static_cast<size_t>(9));
         DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdMarkdown));
         DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdSchedule));
         DOCTEST_CHECK(moduleEnabled(loaded, kModuleIdTerminal));

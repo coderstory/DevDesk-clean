@@ -133,6 +133,9 @@ struct ShaderToyInstance {
 
 struct InteractionInstance {
     InteractionState state;
+    float hoverHeldSeconds = 0.0f;
+    float hoverDelaySeconds = 0.0f;
+    bool hoverVisible = false;
     bool contextActive = false;
     bool contextDragged = false;
     double contextStartX = 0.0;
@@ -319,6 +322,15 @@ public:
         return instance;
     }
 
+    bool hoverOpacity(const std::string& id, float& value) const {
+        const auto it = interactions.find(id);
+        if (it != interactions.end() && it->second.hoverDelaySeconds > 0.0f) {
+            value = it->second.hoverVisible ? 1.0f : 0.0f;
+            return true;
+        }
+        return hoverBlend(id, value);
+    }
+
     bool hoverBlend(const std::string& id, float& value) const {
         const auto rect = rects.find(id);
         if (rect != rects.end()) {
@@ -374,7 +386,7 @@ public:
 
         if (!element.hoverOpacitySourceId.empty()) {
             float hover = 0.0f;
-            if (hoverBlend(element.hoverOpacitySourceId, hover)) {
+            if (hoverOpacity(element.hoverOpacitySourceId, hover)) {
                 hover = std::clamp(hover, 0.0f, 1.0f);
                 result.opacity *= lerpValue(
                     element.hoverHiddenOpacity,

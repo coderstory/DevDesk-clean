@@ -8,6 +8,6 @@
 REGISTER_TEST(claude_pageid, "claude: PageId string + order position", {
     DOCTEST_CHECK_EQ(core::pageIdToString(core::PageId::ClaudeProxy),
                      std::string("ClaudeProxy"));
-    DOCTEST_CHECK_EQ(static_cast<int>(core::PageId::ClaudeProxy), 5);
+    DOCTEST_CHECK_EQ(static_cast<int>(core::PageId::ClaudeProxy), 6);
     return true;
 })

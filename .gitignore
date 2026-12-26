@@ -138,3 +138,4 @@ opencode.json
 .devflow/
 # devflow 会话交接卡（草稿性质同 .scratch；置于 !.zcode/** 否定之后故生效）
 .zcode/handoff/
+.claude/handoff/

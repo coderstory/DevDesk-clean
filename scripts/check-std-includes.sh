@@ -986,7 +986,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
         ok=1
     fi
 
-    if ! grep -q '^#include <optional>$' "${ROOT}/${PROBE_REL}"; then
+    if ! grep -qE $'^#include <optional>\r?$' "${ROOT}/${PROBE_REL}"; then
         echo "  ❌ 坏树 A/B/C 的前置条件不成立：探针文件里没有 '#include <optional>' 行"
         exit 1
     fi
@@ -998,7 +998,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
     # 合法吞掉「删 include」变异 —— 豁免服务真守卫，不服务自证。
     # 坏树 A：删掉一行 #include <optional> → 必须红
     mkdir -p "$TMP/badA"
-    grep -v '^#include <optional>$' "${ROOT}/${PROBE_REL}" > "$TMP/badA/probe.cpp"
+    grep -vE $'^#include <optional>\r?$' "${ROOT}/${PROBE_REL}" > "$TMP/badA/probe.cpp"
     if diff -q "${ROOT}/${PROBE_REL}" "$TMP/badA/probe.cpp" >/dev/null 2>&1; then
         echo "  ❌ 坏树 A：变异是空操作 —— 这条自测无效"; ok=1
     elif OUT="$(run_gate "$TMP/badA/probe.cpp" "" 1 2>/dev/null)"; then
@@ -1009,7 +1009,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
 
     # 坏树 B：塞一行裸 std::optional 用法（且不给 <optional>）→ 必须红
     mkdir -p "$TMP/badB"
-    { grep -v '^#include <optional>$' "${ROOT}/${PROBE_REL}"
+    { grep -vE $'^#include <optional>\r?$' "${ROOT}/${PROBE_REL}"
       echo 'namespace { std::optional<int> bad_probe_xyz = {}; }'
     } > "$TMP/badB/probe.cpp"
     if diff -q "${ROOT}/${PROBE_REL}" "$TMP/badB/probe.cpp" >/dev/null 2>&1; then
@@ -1030,7 +1030,7 @@ if [ "$SELF_TEST" -eq 1 ]; then
     printf '#pragma once\n' > "$TMP/projhdr/dummy_provider.h"
     mkdir -p "$TMP/badC"
     { echo '#include "optional_provider.h"'
-      grep -v '^#include <optional>$' "${ROOT}/${PROBE_REL}"
+      grep -vE $'^#include <optional>\r?$' "${ROOT}/${PROBE_REL}"
     } > "$TMP/badC/probe.cpp"
     if diff -q "${ROOT}/${PROBE_REL}" "$TMP/badC/probe.cpp" >/dev/null 2>&1; then
         echo "  ❌ 坏树 C：变异是空操作 —— 这条自测无效"; ok=1

@@ -71,6 +71,11 @@ public:
     /// hover 缓存 / 触发任何回调。测试/驱动设施专用，app 主循环不应依赖。
     std::string hitTestInteractiveAt(double x, double y, float dpiScale) const;
 
+    /// 只读谓词命中查询（测试/驱动设施专用）：按调用方谓词判定可命中元素，不要求
+    /// interactive；返回 z 序最顶层命中 id。纯查询，不改 hover 缓存 / 触发回调。
+    template <typename Predicate>
+    std::string hitTest(const PointerEvent& event, float dpiScale, Predicate&& predicate) const;
+
 private:
     template <typename Fn>
     void forEachElement(Fn&& fn) const;
@@ -154,9 +159,6 @@ private:
     bool canReuseHoverTarget(const PointerEvent& event, float dpiScale) const;
 
     template <typename Predicate>
-    std::string hitTest(const PointerEvent& event, float dpiScale, Predicate&& predicate) const;
-
-    template <typename Predicate>
     bool hitTestElement(const Element& element,
                         const PointerEvent& event,
                         float dpiScale,
@@ -204,6 +206,7 @@ private:
 
     void updateInteraction(const Element& element,
                            const PointerEvent& event,
+                           float deltaSeconds,
                            float dpiScale,
                            const std::string& hoverTargetId,
                            const RenderTransform& inheritedTransform);

@@ -967,6 +967,12 @@ public:
         return height;
     }
 
+    // 视口懒估计划当前总高（未测块为近似高）；滚动区供给缝不建树即可取用。
+    static float viewportHeight(const std::string& markdown, float width,
+                                const MarkdownStyle& style = MarkdownStyle()) {
+        return cachedViewportLayout(markdown, width, style)->height;
+    }
+
     // ── 分段测高缝（DevDesk debt398）────────────────────────────────────
     // 预览首帧只精测可见段、屏外段按近似高渐进补测（先出画，滚动条后台刷到位）。
     // 三件：块数 / 段边界 / 区间精确高——区间高与 estimateHeight 同口径可加：
@@ -2588,10 +2594,98 @@ private:
         return inserted.first->second.layout;
     }
 
+    // ── 视口懒估（DevDesk pool 首开优化）──────────────────────────────────
+    // viewport 计划先只给未滚到块按行数启发式占位（CJK≈1em / ASCII≈0.56em），
+    // 滚入可见带才做真实折行估高；累计 top/总高随补测收敛（总高单调来源不变）。
+    static float estimateInlineRunsHeightApprox(const std::vector<detail::MarkdownRun>& runs, float width,
+                                                float fontSize, float lineHeight) {
+        const std::string text = detail::plainText(runs);
+        const float safeLineHeight = lineHeight > 0.0f ? lineHeight : fontSize + 6.0f;
+        const float asciiWidth = std::max(1.0f, fontSize * 0.56f);
+        const float wideWidth = std::max(asciiWidth, fontSize);
+        const float limit = std::max(1.0f, width);
+        int lines = 0;
+        float lineWidth = 0.0f;
+        bool hasGlyph = false;
+        for (std::size_t i = 0; i < text.size();) {
+            const unsigned char ch = static_cast<unsigned char>(text[i]);
+            if (ch == '\n') {
+                ++lines;
+                lineWidth = 0.0f;
+                hasGlyph = false;
+                ++i;
+                continue;
+            }
+            std::size_t len = 1;
+            if ((ch & 0x80U) != 0U) {
+                while (i + len < text.size() &&
+                       (static_cast<unsigned char>(text[i + len]) & 0xC0U) == 0x80U)
+                    ++len;
+            }
+            const float w = len > 1 ? wideWidth : asciiWidth;
+            if (hasGlyph && lineWidth + w > limit) {
+                ++lines;
+                lineWidth = 0.0f;
+                hasGlyph = false;
+            }
+            lineWidth += w;
+            hasGlyph = true;
+            i += len;
+        }
+        if (hasGlyph) ++lines;
+        return static_cast<float>(std::max(1, lines)) * safeLineHeight;
+    }
+
+    static float estimateTableRowHeightApprox(const detail::MarkdownBlock& block, float contentWidth,
+                                              const MarkdownStyle& style) {
+        const std::size_t cellCount = std::max<std::size_t>(1, block.cells.size());
+        const float cellWidth = contentWidth / static_cast<float>(cellCount);
+        const float textWidth = std::max(0.0f, cellWidth - style.tableCellPadding * 2.0f);
+        float height = 0.0f;
+        for (const auto& cell : block.cells)
+            height = std::max(height, estimateInlineRunsHeightApprox(cell.runs, textWidth, style.bodySize,
+                                                                     style.bodyLineHeight));
+        return height + style.tableCellPadding * 2.0f;
+    }
+
+    static float estimateBlockHeightApprox(const detail::MarkdownBlock& block, float width,
+                                           const MarkdownStyle& style) {
+        const float quoteInset = static_cast<float>(std::max(0, block.quoteDepth)) * 8.0f;
+        const float listInset = static_cast<float>(std::max(0, block.listDepth - 1)) * style.listIndent;
+        const float contentWidth = std::max(0.0f, width - quoteInset - listInset);
+        if (block.kind == detail::MarkdownBlockKind::Divider) {
+            return 9.0f;
+        }
+        if (block.kind == detail::MarkdownBlockKind::Code || block.kind == detail::MarkdownBlockKind::Html) {
+            const std::string text = block.kind == detail::MarkdownBlockKind::Code
+                ? detail::codeBlockDisplayText(block)
+                : detail::plainText(block.runs);
+            const float textWidth = std::max(0.0f, contentWidth - style.codePadding * 2.0f);
+            return detail::estimateMarkdownTextHeight(text, textWidth, style.codeSize, style.codeSize + 6.0f) +
+                   style.codePadding * 2.0f;
+        }
+        if (block.kind == detail::MarkdownBlockKind::ListItem) {
+            const float markerWidth = block.task ? 34.0f : 24.0f;
+            const float textWidth = std::max(0.0f, contentWidth - markerWidth - 8.0f);
+            return std::max(style.bodyLineHeight,
+                            estimateInlineRunsHeightApprox(block.runs, textWidth, style.bodySize, style.bodyLineHeight));
+        }
+        const bool heading = block.kind == detail::MarkdownBlockKind::Heading;
+        const float fontSize = heading ? detail::markdownHeadingSize(style, block.headingLevel) : style.bodySize;
+        const float lineHeight = heading ? fontSize + 6.0f : style.bodyLineHeight;
+        if (block.quoteDepth > 0) {
+            const float textWidth = std::max(0.0f, contentWidth - 3.0f - 8.0f - style.quotePadding * 2.0f);
+            return estimateInlineRunsHeightApprox(block.runs, textWidth, fontSize, lineHeight) +
+                   style.quotePadding * 2.0f;
+        }
+        return estimateInlineRunsHeightApprox(block.runs, contentWidth, fontSize, lineHeight);
+    }
+
     struct PositionedBlock {
         std::size_t begin = 0, end = 0;
         float top = 0.0f, height = 0.0f;
         std::vector<float> rows;
+        bool measured = false;
     };
     struct ViewportLayout {
         std::shared_ptr<const detail::MarkdownDocument> document;
@@ -2600,6 +2694,35 @@ private:
         float height = 0.0f;
         bool collecting = true;
     };
+    static void recomputeViewportTops(ViewportLayout& plan, const MarkdownStyle& style) {
+        float y = 0.0f;
+        for (std::size_t i = 0; i < plan.blocks.size(); ++i) {
+            plan.blocks[i].top = y;
+            y += plan.blocks[i].height;
+            if (i + 1 < plan.blocks.size()) {
+                y += style.blockGap;
+            }
+        }
+        plan.height = y;
+    }
+    static void measurePositionedBlock(PositionedBlock& item, const detail::MarkdownDocument& document,
+                                       float width, const MarkdownStyle& style, ViewportLayout* plan) {
+        const auto& blocks = document.blocks;
+        if (blocks[item.begin].kind == detail::MarkdownBlockKind::TableRow) {
+            const float tableWidth = std::max(0.0f, width - std::max(0, blocks[item.begin].quoteDepth) * 8.0f -
+                                                        std::max(0, blocks[item.begin].listDepth - 1) * style.listIndent);
+            item.rows.clear();
+            item.rows.push_back(0.0f);
+            item.height = 0.0f;
+            for (std::size_t row = item.begin; row < item.end; ++row) {
+                item.height += estimateTableRowHeight(blocks[row], tableWidth, style, plan);
+                item.rows.push_back(item.height);
+            }
+        } else {
+            item.height = estimateBlockHeight(blocks[item.begin], width, style, plan);
+        }
+        item.measured = true;
+    }
     static std::shared_ptr<const InlineLayoutEntry>
     plannedInlineLayout(const std::vector<detail::MarkdownRun>& runs, float width, float fontSize, float lineHeight,
                         bool heading, core::HorizontalAlign align, const MarkdownStyle& style, ViewportLayout* plan) {
@@ -2637,24 +2760,22 @@ private:
         plan->document = detail::cachedMarkdownDocument(source);
         const auto& blocks = plan->document->blocks;
         for (std::size_t i = 0; i < blocks.size();) {
-            PositionedBlock item{i, i + 1, plan->height, 0.0f, {}};
+            PositionedBlock item{i, i + 1, 0.0f, 0.0f, {}, false};
             if (blocks[i].kind == detail::MarkdownBlockKind::TableRow) {
                 const float tableWidth = std::max(0.0f, width - std::max(0, blocks[i].quoteDepth) * 8.0f -
                                                             std::max(0, blocks[i].listDepth - 1) * style.listIndent);
-                item.rows.push_back(0.0f);
                 while (item.end < blocks.size() && blocks[item.end].kind == detail::MarkdownBlockKind::TableRow)
                     ++item.end;
-                for (std::size_t row = i; row < item.end; ++row) {
-                    item.height += estimateTableRowHeight(blocks[row], tableWidth, style, plan.get());
-                    item.rows.push_back(item.height);
-                }
-            } else
-                item.height = estimateBlockHeight(blocks[i], width, style, plan.get());
-            plan->height += item.height + (item.end < blocks.size() ? style.blockGap : 0.0f);
-            i = item.end;
+                for (std::size_t row = i; row < item.end; ++row)
+                    item.height += estimateTableRowHeightApprox(blocks[row], tableWidth, style);
+            } else {
+                item.height = estimateBlockHeightApprox(blocks[i], width, style);
+            }
+            const std::size_t next = item.end;
             plan->blocks.push_back(std::move(item));
+            i = next;
         }
-        plan->collecting = false;
+        recomputeViewportTops(*plan, style);
         std::size_t bytes =
             sizeof(ViewportLayout) + key.capacity() + detail::markdownDocumentCacheBytes(source, *plan->document) +
             plan->blocks.capacity() * sizeof(PositionedBlock) + plan->inlines.bucket_count() * sizeof(void*);
@@ -2688,6 +2809,26 @@ private:
     void buildViewport() {
         auto plan = cachedViewportLayout(markdown_, width_, style_);
         activePlan_ = plan.get();
+        // 懒估收敛：只精测可见带（视口 ± overscan）；量高变化后重算累计 top。
+        // offset 按当前计划总高夹紧（总高收敛中可能先增后减）。
+        float effectiveTop = std::clamp(viewportTop_, 0.0f, std::max(0.0f, plan->height - viewportHeight_));
+        plan->collecting = true;
+        for (int pass = 0; pass < 4; ++pass) {
+            bool changed = false;
+            const float bandTop = effectiveTop - viewportOverscan_;
+            const float bandBottom = effectiveTop + viewportHeight_ + viewportOverscan_;
+            for (auto& item : plan->blocks) {
+                if (item.measured) continue;
+                if (item.top + item.height < bandTop || item.top > bandBottom) continue;
+                measurePositionedBlock(item, *plan->document, width_, style_, plan.get());
+                changed = true;
+            }
+            if (!changed) break;
+            recomputeViewportTops(*plan, style_);
+            effectiveTop = std::clamp(viewportTop_, 0.0f, std::max(0.0f, plan->height - viewportHeight_));
+        }
+        plan->collecting = false;
+        viewportTop_ = effectiveTop;
         auto root = ui_.stack(id_)
                 .width(width_)
                 .height(height_.mode == core::SizeMode::WrapContent ? core::SizeValue::fixed(plan->height) : height_)

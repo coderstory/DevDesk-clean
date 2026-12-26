@@ -227,6 +227,8 @@ Vec2 TextPrimitive::Impl::measureTextSize(const TextStyle& style) {
     float measuredWidth = 0.0f;
     int lineCount = 0;
     // 与 rebuildLayout 同口径：wrap + maxLines>0 达上限即截断，高度封顶 maxLines 行
+    // 已知局限：末行省略号回缩宽度未计入 measuredWidth（只影响无显式 size 的自适应文本，
+    // 现有调用均显式 size）。
     bool hitMaxLines = false;
 
     size_t paragraphStart = 0;

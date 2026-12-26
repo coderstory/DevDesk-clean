@@ -285,6 +285,7 @@ static void syncAgentLifecycle(::core::Router& router,
     static std::unique_ptr<::core::Module> markdown(create_markdown_module());
     static std::unique_ptr<::core::Module> gitPage(create_git_module());
     static std::unique_ptr<::core::Module> todo(create_todo_module());
+    static std::unique_ptr<::core::Module> poolPage(create_pool_module());
     static std::unique_ptr<::core::Module> schedule(create_schedule_module());
     static std::unique_ptr<::core::Module> claude(create_claude_module());
     static std::unique_ptr<::core::Module> settings(create_settings_module());
@@ -307,6 +308,7 @@ static void syncAgentLifecycle(::core::Router& router,
                     case ::core::PageId::Markdown: return markdown.get();
                     case ::core::PageId::Git: return gitPage.get();
                     case ::core::PageId::Todo: return todo.get();
+                    case ::core::PageId::Pool: return poolPage.get();
                     case ::core::PageId::Schedule: return schedule.get();
                     case ::core::PageId::ClaudeProxy: return claude.get();
                     case ::core::PageId::Wallpaper: return wallpaper.get();

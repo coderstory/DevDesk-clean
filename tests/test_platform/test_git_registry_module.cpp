@@ -57,7 +57,7 @@ REGISTER_TEST(gitGatingDefaultEnabled, "门控：git 默认启用（迁移 v4）
     const SettingsConfig cfg;
     DOCTEST_CHECK_EQ(cfg.enabledModules.size(), defaultEnabledModules().size());
     DOCTEST_CHECK(moduleEnabled(cfg, kModuleIdGit));
-    DOCTEST_CHECK_EQ(kModuleDefaultsVersion, 4);
+    DOCTEST_CHECK_EQ(kModuleDefaultsVersion, 5);
     // 显式关闭语义
     SettingsConfig off;
     off.enabledModules = {kModuleIdHome, kModuleIdSettings};

@@ -86,7 +86,7 @@ constexpr int kMaxWindowRestoreSide = 65535;
 // 合法模块 ID 清单（sanitized 过滤未知项；与 kModuleId* 一一对应）
 const char* const kKnownModuleIds[] = {
     kModuleIdHome, kModuleIdMarkdown,     kModuleIdGit,   kModuleIdTodo,
-    kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdSettings,
+    kModuleIdPool, kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdSettings,
     kModuleIdWallpaper, kModuleIdMcp, kModuleIdTerminal};
 
 bool isKnownModuleId(const std::string& id) {
@@ -110,6 +110,8 @@ constexpr ModuleDefaultMigration kModuleDefaultMigrations[] = {
     // v4：git（need:7 只读 git 管理器，默认启用）。v3 两行已随既有本地包落过盘，
     // git 落新槽位 v4，防「同一版本号两批不同默认清单」的歧义。
     {4, kModuleIdGit},
+    // v5：pool（need#14 池台账可视化，默认启用）。
+    {5, kModuleIdPool},
 };
 
 // 是否「后加的默认启用模块」（可被自校验补回，也可被用户显式关闭豁免）。
@@ -147,7 +149,7 @@ std::vector<std::string> defaultEnabledModules() {
     // 随 MCP 开关注册（AgentModule 生命周期由装配层跟随 MCP 页接驳）。
     // schedule 默认启用（此前恒注册，开关卡补齐后存量配置经迁移 v2 并入）。
     return {kModuleIdHome, kModuleIdMarkdown, kModuleIdGit, kModuleIdTodo,
-            kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdTerminal,
+            kModuleIdPool, kModuleIdSchedule, kModuleIdClaudeProxy, kModuleIdTerminal,
             kModuleIdSettings};
 }
 

@@ -7,3 +7,5 @@
 - 2026-11-03（B1 续跑）：配额中断的验收续跑先盘点既有产物（截图 mtime/探针二进制 vs HEAD）——产物与当前 commit 一致则复用（复跑探针取裁决日志即可），不要整轮重跑；探针退出码裁决优先于人眼看图。
 - 2026-11-03（need113 BUG-113-1 误判复盘）：截图判读「内容缺失」先与设计/数据模型对源再定性——该帧是 Draft 行设计留白（Task 无 title/summary 字段、进度条 Draft 按设计隐藏），且探针强制滚底后先做稳定帧对照（加帧重截 sha1 一致）排除瞬时态；「几何断言绿+内容层零断言」是误判温床，种子数据形态要写进断言口径。
 - 2026-11-22（need381 QA 全量档）：probe 断言红先分流「真缺陷 vs 证据物环境因子」——notepad_probe 假白板实为本机缺 `evidence/bug399/` 目录致 PNG 写帧失败（ink=-1），同探针 P/R/S 段全 PASS 佐证非回归；证据目录是 git-ignore 物，跨机/清理后跑 probe 前先核断言依赖的落盘路径存在。
+- 2026-12-26（need#14 qa 验收，qa-acceptance.md 环境门）：子代理 shell 环境门必补 PATH 段——子代理 shell 缺 `D:\software\msys64\mingw64\bin` 致 `cmake: command not found`（qa 与修复批均遇）；开跑首步显式 `export PATH="/d/software/msys64/mingw64/bin:$PATH"` 并先 `which cmake`，勿把环境门算成真失败。
+- 2026-12-26（need#14 脚本行为快照）：`scripts/build-test-run.sh` 测试段失败即中止后续段——顺序段式脚本，测试段红后后续段不跑，易误判「已全覆盖」；收口跑全量须按段核对实录（每段 PASS/FAIL 齐全，缺段即补跑）。

@@ -776,7 +776,7 @@ REGISTER_TEST(assembly_service_locator_registration_precedes_onstart,
 // 真实 kModuleRegistry 表：门控键列填错或表序漂移，在此必挂
 
 REGISTER_TEST(assembly_registry_table_shape,
-              "assembly: 真实 kModuleRegistry —— 16 行 / 行序==PageId 枚举序 / home+settings+about gatingKey==nullptr / 其余行==kModuleId*", {
+              "assembly: 真实 kModuleRegistry —— 12 行 / 行序==PageId 枚举序 / home+settings+about gatingKey==nullptr / 其余行==kModuleId*", {
     using ::app::registry::kModuleRegistry;
     constexpr size_t kRegistrySize =
         sizeof(kModuleRegistry) / sizeof(kModuleRegistry[0]);
@@ -785,12 +785,13 @@ REGISTER_TEST(assembly_registry_table_shape,
     const ::core::PageId kEnumOrder[] = {
         ::core::PageId::Home,         ::core::PageId::Markdown,
         ::core::PageId::Git,          ::core::PageId::Todo,
-        ::core::PageId::Schedule,     ::core::PageId::ClaudeProxy,
+        ::core::PageId::Pool,         ::core::PageId::Schedule,
+        ::core::PageId::ClaudeProxy,
         ::core::PageId::Wallpaper,    ::core::PageId::Mcp,
         ::core::PageId::Terminal,
         ::core::PageId::Settings,     ::core::PageId::About,
     };
-    DOCTEST_CHECK_EQ(kRegistrySize, static_cast<size_t>(11));
+    DOCTEST_CHECK_EQ(kRegistrySize, static_cast<size_t>(12));
     for (size_t i = 0; i < kRegistrySize; ++i) {
         // 表序 == PageId 枚举序（重排 = 侧边栏序静默变化，这是 core_pageid_order 契约的
         // 装配侧镜像；Agent/Mcp 必须排在 Settings 之前）
@@ -811,18 +812,20 @@ REGISTER_TEST(assembly_registry_table_shape,
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[3].gatingKey),
                      std::string(module::settings::kModuleIdTodo));
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[4].gatingKey),
-                     std::string(module::settings::kModuleIdSchedule));
+                     std::string(module::settings::kModuleIdPool));
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[5].gatingKey),
-                     std::string(module::settings::kModuleIdClaudeProxy));
+                     std::string(module::settings::kModuleIdSchedule));
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[6].gatingKey),
-                     std::string(module::settings::kModuleIdWallpaper));
+                     std::string(module::settings::kModuleIdClaudeProxy));
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[7].gatingKey),
-                     std::string(module::settings::kModuleIdMcp));
+                     std::string(module::settings::kModuleIdWallpaper));
     DOCTEST_CHECK_EQ(gating(kModuleRegistry[8].gatingKey),
+                     std::string(module::settings::kModuleIdMcp));
+    DOCTEST_CHECK_EQ(gating(kModuleRegistry[9].gatingKey),
                      std::string(module::settings::kModuleIdTerminal));
     // 设置/关于固定收尾，恒注册
-    DOCTEST_CHECK(kModuleRegistry[9].gatingKey == nullptr);
     DOCTEST_CHECK(kModuleRegistry[10].gatingKey == nullptr);
+    DOCTEST_CHECK(kModuleRegistry[11].gatingKey == nullptr);
     return true;
 })
 

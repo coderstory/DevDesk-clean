@@ -245,6 +245,7 @@ add_subdirectory(src/module_markdown)
 add_subdirectory(src/module_notepad)
 add_subdirectory(src/module_git)
 add_subdirectory(src/module_todo)
+add_subdirectory(src/module_pool)
 add_subdirectory(src/module_agent)
 add_subdirectory(src/module_claude_proxy)
 add_subdirectory(src/module_settings)
@@ -288,6 +289,7 @@ if(DEVDESK_COVERAGE)
     set(DEVDESK_COVERAGE_LIBS
         devdesk_core devdesk_platform devdesk_ui_kit
         devdesk_module_home devdesk_module_markdown devdesk_module_todo
+        devdesk_module_pool
         devdesk_agent
         devdesk_module_claude_proxy devdesk_module_settings
         devdesk_module_about devdesk_module_wallpaper
@@ -481,6 +483,7 @@ target_link_libraries(DevDesk PRIVATE
     devdesk_module_markdown
     devdesk_module_notepad
     devdesk_module_todo
+    devdesk_module_pool
     devdesk_agent
     devdesk_module_claude_proxy
     devdesk_module_git
@@ -502,6 +505,7 @@ target_include_directories(DevDesk PRIVATE
     src/module_home
     src/module_markdown
     src/module_todo
+    src/module_pool
     src/module_claude_proxy
     src/module_settings
     src/module_about

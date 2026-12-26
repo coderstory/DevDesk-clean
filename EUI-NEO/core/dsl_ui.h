@@ -535,6 +535,12 @@ Derived& BuilderBase<Derived>::hoverOpacityFrom(const std::string& id, float hid
 }
 
 template <typename Derived>
+Derived& BuilderBase<Derived>::hoverDelay(float seconds) {
+    element_->hoverDelaySeconds = std::max(0.0f, seconds);
+    return self();
+}
+
+template <typename Derived>
 Derived& BuilderBase<Derived>::runtimePointerTransformFrom(const std::string& id,
                                                            float maxRotateXRadians,
                                                            float maxRotateYRadians,

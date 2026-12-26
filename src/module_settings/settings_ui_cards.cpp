@@ -579,6 +579,7 @@ void drawModulesCard(const CardDrawArgs& args) {
         {kModuleIdGit, "Git",
          "Git 仓库状态与变更 diff 查看（只读）"},
         {kModuleIdTodo, "Todo 看板", "待办任务管理，多列卡片看板"},
+        {kModuleIdPool, "池台账", "需求 / 缺陷 / 待办池的可视化台账"},
         {kModuleIdSchedule, "定时",
          "定时调度任务，到点自动触发动作与通知"},
         {kModuleIdClaudeProxy, "Claude 配置切换器",
@@ -610,7 +611,7 @@ void drawModulesCard(const CardDrawArgs& args) {
                      "开关即时生效：关闭后该模块代码不再执行，侧边栏入口与"
                      "页面当帧更新");
 
-            // 开关格列数/格高与 modulesCardCols 同源：>6 格 4 列、≤6 格 2 列，窄窗 2 列，>1.15 档单列。
+            // 开关格列数/格高与 modulesCardCols 同源：>8 格 5 列、>6 格 4 列、≤6 格 2 列，窄窗 2 列，>1.15 档单列。
             const bool narrow = args.narrow;
             const int gridCols = modulesCardCols(cellCount, narrow);
             const float nameH = modulesNameH();

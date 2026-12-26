@@ -346,6 +346,21 @@ add_executable(devdesk_tests
     test_modules/test_mcp_tool_mirror.cpp
     # 波 S5：调度通知渠道层（注册表分发/空与未知 id/静默/载荷透传/去重键/主线程封送/全屏聚合冷却）
     test_modules/test_channels.cpp
+    # need#14 池台账可视化 B1：路径/通道/错误映射/最近项目/布局 + 集成夹具 B1 子集
+    test_modules/test_pool_path.cpp
+    test_modules/test_pool_channel.cpp
+    test_modules/test_pool_error.cpp
+    test_modules/test_pool_recent.cpp
+    test_modules/test_pool_layout.cpp
+    test_modules/test_pool_integration.cpp
+    # need#14 B2：分页/缓存/投影/查询配方
+    test_modules/test_pool_page.cpp
+    test_modules/test_pool_cache.cpp
+    test_modules/test_pool_projection.cpp
+    test_modules/test_pool_query.cpp
+    # need#14 B3：防抖 + 表单/迭代条
+    test_modules/test_pool_debounce.cpp
+    test_modules/test_pool_form.cpp
     # 波 S7b：编辑弹窗纯逻辑（六 kind 往返/锚定日期周几校验/预览 5 次迭代/渠道多选落库/非法 spec 红字）
     test_modules/test_schedule_ui_edit.cpp
     # 波 S7b：运行历史抽屉纯装配（倒序排序/limit 截断/渠道尝试重试汇总/经 store 读两表）
@@ -515,6 +530,7 @@ target_link_libraries(devdesk_tests PRIVATE
     devdesk_module_notepad
     devdesk_module_git
     devdesk_module_todo
+    devdesk_module_pool
     devdesk_agent
     devdesk_module_claude_proxy
     devdesk_module_settings
@@ -718,6 +734,7 @@ foreach(_probe_source ${_devdesk_probe_sources})
         devdesk_module_notepad
         devdesk_module_git
         devdesk_module_todo
+        devdesk_module_pool
         devdesk_agent
         devdesk_module_claude_proxy
         devdesk_module_settings
@@ -917,6 +934,7 @@ target_link_libraries(devdesk_ui_driver PRIVATE
     devdesk_module_notepad
     devdesk_module_git
     devdesk_module_todo
+    devdesk_module_pool
     devdesk_agent
     devdesk_module_claude_proxy
     devdesk_module_settings
@@ -1063,6 +1081,7 @@ if(DEVDESK_BUILD_LIVE_TOOLS AND UNIX)  # 2026-11-05：保持 UNIX（github_sync_
         devdesk_module_home
         devdesk_module_markdown
         devdesk_module_todo
+        devdesk_module_pool
         devdesk_module_schedule
         devdesk_module_mcp
         devdesk_agent
@@ -1108,6 +1127,7 @@ if(DEVDESK_BUILD_LIVE_TOOLS)  # 2026-11-05：放开 Windows（agent_live 零平�
         ${CMAKE_SOURCE_DIR}/src/module_settings)
     target_link_libraries(agent_live PRIVATE
         devdesk_module_todo
+        devdesk_module_pool
         devdesk_module_markdown
         devdesk_module_claude_proxy
         devdesk_module_settings

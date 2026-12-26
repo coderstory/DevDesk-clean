@@ -2,14 +2,14 @@
 slug: pool-module-visual-tech
 type: tech
 need_id: 14
-version: 5
+version: 11
 title: "池台账可视化模块技术方案卡（need#14，v1）"
-updated: 2026-12-25 09:41:35 +0800
+updated: 2026-12-26 00:00:00 +0800
 ---
 # 技术方案卡：池台账可视化模块（need#14 · v1）
 
-- 日期：2026-12-24　角色：技术调研（只写方案，不写实现码）　状态：**v5**（v4 基础上吸收用例双审计 4 条卡侧同步：检索/筛选重置拆分、线索取代两路、夹具口径；待复审 → 用户口令「确认 #14」后派 developer 实现）
-- 规则 / 文案 / 预算数字唯一源：PRD v7（台账 slug=`pool-module-visual`@v7，`evidence/20261224-pool-module-design/PRD-pool-module-visual.md`，480 行，R-01~R-41）；布局 / 尺寸 / 交互落点：设计稿 `docs/design/2026-12-24-池台账可视化模块.md`；视觉与交互基准：`docs/mockups/2026-12-24-pool-module.html`；通道与现状事实：`evidence/20261224-pool-module-design/recon-facts.md`。规则、文案、预算数字一律引用 PRD，本卡只定「怎么实现」；两者冲突以 PRD 为准。
+- 日期：2026-12-24　角色：技术调研（只写方案，不写实现码）　状态：**v7**（2026-12-26 按预算上调裁决修订：§12.1 合计 ≤6200、§12.1.1 计数规则+命令入卡、§4.1 逐文件实测快照、§12.2 ①②③回填④⑤留槽、§12.3 超预算条改写、新增 §12.4 框架能力增量 + §16 决策记录；v6 原文：v5 基础上按用例复审吸收 3 处修正：线索集外 subject 取被取代行自身 + 取不到降级纯文本、夹具 WAL checkpoint 拷贝；终值槽待 G 批回单后复算回填）
+- 规则 / 文案 / 预算数字唯一源：PRD v7（台账 slug=`pool-module-visual`@v7，`evidence/20261224-pool-module-design/PRD-pool-module-visual.md`，480 行，R-01~R-41）；布局 / 尺寸 / 交互落点：设计稿 `docs/design/2026-12-24-池台账可视化模块.md`；视觉与交互基准：`docs/mockups/2026-12-24-pool-module.html`；通道与现状事实：`evidence/20261224-pool-module-design/recon-facts.md`。规则、文案、预算数字一律引用 PRD，本卡只定「怎么实现」；两者冲突以 PRD 为准；**预算合计例外**：2026-12-26 老板令上调至 ≤6200 行（决策溯源见 §16），PRD §9 原 3700 校准基线作废。
 - 本卡不含实现代码；POC 结论如实标注：本轮新增 **bootstrap 通道已由审计实测**（真实 `python -u -c` 中文+空格路径 40/40 次回包、单次约 0.17s；见 `audit-techcard-matt.md` 一.4），其余未实跑项列 §12 必测计划。
 
 ---
@@ -25,7 +25,7 @@ updated: 2026-12-25 09:41:35 +0800
 | 错误处理 | 不抛 C++ 异常，错误走 `Result<T>`（AGENTS §六、`src/core/result.h`） | 通道 / 存储 / 解析全返回 `core::Result<T>`；UI 层只消费错误分类枚举 |
 | 构建纪律 | 一律 `bash scripts/build-test-run.sh`；开发期 `--dev --no-test --no-run` 只编译，测试代码同批写全；全部功能完成后只跑一次全量；修复期只跑定向 `--filter`；禁手敲 cmake/ctest（AGENTS §五） | §13 分批每批含测试源码；开发期 `bash scripts/build-test-run.sh --dev --no-test --no-run`；收口一次全量 |
 | 依赖 | 运行时依赖本机 Python ≥3.9、stdlib-only（`pool_mcp.py:3-4`）；构建无新增第三方库 | JSON 复用 `platform/json`（yyjson 薄封装，同 `src/module_git/git_repo_store.cpp:6`）；Markdown 复用 EUI-NEO `markdown` 组件；不引入新库 |
-| 预算 | PRD §9 五维：功能代码 ≤3700 行 / 注释 ≤600 行 / 页切换 ≤20ms / 本地交互 ≤50ms / 工具整次调用目标（列表首屏 ≤1.0s、加载更多 ≤300ms、trace ≤400ms、文档 ≤300ms、检索 ≤400ms、写 ≤600ms，超时兜底 5s/10s）/ 常驻内存 ≤32MB / 空转 CPU 0 / 线程≤2（PRD §9） | §12 逐卡落点 + 必测项实测计划（整次调用含 `on_start`、大库首次写含报告生成、78KB Markdown 渲染），超标先砍功能 / 重排预算，不抬全局上限 |
+| 预算 | PRD §9 五维：功能代码 ≤6200 行（2026-12-26 老板令上调；PRD §9 原 3700 基线作废，见 §12.1 / §16）/ 注释 ≤600 行 / 页切换 ≤20ms / 本地交互 ≤50ms / 工具整次调用目标（列表首屏 ≤1.0s、加载更多 ≤300ms、trace ≤400ms、文档 ≤300ms、检索 ≤400ms、写 ≤600ms，超时兜底 5s/10s）/ 常驻内存 ≤32MB / 空转 CPU 0 / 线程≤2（PRD §9） | §12 逐卡落点 + §12.1.1 计数规则与命令 + 必测项实测计划（整次调用含 `on_start`、大库首次写含报告生成、78KB Markdown 渲染），超标先砍功能 / 重排预算，再上调须新决策（§16） |
 | 无 | 多窗口、权限体系、窄屏 / 手机布局、国际化（PRD §1.3 非目标，本方案不涉及，无对应设计） | — |
 
 ---
@@ -108,7 +108,43 @@ updated: 2026-12-25 09:41:35 +0800
 
 依赖方向：`module_pool` → `core` / `platform` / `ui_kit` / `EUI-NEO`；模块内 `module → page → views/overlays → view_state（纯）`；`tool_client`（含错误映射/文案 key 表）/ `project_store`（含 `resolvePoolDb`）/ `platform` 互相不依赖 UI。**UI 取错误 key 路径**：错误分类与文案 key 由 `pool_tool_client` 产出，经 `pool_page` 组装为 `ErrorView{主句key/引导key/操作枚举/可关}` 模型下发 `views/overlays`（views/overlays 不直接依赖 `pool_tool_client`；文案文本按 key 从 PRD §7 单源读取）。**无反向依赖，无兄弟模块引用。文件共 10 个（原 errors 已并入 tool_client，CMake 源项少 1 项）。**
 
-### 4.2 连带改动清单（模块外）
+#### 4.1.1 逐文件实测（终态：I 批后 2026-12-26 主会话复算）
+
+> 口径：全 24 文件非注释非空代码行（含 `CMakeLists.txt`），规则与命令见 §12.1.1。本表为 I 批后终态逐文件实测（主会话修正命令复算）；§4.1 原无逐文件估行，不补造估行，以本表作实测校准基线；逐卡额度表保留作 v6 参照（§12.1 注）。
+
+| 文件 | wc | 代码 | 注释 | 空行 | 主责卡（按 §4.1 职责 / §12.1 落点） |
+|---|---:|---:|---:|---:|---|
+| `CMakeLists.txt` | 32 | 28 | 0 | 4 | 构建（§4.1 有列，未归卡） |
+| `pool_module.cpp` | 29 | 16 | 0 | 13 | F-01,F-02 骨架 |
+| `pool_module.h` | 32 | 23 | 0 | 9 | F-01,F-02 骨架 |
+| `pool_page.cpp` | 1868 | 1774 | 11 | 83 | 骨架/状态收口（F-01,F-02,F-08,F-11，多卡） |
+| `pool_page.h` | 269 | 240 | 6 | 23 | 骨架/状态收口（多卡） |
+| `pool_view_state.cpp` | 691 | 618 | 7 | 66 | 列表/详情/检索/状态机/防抖（F-03,F-04,F-05,F-07,F-08,F-11，多卡） |
+| `pool_view_state.h` | 229 | 204 | 2 | 23 | 同上（多卡） |
+| `pool_list_view.cpp` | 372 | 355 | 3 | 14 | F-03,F-04 列表/分页 |
+| `pool_list_view.h` | 52 | 42 | 2 | 8 | F-03,F-04 列表/分页 |
+| `pool_detail_view.cpp` | 705 | 683 | 5 | 17 | F-05,F-07 详情/分区/时间线 |
+| `pool_detail_view.h` | 59 | 48 | 2 | 9 | F-05,F-07 详情/分区/时间线 |
+| `pool_dialog_view.cpp` | 428 | 404 | 7 | 17 | F-06 文档/线索视图 + F-09 表单（多卡） |
+| `pool_dialog_view.h` | 36 | 27 | 1 | 8 | 同上（多卡） |
+| `pool_overlays.cpp` | 322 | 308 | 2 | 12 | F-09,F-10 新增表单/迭代门 + F-02 弹层 |
+| `pool_overlays.h` | 51 | 39 | 1 | 11 | 同上 |
+| `pool_form_state.cpp` | 131 | 119 | 2 | 10 | F-09 表单校验 |
+| `pool_form_state.h` | 59 | 46 | 3 | 10 | F-09 表单校验 |
+| `pool_tool_client.cpp` | 646 | 594 | 10 | 42 | 通道封装（全）+ F-03/F-09/F-11 |
+| `pool_tool_client.h` | 170 | 142 | 5 | 23 | 同上 |
+| `pool_project_store.cpp` | 192 | 172 | 1 | 19 | F-01,F-02 项目/最近项目 JSON |
+| `pool_project_store.h` | 56 | 29 | 11 | 16 | F-01,F-02 项目/最近项目 JSON |
+| `pool_platform.h` | 12 | 6 | 2 | 4 | F-01 平台差异 |
+| `pool_platform_win.cpp` | 9 | 6 | 0 | 3 | F-01 平台差异 |
+| `pool_platform_macos.cpp` | 13 | 10 | 0 | 3 | F-01 平台差异 |
+| **合计（24 文件，终态）** | **6463** | **5933** | **83** | **447** | 对 ≤6200 余量 267 |
+| 参照：`.cpp` 12 文件（cpp-only，非卡面口径） | 5406 | 5059 | 48 | 299 | — |
+| 参照：`.h/.cpp` 23 源码文件（不含 CMakeLists，非卡面口径） | 6431 | 5905 | 83 | 443 | — |
+
+（注：`pool_dialog_view.*`、`pool_form_state.*` 在 §4.1 职责表未单列（归入「新增条目 dialog」/views 域），在 §12.1 落点也未点名；主责卡按职责推定，主会话已确认归属无误。）
+
+## 4.2 连带改动清单（模块外）
 
 | 文件 | 改动 | 锚点 |
 |---|---|---|
@@ -282,7 +318,7 @@ resolvePoolDb(projectRootAbs) -> Result<Path>：
 - **一次详情加载 = 两次读调用**：`pool_trace(id, events_limit=0)` + `clue_fetch(need_id=id, status="all")`（PRD R-13：线索分区徽章与有效性唯一源；`clue_fetch` 行的 `is_current` 直接决定有效/失效与徽章计数；不再本地复刻判据）。任一调用失败 → 不写缓存、按错误分类展示（§5.6）。
 - **按 id 直达异常**：`pool_trace` 缺失（ok:false「条目 N 不存在」）或 `need.deleted==1` → §7.4「条目不存在或已删除」右栏错误态 + [返回]，**不写缓存**（PRD R-01）。
 - 失效（立即清空整张缓存并重取）：`A 刷新`按钮、切换项目成功、写成功（`pool_add` ok）、离开页面再进入（`onPageEnter` 按「进入页面重新读取」）、超过 30 秒（惰性判定）；硬刷新时同时重读 `iteration_list()` 与当前列表。
-- 文档 / 线索子详情不缓存（点击即 `doc_get`；线索详情用 `pool_trace` 返回的线索行）。被取代线索跳转两路：目标 id 在本次 `clue_fetch(need_id, status="all")` 返回集内 → **集内直接切换**（不额外调用）；不在集内（如跨 need 关联）→ **`clue_fetch(subject=<目标 subject>, status="all")`** 取目标行（`clue_fetch` 无 `id` 参，仅有 `domain/need_id/keyword/subject/status`，`pool_docs.py:468-470`；取代要求同主题 `pool_docs.py:414-418`）；两路都取不到 → 按 R-24 工具原文兜底，不造替身状态。
+- 文档 / 线索子详情不缓存（点击即 `doc_get`；线索详情用 `pool_trace` 返回的线索行）。被取代线索跳转两路：目标 id 在本次 `clue_fetch(need_id, status="all")` 返回集内 → **集内直接切换**（不额外调用）；不在集内（如跨 need 关联）→ **`clue_fetch(subject=<被取代行自身的 subject>, status="all")`** 取目标行——入参必须取**被取代行自身**的 `subject`（目标不在集内时无法得知目标行的 subject，不能用目标的；取代要求同主题约束 `pool_docs.py:414-418`；`clue_fetch` 无 `id` 参，只有 `domain/need_id/keyword/subject/status`，`pool_docs.py:468-470`）。**subject 路取不到目标**（返回 ok:true 空 rows 等）→ 该「已被 #N 取代」**链接降级为纯文本 `#id`（不可点）**，不造错误态、不额外调用（`clue_fetch` 空结果无错误原文可透出）。
 - 详情请求失败 / 超时不写入缓存；保留 R0 行字段与错误态（设计 §5.5-9）。
 
 ### 6.4 检索防抖与旧响应丢弃（PRD R-19）
@@ -335,7 +371,7 @@ resolvePoolDb(projectRootAbs) -> Result<Path>：
 | F-03 条目列表可视化 | `pool_search`/`pool_fetch` 配方按 PRD §6.6；五筛全走工具参数，无本地筛；`virtualList` 自绘条目行 64 高三行（8 字段）；L0 明示排序；枚举原文显示 | `pool_list_view`、`pool_view_state`（查询配方）、`pool_tool_client` | 已核：`virtuallist.h:32-56` 能力与工具回包字段；未实跑 | 不做 dataTable（EUI 无）；不做条目本地筛 | 行绘制性能与悬停 tooltip 命中；`pool_fetch` 零过滤拒绝须靠配方单测兜住 |
 | F-04 分页与加载更多 | 每页 10；`has_more`/`next_page` 驱动 L2；append 保留筛选与检索；已全部加载提示；文档 / 线索全量无 L2；**读工具分页 warning 不展示**（R-03 v6） | `pool_view_state.h/.cpp`（分页状态机）、`pool_list_view`、`pool_tool_client` | 已核：`pool_ops.py:149-155,205-218` 回包；未实跑 | 不做滚动自动加载（PRD 明确按钮）；读 warning 不展示（已回流 R-03） | 末页 `next_page` 缺省策略；加载更多与选中详情并发（由串行通道 + 序号守卫兜住） |
 | F-05 详情查看 | 点击行：R0 即时用行字段填充、R1 加载；**`pool_trace(id, events_limit=0)` + `clue_fetch(need_id=id, status="all")` 两次读调用**（R-13 v6）；事件 id 倒序；30s 缓存 ≤8 条 LRU（§6.3）；缺失/已删按 §7.4 条目不存在或已删除 + [返回]、不写缓存；标题 2 行截断悬停、正文全文 R1 内滚 | `pool_detail_view`、`pool_view_state`（缓存/排序）、`pool_tool_client` | 已核：`pool_ops.py:701-745`；未实跑详情两调用整次成本 | 缓存仅条目详情（PRD R-36），文档正文不缓存；不做事件截断分支；不本地复刻线索判据 | 详情两调用组合耗时是否 ≤400ms（§12.2 必测）；大事件条目（1475 events）成本与渲染 |
-| F-06 文档与线索浏览 | 文档 `doc_list`/`doc_search` 一次全量 + `doc_get` 当前版正文 Markdown；线索 `clue_fetch` 有效面 / `all`（带 `is_current`）+ `pool_search(attachments=true).clues` 全文；类型 / 关联 / 领域 / 失效本地筛（R-20 豁免）；关联条目 `#id` 按 id `pool_trace` 直达（缺失/已删按 R-01） | `pool_view_state`（视图/本地筛）、`pool_list_view`、`pool_detail_view`（Markdown）、`pool_tool_client` | 已核：`pool_docs.py:294-345,468-507`、`pool_ops.py:478-530`；未实跑 | 不做历史版本回看；不做线索反向「取代了 #M」；线索全文不用 `clue_fetch(keyword)` 当全文 | 78KB Markdown 渲染耗时（§12 必测）；线索取代者不在 `clue_fetch(need_id,status="all")` 返回集时改 `clue_fetch(subject=<目标 subject>, status="all")` 取（无 id 参） |
+| F-06 文档与线索浏览 | 文档 `doc_list`/`doc_search` 一次全量 + `doc_get` 当前版正文 Markdown；线索 `clue_fetch` 有效面 / `all`（带 `is_current`）+ `pool_search(attachments=true).clues` 全文；类型 / 关联 / 领域 / 失效本地筛（R-20 豁免）；关联条目 `#id` 按 id `pool_trace` 直达（缺失/已删按 R-01） | `pool_view_state`（视图/本地筛）、`pool_list_view`、`pool_detail_view`（Markdown）、`pool_tool_client` | 已核：`pool_docs.py:294-345,468-507`、`pool_ops.py:478-530`；未实跑 | 不做历史版本回看；不做线索反向「取代了 #M」；线索全文不用 `clue_fetch(keyword)` 当全文 | 78KB Markdown 渲染耗时（§12 必测）；线索取代者不在 `clue_fetch(need_id,status="all")` 返回集时改 `clue_fetch(subject=<被取代行自身 subject>, status="all")` 取（无 id 参），取不到则链接降级纯文本 `#id` 不可点 |
 | F-07 关联展示 | 五个折叠分区 + 计数徽章；默认仅事件展开；`bugs/acceptance` 按 `deleted` 过滤；`docs` 工具已滤；**`clues` 分区徽章与有效性唯一源 = `clue_fetch(need_id,status="all")` 的 `is_current`**（R-13 v6，零本地复刻）；点击文档 / 线索分区内切换 + 返回条；按 id 直达缺失/已删走 §7.4「条目不存在或已删除」 | `pool_detail_view.h/.cpp`、`pool_view_state`（过滤/计数）、`pool_tool_client` | 已核：`pool_ops.py:701-745`、`pool_docs.py:468-507`；未实跑 | 不做关系图 / 树；反向取代不做；不本地复刻插件有效性判据 | 事件文字换行高度估算；`clue_fetch(need_id,status="all")` 大关联量返回体量实测 |
 | F-08 检索 | 三视图配方（§6.4）；300ms 防抖（todo 唤醒线程参照 + shortcut 注）+ 回车立即；`requestSeq` 丢弃旧响应；文档 / 线索本地筛；无结果回显 + 清空 | `pool_view_state`（防抖/序号）、`pool_page`（唤醒线程）、`pool_list_view`（空态）、`pool_tool_client` | 已核：todo 防抖模式 `todo_module.cpp:415-465`；未实跑 | 选 300ms（PRD 250–400 内）；文档 / 线索全量本地筛无范围说明（主会话裁决 #15） | 空闲期出帧延迟（已用唤醒线程规避）；大库检索整次成本（§12 必测） |
 | F-09 新增条目 | `dialog` 表单五字段；本地前置校验四项；`pool_add` 不传 iteration、不传 allow_expired；成功关弹窗 + 轻提示 + 失效缓存 + 重读当前视图 + 用返回 id `pool_trace` 直接打开详情；成功写 warning 橙色提示条原文；失败保留输入 + 表单顶部红条 | `pool_overlays`（表单）、`pool_view_state`（校验）、`pool_tool_client`、`pool_page` | 已核：`pool_ops.py:95-131`；未实跑写含副作用 | 不拦重复标题（Q-07）；不做草稿 / 自动保存；新增后不翻页定位（R-26） | 大库首次写含报告生成耗时（§12 必测）；写超时结果未知提示 |
@@ -430,7 +466,7 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 7. **防抖与旧响应丢弃**（R-19）：300ms 窗口内多次输入只发一次；Enter 立即；清空立即；过期 `requestSeq` 回包被丢弃不覆盖新结果。
 8. **表单本地校验四项 + 迭代条判据**（R-22/R-23/R-29）：未选池种 / 空标题 / 纯空白标题 / 未选优先级 / 常规池空负责人 / 临时池负责人可空 / 首错顺序 / 校验失败 runner 零调用；迭代条 `current.state=="当前"` 绿条带名、`null` 橙条、`已过期` 橙条带名与结束日（`current.name/end_at`）。
 9. **数据投影**（R-01/R-08/R-11/R-15/R-16）：时间格式（`YYYY-MM-DD HH:MM:SS %z` 匹配 `^\d{4}-\d{2}-\d{2} \d{2}:\d{2}` 取前 16 字符，否则原样；详情/事件原样）；事件按 id 倒序、`events_total`、软删过滤、五分区计数、线索分区以 `clue_fetch(is_current)` 计数（透传，不本地判据）、枚举透传；已删/缺失直达 → 条目不存在或已删除信号。
-10. **查询配方**（R-02/R-18/R-20）：`pool_search` vs `pool_fetch` 选择矩阵；`status=None/"all"`；`iteration` 传名或 `"all"`；owner 精确；文档 attached 本地筛；线索全文只取 `.clues`；空关键词不调全文；详情两调用序列（`pool_trace` + `clue_fetch(need_id,status="all")`）；线索取代跳转两路（集内直接切换 / 集外 `clue_fetch(subject=<目标 subject>, status="all")`，无 id 参）。
+10. **查询配方**（R-02/R-18/R-20）：`pool_search` vs `pool_fetch` 选择矩阵；`status=None/"all"`；`iteration` 传名或 `"all"`；owner 精确；文档 attached 本地筛；线索全文只取 `.clues`；空关键词不调全文；详情两调用序列（`pool_trace` + `clue_fetch(need_id,status="all")`）；线索取代跳转两路：集内直接切换；集外 `clue_fetch(subject=<被取代行自身 subject>, status="all")`（无 id 参）取到目标则切换，**取不到（空 rows）→ 链接降级纯文本 `#id` 不可点、不造错误态、不额外调用**。
 11. **布局公式**（设计 §7）：`round8` 边界（108→112、176→176、237.6→240、272.8→272、396.8→400）；五档窗口 + 侧栏展开/收起的 listW/detailW/dialogW；R0 公式 144/216/240；筛选项最小窗加和 788 ≤ 800。
 
 ### 11.2 UI probe 用例（`tests/probes/pool_page_probe.cpp`，CTest LABELS `probe`；+ `tests/ui_driver/scenes` 可选用例）
@@ -454,7 +490,7 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 
 ### 11.3 集成用例（真 python + 临时池库夹具）
 
-- **夹具（FX-01）**：临时项目目录 + `.claude/devflow.json`（覆盖绝对 / 相对 / 缺省三支）。池库初始化**统一推荐 `POOL_DB=<临时 pool.db 绝对路径> python tools/pool_upgrade.py --apply`**（空库 / 缺库即 init v2）；`pool_schema.ensure_v2()` 接 `sqlite3.Connection` 不接路径（`pool_schema.py:161-165`），脚本不得传路径、**不手抄最小 DDL**（避免与插件 v2 schema 漂移）；不直写业务库；无 python 环境按现有 skip 门处理（`scripts/check-probe-skip-gate.sh`，不静默绿）。
+- **夹具（FX-01）**：临时项目目录 + `.claude/devflow.json`（覆盖绝对 / 相对 / 缺省三支）。池库初始化**统一推荐 `POOL_DB=<临时 pool.db 绝对路径> python tools/pool_upgrade.py --apply`**（空库 / 缺库即 init v2）；`pool_schema.ensure_v2()` 接 `sqlite3.Connection` 不接路径（`pool_schema.py:161-165`），脚本不得传路径、**不手抄最小 DDL**（避免与插件 v2 schema 漂移）；不直写业务库；无 python 环境按现有 skip 门处理（`scripts/check-probe-skip-gate.sh`，不静默绿）。**生成临时库副本时先 `PRAGMA wal_checkpoint(TRUNCATE)`（或 `VACUUM INTO`）再拷单个 `pool.db` 文件**——WAL 未 checkpoint 直接拷主库会漏掉 WAL 中的数据（本库默认 WAL 模式）。
 - **版本门四类最小夹具**（插件包无 v1 创建入口，只有 v2 DDL 与升级/初始化入口，`pool_schema.py:10-19,161-165`）：① 空库（无表 / 无 `user_version`）→ 读工具 → `DB_NOT_INITIALIZED`；② 最小 v1 指纹库 → `DB_VERSION_MISMATCH`；③ `user_version=0` 且非 v1 指纹表 → `DB_TOO_OLD`；④ v2 正常副本 + `PRAGMA user_version=3` → `DB_NEWER_THAN_PLUGIN`。
 - **子行软删夹具**：`bugs.deleted=1` / `acceptance.deleted=1` 由临时库副本 `UPDATE bugs/acceptance SET deleted=1` 构造（`pool_soft_delete` 只改 needs，20 工具无子行软删入口，`pool_ops.py:566-588`）；**注明缺口**：插件无入口，仅仓储级测试夹具，不代表产品写路径。
 - **过期迭代夹具**：`iteration_add` 须同传过去的 `start` 与 `end`（`end ≥ start` 且 `end < 今天`；只传 `end` 缺 `start` 不满足当前迭代回查 `start_at <= 今天` 条件），依据 `pool_ops.py:34-45`、`pool_common.py:255-276`。
@@ -472,7 +508,7 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 
 ## 12. 五维预算段（逐卡 + 必测实测计划与超标预案）
 
-### 12.1 逐卡落点（额度单源 PRD §9）
+### 12.1 逐卡落点（预算权威：自 v7 起本节为唯一权威口径；PRD §9 的 3700 为旧基线，由本卡取代）
 
 | 功能 / 界面卡 | F-ID | 代码 ≤ | 注释 ≤ | 冷启动增量 | 页切换 | 本地交互 | 工具调用目标（整次含子进程） | 常驻内存 | 空转 CPU | 线程/进程 | 本方案落点 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -484,11 +520,39 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 | 新增条目表单 + 校验映射 + 迭代门提示 | F-09,F-10 | 600 行 | 100 行 | 0 | ≤20ms | ≤50ms | 提交写 ≤600ms（含副作用） | ≤4MB | 0 | 一次性子进程 | `pool_overlays` 表单 + `pool_tool_client`（映射/文案 key） |
 | 错误条 / 状态集 / 超时与重试 / 降级 | F-11 | 300 行 | 50 行 | 0 | ≤20ms | ≤50ms | 失败提示 ≤50ms | ≤2MB | 0 | 0 | `pool_view_state` 状态机 + `pool_tool_client` + `pool_page` |
 | 通道封装增量（一次性） | 全 | ≤280 行 | ≤20 行 | 0 | 0 | 0 | 整次成本见上 | 一次性 0（子进程峰值 20–30MB 短时） | 0 | 一次性峰值 1 子进程 + 1 防抖线程 | `pool_tool_client`（目录发现+探测 2s/4s + bootstrap + 包/解析/协议边界 + 错误映射 + 串行化） |
-| **合计** | — | **≤3700 行** | **≤600 行** | **≤60ms** | **≤20ms** | **≤50ms** | 单次 ≤1.0s（写 ≤0.6s），超时 5/10s 兜底 | **≤32MB**（全局 220MB 内） | **≤2%（目标 0%）** | **≤2** | 未实测项开发/实测阶段回填，未实测不得报通过 |
+| **合计** | — | **≤6200 行** | **≤600 行** | **≤60ms** | **≤20ms** | **≤50ms** | 单次 ≤1.0s（写 ≤0.6s），超时 5/10s 兜底 | **≤32MB**（全局 220MB 内） | **≤2%（目标 0%）** | **≤2** | 未实测项开发/实测阶段回填，未实测不得报通过 |
 
-> 额度过口 PRD v7 §9（通道 150→280、检索 400→300、文档/线索 450→420、详情两调用组合 ≤400ms，合计 3700 不动）；**界面卡额度是预算上限**：行数按 §4.1 文件估行校验、同一文件被多卡引用不重复计行、**B1 完成后按实际文件行数实测校准**（超则按 §12.3 减法，不抬合计）。
+> 额度过口 PRD v7 §9（通道 150→280、检索 400→300、文档/线索 450→420、详情两调用组合 ≤400ms）；**2026-12-26 老板令上调**：合计 **≤3700 → ≤6200 行**（代码行口径=全 24 文件非注释非空代码行，上限含 ≈5% 余量已显式写明）；原 3700 校准基线作废，决策溯源见 §16。**界面卡额度是预算上限**：行数按 §4.1.1 逐文件实测校验、同一文件被多卡引用不重复计行、**B1 完成后按实际文件行数实测校准**（超则按 §12.3 减法）；注释 ≤600 不动（实测 81）。
+> **逐卡额度为 v6 参照**（逐卡相加 = 3700，与合计行 ≤6200 不等）：逐卡非硬约束，唯一硬约束 = 合计 ≤6200（审计 M1）。
+> **余量口径**（审计 S1）：≈5% 余量基数 = 终态代码行实测值；用途 = 收口修复与后续小改（约 2 轮）；**超即回问用户**，不得隐含抬升。
+
+#### 12.1.1 计数规则 + 命令（全 24 文件统一口径）
+
+- **口径**：全 24 文件（`src/module_pool/` 下全部文件，含 `CMakeLists.txt`）非注释非空代码行；`cpp-only` 12 文件与 23 源码文件仅作参照列，不作卡面口径。
+- **命令**（求和 = 代码行）：
+
+  ```
+  for f in src/module_pool/*; do perl -0777 -pe 's{/\*.*?\*/}{}gs; s{^\s*//[^\n]*}{}gm; s{^\s*\n}{}gm; $_ .= "\n" unless /\n\z/' "$f" | wc -l; done
+  ```
+
+- **规则**：块注释（`/* … */`）剔除；整行 `//` 剔除；空行剔除；**尾随行内注释计代码行**；末行无换行先补 `\n` 再计（防每文件少计 1，审计 M2 实测修正）；`wc -l` 求和 = 总行另列（不替代代码行口径）。已知限制：字符串内 `/*` 会被误剔为注释起始（本模块实测 0 处，可接受，审计 N1）。
+- **三类互斥相加 = 总行**：代码 + 注释 + 空行 = `wc -l`。
+- **终值（I 批后主会话复算，卡面唯一数字）**：24 文件代码行 **5933**；总行 **6463**；注释 83 / 空行 447。对 ≤6200 余量 267。过程参照（prep 5900 / dev 5881 / G 批前 5876 / H 批后 5928）仅留审计。
+- 口径漂移注记：prep 5900 与 dev 5872 之差 = 取数时点漂移（wc −32）+方法差（cpp-only 5031 vs 5373 系注释剔除口径不同，非树漂移）；R2 的 6274 系修前树 24 文件末行无换行少计 24，修前真值 6298（见 §16 更正注记）。旧数仅留审计，不作卡面依据（审计 N3）。
 
 ### 12.2 必测项实测计划（开发实现后由 developer 实跑，数值回填 PRD §9 与本节）
+
+#### 12.2.1 实测回填（2026-12-26，源 `evidence/20261224-pool-module-design/budget-measure.md`）
+
+| 项 | 目标 | 实测 | 判定 |
+|---|---|---|---|
+| ① 首屏整次（进程启动 + `on_start` + `initialize` + `iteration_list` + `pool_search`） | ≤1.0s | 149.2 / 152.4 / 154.3ms，中位 **152.4ms** | ✅ 达标 |
+| ② 详情两调用组合（同进程 `pool_trace(id=20, events_limit=0)` + `clue_fetch(need_id=20, status="all")`，不含进程启动） | ≤400ms | 12.3 / 10.6 / 12.2ms，中位 **12.2ms**（渲染 ≤100ms 另计，见④） | ✅ 达标（不含渲染） |
+| ③ 大库写（`pool_add` 整次，149 needs 副本） | ≤0.6s | 25.9 / 26.4ms，中位 **26.2ms** | ✅ 达标（R3 补修批核实 `_regen_side_products()`→`_write_state()` 只写 `pool-state.json` 到池库同目录、无报告生成副作用，审计 S3 闭合；`budget-measure.md` §3） |
+| ④ 78KB Markdown 渲染（78258 字符文档，布局/绘制耗时，3 次取中位；PRD 详情卡体验要求） | ≤100ms（**全口径含首开，用户裁 c 维持不拆尺子**） | **I 批 vendor 按需估高后（Debug，`c-render-probe-final.log`）：首开 24.36ms**（I0 修前 435.33ms→24.36ms，−94%）；稳态 3 帧中位 **1.93ms**（1.83/1.93/3.17）。首开 parse buildMs 5.01ms、inline 只测可见带 11 块/3890B（修前 844 块/282844B、layoutMs 405.3ms）；I0 确证 parse 7.33ms<100ms、估高占首开 ~93%（审计推断证实） | ✅ **全口径达标**：首开 24.36ms ≤100ms、稳态 1.93ms ≤100ms（c 路线执行完毕，修后复测回填；滚底收敛 iters=1、convergedPlanH=65742 末块贴视口底） |
+| ⑤ 模块内存（打开列表 + 详情前后进程常驻 RSS 增量） | ≤32MB（全局 220MB 内） | **I2 采样口补后（`c-render-probe-final.log`）：78KB 文档打开前后 RSS 124252→126676KB，增量 2424KB（≈2.4MB）**；selfMemoryKb 照 stress 现成口径（Windows psapi/非 Windows −1）。整进程上界修后 124.14MB（H 批，−24.7MB）留痕 | ✅ **模块场景增量达标**（2424KB ≤32MB）；口径注记=进程级增量代理（非严格模块隔离，探针进程内无其他模块活动），整进程绝对值非本项判据 |
+
+> 兜底口径（tech:541）执行结果：④原口径=78KB 渲染 ≤100ms（PRD 详情卡体验要求，含首开体验）；**用户裁 c 维持全口径不拆尺子**（b 与 PRD:391/398「超标改懒渲染而非抬尺子」冲突已否），I 批 vendor 按需估高后**首开 24.36ms/稳态 1.93ms 全口径达标**，修后复测回填报绿（非改尺子）。⑤模块口径 I2 补采样口后**增量 2424KB ≤32MB 达标**（进程级增量代理口径如实注记）。本表所有数字均有 evidence 日志溯源（c-render-probe-i0.log/c-render-probe-final.log），禁臆造数填卡。Release 档未跑、136KB 文档 4MB cache 门为推算未实测（[INFERENCE]），列风险未验证项。
 
 1. **单次整次调用成本（含 `on_start`）**：对调用点（`iteration_list`、`pool_search` 首屏/第 2 页、`pool_trace(need14, events_limit=0)`、`clue_fetch(need_id=14,status="all")`、`doc_list`、`doc_get` 78KB）用 `steady_clock` 测「进程启动 + 两行 stdin + on_start + 工具 + 回包」整次毫秒；样本 = 本仓（14 needs）与 zcode 规模临时副本（148 needs / 39 docs / 80 clues / 1475 events，**复制到临时目录，不写原项目**）。对照目标（首屏 ≤1.0s、加载更多 ≤300ms、trace ≤400ms、文档 ≤300ms、检索 ≤400ms）。
 2. **组合调用整次时长（整卡目标）**：
@@ -502,14 +566,19 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 7. **内存 / 线程**：打开列表 + 详情后测模块 RSS 增量（目标 ≤32MB，全局 220MB 内）；核对常驻线程 1、一次性子进程峰值 1、DetailCache ≤8 条；空转 CPU 观测。
 8. **交互 / 页切换**：probe 计时折叠 / 选中 / 筛选 / 页签切换（≤50ms / ≤20ms）。
 
-### 12.3 超标预案（不抬全局上限，先砍功能 / 重排）
+### 12.3 超标预案（先砍功能 / 重排；预算上调见 §16）
 
 - **常驻评估触发线（定论）**：验收线 = PRD §9（读整次 ≤1.0s、加载更多 ≤300ms、写 ≤0.6s）；触发评估常驻 = 连续 2 次超目标 50%，或实测每次只读调用均触发投影写盘；常驻只省 ≈46ms python 启动、**不省 `on_start` 扫描**（R-40），须先实测 `on_start` 占比再决定是否重排 PRD §9（常驻条件预算 25MB/1 线程另计）。
 - 整次读调用超目标（首屏 / 加载更多 / 详情两调用 / 文档 / 检索）：先关掉冗余调用（同次进入不重复 `iteration_list`；详情 30s 缓存；检索防抖合并），仍超 → 按上述触发线评估常驻并重排 PRD §9。
 - 大库首次写超 600ms：报告生成在工具内（`pool_report.py` 30s 防抖），本模块不绕开工具；措施：仅提示/重排写预算（PRD §9 注），或向用户确认是否调 `POOL_REPORT` 旁路（当前口径不设，仅回问）。
 - 78KB Markdown 渲染超 100ms：按 PRD §9 注改按需 / 懒渲染（分段布局，滚动到视口再渲染）并重排预算。
 - 内存超 32MB：`DetailCache` 已定上限 ≤8 条 LRU（§6.3），按缓存实测贡献定位；仍超则收紧为「只留当前选中条目」（不再引入新问号决策）；行数据按页加载已天然有界。
-- 代码行超预算：删非必要状态（如错误条动画）、合并小文件、不新增抽象；B1 后按实际文件行数校准并回填。
+- 代码行超预算（**已执行路径**）：实测 5900 > 3700 → 先执行减法（F7 已做：删非必要状态、合并小文件、不新增抽象）→ 仍超 → 2026-12-26 老板令「3700实现不了，就提高预算」+ 口令「确认 #14」预登记 → v7 合计落定 ≤6200（余量 ≈5%），见 §12.1 / §16；后续再超仍按减法优先，需再上调须新决策。
+
+#### 12.4 框架能力增量（EUI-NEO 本批；单列，不计入池功能预算）
+
+- 来源（终值，基线 0175522f）：`git diff 0175522f --numstat -- EUI-NEO/` = **11 文件 +292/−30**（markdown.h / tooltip.h / dsl_builder_base.h / dsl_core.h / dsl_runtime.h / dsl_ui.h / text_layout.cpp / text_measure.cpp / runtime_input.h / runtime_instances.h / runtime_update.h；增量来自 F/G/H/I 批，I 批 markdown.h 按需估高 +163 行）。过程快照 9 文件 +132/−15、10 文件 +140/−19 仅留审计。
+- **不计入池功能预算理由**：本批 EUI 改动为框架共用面（tooltip 延迟 / 多行 / 省略号 overflow，由池悬停提示需求催生，其它模块可复用），计入会跨功能重复计行；池功能预算口径只计 `src/module_pool/` 全 24 文件（§12.1.1）。本批单列留痕，不计入 ≤6200 合计。
 
 ---
 
@@ -541,7 +610,7 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 | 9 | `on_start` 副作用 / 大库写 | 每次只读调用都会全量扫 needs（≈R-40）；大库首次写触发全量报告生成（30s 防抖失效时） | §12.2 必测（含组合调用）；超目标按 §12.3 触发线重排 / 回问 |
 | 10 | 只读库错误无 code | 定论：`readonly database` → §7.3 只读拒绝；写 `unable to open database file` 且本地探测读正常 → 同归只读拒绝；读 `unable to open database file`（已打开）→ §7.2 池库缺失降级；其余 `isError` 走 R-24 | §10 #9 已定；集成夹具两形态；建议插件后续补 `code=DB_READONLY` |
 | 11 | 双平台真实样本 | 本机为 Windows，macOS 侧只能静态对照；UI probe 在 macOS 需真机跑 | 收口全量在 Windows 实跑；macOS 由 release/真机验证（AGENTS 双平台纪律），风险如实披露 |
-| 12 | 预算 3700 行合计 | PRD v7 §9 已重排（通道 ≤280、检索 ≤300、文档/线索 ≤420，详情两调用组合 ≤400ms，合计 3700 不动）；额度是上限，按文件估行、同文件多卡不重复计行，B1 后校准 | 采用 §4.4 A 零平台改动；实现减法优先；B1 后按实际文件行数实测校准，超时回填并重排而非加预算（§12.1 注 / §12.3） |
+| 12 | 预算合计（v6: 3700 行；v7: ≤6200 行） | PRD v7 §9 已重排（通道 ≤280、检索 ≤300、文档/线索 ≤420，详情两调用组合 ≤400ms）；**v7 按 2026-12-26 老板令上调至 ≤6200 行，旧 3700 校准基线作废（见 §16）**；额度是上限，按文件实测校验（§4.1.1）、同文件多卡不重复计行 | 采用 §4.4 A 零平台改动；实现减法优先；超时先回填并重排，再上调须新决策（§12.1 注 / §12.3 / §16） |
 
 ---
 
@@ -550,3 +619,50 @@ F-12 ~ F-17：v1 全部不做（PRD §2.2 已批 Q-01），本方案不提供任
 - 本卡落池台账 `docs`（type=tech，slug=`pool-module-visual-tech`，need_id=14）；`doc_get(slug)` 可回读即达标。
 - 后续硬节点：matt + ponytail 双审计 → 吸收 Must fix / 表态 Should·Nice → 用户口令「确认 #14」→ 主会话 `pool_update(id=14, confirm="pool-module-visual-tech@v<N>")` → 方可派 developer 实现。
 - 实现凭本卡 §4/§5/§6/§7/§11/§12/§13 开工；§10 已全部落定（无待确认），后续确认项（Q-16 其它宿主布局、插件 `pool_trace` 增 `is_current`）若在实现期遇到，不得就地编造，回 PM / 主会话。
+
+---
+
+## 16. 决策记录（预算上调溯源，2026-12-26）
+
+- **老板令**：2026-12-26 原话「3700实现不了，就提高预算」→ 预算合计上限由 ≤3700 上调至 **≤6200 行**（代码行口径 = 全 24 文件非注释非空代码行；上限含 ≈5% 余量，显式写明不隐含）；注释 ≤600 不动（终态实测 83）。裁决单源：`evidence/20261224-pool-module-design/budget-calib-prep.md` §八（1–8 条）。
+- **口令预登记**：用户口令「确认 #14」预登记在案（池 note 留痕）；本决策不重议；v7 落池前置 = 补修批回单 + 主会话复数三指标（防在飞漂移）+ §12.2 ④⑤回填齐。
+- **R2 / R3 预算发现链**：
+  - R2 报告预算轴（`evidence/20261224-pool-module-design/code-review-r2.md`）：功能代码 5777 vs 3700，超 +56%；R2 记「23 文件」。
+  - R3 闭合表（`evidence/20261224-pool-module-design/code-review-r3.md`）：预算轴 P1 待 v7 落定；减法 F7 已做（删非必要状态 / 合并小文件 / 不新增抽象）。
+  - 预算校准实测（`budget-measure.md`）：①首屏 152.4ms ②详情组合 12.2ms ③大库写 26.2ms ④稳态渲染 3.97ms（修前 130.2ms）全达标；⑤整进程上界 124.14MB，模块口径未实测+台账。
+  - 主会话终态复算（I 批后，卡内修正命令）：24 文件 wc 6463 / 代码 5933 / 注释 83 / 空行 447；对 ≤6200 余量 267。过程参照（旧命令/时点差）：G 批前 6402/5876、prep 6426/5900、dev 6382/5881、H 批后 6458/5928 仅留审计。
+- **R2 更正注记（6274 → 6298）**：R2 记 `wc -l` 6274 系修前树（9f7c69ae）24 文件末行均无换行，`wc -l` 每文件少计 1 → 修前真值 **6298**（恰 = R2 自己 5777+79+442）；R2「23 文件」与实测 24 文件（含 `CMakeLists.txt`）差 1。v7 统一「24 文件」口径，不追改 R2 报告。
+- **EUI-NEO 增量**：框架共用面，不计入池功能预算，单列见 §12.4（终值 11 文件 +292/−30，基线 0175522f）。
+- **终值已填**：卡面唯一数字 = 主会话 I 批后卡内修正命令复算（§4.1.1 / §12.1.1 / §12.2.1 / §12.4 已回填）；④全口径达标（首开 24.36ms/稳态 1.93ms）、⑤模块场景增量 2424KB 达标（进程级增量代理口径注记）。
+
+### 16.1 留槽回填清单（2026-12-26 I 批后，主会话复算）
+
+1. §4.1.1 终值：24 文件 wc 6463 / 代码 5933 / 注释 83 / 空行 447（卡内修正命令复算，I 批 +5 行）✅
+2. §12.1.1 终值：代码 5933 / wc 6463；对 ≤6200 余量 267 ✅
+3. §12.2.1 ④：**I 批后全口径达标**——首开 24.36ms（修前 435.33ms）/稳态 1.93ms，均 ≤100ms；c 路线（vendor 按需估高）执行完毕，I0 确证 parse 7.33ms、估高占 ~93% ✅
+4. §12.2.1 ⑤：**I2 采样口补后模块场景增量 2424KB ≤32MB 达标**（进程级增量代理口径注记）；整进程上界 124.14MB 留痕 ✅
+5. §12.4 EUI 终值：11 文件 +292/−30（基线 0175522f，I 批 markdown.h 按需估高）✅
+
+### 16.2 ponytail 独立审计（硬节点，2026-12-26）
+
+- 审计人：code-reviewer（CodeReviewV7Audit14，只读，读 skill://ponytail 标准）；报告：`evidence/20261224-pool-module-design/tech-v7-ponytail-audit.md`。
+- 结论：须吸收 Must 后定稿——决策 1–8 本体成立。Must 3 / Should 3 / Nice 3，**全吸收**（无拒绝项）。
+- Must：M1 逐卡额度合计 3700 与总行 6200 不等 → 注「逐卡为 v6 参照，唯一硬约束 = 合计 6200」（§12.1 注）；M2 计数命令末行换行敏感（每文件少计 1）→ perl 尾加 `$_ .= "\n" unless /\n\z`（§12.1.1 已修；审计实测修正值 5908/6436 为 G 批中快照，终值另复算）；M3 PRD §9 仍 3700 双单源 → 声明「自 v7 起本卡 §12.1 为唯一权威口径」（§12.1 标题）。
+- Should：S1 余量写基数 / 用途边界 + 超即回问（§12.1 注）；S2 §12.4 EUI 快照数与现行树不符 + 「全模块受益」偏强 → 终值留槽 + 措辞收敛（§12.4）；S3 ③大库写报告生成副作用未验 → 判「部分达标」（§12.2.1）。
+- Nice：N1 命令已知限制入注（字符串内 /* 实测 0 处）；N2 ②判定明写「不含渲染」；N3 漂移注记加「旧数仅留审计」。
+- 核过成立面：老板令 + 口令溯源、「不抬合计」改写忠实、6200 余量可覆盖约 2 轮收口修复、§4.1 不补造估行、EUI 不计入、④⑤未测不报通过符合 tech:541。
+
+### 16.3 设计令与 P0 收口决策（2026-12-26，H 批后补记）
+
+- **用户 H2/H3 设计令**（单源：池 note 用户三令；不重议）：
+  - H2 自绘浮层加大值（原设计稿偏小，用户可用性直令）：宽 380 / 行高 56 / 底行 52 / 主按钮高 ≥44 / 内边距 12 / 补内滚；跳过 ui-ux-designer 门理由 = 用户直令 + 诊断给值。
+  - H3 左侧列表悬浮全文提示移除（含 placeholder 去除）；**R-04 列表面作废**；详情标题 hover 全文提示**保留**（§7 第12条悬停全文口径仅保留详情面/线索等非列表项）。
+- **P0 点击条目卡死根因与修法链**（证据：`evidence/20261224-pool-module-design/freeze-rootcause.md`）：
+  - 主因 A：文档子详情将 78KB Markdown 以无视口裁剪、无分段方式每次 compose 全量建树（`markdown.h` 默认 `viewportEnabled_=false`，逐帧触发面：点击/焦点/hover 置 `composeRequested_` → 重新 `composeFrame()`）；G9 探针 78KB 稳态 compose 中位 130.2ms（Debug，`r3-fix-probe.log`），首次打开还要加解析与首次 inline 布局。主因 B：详情 `pool.detail.r1` 无 `.contentKey` / 无 `.contentHeightProvider`，每次 compose 两次 scratch 全量测高。主因 C：`pool.detail.body` 大文本单节点整页 wrap。内存 538MB 归因仅可证重复全量分配，是否泄漏待确认。
+  - 排除的候选：tooltip 覆盖振荡 / G4 重绘循环 / F1 布局唤醒循环均为伪证，修法不动 hover/tooltip/G4。
+  - 修法链（H 批，唯一写码者 DevFixHNeed14）：落共用层 EUI-NEO 现成能力接线——`.viewport(...)` 视口裁剪 + `composeOnScrollOffsetChange` + `contentKey`/`contentHeightProvider`；条目正文分段/视口文本；探针补硬阈值断言（首开、稳态帧时上界、节点数/`buildCalls` 上界）。④⑤终值已复测回填 §12.2.1（④稳态 3.97ms 达标/首开另列；⑤整进程上界 124.14MB/模块口径未实测+台账）。
+- **复用缺口注记（收口复盘回改候选）**：§7.13 原文「复用 EUI `markdown` 组件完整渲染」只规定了裸路径，**漏核 `module_markdown` 既有块级资产**（`md_block_model` 块级切分 + 增量对齐）；因模块隔离禁 `pool`→`module_markdown` 依赖，修法落共用层接线（vendor `components::markdown.viewport` 吸收同等效果，长期预案见 §12.3）。回改候选：§7.13 补「共用层视口/分段能力优先于裸路径」口径，并在收口复盘核 `md_block_model` 是否提升为共用层资产。
+- **§12.2.1 终态（H 批后）**：①152.4ms ②12.2ms ③26.2ms 全达标；④稳态 3.97ms 达标 / 首开 343–573ms 未达 ≤100ms（超 3.4–5.7×）——主会话初裁「卡面口径=稳态渲染帧时」被 advisory 纠正为改尺子（PRD 详情卡渲染 ≤100ms 属体验要求，用户痛点即首开），已改如实双列 ⚠ 部分达标。⑤整进程上界 124.14MB（−24.7MB），模块口径未实测+台账，不报通过（tech:541）。
+- **④口径裁决=c（用户 2026-12-26，审计后拍板）**：a/b/c 三选项经独立审计（`render-caliber-audit.md`，code-reviewer 只读）出结论推荐 c——首开成本 85–95% 在全篇估高（`markdown.h:2639-2659` 对 1690 块全量真实折行，~49K 次 shaping 无 memo；parse 小头待 I0 实测确证）；78KB 非极端样本（本仓 PRD 75.8KB/技术卡 136.3KB，zcode 池 p90=70KB）；vendor 按需估高有本仓已上线先例（notepad debt398，`notepad_window.cpp:1058-1229`），改 ~100–200 行+池侧 20–40 行，`.viewport` 全仓唯一调用方=池详情回归面小，推断首开 →20–50ms（静态推算非实测）。b 拆口径与 PRD:391/398「超标改懒渲染而非抬尺子」冲突已否；a 挂台账没执行 PRD 原文要求已否。**I 批路线**：I0 探针打 parse 计时/inlineCacheBytes 确证（parse>100ms 硬停转裁）→ I1 vendor 按需估高（占位估高→滚入真实折行→校准累计高，滚底对齐回归；offset/provider clamp 两 P2 顺带；4MB cache 门核 cacheBytes）→ I2 ⑤RSS 采样口（selfMemoryKb，模块增量 ≤32MB）→ 断言集（PR-08×3+首开≤100+稳态≤100+RSS≤32MB+cacheBytes 佐证）定向双绿。修后复测回填 §12.2.1 ④⑤，达标才报绿收口。
+- **c 路线执行结果（I 批 DevLazyEstimate14，wip 420fdb2cef，2026-12-26）**：I0 探针取数确证审计推断——首开 435.33ms 中 parse 7.33ms（<100ms 硬停闸通过）、inline 全篇估高 layoutMs 405.3ms（844 块真实折行）占 ~93%；I1 vendor 按需估高落地（`markdown.h` +163 行：近似估高 helper 按 CJK≈1em/ASCII≈0.56em、PositionedBlock.measured、recomputeViewportTops/measurePositionedBlock、buildViewport 只精测可见带±overscan、viewportTop_ clamp 顺带修 P2；`pool_detail_view.cpp` +5 行接 contentHeightProvider 顺带修 P2）；I2 探针 selfMemoryKb（+84 行含断言）。终值：首开 24.36ms/稳态 1.93ms/RSS 增量 2424KB/滚底 iters=1 convergedPlanH=65742，定向 182/180/0/2+探针 1/1 双绿。**口径订正**：任务书「PR-08×3（visible 窗≤4/offset 窗≤5/滚动重建≤2）」系主会话转述审计口径名，仓内探针无此文案；实际断言=viewport 块数≤400/滚底对齐/稳态 30 帧 0 重绘，均绿（以探针现有断言为准）。**风险未验证**：Release 未跑；136KB 技术卡 4MB cache 门推算 ~1.4MB<4MB 未实测；异质长文档首滚总高随补测收敛可能有一次高度校准位移（本夹具 iters=1）；RSS 为进程级增量代理非严格模块隔离。
+

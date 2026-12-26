@@ -333,6 +333,7 @@ int main(int argc, char* argv[]) {
             case ::core::PageId::Home: entry.module = &home; break;
             case ::core::PageId::Markdown: entry.module = &markdown; break;
             case ::core::PageId::Todo: entry.module = &todo; break;
+            case ::core::PageId::Pool: break;  // 默认开启但不在本探针注册集（need#14 池台账）
             case ::core::PageId::Schedule:
                 break;  // 恒注册但不在本探针注册集（壁纸探针只关心壁纸页）
             case ::core::PageId::ClaudeProxy: entry.module = &claude; break;

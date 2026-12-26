@@ -219,11 +219,13 @@ inline float roundFs(float base) {
 inline bool modulesCardSingleColumn() {
     return ::core::theme::fontScale() > 1.15f;
 }
-// 列数派生：>1.15 档降单列；窄窗(<960)固定 2 列；其余档 >6 格走 4 列（7/8 格
-// 2 行 = 164px，保模块 tab 含快捷键卡零滚动），≤6 格回两列。
+// 列数派生：>1.15 档降单列；窄窗(<960)固定 2 列；其余档 >8 格走 5 列（9 格
+// 2 行 = 164px，保模块 tab 含快捷键卡零滚动）、>6 格走 4 列（7/8 格 2 行 = 164px），
+// ≤6 格回两列。
 inline int modulesCardCols(int cells, bool narrow = false) {
     if (modulesCardSingleColumn()) return 1;
     if (narrow) return 2;
+    if (cells > 8) return 5;
     return cells > 6 ? 4 : 2;
 }
 inline int modulesCardRows(int cells, bool narrow = false) {
@@ -231,7 +233,7 @@ inline int modulesCardRows(int cells, bool narrow = false) {
     return (cells + cols - 1) / cols;
 }
 // 常规可插拔模块格数（与 settings_ui_cards.cpp kToggleable 行数由 static_assert 互锁）
-constexpr int kModuleToggleBaseCount = 7;
+constexpr int kModuleToggleBaseCount = 8;
 inline int kModuleToggleCellCount(bool wallpaperSupported) {
     return kModuleToggleBaseCount + (wallpaperSupported ? 1 : 0);
 }
@@ -245,7 +247,7 @@ inline float modulesRowDescH(bool narrow = false) {
 inline float modulesRowPitch(bool narrow = false) {
     return roundFs(narrow ? 72.0f : 48.0f);   // 常规 = 36 内容 + 12 行距；窄窗 = 56 + 16
 }
-// 100% 档：7/8 格 4 列 2 行 = 64 + 48 + (18+2+16) + 16 = 164（卡底统一 16 刻度）；
+// 100% 档：7/8 格 4 列 2 行、9 格 5 列 2 行 = 64 + 48 + (18+2+16) + 16 = 164（卡底统一 16 刻度）；
 // 模块 tab 零滚动预算：164 + 8 + 108（提醒|记事本）+ 8 + 130（快捷键）= 418 ≤ 424。
 inline float modulesCardHeightFor(int cells, bool narrow = false) {
     const float cellH = modulesNameH() + roundFs(2.0f) +

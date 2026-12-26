@@ -23,8 +23,22 @@ void TextPrimitive::Impl::rebuildLayout() {
     float cursorX = 0.0f;
     const float lineHeight = style_.lineHeight > 0.0f ? style_.lineHeight : style_.fontSize * 1.2f;
     const float maxWidth = style_.maxWidth > 0.0f ? style_.maxWidth : 0.0f;
-    // 省略号是单行语义：wrap == true 时不开，多行截断按 CSS 的形状是另一套规则。
+    // wrap==false 的单行省略号走 ellipsisActive；wrap+maxLines 的末行截断由 applyTailEllipsis 处理。
     const bool ellipsisActive = style_.overflow == TextOverflow::Ellipsis && !style_.wrap && maxWidth > 0.0f;
+    // 多行 maxLines 截断时末行回缩到容纳省略号（Ellipsis 才画）
+    auto applyTailEllipsis = [&](Line& last, int byteEnd) {
+        if (style_.overflow != TextOverflow::Ellipsis || maxWidth <= 0.0f) return;
+        const float ellW = TextPrimitive::measureTextWidth(
+            text_detail::kEllipsisText, style_.fontFamily, style_.fontSize, style_.fontWeight,
+            style_.letterSpacing);
+        while (!last.glyphs.empty() && last.width + ellW > maxWidth) {
+            last.width -= last.glyphs.back().glyph.advance;
+            last.glyphs.pop_back();
+        }
+        float ellCursor = last.width;
+        appendEllipsisToLine(last, ellCursor, byteEnd, byteEnd);
+        last.width = ellCursor;
+    };
 
     size_t paragraphStart = 0;
     // need324 CJK 行首禁则：本行已拉回的禁则字符数。钳制 ≤2 次防极端溢出
@@ -77,10 +91,12 @@ void TextPrimitive::Impl::rebuildLayout() {
                     currentLine = {};
                     cursorX = 0.0f;
                     linePullCount = 0;
-                    // maxLines 达上限：当前满行已收，后续行整行丢弃（硬截断、不画省略号，等价 CSS max-height+overflow:hidden）
+                    // maxLines 达上限：当前满行已收，后续行整行丢弃；Ellipsis 时末行回缩到容纳省略号
                     if (style_.wrap && style_.maxLines > 0 &&
                         lines_.size() >= static_cast<std::size_t>(style_.maxLines)) {
                         hitMaxLines = true;
+                        if (!lines_.empty())
+                            applyTailEllipsis(lines_.back(), static_cast<int>(paragraphStart + paragraph.size()));
                         break;
                     }
                 }
@@ -108,6 +124,10 @@ void TextPrimitive::Impl::rebuildLayout() {
         if (style_.wrap && style_.maxLines > 0 &&
             lines_.size() >= static_cast<std::size_t>(style_.maxLines)) {
             hitMaxLines = true;
+            // 尾随换行恰卡 maxLines 边界时无后续内容可截，不加假省略号
+            if (!lines_.empty() &&
+                style_.text.find_first_not_of("\r\n", newline + 1) != std::string::npos)
+                applyTailEllipsis(lines_.back(), static_cast<int>(newline));
             break;
         }
         paragraphStart = newline + 1;

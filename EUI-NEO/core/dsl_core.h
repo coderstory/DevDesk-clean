@@ -332,6 +332,8 @@ struct Element {
     float hoverHiddenOpacity = 0.0f;
     /** @brief 悬停时目标不透明度。 */
     float hoverVisibleOpacity = 1.0f;
+    /** @brief 悬停保持该秒数后才生效；0 = 立即（tooltip 600ms 延迟用）。 */
+    float hoverDelaySeconds = 0.0f;
     /** @brief 指针驱动变换的强度。 */
     float pointerRuntimeAmount = 0.0f;
     /** @brief 指针驱动的最大 X 轴旋转弧度。 */

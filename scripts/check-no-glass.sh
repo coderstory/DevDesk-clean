@@ -151,7 +151,8 @@ VIOLATIONS=0
 scan_hits() {
     grep -rnE --include='*.h' --include='*.cpp' \
         -- '(drawGlassCardLayers|#include.*glass_card\.h)' "$SRC" 2>/dev/null \
-        | grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' || true
+        | grep -vE ':[0-9]+:[[:space:]]*//' || true
+    # 排除锚定不绑路径起点：Windows 盘符路径含冒号（D:/…），^[^:]+: 会失配致注释行误报
 }
 
 HITS="$(scan_hits)"

@@ -251,6 +251,7 @@ function is_win(a) {
     return 0
 }
 { line = $0
+  sub(/\r$/, "", line)                       # Windows autocrlf 检出为 CRLF：不剥 \r 则裸 .cpp 行尾锚定失败（带注释行因注释连 \r 一起被剥而幸存）
   sub(/#.*$/, "", line)                      # 去掉行注释（本仓 CMakeLists 无 # 出现在路径里）
   nopen = 0; nclose = 0; switched = 0
   rest = line
@@ -431,7 +432,7 @@ WORKER_EOF
     chmod +x "$TMP/worker.sh"
     (
         export WCXX="$CXX" WCXXFLAGS_STR="$FLAGS_STR" WCXXINCS_STR="$INCS_STR" ROOT
-        xargs -P "$JOBS" -I{} /bin/bash "$TMP/worker.sh" {} "$TMP/obj" "$ROOT" \
+        xargs -P "$JOBS" -I{} bash "$TMP/worker.sh" {} "$TMP/obj" "$ROOT" \
             < "$TMP/sources_ok.txt"
     )
 

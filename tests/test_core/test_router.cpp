@@ -428,14 +428,15 @@ REGISTER_TEST(core_pageid_order,
     using core::PageId;
     const PageId kExpectedOrder[] = {
         PageId::Home,         PageId::Markdown,      PageId::Git,
-        PageId::Todo,         PageId::Schedule,      PageId::ClaudeProxy,
+        PageId::Todo,         PageId::Pool,          PageId::Schedule,
+        PageId::ClaudeProxy,
         PageId::Wallpaper,
         PageId::Mcp,          PageId::Terminal,      PageId::Settings,
         PageId::About,
     };
     constexpr int kExpectedCount =
         static_cast<int>(sizeof(kExpectedOrder) / sizeof(kExpectedOrder[0]));
-    DOCTEST_REQUIRE_EQ(kExpectedCount, 11);
+    DOCTEST_REQUIRE_EQ(kExpectedCount, 12);
     // 显式完整顺序数组：逐位断言「枚举值 == 下标」，少项/多项/换位都会红
     for (int i = 0; i < kExpectedCount; ++i) {
         DOCTEST_CHECK_EQ(static_cast<int>(kExpectedOrder[i]), i);

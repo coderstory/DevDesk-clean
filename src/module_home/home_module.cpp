@@ -357,6 +357,7 @@ std::string pageDisplayName(::core::PageId page) {
         case ::core::PageId::Markdown: return "笔记";
         case ::core::PageId::Git: return "变更管理";
         case ::core::PageId::Todo: return "待办";
+        case ::core::PageId::Pool: return "池台账";
         case ::core::PageId::Schedule: return "定时";
         case ::core::PageId::ClaudeProxy: return "Claude";
         case ::core::PageId::Wallpaper: return "动态壁纸";

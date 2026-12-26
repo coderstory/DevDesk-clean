@@ -615,6 +615,7 @@ inline bool Runtime::resolveElementRenderTransform(
 inline void Runtime::updateInteraction(
     const Element& element,
     const PointerEvent& event,
+    float deltaSeconds,
     float dpiScale,
     const std::string& hoverTargetId,
     const RenderTransform& inheritedTransform) {
@@ -633,6 +634,19 @@ inline void Runtime::updateInteraction(
         hitMatrixForElement(element, dpiScale, bounds, renderTransform));
     instance.state.update(interactionBounds, event, topmostHover,
                           element.acceptedButtons, element.dragThreshold, enabled);
+
+    if (enabled && instance.state.hover) {
+        instance.hoverHeldSeconds += deltaSeconds;
+    } else {
+        instance.hoverHeldSeconds = 0.0f;
+    }
+    instance.hoverDelaySeconds = element.hoverDelaySeconds;
+    const bool hoverVisible =
+        enabled && instance.state.hover && instance.hoverHeldSeconds >= element.hoverDelaySeconds;
+    if (instance.hoverVisible != hoverVisible) {
+        instance.hoverVisible = hoverVisible;
+        if (element.hoverDelaySeconds > 0.0f) paintRequested_ = true;
+    }
 
     if (enabled && wasHover != instance.state.hover && element.onHoverChanged) {
         element.onHoverChanged(instance.state.hover);

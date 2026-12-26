@@ -16,7 +16,8 @@ enum class PageId {
     Markdown,
     Git,         // git 管理器（只读，need:7）：位于笔记之后 = 侧边栏顺序（决策④）
     Todo,
-    Schedule,    // 位于 Todo 之后 = 侧边栏顺序（定时调度）
+    Pool,        // 池台账可视化模块（need#14）：位于待办之后 = 侧边栏顺序
+    Schedule,    // 位于 Pool 之后 = 侧边栏顺序（定时调度）
     ClaudeProxy,
     Wallpaper,
     Mcp,         // 位于 Wallpaper 之后、Settings 之前 = 侧边栏顺序（work/system 分组界）
@@ -31,6 +32,7 @@ inline const char* pageIdToString(PageId id) {
         case PageId::Markdown: return "Markdown";
         case PageId::Git: return "Git";
         case PageId::Todo: return "Todo";
+        case PageId::Pool: return "Pool";
         case PageId::Schedule: return "Schedule";
         case PageId::ClaudeProxy: return "ClaudeProxy";
         case PageId::Wallpaper: return "Wallpaper";

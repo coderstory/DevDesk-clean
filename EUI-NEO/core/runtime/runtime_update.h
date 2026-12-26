@@ -162,7 +162,7 @@ inline runtime::DependentVisualState Runtime::dependentVisualStateForElement(
 
     if (!element.hoverOpacitySourceId.empty()) {
         float hover = 0.0f;
-        if (instances_.hoverBlend(element.hoverOpacitySourceId, hover)) {
+        if (instances_.hoverOpacity(element.hoverOpacitySourceId, hover)) {
             hover = std::clamp(hover, 0.0f, 1.0f);
             state.opacity *= lerpValue(element.hoverHiddenOpacity, element.hoverVisibleOpacity, hover);
         } else {
@@ -682,7 +682,7 @@ inline runtime::PaintBoundsInstance Runtime::updateElementTree(
     if (disabledTree) {
         instances_.interaction(element.id).state.update({}, event, false, {}, 0.0, false);
     } else {
-        updateInteraction(element, event, dpiScale, hoverTargetId, inheritedTransform);
+        updateInteraction(element, event, deltaSeconds, dpiScale, hoverTargetId, inheritedTransform);
     }
     updateTimer(element, deltaSeconds);
     updateFrameCallback(element, deltaSeconds);
