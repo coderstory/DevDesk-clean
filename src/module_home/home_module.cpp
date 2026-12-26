@@ -17,6 +17,7 @@
 #include <ui_kit/home_anim.h>     // need506：三档绘制
 #include <ui_kit/button.h>        // need365：首启引导的步骤按钮
 #include <ui_kit/card.h>
+#include <ui_kit/density.h>       // 卡片内边距走共享密度档（mac 20 / Win 16）
 #include <ui_kit/jelly.h>  // need301③ 统计卡果冻时间线（手写缝）
 #include <core/platform/platform.h>  // need365：关闭引导后唤醒一帧，立即消失
 #include <core/render/text.h>       // need365：引导按钮文字实测宽
@@ -116,7 +117,7 @@ void drawSolidStatCard(eui::Ui& ui,
                        std::function<void(eui::Ui&, float, float)> chart =
                            nullptr,
                        std::function<void()> onTick = nullptr) {
-    const float pad = 20.0f;  // 设计稿 §6.1：卡片内边距 20px
+    const float pad = ui_kit::density::cardPadV();  // 卡片内边距（共享密度档）
     const float cw = width - pad * 2.0f;
     const float corner = t.sizes.radiusOverlay;  // 16px
     // 两行排版：指标名 16 行高 + 4 间隙 + 数字 34 行高 = 54，卡内内容高 96−40=56 装得下；

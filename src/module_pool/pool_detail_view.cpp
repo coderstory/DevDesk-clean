@@ -3,6 +3,7 @@
 #include <components/markdown.h>
 #include <components/scrollview.h>
 #include <core/component_theme.h>
+#include <ui_kit/density.h>
 
 #include <algorithm>
 #include <cmath>
@@ -119,7 +120,7 @@ void composeDetailView(eui::Ui& ui, const core::theme::Tokens& t, float x, float
 
         // 子详情：文档 / 线索
         if (state.subKind != DetailSubKind::None) {
-            const float pad = 16.0f;
+            const float pad = ui_kit::density::cardPadV();
             ui.text("pool.detail.subTitle").position(pad, 12.0f).size(w - pad * 2.0f, 24.0f)
                 .text(state.subKind == DetailSubKind::Doc ? state.doc.title : state.clue.domain)
                 .fontSize(core::theme::scaled(16.0f)).fontWeight(700).wrap(false)
@@ -234,7 +235,7 @@ void composeDetailView(eui::Ui& ui, const core::theme::Tokens& t, float x, float
 
         // 条目详情 R0 属性头
         const DetailProjection& p = state.proj;
-        const float pad = 16.0f;
+        const float pad = ui_kit::density::cardPadV();
         const float contentW = std::max(0.0f, w - pad * 2.0f);
         const int titleLines = std::min(2, estimateTextLines(p.title, contentW, 16.0f, 700));
         const int attrs = detailAttrCount(p);

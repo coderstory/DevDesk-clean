@@ -13,6 +13,7 @@
 #include "platform/json.h"
 #include "ui_kit/button.h"
 #include "ui_kit/card.h"
+#include "ui_kit/density.h"
 #include "ui_kit/dialog_form.h"
 #include "ui_kit/dialog_shell.h"
 #include "ui_kit/empty_state.h"
@@ -43,8 +44,8 @@ namespace module::schedule {
 
 namespace {
 
-// 页面几何（池140 §1/§1.3：页 pad 20 / 页头 40 / TAB 36，固定区不滚）
-constexpr float kPagePad = 20.0f;      // 页边（§3.1：内容列宽 W = 窗宽 − 页边 40）
+// 页面几何（池140 §1/§1.3：页 pad 走密度档 / 页头 40 / TAB 36，固定区不滚）
+const float kPagePad = ui_kit::density::pageInsetV();  // 页边（共享密度档，内容列宽 W = 窗宽 − 双侧页边）
 constexpr int kHistoryLimit = 50;      // 抽屉装载与展示的 runs 上限（assembleHistory 截断）
 constexpr unsigned int kLockGlyph = 0xF023;      // fa-lock（系统卡锁图标）
 constexpr unsigned int kChevronDown = 0xF107;    // fa-angle-down

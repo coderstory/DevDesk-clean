@@ -19,6 +19,7 @@
 #include <eui/dsl_shapes.h>
 #include <eui/dsl_text.h>
 #include <ui_kit/dialog_shell.h>
+#include <ui_kit/empty_state.h>
 #include <ui_kit/metrics.h>
 #include <ui_kit/text_metrics.h>
 #include <ui_kit/toast.h>
@@ -1168,12 +1169,9 @@ void AgentModule::composeRunDetailTab(
     const float fs16 = core::theme::scaled(16.0f);
 
     if (selRun == nullptr) {
-        ui.column("agent.dialog.detail.detail").position(x, y).size(w, h)
-            .justifyContent(eui::Align::CENTER).alignItems(eui::Align::CENTER).content([&] {
-                drawInlineText(ui, "agent.dialog.detail.detail.empty",
-                               "选择一条执行记录以查看详情", fsS, 400, std::ceil(fsS * 1.5f),
-                               t.colors.textTertiary);
-            }).build();
+        ui_kit::EmptyStateOptions opts;
+        opts.message = "选择一条执行记录以查看详情";
+        ui_kit::emptyState(ui, "agent.dialog.detail.detail.empty", opts, x, y, w, h, t);
         return;
     }
 
