@@ -329,3 +329,88 @@ REGISTER_TEST(test_infra_temp_base_dir_is_absolute,
     }
     return true;
 })
+
+namespace {
+
+// 四宿主配置 + 数据根必须落在同一主目录下：共享 home 解析的唯一消费面
+bool hostConfigsUnderHome(const std::filesystem::path& home) {
+    return normPath(core::paths::ompConfigFile()) ==
+               normPath(home / ".omp" / "agent" / "mcp.json") &&
+           normPath(core::paths::zcodeConfigFile()) ==
+               normPath(home / ".zcode" / "cli" / "config.json") &&
+           normPath(core::paths::dshConfigFile()) ==
+               normPath(home / ".dsh" / "profiles" / "desktop" /
+                        "cordis.patch.yml") &&
+           normPath(core::paths::claudeConfigFile()) ==
+               normPath(home / ".claude.json") &&
+           normPath(core::paths::platformDefaultAppDataDir()) ==
+               normPath(home / "DevDesk");
+}
+
+// bug#5：Windows 主目录解析三档（USERPROFILE → HOMEDRIVE+HOMEPATH → 系统已知
+// 用户目录）全部产出绝对路径，四宿主配置随之落在该主目录下；空环境不得退化成
+// 相对路径（历史故障：空 base 拼出相对/.claude.json，四宿主全判未安装）。
+bool homeResolutionChainOk() {
+#if defined(_WIN32)
+    const test_support::ScopedEnv claudeOverride("DEVDESK_CLAUDE_CONFIG_DIR", "");
+    const test_support::ScopedEnv dshHome("DSH_HOME", "");
+    const test_support::ScopedEnv dshProfile("DSH_PROFILE", "");
+    {
+        const auto userHome = test_temp::tempPath("win_home_primary");
+        const test_support::ScopedEnv up("USERPROFILE", userHome.string());
+        DOCTEST_CHECK(hostConfigsUnderHome(userHome));
+    }
+    {
+        const test_support::ScopedEnv up("USERPROFILE", "");
+        const test_support::ScopedEnv drive("HOMEDRIVE", "D:");
+        const test_support::ScopedEnv rest("HOMEPATH", "/win_home_fallback");
+        DOCTEST_CHECK(hostConfigsUnderHome(std::filesystem::path("D:/win_home_fallback")));
+    }
+    {
+        const test_support::ScopedEnv up("USERPROFILE", "");
+        const test_support::ScopedEnv drive("HOMEDRIVE", "");
+        const test_support::ScopedEnv rest("HOMEPATH", "");
+        const auto home = core::paths::platformDefaultAppDataDir().parent_path();
+        DOCTEST_CHECK(home.is_absolute());
+        DOCTEST_CHECK(hostConfigsUnderHome(home));
+    }
+    return true;
+#else
+    const test_support::ScopedEnv claudeOverride("DEVDESK_CLAUDE_CONFIG_DIR", "");
+    const test_support::ScopedEnv dshHome("DSH_HOME", "");
+    const test_support::ScopedEnv dshProfile("DSH_PROFILE", "");
+    const auto home = test_temp::tempPath("posix_home_chain");
+    const test_support::ScopedEnv homeEnv("HOME", home.string());
+    DOCTEST_CHECK(hostConfigsUnderHome(home));
+    return true;
+#endif
+}
+
+} // namespace
+
+bool emptyClaudeOverrideIgnoredOk() {
+#if defined(_WIN32)
+    return true;   // Windows CRT 无法保留空值环境变量（_putenv_s 空值 = 删除）
+#else
+    const auto home = test_temp::tempPath("cc_empty_env_home");
+    const test_support::ScopedEnv homeEnv("HOME", home.string());
+    ::setenv("DEVDESK_CLAUDE_CONFIG_DIR", "", 1);
+    const auto p = core::paths::claudeConfigFile();
+    ::unsetenv("DEVDESK_CLAUDE_CONFIG_DIR");
+    DOCTEST_CHECK(p.is_absolute());
+    DOCTEST_CHECK_EQ(normPath(p), normPath(home / ".claude.json"));
+    return true;
+#endif
+}
+
+REGISTER_TEST(paths_host_home_resolution_chain,
+              "paths: Windows 主目录三档解析，四宿主配置同源且恒绝对（bug#5）", {
+    return homeResolutionChainOk();
+})
+
+// 空串覆盖变量不得被当成覆盖生效（否则构建出相对 settings.json；本用例仅 POSIX
+// 可造出「已设置但为空」的 env var）
+REGISTER_TEST(paths_empty_claude_override_ignored,
+              "paths: DEVDESK_CLAUDE_CONFIG_DIR 为空串时不作覆盖生效", {
+    return emptyClaudeOverrideIgnoredOk();
+})

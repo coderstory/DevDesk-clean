@@ -145,7 +145,7 @@ fs::path logFile() {
 
 fs::path claudeConfigDirOverride() {
     if (const char* env = std::getenv("DEVDESK_CLAUDE_CONFIG_DIR")) {
-        return fs::path(env) / "settings.json";
+        if (*env != '\0') return fs::path(env) / "settings.json";
     }
     return {};
 }

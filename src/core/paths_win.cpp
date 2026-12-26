@@ -3,6 +3,7 @@
 #include "paths.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
 #include <cstdlib>
 #include <string>
@@ -24,6 +25,27 @@ std::string wideToUtf8(const std::wstring& w) {
     WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
                         out.data(), needed, nullptr, nullptr);
     return out;
+}
+
+// 用户主目录唯一解析口（数据根 + 四宿主配置共用）：USERPROFILE 缺失/为空时
+// 不能用空串拼路径——空 base 产出的是相对路径，四个宿主都会在 CWD 找不到配置
+// 而全判未安装。依次回落 HOMEDRIVE+HOMEPATH、系统已知用户目录，保证绝对路径。
+fs::path homeDir() {
+    if (const char* profile = std::getenv("USERPROFILE")) {
+        if (*profile != '\0') return fs::path(profile);
+    }
+    const char* drive = std::getenv("HOMEDRIVE");
+    const char* path = std::getenv("HOMEPATH");
+    if (drive != nullptr && *drive != '\0' && path != nullptr && *path != '\0') {
+        return fs::path(std::string(drive) + path);
+    }
+    wchar_t buf[MAX_PATH] = {};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROFILE, nullptr,
+                                   SHGFP_TYPE_CURRENT, buf)) &&
+        buf[0] != L'\0') {
+        return fs::path(wideToUtf8(buf));
+    }
+    return {};
 }
 
 } // namespace
@@ -50,13 +72,9 @@ fs::path executableDir() {
 }
 
 // 平台默认数据根（DEVDESK_DATA_ROOT 覆盖与优先级见 paths.h / paths.cpp；
-// 业务代码不要直接调用）
+// 业务代码不要直接调用）。刻意不用 %APPDATA%（隐藏惯例位置）/ HOME（Windows 未必有）
 fs::path platformDefaultAppDataDir() {
-    // <主目录>/DevDesk —— 主目录取 USERPROFILE。刻意不用 %APPDATA%（正是要搬离的
-    // 隐藏惯例位置），也不用 HOME（Windows 上未必存在）
-    const char* profile = std::getenv("USERPROFILE");
-    fs::path base(profile ? profile : "");
-    return base / "DevDesk";
+    return homeDir() / "DevDesk";
 }
 
 fs::path claudeSettingsFile() {
@@ -64,9 +82,7 @@ fs::path claudeSettingsFile() {
     if (!overridePath.empty()) {
         return overridePath;
     }
-    const char* home = std::getenv("USERPROFILE");
-    fs::path base(home ? home : "");
-    return base / ".claude" / "settings.json";
+    return homeDir() / ".claude" / "settings.json";
 }
 
 fs::path claudeConfigFile() {
@@ -75,28 +91,22 @@ fs::path claudeConfigFile() {
     if (!overridePath.empty()) {
         return overridePath.parent_path() / ".claude.json";
     }
-    const char* home = std::getenv("USERPROFILE");
-    fs::path base(home ? home : "");
-    return base / ".claude.json";
+    return homeDir() / ".claude.json";
 }
 
-// need279：ZCode 全局配置。主目录取 USERPROFILE（同 platformDefaultAppDataDir
-// 口径）；刻意不走 DEVDESK_DATA_ROOT / 覆盖 env——ZCode 按用户主目录定位，改了它读不到
+// need279：ZCode 全局配置，主目录经 homeDir()（同 platformDefaultAppDataDir 口径）；
+// 刻意不走 DEVDESK_DATA_ROOT / 覆盖 env——ZCode 按用户主目录定位，改了它读不到
 fs::path zcodeConfigFile() {
-    const char* profile = std::getenv("USERPROFILE");
-    fs::path base(profile ? profile : "");
-    return base / ".zcode" / "cli" / "config.json";
+    return homeDir() / ".zcode" / "cli" / "config.json";
 }
 
-// need279 同族：omp 用户级 MCP 配置。主目录取 USERPROFILE（同 zcodeConfigFile
-// 口径）；刻意不走 DEVDESK_DATA_ROOT / 覆盖 env——omp 按用户主目录定位，改了它读不到
+// need279 同族：omp 用户级 MCP 配置，主目录经 homeDir()；
+// 刻意不走 DEVDESK_DATA_ROOT / 覆盖 env——omp 按用户主目录定位，改了它读不到
 fs::path ompConfigFile() {
-    const char* profile = std::getenv("USERPROFILE");
-    fs::path base(profile ? profile : "");
-    return base / ".omp" / "agent" / "mcp.json";
+    return homeDir() / ".omp" / "agent" / "mcp.json";
 }
 
-// dsh profile MCP 配置。dsh 主目录 = DSH_HOME 或 %USERPROFILE%\.dsh；
+// dsh profile MCP 配置。dsh 主目录 = DSH_HOME 或 <home>/.dsh；
 // profile 名取 DSH_PROFILE 或 desktop（dsh 默认 profile）
 fs::path dshConfigFile() {
     fs::path base;
@@ -104,8 +114,7 @@ fs::path dshConfigFile() {
         if (*home != '\0') base = fs::path(home);
     }
     if (base.empty()) {
-        const char* profile = std::getenv("USERPROFILE");
-        base = fs::path(profile ? profile : "") / ".dsh";
+        base = homeDir() / ".dsh";
     }
     const char* profile = std::getenv("DSH_PROFILE");
     const std::string name = (profile && *profile != '\0') ? profile : "desktop";
