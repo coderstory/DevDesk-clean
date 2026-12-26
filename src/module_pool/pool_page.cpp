@@ -1417,14 +1417,6 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                          });
                 fx += 136.0f;
             }
-            switchBox("pool.filter.showAllStatus", "显示全部状态", fx, 132.0f, f.showAllStatus,
-                      [this] {
-                          auto& f0 = views_[0].entryFilters;
-                          f0.showAllStatus = !f0.showAllStatus;
-                          f0.status.clear();
-                          if (viewKind_ == 0) applyFilterAndReload();
-                      });
-            fx += 140.0f;
             {
                 std::vector<std::string> opts = {"全部"};
                 opts.insert(opts.end(), iterationNames_.begin(), iterationNames_.end());

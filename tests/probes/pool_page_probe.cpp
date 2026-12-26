@@ -575,31 +575,35 @@ int main(int argc, char* argv[]) {
         page.onPageEnter();
         composeOnce(page);
         if (page.state() != PageState::Ready) fail("PR-04 not Ready");
-        if (reader.selectedOf("pool.filter.showAllStatus")) fail("PR-04 默认 showAllStatus 应 false");
+        if (reader.selectedOf("pool.filter.status")) fail("PR-04 默认状态档应未选全部状态");
         auto opts = reader.optionsOf("pool.filter.status");
         for (const auto& o : opts)
             if (o == "关闭" || o == "拒绝") fail("PR-04 默认选项不应含关闭/拒绝");
         if (calls.back().second.find("\"status\":null") == std::string::npos)
             fail("PR-04 默认请求 status=null");
-        if (!clickNode(page, "pool.filter.showAllStatus")) fail("PR-04 点开关失败");
+        clickNode(page, "pool.filter.status");
+        clickNode(page, "pool.filter.status.option.0");
         opts = reader.optionsOf("pool.filter.status");
         bool hasClosed = false, hasRejected = false;
         for (const auto& o : opts) {
             if (o == "关闭") hasClosed = true;
             if (o == "拒绝") hasRejected = true;
         }
-        if (!hasClosed || !hasRejected) fail("PR-04 开 showAll 选项应含关闭/拒绝");
+        if (!hasClosed || !hasRejected) fail("PR-04 选「全部状态」后选项应含关闭/拒绝");
         if (reader.textOf("pool.filter.status") != "全部状态") fail("PR-04 status 文案应为全部状态");
         if (calls.back().second.find("\"status\":\"all\"") == std::string::npos)
-            fail("PR-04 开 showAll 请求 status=all");
-        clickNode(page, "pool.filter.showAllStatus");
-        if (!reader.selectedOf("pool.filter.showAllStatus")) {
-        }
+            fail("PR-04 选「全部状态」请求 status=all");
+        clickNode(page, "pool.filter.status");
+        clickNode(page, "pool.filter.status.option.1");
         opts = reader.optionsOf("pool.filter.status");
         for (const auto& o : opts)
-            if (o == "关闭" || o == "拒绝") fail("PR-04 关 showAll 选项应恢复");
-        if (calls.back().second.find("\"status\":null") == std::string::npos)
-            fail("PR-04 关后请求 status=null");
+            if (o == "关闭" || o == "拒绝") fail("PR-04 选具体状态后选项应恢复");
+        {
+            const std::string a = calls.back().second;
+            if (a.find("\"status\":\"all\"") != std::string::npos ||
+                a.find("\"status\":null") != std::string::npos)
+                fail("PR-04 选具体状态后请求 status 应为具体值而非 null/all");
+        }
     }
 
     // ---- PR-05 五筛选组合 ----
