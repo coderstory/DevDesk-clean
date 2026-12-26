@@ -229,10 +229,10 @@ struct Color { float r, g, b, a; };  // 线性 [0,1] RGBA
 ### 颜色构造
 
 ```cpp
-core::Color c1("#D97757");                // #RGB / #RGBA / #RRGGBB / #RRGGBBAA
-core::Color c2("#D97757CC");              // 含 alpha
-core::Color c3 = core::Color::fromHex(0xD97757);
-core::Color c4 = core::Color::fromHexRgba(0xD97757CC);
+core::Color c1("#36D399");                // #RGB / #RGBA / #RRGGBB / #RRGGBBAA
+core::Color c2("#36D399CC");              // 含 alpha
+core::Color c3 = core::Color::fromHex(0x36D399);
+core::Color c4 = core::Color::fromHexRgba(0x36D399CC);
 core::Color c5(0.85f, 0.47f, 0.34f, 1.0f);
 core::Color::tryFromHex(hex, out);        // 安全解析
 ```
@@ -241,7 +241,7 @@ core::Color::tryFromHex(hex, out);        // 安全解析
 
 ```cpp
 auto tokens = components::theme::dark();
-tokens.primary = core::Color("#D97757");
+tokens.primary = core::Color("#36D399");
 // 然后传给每个 component 的 .theme(tokens)
 ```
 
@@ -342,7 +342,7 @@ components::button(ui, "btn").icon(0xF00C).text("Save");
 ```cpp
 ui.svg("icon").source("<svg viewBox='0 0 24 24'>...</svg>")
     .size(24, 24)
-    .tint(core::Color("#D97757"))
+    .tint(core::Color("#36D399"))
     .build();
 
 // 或加载 SVG 文件
@@ -662,7 +662,7 @@ components::progress(ui, "p").value(0.6f).build();
 ## 12. 后续开发要注意的 5 件事
 
 1. **写新组件前先 grep `components/`** —— 大概率已有，别造轮子
-2. **配色直接用 hex** —— `core::Color("#D97757")`，无 CSS 变量
+2. **配色直接用 hex** —— `core::Color("#36D399")`，无 CSS 变量
 3. **字体只打包 Regular + Bold 两份** —— `fontWeight` 运行时按 ≥600 切 face，不打包 SemiBold/Medium
 4. **拖拽用元素级回调自实现** —— 不要等"原生 API"
 5. **测试用 mock upstream** —— 用 httpbin 或自己写 mock server（cpp-httplib 服务端）
