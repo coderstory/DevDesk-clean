@@ -29,7 +29,7 @@ constexpr float kRowHeightClues = 96.0f;
 constexpr float kListHeaderH = 28.0f;
 constexpr float kListFooterH = 36.0f;
 constexpr int kPageSize = 10;
-constexpr int64_t kSearchDebounceMs = 300;
+constexpr int64_t kSearchDebounceMs = 150;
 
 float round8(float x);
 
@@ -116,7 +116,7 @@ struct ViewListState {
     SearchStatus searchStatus = SearchStatus::Default;
 };
 
-// 防抖统一状态（300ms 窗口；三视图/负责人共用）
+// 防抖统一状态（150ms 窗口；三视图/负责人共用）
 struct DebounceState {
     int64_t deadlineMs = 0;
 };

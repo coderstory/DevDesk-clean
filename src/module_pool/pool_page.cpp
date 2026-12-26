@@ -1577,10 +1577,25 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                     .color(t.colors.textTertiary).build();
             }).build();
         if (cur.searchPending || cur.loading) {
+            // 在途 spinner：相位由 nowMs() 推导（不新增成员）；onTimer 空转仅驱动重排
+            //（EUI 无原生循环动画，计时器需非空回调才推进）
+            const float spin =
+                static_cast<float>(nowMs() % 1000) * 0.0062831853f;  // 1s/圈
             ui.stack("pool.header.busyIndicator").position(sx - 30.0f, 14.0f).size(14.0f, 14.0f)
                 .content([&] {
-                    ui.rect("pool.header.busyIndicator.bg").position(0.0f, 0.0f).size(14.0f, 14.0f)
-                        .radius(7.0f).color(t.colors.primary).build();
+                    ui.text("pool.header.busyIndicator.spin")
+                        .position(0.0f, 0.0f).size(14.0f, 14.0f)
+                        .icon(0xF110)  // fa-spinner
+                        .fontSize(core::theme::scaled(12.0f))
+                        .horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .color(t.colors.primary)
+                        .transformOrigin(0.5f, 0.5f)
+                        .rotate(spin)
+                        .transition(0.08f, core::Ease::Linear)
+                        .animate(core::AnimProperty::Transform)
+                        .onTimer(0.08f, [] {})
+                        .build();
                 }).build();
         }
     }).build();

@@ -274,7 +274,9 @@ std::string searchStatusText(const ViewListState& state) {
     const int n = state.total > 0 ? state.total : static_cast<int>(state.rows.size());
     switch (state.searchStatus) {
         case SearchStatus::Default: return {};
-        case SearchStatus::Inputing: return "输入中";
+        case SearchStatus::Inputing:
+            // refetchNeeded = 防抖窗内（已改词未派发）；派发后在途请求显示「检索中…」
+            return state.refetchNeeded ? "输入中" : "检索中…";
         case SearchStatus::Result: return "共 " + std::to_string(n) + " 条";
         case SearchStatus::Empty: return "无结果";
     }
