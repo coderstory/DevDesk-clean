@@ -198,7 +198,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
             .onChange([cb](float v) {
                 if (cb.onScroll) cb.onScroll(v);
             })
-            .row([&state, t, cb, clickable, rowH, x, y, bodyY](eui::Ui& inner, const std::string& rowId,
+            .row([&state, t, cb, clickable, rowH](eui::Ui& inner, const std::string& rowId,
                                                   int64_t index, float contentWidth, float vh) {
                 const auto idx = static_cast<size_t>(index);
                 if (idx >= state.rows.size()) return;
