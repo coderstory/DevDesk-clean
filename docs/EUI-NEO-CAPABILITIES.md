@@ -39,7 +39,7 @@
 
 | 陷阱 | 说明 |
 |------|------|
-| **`fontWeight()` 数值无效** | runtime 只打包 Bold 一份字重，`fontWeight(700)` 不切 face。打包多份 TTF 也不会切，**源码层面就不支持** |
+| **`fontWeight()` 只有 Regular / Bold 两档** | runtime 运行时切 face：≥600→Bold / <600→Regular（随包双字重 + 系统按字重文件）。中间档（500 / 700 / 800）不会切出独立字重，只会落到这两档 |
 | ~~托盘菜单只有 Show/Exit~~（2026-10-30 更正：`app.h` 已有 `trayMenu` / `onTrayMenu` 自定义菜单 API，`styledMenu` 支持样式化菜单——此条不再成立） | —（原 `tray_bridge` 硬编码限制已被上游新 API 取代） |
 | **Toast 单实例无队列** | 同时显示多条要自管队列 |
 | **Tab 焦点循环未实现** | `InputKey::Tab` 枚举存在但不调度，键盘 Tab 导航需自实现 |
@@ -199,7 +199,7 @@ ui.column("root")
 | 内阴影 | `.insetShadow(...)` | ✅ |
 | 文本颜色 | `.color(Color)` on `TextBuilder` | ✅ |
 | 字体大小 | `.fontSize(float)` | ✅ |
-| 字体粗细 | `.fontWeight(int 100..900)` | ⚠️ 数值传入但 **runtime 不切换 face** |
+| 字体粗细 | `.fontWeight(int 100..900)` | ✅ 运行时切 face：≥600→Bold / <600→Regular（两档，中间值归入这两档） |
 | 字体族 | `.fontFamily(string)` | ✅ 字符串别名 |
 | 行高 | `.lineHeight(float)` | ✅ 0 = auto |
 | 文本对齐 | `.horizontalAlign / .verticalAlign` | ✅ |
@@ -275,7 +275,7 @@ tokens.primary = core::Color("#D97757");
 - UI 默认：`JingNanJunJunTi-JinNanJunJunTi-Bold-2.ttf`（中文 display Bold）
 - 图标默认：`Font Awesome 7 Free-Solid-900.otf`
 - 备用：`YouSheBiaoTiHei-2.ttf`
-- **仅打包了一个字重（Bold）**
+- **打包 Regular + Bold 两份字重**（`DevDeskSansSC-Regular.otf` / `DevDeskSansSC-Bold.otf`）
 
 ### 字体加载 API
 
@@ -306,7 +306,7 @@ ui.text("t").fontFamily("/path/to/font.ttf"); // 任意 TTF/OTF
 
 ### ⚠️ 重要限制
 
-- **`fontWeight` 数值传入，但 runtime 不会真正切换字重 face**（只打包了 Bold 一个文件）
+- **`fontWeight` 只有 Regular / Bold 两档**：runtime 按 ≥600→Bold / <600→Regular 切 face（`core/render/text_shaping.cpp` 的 `resolveDefaultUiFontPathForWeight` / `resolveSystemUiFontPathForWeightPlatform`）；500 / 700 / 800 等中间值不会切出独立字重
 - **没有 fontFamily 枚举 API**（不能列出系统已安装字体）
 - 字体大小单位是逻辑像素（DIP），自动按 DPI 缩放
 
@@ -663,7 +663,7 @@ components::progress(ui, "p").value(0.6f).build();
 
 1. **写新组件前先 grep `components/`** —— 大概率已有，别造轮子
 2. **配色直接用 hex** —— `core::Color("#D97757")`，无 CSS 变量
-3. **字体只打包 Bold 一份** —— 不打包 SemiBold/Medium，字重靠 stroke / opacity 模拟
+3. **字体只打包 Regular + Bold 两份** —— `fontWeight` 运行时按 ≥600 切 face，不打包 SemiBold/Medium
 4. **拖拽用元素级回调自实现** —— 不要等"原生 API"
 5. **测试用 mock upstream** —— 用 httpbin 或自己写 mock server（cpp-httplib 服务端）
 

@@ -40,7 +40,7 @@ using core::theme::scaled;
 using core::theme::Tokens;
 
 // ---- 设计 §1/§4/§5 尺寸常量（字面量基准，经 scaled() 随全局字号缩放）----
-constexpr float kTopBarH = 38.4f;              // need339 0.8 档（原 48，仅顶栏卡域）
+constexpr float kTopBarH = 48.0f;              // 设计 §5.1 顶栏 48（need339 0.8 档已归 1.0）
 constexpr float kPageMargin = 12.0f;          // §1 页边距 12（双侧 24）
 constexpr float kCardGap = 12.0f;             // §1 两卡间 gap 12 显式常量
 constexpr float kNarrowBreakpoint = 1200.0f;  // §9：<1200 左卡 280/缩进 12/搜索 240
@@ -195,7 +195,7 @@ void hitRect(eui::Ui& ui, const std::string& id, float x, float y, float w,
 }
 
 // 次按钮（§5.1：高 32、底 surfaceElevated、radius 6、无边框无阴影；
-// fontSizePx 可覆盖：need339 顶栏 0.8 档传 11.2，其余调用点维持默认 14）
+// fontSizePx 可覆盖（默认 14 = 正文档）；顶栏不再传覆盖值）
 void secondaryButton(eui::Ui& ui, const std::string& id, const std::string& label,
                      float x, float y, float w, float h, const Tokens& t,
                      const std::function<void()>& onClick,
@@ -464,17 +464,16 @@ void composeEmptyPage(eui::Ui& ui, const eui::Screen& screen,
 // 切换仓库按钮右缘（need:299 §3.1：下拉右缘=按钮右缘对齐；按钮组=右锚两枚次钮）
 float switchButtonRightEdge(float w) {
     const float cardW = w - kPageMargin * 2.0f;
-    const float refreshW = textWidthEstimate("↻ 刷新", scaled(11.2f)) + scaled(24.0f);
-    // 右距 9.6 = composeTopBar inner（need339 0.8 同步）；末项 12 = 钮间 gap 不缩
-    return kPageMargin + cardW - scaled(9.6f) - refreshW - scaled(12.0f);
+    const float refreshW = textWidthEstimate("↻ 刷新", scaled(14.0f)) + scaled(24.0f);
+    // 右距 12 = composeTopBar inner；末项 12 = 钮间 gap
+    return kPageMargin + cardW - scaled(12.0f) - refreshW - scaled(12.0f);
 }
 
 void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
                    const Tokens& t) {
     (void)narrow;  // 搜索框删除后窄窗档只剩路径宽度自适应（§9）
     // bug#297（老板令「一个圆角一个直角」）：顶栏改卡片形态与下方两卡同语言——
-    // 白卡+1px 边+radius 16+页边 12；need339 0.8 档卡内距 9.6（下方两卡仍 12，
-    // bug#297 内容列网格暂偏 2.4，是否跟随待设计拍板）
+    // 白卡+1px 边+radius 16+页边 12；卡内距 12 与下方两卡同档
     const float cardX = kPageMargin;
     const float cardW = w - kPageMargin * 2.0f;
     ui.rect("git.top.bg")
@@ -485,28 +484,28 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
         .border(1.0f, t.colors.borderDefault)
         .build();
 
-    const float inner = scaled(9.6f);   // need339 0.8 档：12→9.6（原三卡统一卡内距）
+    const float inner = scaled(12.0f);   // 卡内距 12，与下方两卡同档
     float x = cardX + inner;
-    // 折叠展开钮（§3：仅左栏折叠时显示；need339 0.8 档 25.6×25.6，原 32×32）
+    // 折叠展开钮（§3：仅左栏折叠时显示；32×32）
     if (c.listCollapsed()) {
-        const float btnY = kPageMargin + (kTopBarH - scaled(25.6f)) * 0.5f;
+        const float btnY = kPageMargin + (kTopBarH - scaled(32.0f)) * 0.5f;
         ui.stack("git.top.expand")
             .position(x, btnY)
-            .size(scaled(25.6f), scaled(25.6f))
+            .size(scaled(32.0f), scaled(32.0f))
             .content([&] {
                 ui.text("git.top.expand.glyph")
-                    .size(scaled(25.6f), scaled(25.6f))
+                    .size(scaled(32.0f), scaled(32.0f))
                     .icon(kGlyphChevronRight)  // bug#615④：与「平铺」fa-list 区分（展开语义）
-                    .fontSize(scaled(11.2f))
+                    .fontSize(scaled(14.0f))
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .verticalAlign(eui::VerticalAlign::Center)
                     .color(t.colors.textSecondary)
                     .build();
             })
             .build();
-        hitRect(ui, "git.top.expand.hit", x, btnY, scaled(25.6f), scaled(25.6f),
+        hitRect(ui, "git.top.expand.hit", x, btnY, scaled(32.0f), scaled(32.0f),
                 [&c] { c.toggleListCollapsed(); });
-        x += scaled(25.6f) + scaled(8.0f);
+        x += scaled(32.0f) + scaled(8.0f);
     }
 
     const std::string name = c.repoDisplayName();
@@ -568,19 +567,19 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
             .build();
     }
 
-    // 右侧按钮组：[切换仓库 ▾] [↻ 刷新]（need339 0.8 档 25.6 高，原 32；卡内右距=inner；
+    // 右侧按钮组：[切换仓库 ▾] [↻ 刷新]（高 32；卡内右距=inner；
     // 切换仓库=下拉触发器 need:299 §3.1，原「迁移空态页」动线由下拉「浏览目录…」承接）
-    const float btnH = scaled(25.6f);
+    const float btnH = scaled(32.0f);
     const float btnY = kPageMargin + (kTopBarH - btnH) * 0.5f;
     const float switchW =
-        textWidthEstimate("切换仓库", scaled(11.2f)) + scaled(24.0f) + scaled(14.0f);
-    const float refreshW = textWidthEstimate("↻ 刷新", scaled(11.2f)) + scaled(24.0f);
+        textWidthEstimate("切换仓库", scaled(14.0f)) + scaled(24.0f) + scaled(14.0f);
+    const float refreshW = textWidthEstimate("↻ 刷新", scaled(14.0f)) + scaled(24.0f);
     const float refreshX = cardX + cardW - inner - refreshW;
     const float switchX = refreshX - scaled(12.0f) - switchW;
     secondaryButton(ui, "git.top.refresh", "↻ 刷新", refreshX, btnY, refreshW, btnH,
-                    t, [&c] { c.refresh(); }, scaled(12.0f));
+                    t, [&c] { c.refresh(); });
     secondaryButton(ui, "git.top.switch", "切换仓库", switchX, btnY, switchW, btnH,
-                    t, [&c] { c.toggleRepoDropdown(); }, scaled(11.2f));
+                    t, [&c] { c.toggleRepoDropdown(); });
     // bug#610⑨：已有行时刷新/切仓无进度指示——刷新中在切换钮左侧加 12px 旋转圈
     //（pulse 降级同 §4.4 加载行；状态读 statusLoading，骨架/错误条不抢位）
     if (c.statusLoading() && !c.listRows().empty()) {
@@ -597,12 +596,12 @@ void composeTopBar(eui::Ui& ui, float w, bool narrow, GitPageController& c,
             .color(t.colors.textTertiary)
             .build();
     }
-    // 文案右侧 fa-angle-down（need339 0.8 档 9.6px，原 12；槽宽 14 不缩，纯装饰穿透）
+    // 文案右侧 fa-angle-down（12px；槽宽 14 不缩，纯装饰穿透）
     ui.text("git.top.switch.caret")
         .position(switchX + switchW - scaled(16.0f), btnY)
         .size(scaled(14.0f), btnH)
         .icon(kGlyphCaretDown)
-        .fontSize(scaled(9.6f))
+        .fontSize(scaled(12.0f))
         .horizontalAlign(eui::HorizontalAlign::Center)
         .verticalAlign(eui::VerticalAlign::Center)
         .color(t.colors.textSecondary)

@@ -18,8 +18,9 @@ enum class SearchStatus { Default, Inputing, Result, Empty };
 
 constexpr float kSidebarExpandedW = 200.0f;
 constexpr float kSidebarCollapsedW = 72.0f;
-constexpr float kHeaderAH = 48.0f;
-constexpr float kHeaderBH = 44.0f;
+// 三行头统一 40 = 全局 kHeaderH（ui_kit/metrics.h）；层级靠字级（项目名 14/600 最大）
+constexpr float kHeaderAH = 40.0f;
+constexpr float kHeaderBH = 40.0f;
 constexpr float kHeaderCH = 40.0f;
 constexpr float kRowHeightEntries = 64.0f;
 constexpr float kRowHeightDocs = 64.0f;
