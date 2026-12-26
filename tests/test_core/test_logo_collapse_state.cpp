@@ -341,3 +341,20 @@ REGISTER_TEST(logo_expand_target_anchors_live_window, "展开目标：重锚到�
     DOCTEST_CHECK(nearEq(d.h, 1000.0));
     return true;
 })
+
+// bug#10：坍缩→Logo→「显示主窗口」(ShowRequest) 恢复→展开完，状态必须回 Expanded；
+// 标题栏显隐唯一开关 = logoSteady()（app_titlebar/drawTitlebar 用 state==Logo 判退场），
+// 恢复后（含 Expanding 期）恒不得回 Logo，否则标题栏行整行消失。
+REGISTER_TEST(logo_restore_show_request_keeps_titlebar_visible, "恢复：ShowRequest 展开完状态 Expanded，标题栏恒显示", {
+    Animator a = atState(State::Logo);
+    DOCTEST_CHECK(a.request(Trigger::ShowRequest) == Action::Expand);
+    DOCTEST_CHECK(a.state() == State::Expanding);
+    DOCTEST_CHECK(a.state() != State::Logo);   // Expanding 期标题栏即恢复显示
+    DOCTEST_CHECK(a.advance(120.0) == Step::Running);
+    DOCTEST_CHECK(a.advance(120.0) == Step::EnteredExpanded);
+    DOCTEST_CHECK(a.state() == State::Expanded);
+    DOCTEST_CHECK_FALSE(a.animating());
+    // 恢复后拖动期的 ExternalActivate 不得触发再次收起/丢失标题栏
+    DOCTEST_CHECK(a.request(Trigger::ExternalActivate) == Action::None);
+    return a.state() == State::Expanded;
+})

@@ -208,6 +208,10 @@ void startAnimation() {
         int wx = 0, wy = 0;
         core::window::getWindowPos(g_handle, wx, wy);
         g_logoRect = expandStartRect(Point{double(wx), double(wy)}, g_logicalW, g_logicalH, u);
+        // 展开起步即退整窗面：240ms 展开期若仍留整窗面，恢复后的标题栏/正文
+        // 拖动仍走 logo 面（全窗 HTCAPTION/SC_MOVE 锚点）而非标题栏命中路径
+        core::window::setCustomWindowChromeSurface(
+            g_handle, false, core::platform::CustomChromeSurfaceCallbacks{});
         // 展开前放开 min=max：锁定态下每帧目标尺寸都会被钳回 logo 尺寸
         core::window::setWindowSizeLimits(g_handle, 0, 0, 0, 0);
     }

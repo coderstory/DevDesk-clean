@@ -454,6 +454,16 @@ int main(int argc, char* argv[]) {
         check(!app::logo_collapse::logoSteady() && std::abs(ew - 480) <= 8 &&
                   std::abs(eh - 320) <= 8,
               "W9 NC 双击展开（窗宽回 480）");
+        // bug#10：展开后标题栏行必须恢复（标题条 HTCAPTION / 正文 HTCLIENT），
+        // 不能残留在 logo 整窗面（全窗 HTCAPTION + surface 拖动）——否则恢复后
+        // 首次拖动落错路径，窗口矩形/标题栏行丢失
+        core::window::getWindowPos(window, wx, wy);
+        const LRESULT hitTop =
+            SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(wx + 100, wy + 20));
+        const LRESULT hitBody =
+            SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(wx + 100, wy + 150));
+        check(hitTop == HTCAPTION, "W9 展开后标题条命中=HTCAPTION（标题栏拖动路径恢复）");
+        check(hitBody == HTCLIENT, "W9 展开后正文命中=HTCLIENT（整窗面已退场）");
         probe::composeModuleFrame(runtime, window, "probe", 480.0f, 320.0f, composePlate);
         probe::FrameCapture capture(window);
         check(capture.capturePng(runtime, shotDir + "/w9-after-expand.png"),
