@@ -136,6 +136,17 @@ ProcessRunner systemProcessRunner() {
         // stderr → 管道写端
         posix_spawn_file_actions_adddup2(&actions, stderrPipe[1], STDERR_FILENO);
 
+        // 关继承：posix_spawn 默认继承父进程全部 fd，管道对端必须显式 addclose，
+        // 否则子进程持有 stdin 写端 → stdin 无 EOF（常驻 server 死等至超时），
+        // 持有 stdout/stderr 读端 → 父进程排水永远等不到 EOF。对齐 Windows 侧
+        // process_runner_win.cpp 的 SetHandleInformation(..., HANDLE_FLAG_INHERIT, 0)。
+        if (!stdinText.empty()) {
+            posix_spawn_file_actions_addclose(&actions, stdinPipe[1]);  // 写端：不继承
+            posix_spawn_file_actions_addclose(&actions, stdinPipe[0]);  // 读端原始 fd：dup2 后多余副本
+        }
+        posix_spawn_file_actions_addclose(&actions, stdoutPipe[0]);  // 读端：不继承
+        posix_spawn_file_actions_addclose(&actions, stderrPipe[0]);  // 读端：不继承
+
         // 构建 spawn 参数
         auto argvPtrs = buildArgvPtr(argv);
 
