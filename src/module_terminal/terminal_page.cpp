@@ -60,8 +60,7 @@ int viewportStartLine(int totalLines, int viewRows, int scrollOffset) {
 
 int64_t documentBaseLine(uint64_t totalPushed, int scrollbackCount) {
     const int64_t sb = std::max(0, scrollbackCount);
-    // shortcut: 后端未接 totalPushed（默认 0，值 < count）时 base 取 0——历史裁旧不可感知，
-    // 待后端全面接入后自然生效，无需改调用方。
+    // 后端未接/未填 totalPushed（值 < count）时取 0，不得产出负文档行。
     return static_cast<int64_t>(totalPushed) >= sb ? static_cast<int64_t>(totalPushed) - sb : 0;
 }
 
@@ -1082,8 +1081,8 @@ GridLayout TerminalPage::compose(
 
     // 池#365/P1：命中行锚定——与 pollAll 的 scrollOffset 锚定同口径重基准，持续输出时
     // Enter 从「当前视口相对位置」继续而不是旧行号（贴底时视口下移，命中同量下移）。
-    // shortcut: 回滚满上限后 sb 不再增长（trim 无计数），此时下标平移感知不到；
-    // 根治需后端暴露累计推入行数（Corta totalPushed），当前后端契约无此值。
+    // shortcut: 回滚满上限后 sb 不再增长（trim 无计数），此下标平移感知不到；后端已
+    // 导出 scrollbackTotalPushed()，要根治须改用累计推入增量并减去裁旧量。
     if (search_.matchLine >= 0 && lastSearchSb_ >= 0 && totalLines > 0) {
         search_.matchLine = std::clamp(
             rebaseSearchMatchLine(search_.matchLine, sb - lastSearchSb_,

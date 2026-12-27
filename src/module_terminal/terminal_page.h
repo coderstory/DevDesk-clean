@@ -34,7 +34,7 @@ int viewportStartLine(int totalLines, int viewRows, int scrollOffset);
 int64_t documentBaseLine(uint64_t totalPushed, int scrollbackCount);
 
 // 视口顶的文档绝对行：base + 视口顶全局行；base = totalPushed - scrollbackCount。
-// 后端未接 totalPushed（默认恒 0）或值 < count 时 base=0（历史裁旧不可感知）。
+// 后端未填 totalPushed（恒 0）或值 < count 时 base=0（不产出负文档行）。
 int64_t documentTopLine(uint64_t totalPushed, int scrollbackCount, int totalLines,
                         int viewRows, int scrollOffset);
 
