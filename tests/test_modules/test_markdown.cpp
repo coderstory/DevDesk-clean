@@ -1357,9 +1357,11 @@ REGISTER_TEST(md_tree_panel_drag_resize,
     DOCTEST_REQUIRE(splitter->onPress != nullptr);
     DOCTEST_REQUIRE(splitter->onDrag != nullptr);
     DOCTEST_REQUIRE(splitter->onRelease != nullptr);
-    // 分隔条居中于树右缘与正文之间的 gap，热区 10 宽
-    DOCTEST_CHECK_EQ(splitter->frame.x, pad + 224.0f + gap * 0.5f - 5.0f);
-    DOCTEST_CHECK_EQ(splitter->frame.width, 10.0f);
+    // 分隔条热区贴满树右缘到正文左缘的 gap（用户直觉拖点=树右缘）
+    DOCTEST_CHECK_EQ(splitter->frame.x, pad + 224.0f);
+    DOCTEST_CHECK_EQ(splitter->frame.width, gap);
+    // 非透明淡品牌条：可见提示可拖（修前 alpha=0 用户看不到）
+    DOCTEST_CHECK(splitter->color.a > 0.02f);
 
     eui::Rect bounds{0.0, 0.0, 100.0, 100.0};
     eui::PointerEvent down;

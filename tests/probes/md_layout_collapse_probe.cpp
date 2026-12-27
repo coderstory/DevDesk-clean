@@ -261,6 +261,68 @@ int main(int argc, char* argv[]) {
         passed = false;
     }
 
+    // —— E. need#22 分隔条：真实命中 + 拖宽（不直调私有回调）——
+    {
+        FR sp{};
+        const bool hasSp = frameOf("md.tree.splitter", sp);
+        printFrame("md.tree.splitter");
+        FR tr0{};
+        frameOf("md.tree", tr0);
+        const float treeRight0 = tr0.x + tr0.width;
+        if (!hasSp || sp.width <= 0.0f || sp.height <= 0.0f) {
+            std::cerr << "need22 嫌疑: 树展开态缺 md.tree.splitter 或零尺寸\n";
+            passed = false;
+        } else {
+            const auto* spEl = ui->find("md.tree.splitter");
+            const float spCx = sp.x + sp.width * 0.5f;
+            const float spCy = sp.y + sp.height * 0.5f;
+            std::cout << "== E. 分隔条命中: frame=(" << sp.x << "," << sp.y << ") "
+                      << sp.width << "x" << sp.height << " 树右缘=" << treeRight0
+                      << " color.a=" << (spEl != nullptr ? spEl->color.a : -1.0f) << " ==\n";
+            // 用户直觉拖点 = 树右缘：热区须贴树右缘（修前 251..261 离树右缘 3px，248 命中空）
+            if (std::fabs(sp.x - treeRight0) > 1.5f) {
+                std::cerr << "need22 嫌疑: 分隔条未贴树右缘 x=" << sp.x << " 树右缘="
+                          << treeRight0 << "（中间死区用户拖不动）\n";
+                passed = false;
+            }
+            if (spEl != nullptr && spEl->color.a <= 0.02f) {
+                std::cerr << "need22 嫌疑: 分隔条完全透明 color.a=" << spEl->color.a
+                          << "（用户看不到可拖条）\n";
+                passed = false;
+            }
+            // 修前扫描：树右缘 3px 内命中空/md.tree.scroll，仅 251..261 命中 splitter。
+            const float edgeX = treeRight0 + 2.0f;
+            const float edgeY = sp.y + 40.0f;  // 避开中部 48 高边界把手
+            const std::string edgeHit = runtime.hitTestInteractiveAt(edgeX, edgeY, 1.0f);
+            std::cout << "  树右缘命中(" << edgeX << "," << edgeY << ") = \""
+                      << edgeHit << "\"（中心 " << spCx << "," << spCy << " = \""
+                      << runtime.hitTestInteractiveAt(spCx, spCy, 1.0f) << "\"）\n";
+            if (edgeHit.find("md.tree.splitter") == std::string::npos) {
+                std::cerr << "need22 嫌疑: 树右缘拖点命中为 "
+                          << (edgeHit.empty() ? std::string("<空>") : edgeHit)
+                          << "（应含 md.tree.splitter）\n";
+                passed = false;
+            }
+            FR treeBefore{};
+            frameOf("md.tree", treeBefore);
+            probe::drag(window, runtime, edgeX, edgeY, edgeX + 60.0, edgeY, 8);
+            for (int i = 0; i < 3; ++i) composeFrame();
+            FR treeAfter{};
+            frameOf("md.tree", treeAfter);
+            std::cout << "== E. 分隔条拖宽(树右缘): md.tree 宽 " << treeBefore.width << " -> "
+                      << treeAfter.width << " ==\n";
+            if (!(treeAfter.width >= treeBefore.width + 30.0f)) {
+                std::cerr << "need22 嫌疑: 拖树右缘分隔条 +60 后树宽未增（" << treeBefore.width
+                          << " -> " << treeAfter.width << "）\n";
+                passed = false;
+            }
+            printFrame("md.tree.splitter");
+            if (!probe::captureFramePng(window, runtime,
+                                        (outDir / "e-splitter-dragged.png").string()))
+                passed = false;
+        }
+    }
+
     // —— C. 文件夹折叠/展开（目录行命中区；node.2=Sub、node.3=Beta）——
     const int rowsBefore = nodeCount();
     clickById("md.tree.node.2.toggle");

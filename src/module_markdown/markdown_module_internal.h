@@ -104,8 +104,7 @@ constexpr float kTreePanelAnimK = 0.5f;           // 每帧向目标靠拢的固
 constexpr float kTreePanelSnapEps = 1.0f;         // 距目标 <1px 视为收敛，直接钉住
 // 内容回画门槛 = 最小可拖宽（动画途中低于它只画面板壳；拖到最小宽内容仍画）。
 constexpr float kTreePanelContentMinW = kTreePanelMinW;
-// need#22 分隔条拖拽热区宽（居中于树与正文的 gap；透明命中，hover 淡高亮）。
-constexpr float kTreeSplitterW = 10.0f;
+
 // UAT6 MDA（方案 A 边界把手）：一颗把手管两端——树展开时把手位于树右缘垂直居中，
 // 树收起后同颗把手出现在编辑区左缘同一垂直位置；绿底白箭头，箭头方向随两态翻转。
 // 取代旧 drawTreeExpandFab 浮钮 + md.tree.collapse 面板头折叠钮。

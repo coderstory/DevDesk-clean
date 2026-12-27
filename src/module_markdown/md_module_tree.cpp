@@ -107,19 +107,20 @@ void MarkdownModule::drawTreeSplitter(eui::Ui& ui,
                     const core::theme::Tokens& t) {
     // 折叠态 / 展开起步未离 0 前不建元素（无树宽可调；折叠动画中随树宽缩没）。
     if (treePanelCollapsed_ || sideW <= kTreePanelSnapEps) return;
-    // 热区居中于树列与正文列之间的 gap（不遮树内容也不压编辑列）。
-    const float x = pad + sideW + gap * 0.5f - kTreeSplitterW * 0.5f;
+    // 热区贴满树右缘到正文左缘的 gap（用户直觉拖点=树右缘）；淡品牌条提示可拖。
+    const float x = pad + sideW;
+    const float w = std::max(gap, 4.0f);
     const float y = ui_kit::density::headerH() + 8.0f;  // 页头下缘 = 正文顶（同 tab 带 y）
     const float dragScale = scale > 0.0f ? scale : 1.0f;  // DragEvent 位移是物理 px
     ui.rect("md.tree.splitter")
         .position(x, y)
-        .size(kTreeSplitterW, bodyH)
-        // 低于边界把手 30（把手右缘与热区不相交），高于页内控件档（dropdown 20）。
+        .size(w, bodyH)
+        // 低于边界把手 30（把手在树列右缘内侧 24px、不占 gap 热区），高于页内控件档（dropdown 20）。
         .zIndex(29)
-        .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
-        // hover 时透出淡品牌色条，提示这里可拖。
+        // 修前 alpha=0 完全透明 + 居中 10px 离树右缘 3px 死区 → 用户找不到/拖不到。
+        .color(eui::Color{t.colors.primary.r, t.colors.primary.g, t.colors.primary.b, 0.10f})
         .hoverColor(eui::Color{t.colors.primary.r, t.colors.primary.g,
-                               t.colors.primary.b, 0.18f})
+                               t.colors.primary.b, 0.30f})
         .cursor(eui::CursorShape::Hand)
         .onPress([this](const eui::PointerEvent&, const eui::Rect&) {
             treeDragStartW_ = treePanelExpandedWidth_;
