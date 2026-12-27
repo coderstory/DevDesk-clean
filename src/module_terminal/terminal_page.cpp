@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <system_error>
 #include <mutex>
 #include <thread>
@@ -25,6 +26,7 @@
 #include <core/platform/platform.h>   // bug305/306：requestUiUpdate（低频自唤醒泵）
 #include <core/window/window_backend.h>  // clipboardText（右键粘贴）
 #include "core/render/text.h"
+#include "core/render/image_stream.h"
 #include "core/component_theme.h"
 #include "core/theme.h"
 #include "git_open_bridge.h"
@@ -240,19 +242,8 @@ ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
     return r;
 }
 
-namespace {
-
-// 内联图片缓存：<data_root>/cache/terminal-images/，按 (会话号,imageID,store 代际)
-// 命名。EUI 图片源按路径异步解码，文件在即复用。
-constexpr std::uintmax_t kImageCacheMaxBytes = 64ull * 1024 * 1024;
-
-std::filesystem::path imageCacheDir() {
-    return core::paths::appDataDir() / "cache" / "terminal-images";
-}
-
-// 只缓存 EUI 可解码的静态格式：PNG / JPEG（iTerm2 只发 PNG）。
-// shortcut: raw RGB/RGBA 与 GIF 动图不缓存不显示；要支持时在此扩魔数并让页面
-// 按像素流（ImageStream）而不是文件源喂图元。
+// 只缓存 EUI 可解码的文件格式：PNG / JPEG / GIF（EUI 按扩展名走 loadGifFrames 动图）。
+// raw RGB/RGBA 无魔数，返回 nullptr，由调用方走 rawImageToFrame 像素流。
 const char* imageExtensionForMagic(const std::vector<uint8_t>& bytes) {
     static constexpr uint8_t kPng[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     if (bytes.size() >= sizeof(kPng) &&
@@ -262,7 +253,56 @@ const char* imageExtensionForMagic(const std::vector<uint8_t>& bytes) {
     if (bytes.size() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
         return ".jpg";
     }
+    if (bytes.size() >= 6 &&
+        (std::equal(bytes.begin(), bytes.begin() + 6,
+                    reinterpret_cast<const uint8_t*>("GIF87a")) ||
+         std::equal(bytes.begin(), bytes.begin() + 6,
+                    reinterpret_cast<const uint8_t*>("GIF89a")))) {
+        return ".gif";
+    }
     return nullptr;
+}
+
+bool rawImageToFrame(const std::vector<uint8_t>& bytes, int pixelWidth, int pixelHeight,
+                     core::render::ImageFrame& out) {
+    if (pixelWidth <= 0 || pixelHeight <= 0) return false;
+    const uint64_t w = static_cast<uint64_t>(pixelWidth);
+    const uint64_t h = static_cast<uint64_t>(pixelHeight);
+    if (w > (std::numeric_limits<uint32_t>::max() / 4)) return false;
+    if (h > (std::numeric_limits<uint64_t>::max() / 4) / w) return false;
+    const uint64_t rgbaBytes = w * h * 4;
+    const uint64_t rgbBytes = w * h * 3;
+    std::vector<uint8_t> rgba;
+    if (bytes.size() == rgbaBytes) {
+        rgba = bytes;
+    } else if (bytes.size() == rgbBytes) {
+        rgba.resize(static_cast<size_t>(rgbaBytes));
+        for (uint64_t i = 0; i < w * h; ++i) {
+            rgba[static_cast<size_t>(i * 4 + 0)] = bytes[static_cast<size_t>(i * 3 + 0)];
+            rgba[static_cast<size_t>(i * 4 + 1)] = bytes[static_cast<size_t>(i * 3 + 1)];
+            rgba[static_cast<size_t>(i * 4 + 2)] = bytes[static_cast<size_t>(i * 3 + 2)];
+            rgba[static_cast<size_t>(i * 4 + 3)] = 255;
+        }
+    } else {
+        return false;  // 长度对不上既非 RGB 也非 RGBA（如压缩/未知编码）
+    }
+    out = core::render::ImageFrame{};
+    out.pixels = std::make_shared<const std::vector<uint8_t>>(std::move(rgba));
+    out.width = static_cast<uint32_t>(pixelWidth);
+    out.height = static_cast<uint32_t>(pixelHeight);
+    out.stride = static_cast<uint32_t>(w * 4);
+    out.format = core::render::ImagePixelFormat::RGBA8;
+    return true;
+}
+
+namespace {
+
+// 内联图片缓存：<data_root>/cache/terminal-images/，按 (会话号,imageID,store 代际)
+// 命名。EUI 图片源按路径异步解码，文件在即复用。
+constexpr std::uintmax_t kImageCacheMaxBytes = 64ull * 1024 * 1024;
+
+std::filesystem::path imageCacheDir() {
+    return core::paths::appDataDir() / "cache" / "terminal-images";
 }
 
 // 超 64MB 按最旧写入时间删，直到回到上限内（含刚写入的文件）。
@@ -313,6 +353,7 @@ std::string writeImageCacheFile(const std::string& key, const std::vector<uint8_
 
 void TerminalPage::clearImageCacheExcept(int keepTitle) {
     imageCachePaths_.clear();
+    imageStreams_.clear();
     std::error_code ec;
     const std::filesystem::path dir = imageCacheDir();
     if (!std::filesystem::exists(dir, ec)) return;
@@ -1232,12 +1273,18 @@ GridLayout TerminalPage::compose(
                         controller.activeScrollbackTotalPushedCached(), sb, totalLines,
                         layout.rows, act->scrollOffset);
                     const auto imagePathFor = [this, act](
-                                                  const platform::TerminalImagePlacement& p)
-                        -> std::string {
+                                                  const platform::TerminalImagePlacement& p,
+                                                  std::shared_ptr<core::render::ImageStream>&
+                                                      streamOut) -> std::string {
                         const std::string key =
                             "s" + std::to_string(act->titleNumber) + "_i" +
                             std::to_string(p.imageID) + "_g" +
                             std::to_string(p.generation);
+                        const auto streamed = imageStreams_.find(key);
+                        if (streamed != imageStreams_.end()) {
+                            streamOut = streamed->second;  // raw 像素流（无文件源）
+                            return {};
+                        }
                         const auto known = imageCachePaths_.find(key);
                         if (known != imageCachePaths_.end()) {
                             if (known->second.empty()) return std::string();  // 不支持的格式
@@ -1253,13 +1300,24 @@ GridLayout TerminalPage::compose(
                             return {};
                         }
                         const char* ext = imageExtensionForMagic(bytes);
-                        if (ext == nullptr) {  // raw RGB/RGBA 与 GIF：见 helper 的 shortcut
-                            imageCachePaths_[key] = std::string();
-                            return {};
+                        if (ext != nullptr) {
+                            const std::string path = writeImageCacheFile(key, bytes, ext);
+                            imageCachePaths_[key] = path;
+                            return path;
                         }
-                        const std::string path = writeImageCacheFile(key, bytes, ext);
-                        imageCachePaths_[key] = path;
-                        return path;
+                        core::render::ImageFrame frame;
+                        if (rawImageToFrame(bytes, p.pixelWidth, p.pixelHeight, frame)) {
+                            auto stream =
+                                std::make_shared<core::render::ImageStream>();
+                            if (stream->submit(std::move(frame))) {
+                                imageStreams_[key] = stream;
+                                streamOut = stream;
+                                imageCachePaths_[key] = std::string();
+                                return {};
+                            }
+                        }
+                        imageCachePaths_[key] = std::string();  // 不支持/长度不匹配
+                        return {};
                     };
                     ui.stack("term.img.layer")
                         .position(static_cast<float>(kTerminalGridPadLeft), gridTop)
@@ -1271,15 +1329,26 @@ GridLayout TerminalPage::compose(
                                     p, docTop, layout.rows, layout.cols, cellW, cellH,
                                     screen.scale);
                                 if (!rect.visible) continue;
-                                const std::string path = imagePathFor(p);
-                                if (path.empty()) continue;
-                                ui.image("term.img." + std::to_string(act->titleNumber) +
-                                         "." + std::to_string(p.imageID) + "." +
-                                         std::to_string(p.placementID))
-                                    .position(rect.x, rect.y)
-                                    .size(rect.w, rect.h)
-                                    .source(path)
-                                    .build();
+                                std::shared_ptr<core::render::ImageStream> stream;
+                                const std::string path = imagePathFor(p, stream);
+                                if (path.empty() && !stream) continue;
+                                const std::string imageId =
+                                    "term.img." + std::to_string(act->titleNumber) + "." +
+                                    std::to_string(p.imageID) + "." +
+                                    std::to_string(p.placementID);
+                                if (stream) {
+                                    ui.image(imageId)
+                                        .position(rect.x, rect.y)
+                                        .size(rect.w, rect.h)
+                                        .stream(stream)
+                                        .build();
+                                } else {
+                                    ui.image(imageId)
+                                        .position(rect.x, rect.y)
+                                        .size(rect.w, rect.h)
+                                        .source(path)
+                                        .build();
+                                }
                             }
                         });
                 }

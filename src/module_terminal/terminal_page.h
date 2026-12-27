@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -24,6 +25,11 @@
 #include "terminal_session_controller.h"
 #include "terminal_settings.h"
 #include "ui_kit/toast.h"
+
+namespace core::render {
+struct ImageFrame;
+class ImageStream;
+}  // namespace core::render
 
 namespace terminal {
 
@@ -100,6 +106,15 @@ struct ImagePlacementRect {
 ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
                                       int64_t documentTop, int viewRows, int viewCols,
                                       float cellW, float cellH, float backingScale = 1.0f);
+
+// 内联图片魔数 → 缓存文件扩展名：PNG / JPEG / GIF（静、动图）；nullptr = 非文件格式
+// （raw RGB/RGBA 字节没有魔数，按长度判定，走 rawImageToFrame 的像素流）。
+const char* imageExtensionForMagic(const std::vector<uint8_t>& bytes);
+
+// 原始像素字节（RGB8 长度 w*h*3 或 RGBA8 长度 w*h*4；raw 协议不带格式字段，只能按
+// 长度判）→ RGBA8 ImageFrame（像素流喂图元用）。尺寸非法/长度不匹配 → false。
+bool rawImageToFrame(const std::vector<uint8_t>& bytes, int pixelWidth, int pixelHeight,
+                     core::render::ImageFrame& out);
 
 // 危险多行粘贴判定：≥3 行（含换行计数）需确认。
 bool pasteNeedsConfirm(const std::string& text);
@@ -272,8 +287,13 @@ private:
     TerminalSearchState search_;
     int lastSearchSb_ = -1;          // 上次扫描时的 scrollback 行数（命中行增长重基准锚）
     // 内联图片缓存：key = s<会话号>_i<imageID>_g<store 代际>，值 = 缓存文件路径；
-    // 空字符串 = 该 key 的格式不支持（raw RGB/GIF），跳过不再反复取字节。
+    // 空字符串 = 该 key 已在 imageStreams_ 走像素流，或格式不支持（跳过不再反复取字节）。
     std::unordered_map<std::string, std::string> imageCachePaths_;
+    // raw RGB/RGBA 图无文件源，改由像素流喂图元：key 与 imageCachePaths_ 同口径，
+    // 首次 compose 建流并 submit 一帧（静态图只 submit 一次，EUI 消费后保留纹理）。
+    // shortcut: 流生命周期跟 imageCachePaths_ 走（切会话/close 时全清）；单会话内
+    // 图片 store 代际新增的旧流不单独回收，靠 Corta 单会话图片数上限封顶。
+    std::unordered_map<std::string, std::shared_ptr<core::render::ImageStream>> imageStreams_;
     // 首次构图整目录清一次：标题号与 store 代际每次进程启动都从头计，上次运行的
     // 同名文件会被「已存在不重写」复用成旧图（首帧全清）。
     bool imageCacheSwept_ = false;

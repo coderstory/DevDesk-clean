@@ -8,6 +8,7 @@
 #include <ratio>
 #include <string>
 #include <vector>
+#include "core/render/image_stream.h"
 #include "core/render/text.h"
 #include "module_terminal/terminal_context_menu.h"
 #include "ui_kit/text_metrics.h"
@@ -1195,5 +1196,57 @@ REGISTER_TEST(terminalPerfProbeLoading,
         gridBench("ascii", false);
         gridBench("colors", true);
     }
+    return true;
+})
+
+REGISTER_TEST(terminalPageImageFormats,
+              "terminal page: 内联图片格式魔数（PNG/JPEG/GIF）与 raw RGB/RGBA→RGBA8 帧", {
+    using terminal::imageExtensionForMagic;
+    using terminal::rawImageToFrame;
+
+    // 文件格式魔数：GIF 走 EUI 既有动图解码（isGifPath/loadGifFrames）
+    DOCTEST_CHECK_EQ(imageExtensionForMagic({0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}),
+                     std::string(".png"));
+    DOCTEST_CHECK_EQ(imageExtensionForMagic({0xFF, 0xD8, 0xFF, 0xE0}), std::string(".jpg"));
+    DOCTEST_CHECK_EQ(imageExtensionForMagic({'G', 'I', 'F', '8', '9', 'a', 1}),
+                     std::string(".gif"));
+    DOCTEST_CHECK_EQ(imageExtensionForMagic({'G', 'I', 'F', '8', '7', 'a'}),
+                     std::string(".gif"));
+    DOCTEST_CHECK(imageExtensionForMagic({1, 2, 3, 4}) == nullptr);  // raw 无魔数
+
+    // raw RGB 2x1：(1,2,3)(4,5,6) → RGBA8 展开，alpha 补 255
+    core::render::ImageFrame frame;
+    DOCTEST_REQUIRE(rawImageToFrame({1, 2, 3, 4, 5, 6}, 2, 1, frame));
+    DOCTEST_CHECK_EQ(frame.width, 2u);
+    DOCTEST_CHECK_EQ(frame.height, 1u);
+    DOCTEST_CHECK_EQ(frame.stride, 8u);
+    DOCTEST_CHECK(frame.format == core::render::ImagePixelFormat::RGBA8);
+    DOCTEST_REQUIRE(frame.pixels != nullptr);
+    DOCTEST_CHECK_EQ(frame.pixels->size(), 8u);
+    DOCTEST_CHECK_EQ((*frame.pixels)[0], 1);
+    DOCTEST_CHECK_EQ((*frame.pixels)[1], 2);
+    DOCTEST_CHECK_EQ((*frame.pixels)[2], 3);
+    DOCTEST_CHECK_EQ((*frame.pixels)[3], 255);
+    DOCTEST_CHECK_EQ((*frame.pixels)[4], 4);
+    DOCTEST_CHECK_EQ((*frame.pixels)[5], 5);
+    DOCTEST_CHECK_EQ((*frame.pixels)[6], 6);
+    DOCTEST_CHECK_EQ((*frame.pixels)[7], 255);
+
+    // raw RGBA 1x2 直通（含 alpha）
+    DOCTEST_REQUIRE(rawImageToFrame({10, 20, 30, 40, 50, 60, 70, 80}, 1, 2, frame));
+    DOCTEST_CHECK_EQ(frame.width, 1u);
+    DOCTEST_CHECK_EQ(frame.height, 2u);
+    DOCTEST_CHECK_EQ(frame.stride, 4u);
+    DOCTEST_REQUIRE(frame.pixels != nullptr);
+    DOCTEST_CHECK_EQ(frame.pixels->size(), 8u);
+    DOCTEST_CHECK_EQ((*frame.pixels)[3], 40);
+    DOCTEST_CHECK_EQ((*frame.pixels)[4], 50);
+    DOCTEST_CHECK_EQ((*frame.pixels)[7], 80);
+
+    // 长度对不上（既非 w*h*3 也非 w*h*4）/ 尺寸非法 → false
+    DOCTEST_CHECK_FALSE(rawImageToFrame({1, 2, 3, 4}, 2, 2, frame));
+    DOCTEST_CHECK_FALSE(rawImageToFrame({1, 2, 3}, 0, 1, frame));
+    DOCTEST_CHECK_FALSE(rawImageToFrame({1, 2, 3}, -1, 1, frame));
+    DOCTEST_CHECK_FALSE(rawImageToFrame({}, 1, 1, frame));
     return true;
 })
