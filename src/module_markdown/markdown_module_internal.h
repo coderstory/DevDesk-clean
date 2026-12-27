@@ -92,13 +92,20 @@ constexpr float kTreeArrowFontSize = 12.0f;
 constexpr float kTreeFontSize = 14.0f;
 
 // UAT3 D-R3-3（目录树折叠重做）：面板宽动画与收起形态常量。
-constexpr float kTreePanelWidth = 224.0f;         // 展开宽（S4.4 规格 224，收窄最小 200）
+// need#22：展开宽改可拖拽（min/max 钳制，持久化见 md_view_state.h 的
+// kTreePanelWidth*），本常量 = 默认宽（S4.4 规格 224，收窄最小 200）。
+constexpr float kTreePanelWidth = static_cast<float>(kTreePanelWidthDefault);
+constexpr float kTreePanelMinW = static_cast<float>(kTreePanelWidthMin);
+constexpr float kTreePanelMaxW = static_cast<float>(kTreePanelWidthMax);
 // bug548：0.18→0.5。动画每帧都改编辑列宽 → 输入框排版缓存（按宽度精确键）
 // 整篇 miss、逐帧全文重排，帧数直接等于卡顿总时长；减半系数把全程 28 帧压到
 // 8 帧（≈130ms@60fps），每帧仍严格单调收敛（md_tree_panel_anim_frame_pump 锁）。
 constexpr float kTreePanelAnimK = 0.5f;           // 每帧向目标靠拢的固定 lerp 系数
 constexpr float kTreePanelSnapEps = 1.0f;         // 距目标 <1px 视为收敛，直接钉住
-constexpr float kTreePanelContentMinW = 220.0f;   // 内容回画门槛（动画中只画面板壳）
+// 内容回画门槛 = 最小可拖宽（动画途中低于它只画面板壳；拖到最小宽内容仍画）。
+constexpr float kTreePanelContentMinW = kTreePanelMinW;
+// need#22 分隔条拖拽热区宽（居中于树与正文的 gap；透明命中，hover 淡高亮）。
+constexpr float kTreeSplitterW = 10.0f;
 // UAT6 MDA（方案 A 边界把手）：一颗把手管两端——树展开时把手位于树右缘垂直居中，
 // 树收起后同颗把手出现在编辑区左缘同一垂直位置；绿底白箭头，箭头方向随两态翻转。
 // 取代旧 drawTreeExpandFab 浮钮 + md.tree.collapse 面板头折叠钮。
@@ -596,6 +603,17 @@ private:
                         float sideW,
                         float gap,
                         const core::theme::Tokens& t) ;
+
+    // need#22：树与正文之间 gap 的竖直分隔条——拖拽调展开树宽（钳
+    // [kTreePanelMinW, kTreePanelMaxW]，onDrag 跟手、起拖按 onPress 锚定宽），
+    // 松手落盘视图状态。展开态才渲染（折叠态无树宽可拖）。
+    void drawTreeSplitter(eui::Ui& ui,
+                          float pad,
+                          float bodyH,
+                          float sideW,
+                          float gap,
+                          float scale,
+                          const core::theme::Tokens& t) ;
 
     // 方案 A 笔记标签条：已打开的笔记以 tab 行展示在头部与编辑器之间。
     // 每 tab = 笔记名 + 关闭钮；激活 tab = 常规 tab（底部 2px 指示条 + accentText 600 字重，底板与未选一致）。
@@ -1447,9 +1465,13 @@ private:
     // 目录树面板折叠态（UAT3 D-R3-3）：true = 完全收起（宽 0，编辑区左上角浮展开钮）。
     // 纯 UI 态（先例 ViewMode/selectedDir），跨会话经 md_view_state 持久化（仍存 bool）。
     bool treePanelCollapsed_ = false;
-    // 面板当前宽（D-R3-3 c 动画值）：每帧向目标（0 / kTreePanelWidth）lerp，收敛即钉住；
-    // 持久化只存 treePanelCollapsed_，本值启动时按折叠态直接落位（loadViewState）。
+    // 面板当前宽（D-R3-3 c 动画值）：每帧向目标（0 / treePanelExpandedWidth_）lerp，
+    // 收敛即钉住。
     float treePanelWidth_ = kTreePanelWidth;
+    // need#22：用户拖拽设定的展开宽（持久化 treePanelWidth；折叠时动画目标仍是 0）。
+    float treePanelExpandedWidth_ = kTreePanelWidth;
+    // 分隔条按下时锚定的展开宽（DragEvent::totalX 是按下起累计位移，基准取按下值）。
+    float treeDragStartW_ = kTreePanelWidth;
     bool outlineOpen_ = false;                        // 大纲浮动面板开关
     int64_t lastKnownMtime_ = 0;                      // 当前笔记已知磁盘 mtime（-1=已删除）
     bool conflictOpen_ = false;                       // 外部修改冲突 toast（action 二选一）

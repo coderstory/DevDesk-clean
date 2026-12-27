@@ -2,6 +2,7 @@
 // 「markdown」一行；单写者（markdown 模块页）且整存整取，故不按顶层键拆行。
 #include "module_markdown/md_view_state.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "core/app_config.h"
@@ -17,6 +18,7 @@ constexpr const char* kKeyMode = "mode";
 constexpr const char* kKeyCollapsedDirs = "collapsedDirs";
 constexpr const char* kKeySelectedDir = "selectedDir";
 constexpr const char* kKeyTreePanelCollapsed = "treePanelCollapsed";
+constexpr const char* kKeyTreePanelWidth = "treePanelWidth";
 constexpr const char* kKeyPreviewHintDone = "previewHintDone";
 constexpr int kMaxMode = 3;  // ViewMode::Live（0=Edit 1=Split 2=Preview 3=Live）
 
@@ -45,6 +47,8 @@ MarkdownViewState MarkdownViewStateStore::sanitized(
     }
     // bool 无非法域（UAT2 F批面板折叠态），原样透传；缺键走默认 false
     out.treePanelCollapsed = st.treePanelCollapsed;
+    out.treePanelWidth =
+        std::clamp(st.treePanelWidth, kTreePanelWidthMin, kTreePanelWidthMax);
     // 已读位：逐项拒 ".."（与 lastPath/collapsedDirs 同规则）
     for (const auto& p : st.previewHintDone) {
         if (!p.empty() && !hasTraversal(p)) out.previewHintDone.push_back(p);
@@ -100,6 +104,9 @@ core::Result<MarkdownViewState> MarkdownViewStateStore::loadChecked() const {
     if (auto v = platform::json::getIfBool(obj, kKeyTreePanelCollapsed)) {
         st.treePanelCollapsed = *v;
     }
+    if (auto v = platform::json::getIfInt(obj, kKeyTreePanelWidth)) {
+        st.treePanelWidth = static_cast<int>(*v);
+    }
     if (obj.has(kKeyPreviewHintDone) && obj.get(kKeyPreviewHintDone).isArray()) {
         platform::json::JsonValue arr = obj.get(kKeyPreviewHintDone);
         for (int i = 0; i < arr.size(); ++i) {
@@ -136,6 +143,7 @@ core::Result<void> MarkdownViewStateStore::save(
     obj.set(kKeySelectedDir, platform::json::makeString(st.selectedDir));
     obj.set(kKeyTreePanelCollapsed,
             platform::json::makeBool(st.treePanelCollapsed));
+    obj.set(kKeyTreePanelWidth, platform::json::makeInt(st.treePanelWidth));
     obj.set(kKeyPreviewHintDone,
             platform::json::makeStringArray(st.previewHintDone));
 

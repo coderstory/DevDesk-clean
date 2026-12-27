@@ -1327,6 +1327,122 @@ REGISTER_TEST(md_tree_panel_collapse,
     return true;
 })
 
+// need#22：目录树左右拉伸——树与正文 gap 中的分隔条拖拽调展开宽，
+// 钳制 [200, 420]、编辑列/树内容随宽自适应、松手落盘、折叠/展开与重启保持自定宽。
+REGISTER_TEST(md_tree_panel_drag_resize,
+              "markdown_module: need22 目录树分隔条拖拽调宽 + 钳制 [200,420] + 布局自适应 + 持久化（headless）", {
+    test_support::MdHeadlessEnv env(kDirPrefix, "treedrag", kDbName);
+    DOCTEST_REQUIRE(env.db != nullptr);
+    DOCTEST_REQUIRE(writeTextFile(env.dir / "a.md", "# A\n"));
+
+    auto mod = test_support::startModule(create_markdown_module);
+
+    eui::Screen screen = test_support::screen1600();
+    eui::Ui ui;
+    int n = 0;
+    auto frame = [&]() {
+        ui.begin("treedrag" + std::to_string(n++));
+        mod->compose(ui, screen);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+    auto treeW = [&]() { return ui.find("md.tree")->frame.width; };
+    const float pad = ui_kit::density::pageInsetV();
+    const float gap = 16.0f;
+    const float contentW = screen.width - pad * 2.0f;
+
+    frame();
+    DOCTEST_CHECK_EQ(treeW(), 224.0f);
+    DOCTEST_REQUIRE_FIND(splitter, ui.find("md.tree.splitter"));
+    DOCTEST_REQUIRE(splitter->onPress != nullptr);
+    DOCTEST_REQUIRE(splitter->onDrag != nullptr);
+    DOCTEST_REQUIRE(splitter->onRelease != nullptr);
+    // 分隔条居中于树右缘与正文之间的 gap，热区 10 宽
+    DOCTEST_CHECK_EQ(splitter->frame.x, pad + 224.0f + gap * 0.5f - 5.0f);
+    DOCTEST_CHECK_EQ(splitter->frame.width, 10.0f);
+
+    eui::Rect bounds{0.0, 0.0, 100.0, 100.0};
+    eui::PointerEvent down;
+    down.action = eui::PointerAction::Press;
+    eui::PointerEvent up;
+    up.action = eui::PointerAction::Release;
+
+    // 第一轮：按下锚定 224，右拖 +100 → 324 跟手（下一帧即 324，无 lerp 滞后）
+    splitter->onPress(down, bounds);
+    core::dsl::DragEvent d1;
+    d1.totalX = 100.0 * screen.scale;
+    splitter->onDrag(d1);
+    frame();
+    DOCTEST_CHECK_EQ(treeW(), 324.0f);
+    DOCTEST_CHECK_EQ(ui.find("md.tree.bg")->frame.width, 324.0f);
+    // 树内容自适应：搜索框宽 = sideW - 96
+    DOCTEST_REQUIRE_FIND(search, ui.find("md.search"));
+    DOCTEST_CHECK_EQ(search->frame.width, 324.0f - 96.0f);
+    // 编辑列自适应：x = pad + sideW + gap，宽 = contentW - sideW - gap
+    DOCTEST_REQUIRE_FIND(ed, ui.find("md.editor"));
+    DOCTEST_CHECK_EQ(ed->frame.x, pad + 324.0f + gap);
+    DOCTEST_CHECK_EQ(ed->frame.width, contentW - 324.0f - gap);
+
+    // 松手落盘 treePanelWidth = 324
+    DOCTEST_REQUIRE_FIND(splitter2, ui.find("md.tree.splitter"));
+    DOCTEST_REQUIRE(splitter2->onRelease != nullptr);
+    splitter2->onRelease(up, bounds);
+    DOCTEST_CHECK_EQ(
+        module::markdown::MarkdownViewStateStore(&env.db->db()).load().treePanelWidth,
+        324);
+
+    // 第二轮：拖到极大 → 钳制 max 420，布局随 420 自适应
+    DOCTEST_REQUIRE_FIND(splitter3, ui.find("md.tree.splitter"));
+    DOCTEST_REQUIRE(splitter3->onPress != nullptr);
+    splitter3->onPress(down, bounds);
+    core::dsl::DragEvent d2;
+    d2.totalX = 2000.0 * screen.scale;
+    splitter3->onDrag(d2);
+    frame();
+    DOCTEST_CHECK_EQ(treeW(), 420.0f);
+    DOCTEST_CHECK_EQ(ui.find("md.editor")->frame.x, pad + 420.0f + gap);
+    DOCTEST_CHECK_EQ(ui.find("md.editor")->frame.width, contentW - 420.0f - gap);
+
+    // 第三轮：拖到极小 → 钳制 min 200；最小宽内容仍画（回画门槛 = min）
+    DOCTEST_REQUIRE_FIND(splitter4, ui.find("md.tree.splitter"));
+    DOCTEST_REQUIRE(splitter4->onPress != nullptr);
+    splitter4->onPress(down, bounds);
+    core::dsl::DragEvent d3;
+    d3.totalX = -2000.0 * screen.scale;
+    splitter4->onDrag(d3);
+    frame();
+    DOCTEST_CHECK_EQ(treeW(), 200.0f);
+    DOCTEST_REQUIRE_FIND(searchMin, ui.find("md.search"));
+    DOCTEST_CHECK_EQ(searchMin->frame.width, 200.0f - 96.0f);
+    DOCTEST_CHECK_EQ(ui.find("md.editor")->frame.x, pad + 200.0f + gap);
+    DOCTEST_CHECK_EQ(ui.find("md.editor")->frame.width, contentW - 200.0f - gap);
+
+    // 折叠态不渲染分隔条；展开回来恢复自定义宽 200
+    DOCTEST_REQUIRE_FIND(handle, ui.find("md.tree.handle.bg"));
+    DOCTEST_REQUIRE(handle->onClick != nullptr);
+    handle->onClick();
+    for (int i = 0; i < 40; ++i) frame();
+    DOCTEST_CHECK_EQ(treeW(), 0.0f);
+    DOCTEST_CHECK(ui.find("md.tree.splitter") == nullptr);
+    DOCTEST_REQUIRE_FIND(handle2, ui.find("md.tree.handle.bg"));
+    handle2->onClick();
+    for (int i = 0; i < 40; ++i) frame();
+    DOCTEST_CHECK_EQ(treeW(), 200.0f);
+    DOCTEST_CHECK(ui.find("md.tree.splitter") != nullptr);
+
+    // 重启恢复：新模块 onStart 读回展开宽 200
+    mod->onStop();
+    auto mod2 = test_support::startModule(create_markdown_module);
+    eui::Ui ui2;
+    ui2.begin("treedrag_restart");
+    mod2->compose(ui2, screen);
+    ui2.end();
+    ui2.layout(screen.width, screen.height);
+    DOCTEST_CHECK_EQ(ui2.find("md.tree")->frame.width, 200.0f);
+    mod2->onStop();
+    return true;
+})
+
 // 2b2''''''' UAT6 MDA 方案 A：边界把手与编辑区零重叠回归锁（方案 A 把手在
 // 编辑左缘/树右缘之间 lerp，不与编辑器输入框重叠）。
 // 两态断言：边界把手始终在场；展开态在树右缘、收起态在编辑左缘（pad+gap）。
@@ -4694,6 +4810,8 @@ REGISTER_TEST(md_view_state_mode_live,
         DOCTEST_CHECK_EQ(loaded.lastPath, std::string("old.md"));
         // F批：旧格式无 treePanelCollapsed 键 → 默认展开，免迁移
         DOCTEST_CHECK_EQ(loaded.treePanelCollapsed, false);
+        // need#22：旧格式无 treePanelWidth 键 → 默认 224
+        DOCTEST_CHECK_EQ(loaded.treePanelWidth, 224);
     }
 
     // mode=3（Live）在合法域内：净化保留 + 存读往返
@@ -4725,6 +4843,18 @@ REGISTER_TEST(md_view_state_mode_live,
     MarkdownViewState neg;
     neg.mode = -1;
     DOCTEST_CHECK_EQ(MarkdownViewStateStore::sanitized(neg).mode, 0);
+
+    // need#22：树宽钳 [200, 420]——越界钳制 + 合法值存读往返
+    MarkdownViewState narrow;
+    narrow.treePanelWidth = 10;
+    DOCTEST_CHECK_EQ(MarkdownViewStateStore::sanitized(narrow).treePanelWidth, 200);
+    MarkdownViewState wide;
+    wide.treePanelWidth = 9999;
+    DOCTEST_CHECK_EQ(MarkdownViewStateStore::sanitized(wide).treePanelWidth, 420);
+    MarkdownViewState custom;
+    custom.treePanelWidth = 300;
+    DOCTEST_CHECK(MarkdownViewStateStore(&db).save(custom).isOk());
+    DOCTEST_CHECK_EQ(MarkdownViewStateStore(&db).load().treePanelWidth, 300);
     return true;
 })
 

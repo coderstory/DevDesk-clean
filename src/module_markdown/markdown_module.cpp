@@ -256,10 +256,10 @@ void MarkdownModule::compose(eui::Ui& ui, const eui::Screen& screen)  {
     const float pad = ui_kit::density::pageInsetV();
     const float contentW = screen.width - pad * 2.0f;   // 宽 = 窗口宽 − 双侧内边距
     const float contentH = screen.height - pad;   // 高 = 窗口高 − 底内边距（顶距 0=标题顶格，底距 32）
-    // UAT3 D-R3-3 c：面板宽每帧向目标 lerp（固定系数），距目标 <1px 即钉住；
-    // treePanelCollapsed_（bool）仍为唯一持久化口径，本值启动时按折叠态直接落位。
+    // UAT3 D-R3-3 c + need#22：面板宽每帧向目标 lerp（固定系数），距目标 <1px 即钉住；
+    // 展开目标 = 用户拖拽设定的展开宽（持久化 treePanelWidth），折叠目标恒 0。
     // sideW 取连续值 → midW/列宽随动画平滑过渡，窄窗下不再二值跳变。
-    const float treeTargetW = treePanelCollapsed_ ? 0.0f : kTreePanelWidth;
+    const float treeTargetW = treePanelCollapsed_ ? 0.0f : treePanelExpandedWidth_;
     treePanelWidth_ += (treeTargetW - treePanelWidth_) * kTreePanelAnimK;
     if (std::fabs(treeTargetW - treePanelWidth_) < kTreePanelSnapEps) {
         treePanelWidth_ = treeTargetW;
@@ -295,6 +295,8 @@ void MarkdownModule::compose(eui::Ui& ui, const eui::Screen& screen)  {
 
     // 方案 A 边界把手：一颗把手管两端，取代旧 drawTreeExpandFab + md.tree.collapse
     drawTreeHandle(ui, pad, bodyH, sideW, gap, t);
+    // need#22：树右缘 gap 中竖分隔条，拖拽调树宽（展开态才渲染）
+    drawTreeSplitter(ui, pad, bodyH, sideW, gap, screen.scale, t);
 
     // 帮助钮 tooltip 绑定（claude.title.help 同款现成 hint 机制）：hover 弹回
     // 快捷键说明（文案源 = onKeyEvent 的快捷键注释口径，防「问号钮看着可点

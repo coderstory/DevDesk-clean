@@ -10,11 +10,17 @@
 
 namespace module::markdown {
 
+// 展开态目录树宽（need#22 拖拽拉伸）：用户设定值，持久化 int 像素；
+// 缺键 = 默认 224（= kTreePanelWidth），越界钳制到 min/max。
+inline constexpr int kTreePanelWidthMin = 200;
+inline constexpr int kTreePanelWidthMax = 420;
+inline constexpr int kTreePanelWidthDefault = 224;
+
 // 本机表里的模块名（测试拼写与实现同源）
 inline constexpr const char* kMarkdownViewStateModule = "markdown";
 
-// 用户重启后恢复的五项：选中笔记 / 四态视图 / 收起的目录 / 目录树选中目录 /
-// 面板折叠态（UAT2 F批）。
+// 用户重启后恢复的各项：选中笔记 / 四态视图 / 收起的目录 / 目录树选中目录 /
+// 面板折叠态（UAT2 F批）/ 展开态树宽（need#22）。
 struct MarkdownViewState {
     std::string lastPath;                    // 打开的笔记（POSIX 相对路径，空 = 无）
     // ViewMode：0=Edit 1=Split 2=Preview 3=Live（越界 → 0；Live 为追加，免迁移）。
@@ -26,6 +32,9 @@ struct MarkdownViewState {
     // 目录树面板是否折叠（true = 16px 细边）。bool 无非法域，sanitized() 原样
     // 透传；旧格式缺该键 = 默认展开（false），免迁移。
     bool treePanelCollapsed = false;
+    // 展开态目录树宽（逻辑 px，拖拽分隔条设定；sanitized 钳 [200, 420]）。
+    // 折叠态不参与（折叠树宽恒 0），展开/收起动画目标取本值。
+    int treePanelWidth = kTreePanelWidthDefault;
     // 树行双击=预览态的一次性提示已读位（need#560 Q-10a）：已提示过的笔记路径。
     // 无非法域（POSIX 相对路径，sanitized 拒 ".."），旧格式缺键 = 空，免迁移。
     std::vector<std::string> previewHintDone;

@@ -7,6 +7,7 @@
 #include "markdown_module_internal.h"
 
 #include <algorithm>
+#include <cmath>   // std::lround（树宽落盘取整）
 #include <iterator>  // std::distance（closeTab 激活右移；check-std-includes）
 #include <utility>  // std::move / std::pair（check-std-includes：不靠传递包含）
 
@@ -44,18 +45,20 @@ void MarkdownModule::drawTreeHandle(eui::Ui& ui,
                     float sideW,
                     float gap,
                     const core::theme::Tokens& t) {
-    // 把手在两端之间 lerp：sideW=224 时右贴树右缘（pad+224-handleW），
+    // 把手在两端之间 lerp：sideW=展开宽时右贴树右缘（pad+宽-handleW），
     // sideW=0 时左贴编辑列左缘（pad+gap）；动画途中平滑过渡，无跳变。
-    const float lerpT = sideW / kTreePanelWidth;
+    // need#22：展开宽可被分隔条拖拽改变，基准取 treePanelExpandedWidth_。
+    const float baseW =
+        treePanelExpandedWidth_ > 0.0f ? treePanelExpandedWidth_ : kTreePanelWidth;
+    const float lerpT = std::clamp(sideW / baseW, 0.0f, 1.0f);
     const float handleX =
-        (pad + gap) +
-        (kTreePanelWidth - kTreeHandleW - gap) * lerpT;
+        (pad + gap) + (baseW - kTreeHandleW - gap) * lerpT;
     const float handleY = pad + ui_kit::density::headerH() + t.sizes.spacingLarge +
                           bodyH * 0.5f - kTreeHandleH * 0.5f;
     // 箭头方向在中点两侧各持一态，但点击只调 toggleTreePanel → 目标态反向；
-    // 不依赖箭头方向判当前态。折半为分界：>120px 显示左箭头（收起语义），
-    // <=120px 显示右箭头（展开语义），动画全程方向逐步翻转无突然跳动。
-    const bool expanded = sideW > kTreePanelWidth * 0.5f;
+    // 不依赖箭头方向判当前态。折半为分界：>半宽显示左箭头（收起语义），
+    // <=半宽显示右箭头（展开语义），动画全程方向逐步翻转无突然跳动。
+    const bool expanded = sideW > baseW * 0.5f;
     ui.stack("md.tree.handle")
         .position(handleX, handleY)
         .size(kTreeHandleW, kTreeHandleH)
@@ -91,6 +94,45 @@ void MarkdownModule::drawTreeHandle(eui::Ui& ui,
                 .verticalAlign(eui::VerticalAlign::Center)
                 .color(t.colors.onPrimary)
                 .build();
+        })
+        .build();
+}
+
+void MarkdownModule::drawTreeSplitter(eui::Ui& ui,
+                    float pad,
+                    float bodyH,
+                    float sideW,
+                    float gap,
+                    float scale,
+                    const core::theme::Tokens& t) {
+    // 折叠态 / 展开起步未离 0 前不建元素（无树宽可调；折叠动画中随树宽缩没）。
+    if (treePanelCollapsed_ || sideW <= kTreePanelSnapEps) return;
+    // 热区居中于树列与正文列之间的 gap（不遮树内容也不压编辑列）。
+    const float x = pad + sideW + gap * 0.5f - kTreeSplitterW * 0.5f;
+    const float y = ui_kit::density::headerH() + 8.0f;  // 页头下缘 = 正文顶（同 tab 带 y）
+    const float dragScale = scale > 0.0f ? scale : 1.0f;  // DragEvent 位移是物理 px
+    ui.rect("md.tree.splitter")
+        .position(x, y)
+        .size(kTreeSplitterW, bodyH)
+        // 低于边界把手 30（把手右缘与热区不相交），高于页内控件档（dropdown 20）。
+        .zIndex(29)
+        .color(eui::Color{0.0f, 0.0f, 0.0f, 0.0f})
+        // hover 时透出淡品牌色条，提示这里可拖。
+        .hoverColor(eui::Color{t.colors.primary.r, t.colors.primary.g,
+                               t.colors.primary.b, 0.18f})
+        .cursor(eui::CursorShape::Hand)
+        .onPress([this](const eui::PointerEvent&, const eui::Rect&) {
+            treeDragStartW_ = treePanelExpandedWidth_;
+        })
+        .onDrag([this, dragScale](const core::dsl::DragEvent& e) {
+            const float dx = static_cast<float>(e.totalX) / dragScale;
+            const float w =
+                std::clamp(treeDragStartW_ + dx, kTreePanelMinW, kTreePanelMaxW);
+            treePanelExpandedWidth_ = w;
+            treePanelWidth_ = w;  // 拖拽跟手：直接落位，不走折叠/展开 lerp
+        })
+        .onRelease([this](const eui::PointerEvent&, const eui::Rect&) {
+            saveViewState();
         })
         .build();
 }
@@ -1041,8 +1083,10 @@ void MarkdownModule::loadViewState() {
     collapsedDirs_.insert(st.collapsedDirs.begin(), st.collapsedDirs.end());
     ++treeRowsCollapsedRev_;  // 折叠集合变动 → 行模型缓存失效
     treePanelCollapsed_ = st.treePanelCollapsed;  // UAT2 F批：面板折叠态恢复
+    // need#22：恢复用户拖拽设定的展开宽（sanitized 已钳制；默认 224）。
+    treePanelExpandedWidth_ = static_cast<float>(st.treePanelWidth);
     // D-R3-3 c：启动即按折叠态把动画宽直接钉到目标（无起播动画，首帧即收敛）
-    treePanelWidth_ = treePanelCollapsed_ ? 0.0f : kTreePanelWidth;
+    treePanelWidth_ = treePanelCollapsed_ ? 0.0f : treePanelExpandedWidth_;
     // 目录已被外部删除时不在此校验，由 newItemParentDir 兜底
     selectedDir_ = st.selectedDir;
     newItemTargetDir_ = selectedDir_;  // 启动时与选中态同步，后续由 openNote / selectDir 分别更新
@@ -1068,6 +1112,7 @@ void MarkdownModule::saveViewState() const {
     st.collapsedDirs.assign(collapsedDirs_.begin(), collapsedDirs_.end());
     st.selectedDir = selectedDir_;
     st.treePanelCollapsed = treePanelCollapsed_;
+    st.treePanelWidth = static_cast<int>(std::lround(treePanelExpandedWidth_));
     st.previewHintDone = previewHintShownFor_.empty()
                              ? std::vector<std::string>{}
                              : std::vector<std::string>{previewHintShownFor_};
