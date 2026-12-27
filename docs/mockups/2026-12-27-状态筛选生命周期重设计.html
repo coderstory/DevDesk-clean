@@ -1,0 +1,655 @@
+<!doctype html>
+<!-- demo 仅视觉校准，不是实现蓝图。参数来源：docs/design/2026-12-27-状态筛选生命周期重设计.md；单文件自包含、无外部依赖、双击可开。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>池台账 · 状态筛选生命周期重设计 demo</title>
+<style>
+  :root {
+    --background: #F5FAF7;
+    --surface: #FFFFFF;
+    --surface-elevated: #FFFFFF;
+    --hover: #EEF6F1;
+    --active: #E2F0E8;
+    --primary: #07C160;
+    --primary-text: #157A4E;
+    --primary-soft: #E8F8EE;
+    --text-primary: #1F2937;
+    --text-secondary: #4B5563;
+    --text-tertiary: #6B6D80;
+    --border: #E5E7EB;
+    --border-muted: #F3F4F6;
+    --error: #EF4444;
+    --error-text: #B91C1C;
+    --warning: #F59E0B;
+    --warning-text: #B45309;
+    --info: #3B82F6;
+    --purple: #71639B;
+    --pink: #C05E86;
+    --sidebar-bg: #EBF6EF;
+    --shadow-pop: 0 4px 12px rgba(0, 0, 0, .08);
+    --font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { background: #E9EEEC; font-family: var(--font); color: var(--text-primary); padding: 20px; }
+  .demo-note { font-size: 12px; color: var(--text-tertiary); margin: 0 0 8px; line-height: 18px; }
+  .demo-note b { color: var(--text-secondary); font-weight: 500; }
+  #win-size { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+
+  /* 可拖拽的应用窗口壳：1000–1440（拖右下角） */
+  .app {
+    position: relative; width: 1280px; min-width: 1000px; max-width: 1440px;
+    height: 620px; resize: horizontal; overflow: hidden;
+    display: flex; background: var(--background); border: 1px solid #C9D2CD;
+    border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .10);
+  }
+  .resize-hint {
+    position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; pointer-events: none;
+    background: linear-gradient(135deg, transparent 50%, #B8C3BE 50%, #B8C3BE 60%, transparent 60%, transparent 70%, #B8C3BE 70%, #B8C3BE 80%, transparent 80%);
+  }
+  .sidebar { width: 200px; flex: 0 0 200px; background: var(--sidebar-bg); border-right: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
+  .side-item { height: 36px; padding: 0 16px; display: flex; align-items: center; color: var(--text-secondary); gap: 10px; }
+  .side-item.sel { color: var(--text-primary); font-weight: 600; background: #DDEBE2; box-shadow: inset 2px 0 0 var(--primary); }
+  .main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* A 项目栏 40 */
+  .bar-a { height: 40px; flex: 0 0 40px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 16px; gap: 12px; font-size: 12px; }
+  .bar-a .proj { font-weight: 600; font-size: 13px; }
+  .bar-a .path { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill-btn { height: 24px; padding: 0 10px; border-radius: 6px; background: var(--hover); color: var(--text-primary); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+  .pill-btn.primary { background: var(--primary); color: #06251A; font-weight: 600; margin-left: 8px; }
+
+  /* B 视图与检索 40 */
+  .bar-b { height: 40px; flex: 0 0 40px; background: var(--background); display: flex; align-items: center; padding: 0 16px; gap: 8px; }
+  .tabs { display: flex; gap: 4px; }
+  .tab { height: 32px; padding: 0 12px; display: inline-flex; align-items: center; font-size: 14px; font-weight: 500; color: var(--text-secondary); border-radius: 0; border-bottom: 2px solid transparent; }
+  .tab.sel { color: var(--text-primary); border-bottom-color: var(--primary); }
+  .search { margin-left: auto; position: relative; width: clamp(200px, 24%, 320px); height: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; display: flex; align-items: center; padding: 0 8px; gap: 6px; }
+  .search input { border: 0; outline: 0; font: inherit; font-size: 12px; flex: 1; min-width: 0; background: transparent; color: var(--text-primary); }
+  .search input::placeholder { color: var(--text-tertiary); }
+
+  /* C 筛选栏 40 */
+  .bar-c { height: 40px; flex: 0 0 40px; background: var(--background); border-bottom: 1px solid var(--border-muted); display: flex; align-items: center; padding: 0 16px; gap: 8px; }
+  .ctl {
+    height: 28px; border: 1px solid var(--border); background: var(--surface); border-radius: 6px;
+    display: inline-flex; align-items: center; padding: 0 8px 0 8px; gap: 0; font-size: 12px; line-height: 18px;
+    color: var(--text-secondary); cursor: pointer; user-select: none; white-space: nowrap; position: relative;
+    transition: background-color 100ms ease-out, border-color 100ms ease-out, color 100ms ease-out, transform 160ms cubic-bezier(.34,1.56,.64,1);
+    outline: none;
+  }
+  .ctl:hover { background: var(--hover); }
+  .ctl:active { transform: scale(.97); transition-duration: 90ms; background: var(--active); }
+  .ctl:focus-visible { box-shadow: 0 0 0 2px var(--primary); }
+  .ctl .pre { font-size: 11px; font-weight: 400; line-height: 16px; color: var(--text-tertiary); flex: none; }
+  .ctl .sep { width: 1px; height: 14px; background: var(--border-muted); margin: 0 6px 0 4px; flex: none; }
+  .ctl .val { font-size: 12px; font-weight: 500; line-height: 18px; overflow: hidden; text-overflow: ellipsis; }
+  .ctl .chev { width: 10px; height: 10px; color: var(--text-tertiary); flex: none; margin-left: auto; padding-left: 6px; transition: transform 150ms ease-out; }
+  .ctl.open .chev { transform: rotate(180deg); }
+  .ctl.pool { width: 120px; }
+  .ctl.status { width: 136px; border-radius: 999px; }
+  .ctl.iter { width: var(--iter-w, 260px); }
+  .ctl.priority { width: 96px; }
+  .ctl .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; margin: 0 6px 0 6px; }
+  .ctl .dot.hollow { border: 1.5px solid var(--text-tertiary); background: transparent; }
+  .ctl .ico { width: 12px; height: 12px; flex: none; margin: 0 5px 0 6px; }
+  .ctl .ico.blank { margin: 0 5px 0 6px; }
+  .ctl.pool.active-filter { border-color: var(--primary); }
+  .ctl.pool.active-filter .val, .ctl.iter.active-filter .val, .ctl.priority.active-filter .val { color: var(--text-primary); }
+  .ctl.iter.active-filter, .ctl.priority.active-filter { border-color: var(--primary); }
+  .ctl.pool .val { color: var(--text-secondary); }
+  .ctl.pool.active-filter .val { color: var(--text-primary); }
+
+  /* 状态胶囊四组配色 */
+  .ctl.status.open { background: var(--primary-soft); border-color: var(--primary); }
+  .ctl.status.open .val { color: var(--primary-text); font-weight: 600; }
+  .ctl.status.open .ico { color: var(--primary); }
+  .ctl.status.open:hover { border-color: var(--primary); background: var(--primary-soft); }
+  .ctl.status.deferred { background: rgba(192, 94, 134, .12); border-color: var(--pink); }
+  .ctl.status.deferred .val { color: var(--text-primary); font-weight: 600; }
+  .ctl.status.deferred .ico { color: var(--pink); }
+  .ctl.status.deferred:hover { background: rgba(192, 94, 134, .18); border-color: var(--pink); }
+  .ctl.status.closed { background: var(--hover); border-color: var(--border); }
+  .ctl.status.closed .val { color: var(--text-tertiary); font-weight: 600; }
+  .ctl.status.closed .ico { color: var(--text-tertiary); }
+  .ctl.status.closed:hover { background: var(--hover); border-color: var(--text-tertiary); }
+  .ctl.status.all { background: var(--surface); border-color: var(--border); }
+  .ctl.status.all .val { color: var(--text-secondary); }
+  .ctl.status.all:hover { background: var(--hover); }
+
+  .owner-input {
+    height: 28px; width: var(--owner-w, 120px); flex: 0 0 auto; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--surface); padding: 0 8px; font: inherit; font-size: 12px; color: var(--text-primary); outline: none;
+  }
+  .owner-input:focus { box-shadow: 0 0 0 2px var(--primary); }
+  .owner-input::placeholder { color: var(--text-tertiary); }
+
+  /* 弹层（挂在 .bar-c 下方，position 相对 .main） */
+  .menu {
+    position: absolute; z-index: 60; background: var(--surface-elevated); border: 1px solid var(--border);
+    border-radius: 6px; box-shadow: var(--shadow-pop); padding: 4px 0;
+    animation: menuIn 140ms cubic-bezier(.22,1,.36,1);
+  }
+  .menu.closing { animation: menuOut 90ms ease-in forwards; }
+  @keyframes menuIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes menuOut { to { opacity: 0; transform: translateY(-2px); } }
+  .menu-item { position: relative; display: flex; align-items: center; cursor: pointer; }
+  .menu-item.pool-item { height: 32px; padding: 0 12px; gap: 8px; font-size: 12px; color: var(--text-primary); }
+  .menu-item.pool-item:hover, .menu-item.hot { background: var(--hover); }
+  .menu-item.pool-item.selected { background: var(--active); }
+  .menu-item.pool-item.selected::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 2px; background: var(--primary); border-radius: 1px; }
+  .menu-item.pool-item .name { flex: 1; }
+  .menu-item.pool-item.selected .name { font-weight: 600; }
+  .menu-item.pool-item .tick { width: 12px; height: 12px; color: var(--primary); flex: none; }
+  .menu-item.status-item { min-height: 52px; padding: 8px 12px; flex-direction: column; align-items: stretch; justify-content: center; }
+  .menu-item.status-item:hover, .menu-item.status-item.hot { background: var(--hover); }
+  .menu-item.status-item.selected { background: var(--active); }
+  .menu-item.status-item.selected::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--g, var(--primary)); }
+  .status-item .row1 { height: 20px; display: flex; align-items: center; gap: 6px; }
+  .status-item .row1 .ico { width: 12px; height: 12px; flex: none; color: var(--g, var(--text-tertiary)); }
+  .status-item .row1 .ico.blank { width: 12px; height: 12px; flex: none; }
+  .status-item .row1 .name { font-size: 13px; font-weight: 600; color: var(--text-primary); flex: 1; }
+  .status-item .row1 .tick { width: 12px; height: 12px; color: var(--g, var(--text-secondary)); flex: none; }
+  .status-item .row2 { height: 16px; line-height: 16px; margin-left: 18px; font-size: 11px; color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .menu-divider { height: 1px; background: var(--border-muted); margin: 4px 12px; }
+
+  /* 主体 L/R */
+  .body { flex: 1 1 auto; display: flex; min-height: 0; }
+  .list-col { flex: 0 0 360px; width: 360px; background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .list-head { height: 28px; flex: 0 0 28px; display: flex; align-items: center; padding: 0 12px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--border-muted); gap: 8px; }
+  .list-head .sort { margin-left: auto; font-size: 12px; color: var(--text-tertiary); }
+  .list-rows { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+  .row { height: 64px; padding: 8px 12px; border-bottom: 1px solid var(--border-muted); cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .row.sel { background: var(--active); }
+  .row .l1 { height: 22px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
+  .row .id { color: var(--text-tertiary); font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .l2 { height: 22px; display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--text-tertiary); }
+  .badge { height: 20px; padding: 0 6px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; flex: none; }
+  .badge .b-dot { width: 6px; height: 6px; border-radius: 50%; }
+  .badge.st-在池 { background: var(--hover); color: var(--text-secondary); }
+  .badge.st-在池 .b-dot { background: var(--text-secondary); }
+  .badge.st-排产 { background: rgba(59, 130, 246, .12); color: var(--text-primary); }
+  .badge.st-排产 .b-dot { background: var(--info); }
+  .badge.st-进行中 { background: var(--primary-soft); color: var(--primary-text); }
+  .badge.st-进行中 .b-dot { background: var(--primary); }
+  .badge.st-待编译测试 { background: rgba(113, 99, 155, .12); color: var(--text-primary); }
+  .badge.st-待编译测试 .b-dot { background: var(--purple); }
+  .badge.st-待验收 { background: rgba(245, 158, 11, .12); color: var(--warning-text); }
+  .badge.st-待验收 .b-dot { background: var(--warning); }
+  .badge.st-挂起 { background: rgba(192, 94, 134, .12); color: var(--text-primary); }
+  .badge.st-挂起 .b-dot { background: var(--pink); }
+  .badge.st-关闭 { background: var(--hover); color: var(--text-tertiary); }
+  .badge.st-关闭 .b-dot { background: var(--text-tertiary); }
+  .badge.st-拒绝 { background: rgba(239, 68, 68, .12); color: var(--error-text); }
+  .badge.st-拒绝 .b-dot { background: var(--error); }
+  .prio { font-size: 12px; padding: 0 4px; height: 18px; line-height: 18px; border-radius: 4px; font-weight: 700; font-family: ui-monospace, Consolas, monospace; flex: none; }
+  .prio.P0 { background: rgba(239, 68, 68, .12); color: var(--error-text); }
+  .prio.P1 { background: rgba(245, 158, 11, .12); color: var(--warning-text); }
+  .prio.P2 { background: rgba(59, 130, 246, .12); color: var(--text-primary); }
+  .prio.P3 { background: var(--hover); color: var(--text-tertiary); }
+  .row .extra { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { padding: 32px 16px; text-align: center; font-size: 13px; color: var(--text-secondary); }
+  .empty .title { font-weight: 600; margin-bottom: 6px; }
+  .empty .echo { font-size: 12px; color: var(--text-tertiary); margin-bottom: 12px; }
+  .empty button { height: 28px; padding: 0 12px; border-radius: 6px; border: 0; background: var(--hover); color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer; }
+  .empty button:hover { background: var(--active); }
+
+  .detail-col { flex: 1 1 auto; min-width: 0; background: var(--background); padding: 16px; overflow: auto; }
+  .detail-card { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 16px; }
+  .detail-card .d-title { font-size: 16px; font-weight: 700; line-height: 24px; margin: 0 0 8px; }
+  .attrs { display: grid; grid-template-columns: 88px 1fr; row-gap: 8px; font-size: 12px; line-height: 18px; }
+  .attrs dt { color: var(--text-tertiary); margin: 0; }
+  .attrs dd { margin: 0; color: var(--text-primary); display: flex; align-items: center; gap: 6px; }
+
+  /* 评审备注（不在应用窗口内） */
+  .notes { margin-top: 16px; max-width: 1440px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 12px 16px; font-size: 12px; line-height: 18px; color: var(--text-secondary); }
+  .notes h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--text-primary); }
+  .notes table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; }
+  .notes th, .notes td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border-muted); vertical-align: top; }
+  .notes th { color: var(--text-tertiary); font-weight: 500; }
+  .notes code { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .notes ul { margin: 0; padding-left: 18px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ctl, .ctl .chev { transition: none; }
+    .ctl:active { transform: none; }
+    .menu, .menu.closing { animation: none; }
+  }
+</style>
+</head>
+<body>
+<p class="demo-note"><b>视觉校准 demo</b>（不是实现蓝图）：默认「打开」；点「状态」看生命周期 4 项与副行释义；点「池种」看中性方形+色点；拖本窗口右下角在 1000–1440 间缩放验证自适应。<br>当前 <span id="win-size">窗口 1280 · 页面区 1080</span></p>
+
+<div class="app" id="app">
+  <div class="sidebar">
+    <div class="side-item">首页</div>
+    <div class="side-item">笔记</div>
+    <div class="side-item">变更管理</div>
+    <div class="side-item">待办</div>
+    <div class="side-item sel">池台账</div>
+    <div class="side-item">定时</div>
+    <div class="side-item">设置</div>
+  </div>
+  <div class="main" id="main">
+    <!-- A -->
+    <div class="bar-a">
+      <span class="proj">DevDesk-clean</span>
+      <span class="path">D:/project/DevDesk-clean</span>
+      <span class="pill-btn">切换项目 ▾</span>
+      <span class="pill-btn primary">＋ 新增条目</span>
+    </div>
+    <!-- B -->
+    <div class="bar-b">
+      <div class="tabs">
+        <span class="tab sel">条目</span><span class="tab">文档</span><span class="tab">线索</span>
+      </div>
+      <div class="search">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#6B6D80" stroke-width="1.4"><circle cx="5" cy="5" r="3.5"/><path d="M8 8l3 3"/></svg>
+        <input id="keyword" type="text" placeholder="搜索条目标题与详情…">
+      </div>
+    </div>
+    <!-- C 筛选栏：池种（方形+色点） / 状态（胶囊+语义图标） / 迭代 / 优先级 / 负责人 -->
+    <div class="bar-c" id="barC">
+      <div class="ctl pool" id="ctlPool" role="button" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-label="池种筛选：全部，按 Enter 展开"></div>
+      <div class="ctl status open" id="ctlStatus" role="button" tabindex="0" aria-haspopup="listbox" aria-expanded="false" aria-label="状态筛选：打开（在池、排产、进行中、待编译测试、待验收），按 Enter 展开"></div>
+      <div class="ctl iter active-filter" id="ctlIter" role="button" tabindex="0" aria-haspopup="listbox" aria-expanded="false"></div>
+      <div class="ctl priority" id="ctlPriority" role="button" tabindex="0" aria-haspopup="listbox" aria-expanded="false"></div>
+      <input class="owner-input" id="owner" type="text" placeholder="负责人（精确）" aria-label="负责人精确匹配">
+    </div>
+
+    <div class="body">
+      <div class="list-col">
+        <div class="list-head">
+          <span id="countText">共 10 条</span>
+          <span class="sort" id="sortText">排序：编号升序</span>
+        </div>
+        <div class="list-rows" id="rows"></div>
+      </div>
+      <div class="detail-col">
+        <div class="detail-card" id="detail"></div>
+      </div>
+    </div>
+  </div>
+  <div class="resize-hint"></div>
+</div>
+
+<div class="notes">
+  <h2>评审要点（状态生命周期映射 = 唯一来源）</h2>
+  <table>
+    <thead><tr><th>界面选项（默认打开）</th><th>请求 lifecycle</th><th>包含的内部状态</th><th>后端条件（_list_filters 一处）</th><th>下拉副行释义</th></tr></thead>
+    <tbody>
+      <tr><td>打开</td><td><code>open</code></td><td>在池 / 排产 / 进行中 / 待编译测试 / 待验收</td><td><code>status NOT IN ('关闭','拒绝')</code></td><td>在池 · 排产 · 进行中 · 待编译测试 · 待验收</td></tr>
+      <tr><td>推迟</td><td><code>deferred</code></td><td>挂起</td><td><code>status = '挂起'</code></td><td>挂起</td></tr>
+      <tr><td>关闭</td><td><code>closed</code></td><td>关闭 / 拒绝</td><td><code>status IN ('关闭','拒绝')</code></td><td>关闭 · 拒绝</td></tr>
+      <tr><td>全部状态（置底、分隔线）</td><td><code>all</code></td><td>8 个状态全放行</td><td>无状态条件</td><td>全部 8 个状态，含已关闭</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>池种 = 方形圆角 6 + 6px 色点（中性分类，沿用池种徽章色点）；状态 = 唯一胶囊圆角 999 + 语义图标 + 组色软底（打开绿 / 推迟粉 / 关闭灰 / 全部中性）。</li>
+    <li>默认「打开」即视觉锚点；其余筛选控件中性退后；「全部状态」置底防误触。</li>
+    <li>键盘：控件 Enter/Space 展开，↑↓ 移动，Enter 选，Esc 关闭不改值；点击弹层外关闭不改值；连点同一控件关闭不改值；打开另一筛选互斥。</li>
+    <li>空态回显只显示偏离默认的条件（状态写中文生命周期名），按钮「清空筛选与检索」回落默认「打开」。</li>
+  </ul>
+  <p style="margin:8px 0 0">拖本窗口右下角验证：最小 1000（页面区 800）总宽 680 不溢出；1440（页面区 1240）总宽 796。迭代/负责人随页面宽弹性，其余控件固定。</p>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  // ---- 数据与映射（唯一定义处） ----
+  const LIFECYCLE = {
+    open:     { name: '打开',   icon: 'play',  hint: '在池 · 排产 · 进行中 · 待编译测试 · 待验收', statuses: ['在池', '排产', '进行中', '待编译测试', '待验收'], color: 'var(--primary)' },
+    deferred: { name: '推迟',   icon: 'pause', hint: '挂起', statuses: ['挂起'], color: 'var(--pink)' },
+    closed:   { name: '关闭',   icon: 'checkc', hint: '关闭 · 拒绝', statuses: ['关闭', '拒绝'], color: 'var(--text-tertiary)' },
+    all:      { name: '全部状态', icon: '',    hint: '全部 8 个状态，含已关闭', statuses: null, color: 'var(--text-secondary)' }
+  };
+  const LIFECYCLE_ORDER = ['open', 'deferred', 'closed', 'all'];
+  const POOLS = [
+    { v: '',     name: '全部',  color: '' },
+    { v: 'need', name: '需求',  color: 'var(--primary)' },
+    { v: 'bug',  name: '缺陷',  color: 'var(--error)' },
+    { v: 'debt', name: '技术债', color: 'var(--warning)' },
+    { v: 'temp', name: '临时',  color: 'var(--purple)' }
+  ];
+  const PRIO_ORDER = ['', 'P0', 'P1', 'P2', 'P3'];
+  const ITERATIONS = [
+    { v: 'all', name: '全部迭代' },
+    { v: '2026-12', name: '2026-12 池台账收口（当前）' },
+    { v: '2026-11', name: '2026-11 终端修复（已过期）' }
+  ];
+  const ROWS = [
+    { id: 28, title: '状态筛选生命周期重设计', pool: 'need', status: '进行中', prio: 'P1', owner: '张工', iter: '2026-12' },
+    { id: 27, title: '池台账列宽拖拽', pool: 'bug', status: '待验收', prio: 'P2', owner: '李工', iter: '2026-12' },
+    { id: 26, title: '首页冷启动耗时治理', pool: 'debt', status: '排产', prio: 'P2', owner: '王工', iter: '2026-12' },
+    { id: 25, title: '临时巡检脚本', pool: 'temp', status: '在池', prio: 'P3', owner: '', iter: '2026-12' },
+    { id: 24, title: '项目切换保留界面状态', pool: 'need', status: '待编译测试', prio: 'P1', owner: '张工', iter: '2026-12' },
+    { id: 23, title: '日志滚动卡顿', pool: 'bug', status: '挂起', prio: 'P1', owner: '李工', iter: '2026-11' },
+    { id: 22, title: '旧版筛选文案清理', pool: 'need', status: '关闭', prio: 'P3', owner: '王工', iter: '2026-11' },
+    { id: 21, title: '重复条目合并', pool: 'temp', status: '拒绝', prio: 'P3', owner: '', iter: '2026-11' },
+    { id: 20, title: '文档导出', pool: 'need', status: '进行中', prio: 'P2', owner: '李工', iter: '2026-12' },
+    { id: 19, title: '线索过期提醒', pool: 'bug', status: '在池', prio: 'P2', owner: '王工', iter: '2026-12' }
+  ];
+  const S = { pool: '', lifecycle: 'open', iter: 'all', prio: '', owner: '', keyword: '', selectedId: 28, open: null, hot: -1 };
+
+  // ---- 图标（内联 SVG，viewBox 12） ----
+  const SVG = {
+    chev: '<path d="M2.5 4.2 6 7.7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+    play: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.9 3.9 8.3 6l-3.4 2.1z" fill="currentColor"/>',
+    pause: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.7 4.2v3.6M7.3 4.2v3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+    checkc: '<circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3.8 6.1 5.4 7.6 8.3 4.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
+    check: '<path d="M2.2 6.3 5 9 9.8 3.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+  };
+  const svg = (n, cls) => '<svg class="' + (cls || '') + '" width="12" height="12" viewBox="0 0 12 12" style="display:inline-block;vertical-align:middle">' + (SVG[n] || '') + '</svg>';
+  const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---- 派生 ----
+  function poolObj(v) { return POOLS.find(p => p.v === v) || POOLS[0]; }
+  function iterObj(v) { return ITERATIONS.find(p => p.v === v) || ITERATIONS[0]; }
+  function usePoolFetch() { return S.pool !== '' || S.prio !== '' || S.owner !== ''; }
+  function hasFilter() { return S.pool !== '' || S.lifecycle !== 'open' || S.iter !== 'all' || S.prio !== '' || S.owner !== ''; }
+  function visibleRows() {
+    const q = S.keyword.trim();
+    const allowed = LIFECYCLE[S.lifecycle].statuses;
+    let out = ROWS.filter(r =>
+      (S.pool === '' || r.pool === S.pool) &&
+      (allowed === null || allowed.indexOf(r.status) >= 0) &&
+      (S.iter === 'all' || r.iter === S.iter) &&
+      (S.prio === '' || r.prio === S.prio) &&
+      (S.owner === '' || r.owner === S.owner) &&
+      (q === '' || r.title.indexOf(q) >= 0)
+    );
+    if (usePoolFetch()) {
+      const pOrd = { P0: 0, P1: 1, P2: 2, P3: 3 };
+      out = out.slice().sort((a, b) => (pOrd[a.prio] - pOrd[b.prio]) || (a.id - b.id));
+    } else {
+      out = out.slice().sort((a, b) => a.id - b.id);
+    }
+    return out;
+  }
+
+  // ---- 渲染：筛选控件 ----
+  function renderControls() {
+    const cPool = document.getElementById('ctlPool');
+    const p = poolObj(S.pool);
+    cPool.className = 'ctl pool' + (S.pool ? ' active-filter' : '') + (S.open === 'pool' ? ' open' : '');
+    cPool.setAttribute('aria-expanded', S.open === 'pool' ? 'true' : 'false');
+    cPool.setAttribute('aria-label', '池种筛选：' + p.name + '，按 Enter 展开');
+    cPool.innerHTML =
+      '<span class="pre">池种</span><span class="sep"></span>' +
+      (p.color ? '<span class="dot" style="background:' + p.color + '"></span>' : '<span class="dot hollow"></span>') +
+      '<span class="val">' + esc(p.name) + '</span>' + svg('chev', 'chev');
+
+    const cStatus = document.getElementById('ctlStatus');
+    const lc = LIFECYCLE[S.lifecycle];
+    cStatus.className = 'ctl status ' + S.lifecycle + (S.open === 'status' ? ' open' : '');
+    cStatus.setAttribute('aria-expanded', S.open === 'status' ? 'true' : 'false');
+    cStatus.setAttribute('aria-label', '状态筛选：' + lc.name + '（' + lc.hint + '），按 Enter 展开');
+    cStatus.innerHTML =
+      '<span class="pre">状态</span><span class="sep"></span>' +
+      (lc.icon ? svg(lc.icon, 'ico') : '<span class="ico blank"></span>') +
+      '<span class="val">' + esc(lc.name) + '</span>' + svg('chev', 'chev');
+
+    const cIter = document.getElementById('ctlIter');
+    const it = iterObj(S.iter);
+    cIter.className = 'ctl iter' + (S.iter !== 'all' ? ' active-filter' : '') + (S.open === 'iter' ? ' open' : '');
+    cIter.setAttribute('aria-expanded', S.open === 'iter' ? 'true' : 'false');
+    cIter.innerHTML = '<span class="pre">迭代</span><span class="sep"></span><span class="val">' + esc(it.name) + '</span>' + svg('chev', 'chev');
+
+    const cPrio = document.getElementById('ctlPriority');
+    cPrio.className = 'ctl priority' + (S.prio ? ' active-filter' : '') + (S.open === 'prio' ? ' open' : '');
+    cPrio.setAttribute('aria-expanded', S.open === 'prio' ? 'true' : 'false');
+    cPrio.innerHTML = '<span class="pre">优先级</span><span class="sep"></span><span class="val">' + esc(S.prio || '全部') + '</span>' + svg('chev', 'chev');
+  }
+
+  // ---- 渲染：弹层 ----
+  function menuOptions(kind) {
+    if (kind === 'status') return LIFECYCLE_ORDER;
+    if (kind === 'pool') return POOLS.map(p => p.v);
+    if (kind === 'iter') return ITERATIONS.map(i => i.v);
+    return PRIO_ORDER;
+  }
+  function optionLabel(kind, v) {
+    if (kind === 'status') return LIFECYCLE[v].name;
+    if (kind === 'pool') return poolObj(v).name;
+    if (kind === 'iter') return iterObj(v).name;
+    return v || '全部';
+  }
+  function currentValue(kind) {
+    if (kind === 'status') return S.lifecycle;
+    if (kind === 'pool') return S.pool;
+    if (kind === 'iter') return S.iter;
+    return S.prio;
+  }
+  function renderMenu() {
+    const old = document.getElementById('menu');
+    if (old) old.remove();
+    if (!S.open) return;
+    const ctl = document.getElementById({ status: 'ctlStatus', pool: 'ctlPool', iter: 'ctlIter', prio: 'ctlPriority' }[S.open]);
+    const main = document.getElementById('main');
+    const cr = ctl.getBoundingClientRect();
+    const mr = main.getBoundingClientRect();
+    const menu = document.createElement('div');
+    menu.id = 'menu';
+    menu.className = 'menu';
+    menu.setAttribute('role', 'listbox');
+    const w = S.open === 'status' ? Math.min(320, main.clientWidth - 16) : (S.open === 'pool' ? 120 : S.open === 'prio' ? 120 : 236);
+    menu.style.width = w + 'px';
+    let left = cr.left - mr.left;
+    if (left + w > main.clientWidth - 8) left = Math.max(8, cr.right - mr.left - w);
+    menu.style.left = left + 'px';
+    menu.style.top = (cr.bottom - mr.top + 6) + 'px';
+    const opts = menuOptions(S.open);
+    const cur = currentValue(S.open);
+    opts.forEach((v, idx) => {
+      const item = document.createElement('div');
+      item.className = 'menu-item ' + (S.open === 'status' ? 'status-item' : 'pool-item');
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(v === cur));
+      if (idx === S.hot) item.classList.add('hot');
+      if (v === cur) item.classList.add('selected');
+      if (S.open === 'status') {
+        const lc = LIFECYCLE[v];
+        item.style.setProperty('--g', lc.color);
+        item.innerHTML =
+          '<div class="row1">' + (lc.icon ? svg(lc.icon, 'ico') : '<span class="ico blank"></span>') +
+          '<span class="name">' + esc(lc.name) + '</span>' +
+          (v === cur ? svg('check', 'tick') : '') + '</div>' +
+          '<div class="row2">' + esc(lc.hint) + '</div>';
+      } else if (S.open === 'pool') {
+        const p = poolObj(v);
+        item.innerHTML =
+          (p.color ? '<span class="dot" style="width:6px;height:6px;border-radius:50%;background:' + p.color + ';flex:none"></span>'
+                   : '<span class="dot hollow" style="width:6px;height:6px;border-radius:50%;border:1.5px solid var(--text-tertiary);flex:none"></span>') +
+          '<span class="name">' + esc(p.name) + '</span>' +
+          (v === cur ? svg('check', 'tick') : '');
+      } else {
+        item.innerHTML = '<span class="name" style="flex:1">' + esc(optionLabel(S.open, v)) + '</span>' +
+          (v === cur ? svg('check', 'tick') : '');
+        if (v === cur) item.style.fontWeight = '600';
+      }
+      item.addEventListener('mousedown', (e) => { e.preventDefault(); pickValue(S.open, v); });
+      item.addEventListener('mouseenter', () => { S.hot = idx; highlight(); });
+      if (S.open === 'status' && v === 'all') {
+        const div = document.createElement('div');
+        div.className = 'menu-divider';
+        menu.appendChild(div);
+      }
+      menu.appendChild(item);
+    });
+    main.appendChild(menu);
+  }
+  function highlight() {
+    const items = document.querySelectorAll('#menu .menu-item');
+    items.forEach((el, i) => el.classList.toggle('hot', i === S.hot));
+  }
+
+  // ---- 选择与关闭 ----
+  function closeMenu(animate) {
+    if (!S.open) return;
+    const old = document.getElementById('menu');
+    const kind = S.open;
+    S.open = null; S.hot = -1;
+    renderControls();
+    if (old) {
+      if (animate) { old.classList.add('closing'); setTimeout(() => old.remove(), 90); }
+      else old.remove();
+    }
+    return kind;
+  }
+  function toggleMenu(kind) {
+    if (S.open === kind) { closeMenu(false); return; }
+    S.open = kind;
+    S.hot = Math.max(0, menuOptions(kind).indexOf(currentValue(kind)));
+    renderControls();
+    renderMenu();
+  }
+  function pickValue(kind, v) {
+    if (kind === 'status') S.lifecycle = v;
+    else if (kind === 'pool') S.pool = v;
+    else if (kind === 'iter') S.iter = v;
+    else if (kind === 'prio') S.prio = v;
+    closeMenu(true);
+    const ctl = document.getElementById(order[kind]);
+    if (ctl) ctl.focus();
+    S.selectedId = 0; // 清空选中与详情
+    renderAll();
+  }
+
+  // ---- 渲染：列表 + 详情 ----
+  function echoText() {
+    const parts = [];
+    if (S.keyword.trim()) parts.push('关键词：' + S.keyword.trim());
+    if (S.pool) parts.push('池种：' + poolObj(S.pool).name);
+    if (S.lifecycle !== 'open') parts.push('状态：' + LIFECYCLE[S.lifecycle].name);
+    if (S.iter !== 'all') parts.push('迭代：' + iterObj(S.iter).name);
+    if (S.prio) parts.push('优先级：' + S.prio);
+    if (S.owner) parts.push('负责人：' + S.owner);
+    return parts.join(' · ');
+  }
+  function renderList() {
+    const rows = visibleRows();
+    const box = document.getElementById('rows');
+    document.getElementById('countText').textContent = rows.length === ROWS.length ? ('共 ' + rows.length + ' 条') : ('已加载 ' + rows.length + ' / 共 ' + rows.length + ' 条');
+    document.getElementById('sortText').textContent = usePoolFetch() ? '排序：优先级→编号' : '排序：编号升序';
+    if (rows.length === 0) {
+      const echo = echoText();
+      box.innerHTML =
+        '<div class="empty"><div class="title">没有符合条件的条目</div>' +
+        (echo ? '<div class="echo">当前筛选：' + esc(echo) + '</div>' : '') +
+        '<button id="clearBtn">清空筛选与检索</button></div>';
+      const btn = document.getElementById('clearBtn');
+      if (btn) btn.addEventListener('click', clearAll);
+      renderDetail(null);
+      return;
+    }
+    if (!rows.some(r => r.id === S.selectedId)) S.selectedId = rows[0].id;
+    box.innerHTML = rows.map(r =>
+      '<div class="row' + (r.id === S.selectedId ? ' sel' : '') + '" data-id="' + r.id + '">' +
+        '<div class="l1"><span class="id">#' + r.id + '</span><span class="title">' + esc(r.title) + '</span></div>' +
+        '<div class="l2">' +
+          '<span class="badge st-' + esc(r.status) + '"><span class="b-dot"></span>' + esc(r.status) + '</span>' +
+          '<span class="prio ' + r.prio + '">' + r.prio + '</span>' +
+          (r.owner ? '<span class="extra">' + esc(r.owner) + '</span>' : '') +
+          '<span class="extra">' + esc(r.iter) + '</span>' +
+        '</div>' +
+      '</div>'
+    ).join('');
+    box.querySelectorAll('.row').forEach(el => el.addEventListener('click', () => {
+      S.selectedId = Number(el.dataset.id); renderList(); renderDetail(ROWS.find(r => r.id === S.selectedId));
+    }));
+    renderDetail(rows.find(r => r.id === S.selectedId) || rows[0]);
+  }
+  function renderDetail(r) {
+    const box = document.getElementById('detail');
+    if (!r) { box.innerHTML = '<div style="font-size:12px;color:var(--text-tertiary)">未选中条目</div>'; return; }
+    const p = poolObj(r.pool);
+    box.innerHTML =
+      '<div class="d-title">#' + r.id + ' ' + esc(r.title) + '</div>' +
+      '<dl class="attrs">' +
+        '<dt>池种</dt><dd><span class="badge" style="background:var(--hover);color:var(--text-primary);font-weight:600">' +
+          (p.color ? '<span class="b-dot" style="background:' + p.color + '"></span>' : '') + esc(p.name) + '</span></dd>' +
+        '<dt>状态</dt><dd><span class="badge st-' + esc(r.status) + '"><span class="b-dot"></span>' + esc(r.status) + '</span></dd>' +
+        '<dt>优先级</dt><dd><span class="prio ' + r.prio + '">' + r.prio + '</span></dd>' +
+        '<dt>负责人</dt><dd>' + (esc(r.owner) || '—') + '</dd>' +
+        '<dt>迭代</dt><dd>' + esc(iterObj(r.iter).name) + '</dd>' +
+        '<dt>生命周期</dt><dd>' + esc(lcOf(r.status)) + '</dd>' +
+      '</dl>';
+  }
+  function lcOf(status) {
+    for (const k of LIFECYCLE_ORDER) {
+      const lc = LIFECYCLE[k];
+      if (lc.statuses && lc.statuses.indexOf(status) >= 0) return lc.name + '（' + k + '）';
+    }
+    return '—';
+  }
+  function renderAll() {
+    renderControls();
+    if (S.open) renderMenu();
+    renderList();
+  }
+  function clearAll() {
+    S.pool = ''; S.lifecycle = 'open'; S.iter = 'all'; S.prio = ''; S.owner = ''; S.keyword = '';
+    document.getElementById('owner').value = '';
+    document.getElementById('keyword').value = '';
+    S.selectedId = 0;
+    renderAll();
+  }
+
+  // ---- 交互绑定 ----
+  const order = { status: 'ctlStatus', pool: 'ctlPool', iter: 'ctlIter', prio: 'ctlPriority' };
+  Object.keys(order).forEach(kind => {
+    const el = document.getElementById(order[kind]);
+    el.addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(kind); });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); toggleMenu(kind); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); if (S.open !== kind) toggleMenu(kind); else { S.hot = (S.hot + 1) % menuOptions(kind).length; highlight(); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); if (S.open === kind) { S.hot = (S.hot - 1 + menuOptions(kind).length) % menuOptions(kind).length; highlight(); } }
+      else if (e.key === 'Escape') { e.stopPropagation(); closeMenu(false); }
+      else if (e.key === 'Tab') { closeMenu(false); }
+    });
+  });
+  document.getElementById('owner').addEventListener('input', (e) => { S.owner = e.target.value.trim(); renderList(); });
+  document.getElementById('keyword').addEventListener('input', (e) => { S.keyword = e.target.value; renderList(); });
+  document.addEventListener('click', (e) => {
+    if (S.open && !e.target.closest('#menu') && !e.target.closest('.ctl')) closeMenu(true);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!S.open) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeMenu(false); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const opts = menuOptions(S.open);
+      S.hot = (S.hot + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+      highlight();
+    } else if (e.key === 'Enter') {
+      const opts = menuOptions(S.open);
+      if (S.hot >= 0 && S.hot < opts.length) { e.preventDefault(); pickValue(S.open, opts[S.hot]); }
+    }
+  });
+
+  // ---- 自适应：迭代/负责人弹性宽度（窗口 1000–1440 可拖） ----
+  const app = document.getElementById('app');
+  const main = document.getElementById('main');
+  function round8(x) { return Math.floor(x / 8 + 0.5) * 8; }
+  function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
+  function fitRow() {
+    const winW = Math.round(app.getBoundingClientRect().width);
+    const pageW = winW - 200;
+    const iterW = clamp(round8(pageW * 0.22), 176, 260);
+    const ownerW = clamp(round8(pageW * 0.10), 88, 120);
+    main.style.setProperty('--iter-w', iterW + 'px');
+    main.style.setProperty('--owner-w', ownerW + 'px');
+    document.getElementById('win-size').textContent = '窗口 ' + winW + ' · 页面区 ' + pageW + '（迭代 ' + iterW + ' / 负责人 ' + ownerW + '）';
+    if (S.open) renderMenu();
+  }
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitRow).observe(app);
+  window.addEventListener('resize', fitRow);
+
+  fitRow();
+  renderAll();
+})();
+</script>
+</body>
+</html>
