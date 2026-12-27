@@ -1531,6 +1531,24 @@ int main(int argc, char* argv[]) {
                 fail("PR-10 tempOwnerHint 不对");
             if (reader.valueOf("pool.dialog.field.owner").find("required") != std::string::npos)
                 fail("PR-10 temp 负责人不应必填");
+            // 详情多行大框：高度、回车换行、拆行渲染
+            const auto* dIn = reader.find("pool.dialog.field.detail.input");
+            if (dIn == nullptr || dIn->frame.height < 50.0f)
+                fail("PR-10 详情输入框应为多行大框");
+            if (!clickNode(page, "pool.dialog.field.detail.input"))
+                fail("PR-10 详情输入框不可点");
+            probe::queueText(window, runtime, "第一行");
+            composeOnce(page);
+            probe::queueKey(window, runtime, GLFW_KEY_ENTER, core::KeyAction::Press);
+            probe::queueKey(window, runtime, GLFW_KEY_ENTER, core::KeyAction::Release);
+            composeOnce(page);
+            probe::queueText(window, runtime, "第二行");
+            composeOnce(page);
+            if (page.formState().detail.find('\n') == std::string::npos)
+                fail("PR-10 详情回车未插入换行");
+            if (reader.find("pool.dialog.field.detail.input.text.0") == nullptr ||
+                reader.find("pool.dialog.field.detail.input.text.1") == nullptr)
+                fail("PR-10 详情多行未拆行渲染");
             return reader.textOf("pool.dialog.iterBarText");
         };
         const std::string green = runIterScenario(

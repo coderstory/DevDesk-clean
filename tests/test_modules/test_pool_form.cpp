@@ -394,3 +394,44 @@ REGISTER_TEST(ut_form_17, "UT-FORM-17 提交在途表单全禁（submitting=true
     h.cv.notify_all();
     return true;
 })
+
+REGISTER_TEST(ut_form_18, "UT-FORM-18 多行详情：换行原样提交且必填校验不回归", {
+    FormState f = validForm();
+    f.detail = "第一行\n第二行\n\n第四行";
+    formValidate(f);
+    DOCTEST_CHECK(f.validationPassed);
+    const auto ser = platform::json::stringify(formPoolAddArgs(f));
+    DOCTEST_REQUIRE(ser.isOk());
+    DOCTEST_CHECK(ser.value().find("\\n") != std::string::npos);
+    DOCTEST_CHECK(ser.value().find('\n') == std::string::npos);
+    const auto parsed = platform::json::parse(ser.value());
+    DOCTEST_REQUIRE(parsed.isOk());
+    DOCTEST_CHECK_EQ(platform::json::getIfString(parsed.value().asObject(), "detail").value_or(""),
+                     std::string("第一行\n第二行\n\n第四行"));
+    // 多行详情不顶替必填校验，首错仍按字段序
+    FormState bad = validForm();
+    bad.title.clear();
+    bad.detail = "多行\n详情";
+    formValidate(bad);
+    DOCTEST_CHECK_FALSE(bad.validationPassed);
+    DOCTEST_CHECK(bad.titleError);
+    DOCTEST_CHECK_EQ(bad.focusedField, std::string("title"));
+    // 空详情合法（可选字段）
+    FormState empty = validForm();
+    empty.detail.clear();
+    formValidate(empty);
+    DOCTEST_CHECK(empty.validationPassed);
+    return true;
+})
+
+REGISTER_TEST(ut_form_19, "UT-FORM-19 新增弹窗详情多行回路：回填保留换行并提交", {
+    FormHarness h("f19");
+    auto page = h.readyPage();
+    fillValidViaApi(*page, "need");
+    page->onFormDetailChange("第一行\n第二行");
+    DOCTEST_CHECK_EQ(page->formState().detail, std::string("第一行\n第二行"));
+    page->submitForm();
+    DOCTEST_CHECK_EQ(h.addCalls.load(), 1);
+    DOCTEST_CHECK_FALSE(page->dialogOpen());
+    return true;
+})

@@ -47,7 +47,10 @@ void composeDialog(eui::Ui& ui, const core::theme::Tokens& t, float pageW, float
                    float dialogW, const DialogRenderModel& m, const DialogCallbacks& cb) {
     const float dw = dialogW > 0.0f ? dialogW : 504.0f;
     const bool compact = pageH < 560.0f;  // 小窗（探针 420/最小窗）压紧行距保证错误条与按钮可点
-    const float dh = compact ? std::max(320.0f, pageH - 8.0f) : 470.0f;
+    // 多行详情输入：compact 3 行可视，常规 5 行；更高由内滚与软换行承接
+    const float detailBoxH = compact ? 60.0f : 96.0f;
+    const float detailLabelH = compact ? 12.0f : 18.0f;
+    const float dh = compact ? std::max(320.0f, pageH - 8.0f) : 540.0f;
     const float dx = (pageW - dw) * 0.5f;
     const float dy = (pageH - dh) * 0.5f > 0.0f ? (pageH - dh) * 0.5f : 4.0f;
     const bool dis = m.form.submitting;
@@ -299,28 +302,42 @@ void composeDialog(eui::Ui& ui, const core::theme::Tokens& t, float pageW, float
             }
             y += compact ? 44.0f : 62.0f;
 
-            // ⑤ 详情
-            fieldFrame("detail", "详情", false, false, false);
-            ui.text("pool.dialog.field.detail.text")
-                .position(24.0f, y + (compact ? 16.0f : 24.0f))
-                .size(dw - 64.0f, compact ? 18.0f : 20.0f)
-                .text(m.form.detail)
-                .fontSize(core::theme::scaled(12.0f))
-                .wrap(false)
-                .color(t.colors.textPrimary)
+            // ⑤ 详情（多行输入：换行 + 内滚）
+            ui.stack("pool.dialog.field.detail")
+                .position(16.0f, y)
+                .size(dw - 32.0f, detailLabelH + detailBoxH)
+                .accessible(::core::AccessibleRole::TextInput, "详情", "")
+                .content([&] {
+                    ui.text("pool.dialog.field.detail.label")
+                        .position(0.0f, 0.0f)
+                        .size(dw - 32.0f, detailLabelH)
+                        .text("详情")
+                        .fontSize(core::theme::scaled(11.0f))
+                        .color(t.colors.textTertiary)
+                        .build();
+                    ui.rect("pool.dialog.field.detail.box")
+                        .position(0.0f, detailLabelH)
+                        .size(dw - 32.0f, detailBoxH)
+                        .radius(6.0f)
+                        .color(t.colors.background)
+                        .border(1.0f, t.colors.borderDefault)
+                        .build();
+                })
                 .build();
             components::input(ui, "pool.dialog.field.detail.input")
-                .position(20.0f, y + (compact ? 13.0f : 20.0f))
-                .size(dw - 40.0f, compact ? 24.0f : 26.0f)
+                .position(20.0f, y + detailLabelH)
+                .size(dw - 40.0f, detailBoxH)
                 .value(m.form.detail)
                 .placeholder("详情（可选）")
                 .fontSize(core::theme::scaled(12.0f))
+                .multiline(true)
+                .scrollbar(true)
                 .theme(core::theme::componentTokens(t))
                 .onChange([cb](const std::string& v) {
                     if (cb.onDetail) cb.onDetail(v);
                 })
                 .build();
-            y += compact ? 44.0f : 64.0f;
+            y += detailLabelH + detailBoxH + (compact ? 6.0f : 10.0f);
 
             ui.text("pool.dialog.statusNote")
                 .position(16.0f, y)
