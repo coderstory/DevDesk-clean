@@ -765,3 +765,100 @@ REGISTER_TEST(eui_arrow_key_cursor_scenarios,
     DOCTEST_CHECK(runScenario("你好世界", 1));
     return true;
 })
+
+
+// bug#8 探针（机制证据）：IME 组合态下按键入队即被 isComposing 丢弃
+//（input_state.h queueKeyInput），EUI 侧也没有 IME 组合内光标位通道
+//（ime_bridge 只读 GCS_COMPSTR，从不读 GCS_CURSORPOS）→ 组合串内逻辑光标移动
+// 时屏幕自绘光标只能停在组合串尾。同帧高负载下也不产生脏帧丢失。
+REGISTER_TEST(eui_ime_composition_arrow_probe_bug8,
+              "eui: IME 组合态方向键丢弃/光标恒在组合串尾探针（bug#8）", {
+    core::dsl::Runtime rt;
+    eui::Ui* lastUi = nullptr;
+    const char* pageId = "imearrowprobe";
+    const auto composeInput = [&](eui::Ui& ui, const eui::Screen&) {
+        lastUi = &ui;
+        components::input(ui, "probe.input")
+            .position(100.0f, 100.0f)
+            .size(300.0f, 40.0f)
+            .value("abcdef")
+            .build();
+    };
+    rt.compose(pageId, 800.0f, 400.0f, 1.0f, composeInput);
+    const auto renderCursorX = [&]() -> float {
+        CursorProbeBackend backend;
+        {
+            core::render::ScopedRenderBackend scoped(backend);
+            rt.render(800, 400, 1.0f, core::Color{0.0f, 0.0f, 0.0f, 1.0f});
+        }
+        DOCTEST_REQUIRE(!backend.cursorX.empty());
+        return backend.cursorX.back();
+    };
+    const auto runFrame = [&]() {
+        rt.update(nullptr, 1.0f / 60.0f, 1.0f, 1.0f);
+        if (rt.composeRequested()) {
+            rt.requestFullPaint();
+            rt.compose(pageId, 800.0f, 400.0f, 1.0f, composeInput);
+            rt.update(nullptr, 0.0f, 1.0f, 1.0f);
+        }
+    };
+    // state 层直注组合态后手动补一帧 compose（与 app 处理 composeRequested 同序）
+    const auto forceComposeFrame = [&]() {
+        rt.requestFullPaint();
+        rt.compose(pageId, 800.0f, 400.0f, 1.0f, composeInput);
+        rt.update(nullptr, 0.0f, 1.0f, 1.0f);
+    };
+    core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                             core::PointerAction::Press, {});
+    core::queuePointerButton(nullptr, 200.0, 120.0, core::PointerButton::Left,
+                             core::PointerAction::Release, {});
+    runFrame();
+    core::KeyEvent endKey;
+    endKey.key = core::InputKey::End;
+    endKey.action = core::KeyAction::Press;
+    core::queueKeyInput(nullptr, endKey);
+    runFrame();
+    const float xAtEnd = renderCursorX();
+    auto& st = lastUi->state<components::input_detail::InputModel::InputState>("imearrowprobe.probe.input");
+    st.compositionText = "nihao";
+    ++st.compositionRevision;
+    forceComposeFrame();
+
+    // 组合态 + 帧负载：每帧 Left 方向键 Press+Release、20 条指针移动。
+    // composing 只瞬时置真模拟 glfwSetKeyCallback 的入队前设位（空窗口下
+    // queryImeComposition 恒报非合成，持续置真会让下一帧 query 把状态清掉）。
+    for (int frame = 0; frame < 10; ++frame) {
+        core::detail::setComposing(nullptr, true);
+        core::KeyEvent left;
+        left.key = core::InputKey::Left;
+        left.action = core::KeyAction::Press;
+        core::queueKeyInput(nullptr, left);  // 合成中 → 入队即丢
+        core::KeyEvent release = left;
+        release.action = core::KeyAction::Release;
+        core::queueKeyInput(nullptr, release);
+        core::detail::setComposing(nullptr, false);
+        for (int i = 0; i < 20; ++i) {
+            core::queuePointerMotion(nullptr, 100.0 + static_cast<double>(i), 120.0,
+                                     core::PointerButtons{}, core::KeyModifiers{});
+        }
+        runFrame();
+        DOCTEST_CHECK(!core::hasPendingKeyInput(nullptr));
+    }
+    core::detail::setComposing(nullptr, false);
+    core::detail::inputQueue(nullptr).compositionText.clear();
+    core::detail::inputQueue(nullptr).compositionChanged = false;
+    DOCTEST_CHECK_EQ(st.compositionText, std::string("nihao"));
+    DOCTEST_CHECK_EQ(st.cursor, 6);
+    const float xComposing = renderCursorX();
+    DOCTEST_CHECK(xComposing > xAtEnd + 0.5f);  // 光标画在组合串尾
+
+    // 组合串变短 → 串尾光标随之左移（证明只跟随串尾长度，无组合内偏移通道）
+    st.compositionText = "ni";
+    ++st.compositionRevision;
+    forceComposeFrame();
+    DOCTEST_CHECK_EQ(st.compositionText, std::string("ni"));
+    const float xShortComposing = renderCursorX();
+    DOCTEST_CHECK(xShortComposing < xComposing - 0.5f);
+    DOCTEST_CHECK(xShortComposing > xAtEnd + 0.5f);
+    return true;
+})
