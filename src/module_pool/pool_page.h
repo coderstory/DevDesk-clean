@@ -79,7 +79,8 @@ public:
         if (idx >= 0 && idx <= 4) detail_.expandedMask ^= (1u << idx);
     }
     void tick();
-    void refreshAll();
+    // reloadDetail=false 供进页重置（onPageEnter 保持详情清空合同）；显式刷新连当前详情一起重取
+    void refreshAll(bool reloadDetail = true);
     void onWriteSucceeded();
     void dispatchSearch(PoolViewKind view);
     void loadView(PoolViewKind view, bool append = false);

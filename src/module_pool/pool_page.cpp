@@ -120,7 +120,7 @@ void PoolPage::setPopoverOpen(bool open) {
 void PoolPage::onPageEnter() {
     if (state_ == PageState::Ready || state_ == PageState::Degraded ||
         state_ == PageState::ProjectLoading) {
-        if (state_ == PageState::Ready) refreshAll();
+        if (state_ == PageState::Ready) refreshAll(false);
         return;
     }
     clearError();
@@ -948,7 +948,11 @@ void PoolPage::applyFilterAndReload() {
     dispatchSearch(indexView(viewKind_));
 }
 
-void PoolPage::refreshAll() {
+void PoolPage::refreshAll(bool reloadDetail) {
+    const int64_t detailId =
+        (reloadDetail && viewKind_ == 0 && detail_.hasSelection && detail_.originEntryId > 0)
+            ? detail_.originEntryId
+            : 0;
     detailCache_.clear();
     detail_ = DetailViewState{};
     if (currentProjectPath_.empty() || state_ != PageState::Ready) return;
@@ -959,6 +963,7 @@ void PoolPage::refreshAll() {
     job.kind = 6;
     job.iterOnly = false;
     enqueue(std::move(job));
+    if (detailId > 0) openDetail(detailId);  // 当前详情强刷：缓存已清，openDetail 走 kind1 重取
 }
 
 void PoolPage::onWriteSucceeded() {

@@ -238,15 +238,23 @@ REGISTER_TEST(ut_cache_06, "UT-CACHE-06 同 id 重取双时间刷新", {
     return true;
 })
 
-REGISTER_TEST(ut_cache_07, "UT-CACHE-07 刷新立即清空整表", {
+REGISTER_TEST(ut_cache_07, "UT-CACHE-07 刷新清旧缓存并重取当前详情", {
     Harness h("c07");
     auto page = readyPage(h);
     page->openDetail(14);
     page->openDetail(15);
     DOCTEST_CHECK_EQ(page->detailCacheSize(), static_cast<size_t>(2));
+    const size_t callsBefore = h.calls.size();
     page->refreshAll();
-    DOCTEST_CHECK_EQ(page->detailCacheSize(), static_cast<size_t>(0));
-    DOCTEST_CHECK_FALSE(page->detailState().hasSelection);
+    DOCTEST_CHECK_EQ(page->detailCacheSize(), static_cast<size_t>(1));  // 旧 2 条清掉，仅当前详情 15 重取回填
+    DOCTEST_CHECK(page->detailState().hasSelection);
+    DOCTEST_CHECK_EQ(page->detailState().originEntryId, static_cast<int64_t>(15));
+    int refetch15 = 0;
+    for (size_t i = callsBefore; i < h.calls.size(); ++i)
+        if (h.calls[i].first == "pool_trace" &&
+            h.calls[i].second.find("\"id\":15") != std::string::npos)
+            ++refetch15;
+    DOCTEST_CHECK_EQ(refetch15, 1);
     return true;
 })
 

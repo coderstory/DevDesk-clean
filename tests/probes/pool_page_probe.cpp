@@ -1979,10 +1979,11 @@ int main(int argc, char* argv[]) {
         if (traceCount != t0 + 1) fail("PR-15 超 30s 应重取");
         clickNode(page, "pool.header.refreshBtn");
         composeOnce(page);
-        if (traceCount != t0 + 1) fail("PR-15 刷新仅清缓存不自动重取");
+        if (traceCount != t0 + 2) fail("PR-15 刷新应清缓存并连当前详情重取");
+        if (reader.find("pool.detail.root") == nullptr) fail("PR-15 刷新后详情应自动重载");
         clickNode(page, "pool.list.row.14");
         composeOnce(page);
-        if (traceCount != t0 + 2) fail("PR-15 刷新后回该条应重取");
+        if (traceCount != t0 + 2) fail("PR-15 刷新自动重取后回该条应命中新缓存");
         // 写成功清缓存：提交后回该条 +1
         addOk = true;
         clickNode(page, "pool.header.addBtn");
