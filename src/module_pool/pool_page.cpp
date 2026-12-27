@@ -711,7 +711,6 @@ void PoolPage::applyJobResult(const JobResult& r) {
                     if (auto n = platform::json::getIfString(rows[i].asObject(), "name"))
                         if (!n->empty()) iterationNames_.push_back(*n);
         }
-        if (!r.iterOnly) loadView(indexView(viewKind_), false);
         return;
     }
     if (r.kind == 5) {
@@ -928,6 +927,8 @@ void PoolPage::refreshAll() {
     detailCache_.clear();
     detail_ = DetailViewState{};
     if (currentProjectPath_.empty() || state_ != PageState::Ready) return;
+    // 列表/详情缓存立即刷新，不等 iteration_list（它失败或慢不挡列表重载）
+    loadView(indexView(viewKind_), false);
     // iteration_list 刷新入 worker（UI 线程零同步子进程）
     Job job;
     job.kind = 6;
