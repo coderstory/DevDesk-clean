@@ -67,6 +67,30 @@ std::string joinOptions(const std::vector<std::string>& opts) {
     }
     return out;
 }
+
+void pushSubFrame(DetailViewState& d) {
+    if (d.subKind == DetailSubKind::None) return;
+    DetailSubFrame f;
+    f.kind = d.subKind;
+    f.doc = d.doc;
+    f.clue = d.clue;
+    f.clueHasSupersedeTarget = d.clueHasSupersedeTarget;
+    f.clueSupersedeDegraded = d.clueSupersedeDegraded;
+    f.docScrollOffset = d.docScrollOffset;
+    d.subStack.push_back(std::move(f));
+}
+
+void popSubFrame(DetailViewState& d) {
+    DetailSubFrame f = std::move(d.subStack.back());
+    d.subStack.pop_back();
+    d.subKind = f.kind;
+    d.doc = std::move(f.doc);
+    d.clue = std::move(f.clue);
+    d.clueHasSupersedeTarget = f.clueHasSupersedeTarget;
+    d.clueSupersedeDegraded = f.clueSupersedeDegraded;
+    d.docScrollOffset = f.docScrollOffset;
+    d.loading = false;
+}
 } // namespace
 
 PoolPage::PoolPage(PoolPageOptions options) : options_(std::move(options)) {
@@ -613,6 +637,7 @@ void PoolPage::applyJobResult(const JobResult& r) {
         if (r.seq != detailSeq_) return;
         detail_.loading = false;
         if (r.ok1) {
+            pushSubFrame(detail_);
             detail_.subKind = DetailSubKind::Doc;
             detail_.doc = projectDocGet(r.payload1.asObject());
             detail_.notFound = false;
@@ -1023,6 +1048,7 @@ void PoolPage::applyOwnerNow() {
 }
 
 void PoolPage::openClueSub(const ProjectedClue& clue) {
+    pushSubFrame(detail_);
     detail_.subKind = DetailSubKind::Clue;
     detail_.clue = clue;
     detail_.clueSupersedeDegraded = false;
@@ -1820,6 +1846,10 @@ void PoolPage::composeDetail(eui::Ui& ui, const core::theme::Tokens& t, float x,
     const DetailViewState& st = (state_ == PageState::Degraded) ? kEmptyDetail : detail_;
     DetailCallbacks cb;
     cb.onBack = [this] {
+        if (!detail_.subStack.empty()) {
+            popSubFrame(detail_);
+            return;
+        }
         if (detail_.subKind != DetailSubKind::None) {
             if (detail_.originEntryId == 0) {
                 // 来源线索页签（无条目）：返回即回线索列表，不留 #0 空白详情

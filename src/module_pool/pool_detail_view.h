@@ -6,6 +6,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <eui/dsl.h>
 
@@ -15,6 +16,16 @@
 namespace module::pool {
 
 enum class DetailSubKind { None, Doc, Clue };
+
+// 子详情返回导航栈帧：线索→supersede目标→doc 嵌套时逐级回退
+struct DetailSubFrame {
+    DetailSubKind kind = DetailSubKind::None;
+    DocDetail doc;
+    ProjectedClue clue;
+    bool clueHasSupersedeTarget = false;
+    bool clueSupersedeDegraded = false;
+    float docScrollOffset = 0.0f;
+};
 
 struct DetailViewState {
     bool hasSelection = false;
@@ -34,6 +45,7 @@ struct DetailViewState {
     bool clueSupersedeDegraded = false;
     std::set<int64_t> supersedeUnavailable;
     int64_t originEntryId = 0;
+    std::vector<DetailSubFrame> subStack;
 };
 
 struct DetailCallbacks {

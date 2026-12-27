@@ -128,9 +128,11 @@ void composeDetailView(eui::Ui& ui, const core::theme::Tokens& t, float x, float
             ui.stack("pool.detail.backBar").position(pad, 44.0f).size(160.0f, 24.0f)
                 .onClick([cb] { if (cb.onBack) cb.onBack(); }).content([&] {
                     ui.text("pool.detail.backBar.text").position(0.0f, 0.0f).size(160.0f, 24.0f)
-                        .text(state.originEntryId > 0
-                                  ? ("返回 #" + std::to_string(state.originEntryId) + " 详情")
-                                  : std::string("返回线索列表"))
+                        .text(!state.subStack.empty()
+                                  ? std::string("返回上一级")
+                                  : (state.originEntryId > 0
+                                         ? ("返回 #" + std::to_string(state.originEntryId) + " 详情")
+                                         : std::string("返回线索列表")))
                         .fontSize(core::theme::scaled(12.0f))
                         .verticalAlign(eui::VerticalAlign::Center)
                         .color(t.colors.primaryText).build();
