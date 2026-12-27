@@ -9,3 +9,5 @@
 - 2026-11-22（need381 QA 全量档）：probe 断言红先分流「真缺陷 vs 证据物环境因子」——notepad_probe 假白板实为本机缺 `evidence/bug399/` 目录致 PNG 写帧失败（ink=-1），同探针 P/R/S 段全 PASS 佐证非回归；证据目录是 git-ignore 物，跨机/清理后跑 probe 前先核断言依赖的落盘路径存在。
 - 2026-12-26（need#14 qa 验收，qa-acceptance.md 环境门）：子代理 shell 环境门必补 PATH 段——子代理 shell 缺 `D:\software\msys64\mingw64\bin` 致 `cmake: command not found`（qa 与修复批均遇）；开跑首步显式 `export PATH="/d/software/msys64/mingw64/bin:$PATH"` 并先 `which cmake`，勿把环境门算成真失败。
 - 2026-12-26（need#14 脚本行为快照）：`scripts/build-test-run.sh` 测试段失败即中止后续段——顺序段式脚本，测试段红后后续段不跑，易误判「已全覆盖」；收口跑全量须按段核对实录（每段 PASS/FAIL 齐全，缺段即补跑）。
+- 2026-12-27（devflow 回改·评审戳解耦）：独立派 qa 时无 hook 派发记录（runs.jsonl 缺行）致 generated-by 戳缺——戳由本轮产物自身生成（generated-by + 执行者 + 时间），不依赖 hook 派发记录。
+- 2026-12-27（devflow 回改·读取预算）：qa 实读 ~2300 行超任务书 1000 上限教训——grep 定位再读 ±60、禁整文件通读（含长子代理回单），到限停手回报现状与建议。

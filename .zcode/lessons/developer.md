@@ -25,3 +25,9 @@ bash 3.2 (macOS)：双引号串内 $var 紧跟全角字符（，/）等）会被
 - 2026-12-26（need#14 R2 修复批墙钟复盘）：含 EUI-NEO 头改动的派单预算必须预留 vendor 头级联编译成本——改共享头触发 541 目标重编 ~13min，是修复批超预算主因；派单前先估级联目标数，能局部化（不改头）就不改头。
 - 2026-12-26（need#14 R3 code-review P1，code-review-r3.md:50）：生产节点禁为探针可达性加语义伪属性——详情事件行无 onClick/onHover/光标语义却加 `.interactive(true)` 只为让 `hitTestInteractiveAt` 命中；探针可达性查询应走 `hitTest(predicate)`/按 id 查询或改探针口径，测试需求不得反向漂移生产语义（同族：测试不基于业务）。
 - 2026-12-26（need#14 预算计数，budget-calib-prep.md §八.7）：行数预算取数前先固化「单命令＋单口径」并照抄卡面命令（文件清单边界、注释剔除规则、空行处理）——prep 5900/5031 与 dev 5872/5373 同树不同法打架，根因=各自临时拼命令；v7 卡已嵌统一 perl 命令单源。
+- 2026-12-27（devflow 回改·Git Bash 环境门）：子代理 shell 报 `cmake: command not found` 先判假败——Git Bash 的 `/d/` PATH 查找坏，不是环境缺包；构建/测试一律走 MSYS2 bash 绝对路径（`/d/software/msys64/usr/bin/bash.exe -lc`）并 PATH 前置 `mingw64/bin`；插件工具按 glob 找最新缓存，不写死版本号。
+- 2026-12-27（devflow 回改·读取预算）：任务书给读取预算仍要自带闸——grep 定位再读 ±60、禁整文件通读；本批实读 ~2600 行超 1800 上限教训，到限即停手回报现状与建议，禁静默续读。
+- 2026-12-27（devflow 回改·先红后绿）：先红后绿要真红——注入缺陷/未实现态先跑红再修绿，只断言现有事实的恒真探针是假绿（bug#8 探针教训）。
+- 2026-12-27（devflow 回改·平台对称静态核）：mac/真机无法验证时按静态对称核清单核（平台拆分文件成对对照、业务零 `#ifdef`、跨平台点逐项列），结论如实标「静态已核/待真机验」，禁把单向验证写成已验证。
+- 2026-12-27（devflow 回改·并行构建与 git fetch）：隔离 worktree 并行冷构建无共享 ccache 会 CPU 满载——并行改码可，构建走共享 build-lock 串行或降并行/共享缓存；git fetch 走管道会吞退出码（恒 0），用 `PIPESTATUS[0]` 判真码，reset --hard 前核 ref==远端真值。
+- 2026-12-27（devflow 回改·方案卡复用清单）：方案卡复用清单要硬项核仓内现成资产（md_block_model 块级切分漏核，裸用 EUI markdown 致卡死），不能只凭记忆列。
