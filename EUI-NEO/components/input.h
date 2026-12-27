@@ -343,6 +343,7 @@ public:
                             }
                             if (!state.compositionText.empty()) {
                                 state.compositionText.clear();
+                                state.compositionCursor = 0;
                                 ++state.compositionRevision;
                             }
                             changed = undo ? InputModel::undoEdit(state) : InputModel::redoEdit(state);
@@ -470,8 +471,13 @@ public:
                         const std::string nextComposition = event.composing
                             ? InputModel::filteredText(event.compositionText, allowMultiline)
                             : std::string{};
-                        if (state.compositionText != nextComposition) {
+                        const int nextCompositionCursor = nextComposition.empty()
+                            ? 0
+                            : InputModel::clampUtf8Boundary(nextComposition, event.compositionCursor);
+                        if (state.compositionText != nextComposition ||
+                            state.compositionCursor != nextCompositionCursor) {
                             state.compositionText = nextComposition;
+                            state.compositionCursor = nextCompositionCursor;
                             ++state.compositionRevision;
                         }
 
@@ -481,6 +487,7 @@ public:
                             }
                             if (!state.compositionText.empty()) {
                                 state.compositionText.clear();
+                                state.compositionCursor = 0;
                                 ++state.compositionRevision;
                             }
                             InputModel::pushUndoState(state);

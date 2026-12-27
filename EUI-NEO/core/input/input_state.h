@@ -32,6 +32,7 @@ struct InputQueue {
     std::string text;
     std::string pasteText;
     std::string compositionText;
+    int compositionCursor = 0;
     std::vector<KeyEvent> keys;
     std::array<bool, static_cast<std::size_t>(InputKey::Count)> keysDown{};
     KeyModifiers modifiers;
@@ -82,6 +83,11 @@ inline std::unordered_map<window::Handle, std::string>& compositionTextStates() 
     return states;
 }
 
+inline std::unordered_map<window::Handle, int>& compositionCursorStates() {
+    static std::unordered_map<window::Handle, int> states;
+    return states;
+}
+
 inline InputQueue& inputQueue(window::Handle window) { return inputQueues()[window]; }
 inline PointerState& pointerState(window::Handle window) { return pointerStates()[window]; }
 
@@ -95,12 +101,30 @@ inline std::string compositionText(window::Handle window) {
     return it == compositionTextStates().end() ? std::string{} : it->second;
 }
 
+inline int compositionCursor(window::Handle window) {
+    const auto it = compositionCursorStates().find(window);
+    return it == compositionCursorStates().end() ? 0 : it->second;
+}
+
 inline void setComposing(window::Handle window, bool composing) {
     composingStates()[window] = composing;
 }
 
 inline void setCompositionText(window::Handle window, const std::string& text) {
     compositionTextStates()[window] = text;
+}
+
+inline void setCompositionCursor(window::Handle window, int cursorUtf8) {
+    compositionCursorStates()[window] = cursorUtf8;
+}
+
+// queryImeComposition 不支持/无组合结果时，沿用未变化的组合文本与光标。
+inline void applyRetainedComposition(TextInputEvent& input, bool queuedCompositionChanged, bool composing,
+                                     const std::string& previousText, int previousCursor) {
+    if (!queuedCompositionChanged && composing) {
+        input.compositionText = previousText;
+        input.compositionCursor = previousCursor;
+    }
 }
 
 inline void appendUtf8(std::string& output, unsigned int codepoint) {
@@ -242,6 +266,7 @@ inline void queueTextInput(window::Handle window, const std::string& text) {
     queue.compositionChanged = true;
     detail::setComposing(window, false);
     detail::setCompositionText(window, {});
+    detail::setCompositionCursor(window, 0);
 }
 
 inline void queueScrollInput(window::Handle window, double x, double y) {
@@ -345,24 +370,28 @@ inline TextInputEvent consumeTextInput(window::Handle window) {
     detail::InputQueue& queue = detail::inputQueue(window);
     const bool wasComposing = detail::isComposing(window);
     const std::string previousCompositionText = detail::compositionText(window);
+    const int previousCompositionCursor = detail::compositionCursor(window);
     const bool queuedCompositionChanged = queue.compositionChanged;
     TextInputEvent input;
     input.text = std::move(queue.text);
     input.pasteText = std::move(queue.pasteText);
     input.compositionText = std::move(queue.compositionText);
+    input.compositionCursor = queue.compositionCursor;
     input.composing = detail::isComposing(window);
-    if (!queuedCompositionChanged && input.composing) {
-        input.compositionText = previousCompositionText;
-    }
+    detail::applyRetainedComposition(input, queuedCompositionChanged, input.composing,
+                                     previousCompositionText, previousCompositionCursor);
     std::string nativeComposition;
     bool nativeComposing = false;
-    if (window::queryImeComposition(window, nativeComposition, nativeComposing)) {
+    int nativeCursor = 0;
+    if (window::queryImeComposition(window, nativeComposition, nativeComposing, nativeCursor)) {
         if (nativeComposing) {
             input.compositionText = std::move(nativeComposition);
+            input.compositionCursor = nativeCursor;
             input.composing = true;
             detail::setComposing(window, true);
         } else if (!queuedCompositionChanged) {
             input.compositionText.clear();
+            input.compositionCursor = 0;
             input.composing = false;
             detail::setComposing(window, false);
         }
@@ -371,10 +400,12 @@ inline TextInputEvent consumeTextInput(window::Handle window) {
                                wasComposing != input.composing ||
                                previousCompositionText != input.compositionText;
     detail::setCompositionText(window, input.compositionText);
+    detail::setCompositionCursor(window, input.composing ? input.compositionCursor : 0);
 
     queue.text.clear();
     queue.pasteText.clear();
     queue.compositionText.clear();
+    queue.compositionCursor = 0;
     queue.compositionChanged = false;
     return input;
 }
@@ -484,6 +515,7 @@ inline void releaseInputQueue(window::Handle window) {
     detail::pointerStates().erase(window);
     detail::composingStates().erase(window);
     detail::compositionTextStates().erase(window);
+    detail::compositionCursorStates().erase(window);
 }
 
 } // namespace core

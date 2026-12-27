@@ -321,20 +321,24 @@ void resetTouchInput(Handle window) {
 #endif
 }
 
-bool queryImeComposition(Handle window, std::string& text, bool& composing) {
+bool queryImeComposition(Handle window, std::string& text, bool& composing, int& cursorUtf8) {
 #if defined(_WIN32) || defined(__APPLE__)
     char compositionBuffer[512]{};
+    int cursor = 0;
     const int compositionLength = eui_ime_get_composition_string_utf8(
         static_cast<GLFWwindow*>(window),
         compositionBuffer,
-        static_cast<int>(sizeof(compositionBuffer)));
+        static_cast<int>(sizeof(compositionBuffer)),
+        &cursor);
     composing = compositionLength > 0;
     text = composing ? std::string(compositionBuffer) : std::string{};
+    cursorUtf8 = composing ? cursor : 0;
     return true;
 #else
     (void)window;
     (void)text;
     (void)composing;
+    cursorUtf8 = 0;
     return false;
 #endif
 }

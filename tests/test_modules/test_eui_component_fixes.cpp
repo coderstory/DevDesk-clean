@@ -767,12 +767,10 @@ REGISTER_TEST(eui_arrow_key_cursor_scenarios,
 })
 
 
-// bug#8 探针（机制证据）：IME 组合态下按键入队即被 isComposing 丢弃
-//（input_state.h queueKeyInput），EUI 侧也没有 IME 组合内光标位通道
-//（ime_bridge 只读 GCS_COMPSTR，从不读 GCS_CURSORPOS）→ 组合串内逻辑光标移动
-// 时屏幕自绘光标只能停在组合串尾。同帧高负载下也不产生脏帧丢失。
+// bug#8 回归：IME 组合态下按键入队仍被 isComposing 丢弃（文档光标不动），
+// 但组合串内光标位（compositionCursor）驱动渲染竖条，不再恒钉组合串尾。
 REGISTER_TEST(eui_ime_composition_arrow_probe_bug8,
-              "eui: IME 组合态方向键丢弃/光标恒在组合串尾探针（bug#8）", {
+              "eui: IME 组合态方向键丢弃/光标随组合内位（bug#8）", {
     core::dsl::Runtime rt;
     eui::Ui* lastUi = nullptr;
     const char* pageId = "imearrowprobe";
@@ -820,9 +818,20 @@ REGISTER_TEST(eui_ime_composition_arrow_probe_bug8,
     runFrame();
     const float xAtEnd = renderCursorX();
     auto& st = lastUi->state<components::input_detail::InputModel::InputState>("imearrowprobe.probe.input");
+    // 组合串尾：竖条在全文尾；组合内第 2 字节：竖条明显左移但仍超出文档尾。
     st.compositionText = "nihao";
+    st.compositionCursor = 5;
     ++st.compositionRevision;
     forceComposeFrame();
+    const float xTail = renderCursorX();
+    DOCTEST_CHECK(xTail > xAtEnd + 0.5f);
+
+    st.compositionCursor = 2;
+    ++st.compositionRevision;
+    forceComposeFrame();
+    const float xMid = renderCursorX();
+    DOCTEST_CHECK(xMid < xTail - 0.5f);
+    DOCTEST_CHECK(xMid > xAtEnd + 0.5f);
 
     // 组合态 + 帧负载：每帧 Left 方向键 Press+Release、20 条指针移动。
     // composing 只瞬时置真模拟 glfwSetKeyCallback 的入队前设位（空窗口下
@@ -846,19 +855,121 @@ REGISTER_TEST(eui_ime_composition_arrow_probe_bug8,
     }
     core::detail::setComposing(nullptr, false);
     core::detail::inputQueue(nullptr).compositionText.clear();
+    core::detail::inputQueue(nullptr).compositionCursor = 0;
     core::detail::inputQueue(nullptr).compositionChanged = false;
     DOCTEST_CHECK_EQ(st.compositionText, std::string("nihao"));
     DOCTEST_CHECK_EQ(st.cursor, 6);
-    const float xComposing = renderCursorX();
-    DOCTEST_CHECK(xComposing > xAtEnd + 0.5f);  // 光标画在组合串尾
+    DOCTEST_CHECK_EQ(st.compositionCursor, 2);
+    DOCTEST_CHECK(std::fabs(renderCursorX() - xMid) < 0.5f);
 
-    // 组合串变短 → 串尾光标随之左移（证明只跟随串尾长度，无组合内偏移通道）
+    // 组合串变短且光标在串尾：串尾竖条左移；与 nihao 第 2 字节同位。
     st.compositionText = "ni";
+    st.compositionCursor = 2;
     ++st.compositionRevision;
     forceComposeFrame();
     DOCTEST_CHECK_EQ(st.compositionText, std::string("ni"));
-    const float xShortComposing = renderCursorX();
-    DOCTEST_CHECK(xShortComposing < xComposing - 0.5f);
-    DOCTEST_CHECK(xShortComposing > xAtEnd + 0.5f);
+    const float xShort = renderCursorX();
+    DOCTEST_CHECK(xShort < xTail - 0.5f);
+    DOCTEST_CHECK(std::fabs(xShort - xMid) < 0.5f);
+    return true;
+})
+
+// bug#8 业务层：组合光标位进入 displayState/脏键，UTF-8 边界不切半码点。
+REGISTER_TEST(eui_ime_composition_cursor_display_bug8,
+              "eui: IME 组合光标位 displayState/脏键/UTF-8 边界（bug#8）", {
+    using InputModel = components::input_detail::InputModel;
+    // 多字节码点内部一律回退到首字节，越界钳制。
+    const std::string zh = "你好";
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, -1), 0);
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, 1), 0);
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, 2), 0);
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, 3), 3);
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, 4), 3);
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, 6), 6);
+    DOCTEST_CHECK_EQ(InputModel::clampUtf8Boundary(zh, 99), 6);
+
+    InputModel::InputState state;
+    state.text = "abcdef";
+    state.cursor = 6;
+    state.selectionStart = 6;
+    state.selectionEnd = 6;
+    state.compositionText = zh;
+    state.compositionCursor = 3;
+    InputModel::InputState& displayed = InputModel::displayState(state, true);
+    DOCTEST_CHECK_EQ(displayed.cursor, 9);          // range.first + 3
+    DOCTEST_CHECK_EQ(displayed.selectionStart, 6);
+    DOCTEST_CHECK_EQ(displayed.selectionEnd, 12);   // 整串高亮/下划线钉串尾
+    state.compositionCursor = 4;                    // 落在“好”内部 → 回退到 3
+    DOCTEST_CHECK_EQ(InputModel::displayState(state, true).cursor, 9);
+    state.compositionCursor = 999;
+    DOCTEST_CHECK_EQ(InputModel::displayState(state, true).cursor, 12);
+    state.compositionCursor = -1;
+    DOCTEST_CHECK_EQ(InputModel::displayState(state, true).cursor, 6);
+
+    // 非组合态路径不受 compositionCursor 影响。
+    InputModel::InputState plain;
+    plain.text = "abcdef";
+    plain.cursor = 4;
+    plain.selectionStart = 4;
+    plain.selectionEnd = 4;
+    plain.compositionCursor = 3;
+    DOCTEST_CHECK_EQ(InputModel::displayState(plain, false).cursor, 4);
+
+    // 脏键：其余字段相同仅 compositionCursor 变 → 键不同（不依赖调用方 bump revision）。
+    const auto makeState = [&](int cursor) {
+        InputModel::InputState s;
+        s.text = "abcdef";
+        s.cursor = 6;
+        s.selectionStart = 6;
+        s.selectionEnd = 6;
+        s.compositionText = zh;
+        s.compositionCursor = cursor;
+        s.compositionRevision = 7;
+        return s;
+    };
+    InputModel::InputLayout layout;
+    const std::string keyA = InputModel::makeDirtyKey(makeState(2), true, layout);
+    const std::string keyB = InputModel::makeDirtyKey(makeState(4), true, layout);
+    DOCTEST_CHECK(keyA != keyB);
+    DOCTEST_CHECK_EQ(keyA, InputModel::makeDirtyKey(makeState(2), true, layout));
+    return true;
+})
+
+// bug#8 业务层：M2 清场点与 S1 保留分支。
+REGISTER_TEST(eui_ime_composition_cursor_state_bug8,
+              "eui: IME 组合光标状态清场与保留分支（bug#8）", {
+    // S1：query 不支持/无组合结果时保留上一帧组合文本与光标。
+    core::TextInputEvent retained;
+    retained.compositionText = "queued";
+    retained.compositionCursor = 9;
+    core::detail::applyRetainedComposition(retained, false, true, "nihao", 4);
+    DOCTEST_CHECK_EQ(retained.compositionText, std::string("nihao"));
+    DOCTEST_CHECK_EQ(retained.compositionCursor, 4);
+    // 队列有新组合变更时不沿用上一帧。
+    core::TextInputEvent queued;
+    queued.compositionText = "abc";
+    queued.compositionCursor = 1;
+    core::detail::applyRetainedComposition(queued, true, true, "nihao", 4);
+    DOCTEST_CHECK_EQ(queued.compositionText, std::string("abc"));
+    DOCTEST_CHECK_EQ(queued.compositionCursor, 1);
+    // 非组合态不保留。
+    core::TextInputEvent idle;
+    idle.compositionText = "x";
+    idle.compositionCursor = 1;
+    core::detail::applyRetainedComposition(idle, false, false, "nihao", 4);
+    DOCTEST_CHECK_EQ(idle.compositionText, std::string("x"));
+    DOCTEST_CHECK_EQ(idle.compositionCursor, 1);
+
+    // M2：提交文本清窗口组合文本态时同步清光标。
+    core::detail::setCompositionText(nullptr, "nihao");
+    core::detail::setCompositionCursor(nullptr, 4);
+    core::queueTextInput(nullptr, "字");
+    DOCTEST_CHECK_EQ(core::detail::compositionText(nullptr), std::string{});
+    DOCTEST_CHECK_EQ(core::detail::compositionCursor(nullptr), 0);
+
+    // M2：窗口销毁释放队列时同步 erase 光标态。
+    core::detail::setCompositionCursor(nullptr, 3);
+    core::releaseInputQueue(nullptr);
+    DOCTEST_CHECK_EQ(core::detail::compositionCursorStates().count(nullptr), static_cast<std::size_t>(0));
     return true;
 })

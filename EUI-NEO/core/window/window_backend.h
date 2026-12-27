@@ -140,8 +140,8 @@ void uninstallInputCallbacks(Handle window);
 void pollTouchInput(Handle window, float pointerScale);
 /** @brief 清理当前窗口触点与手势状态，窗口销毁前调用。 */
 void resetTouchInput(Handle window);
-/** @brief 查询平台 IME 组合文本和是否仍在组合；不支持时返回 false。 */
-bool queryImeComposition(Handle window, std::string& text, bool& composing);
+/** @brief 查询平台 IME 组合文本、组合串内光标 UTF-8 字节偏移和是否仍在组合；不支持时返回 false。 */
+bool queryImeComposition(Handle window, std::string& text, bool& composing, int& cursorUtf8);
 
 // ---- 自绘窗口壳（undecorated 主窗口的自绘标题栏；DevDesk UAT3 D-R3-1）----
 // 与 decorated=false 配套：去掉系统标题栏后，拖拽/双击最大化/边缘 resize 在

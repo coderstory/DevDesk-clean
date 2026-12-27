@@ -85,6 +85,8 @@ struct TextInputEvent {
     std::string pasteText;
     /** @brief 尚未提交的 IME 组合文本。 */
     std::string compositionText;
+    /** @brief 组合串内光标 UTF-8 字节偏移；非组合态恒 0。 */
+    int compositionCursor = 0;
     /** @brief 当前是否仍在 IME 组合阶段。 */
     bool composing = false;
     /** @brief IME 组合内容或阶段是否发生变化。 */

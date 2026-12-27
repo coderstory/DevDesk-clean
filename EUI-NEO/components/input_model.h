@@ -49,6 +49,7 @@ struct InputModel {
     struct InputState {
         std::string text;
         std::string compositionText;
+        int compositionCursor = 0;
         int cursor = 0;
         int selectionStart = 0;
         int selectionEnd = 0;
@@ -759,9 +760,9 @@ struct InputModel {
             display.text = std::move(text);
             ++display.textRevision;
         }
-        display.cursor = range.first + static_cast<int>(state.compositionText.size());
+        display.cursor = range.first + clampUtf8Boundary(state.compositionText, state.compositionCursor);
         display.selectionStart = range.first;
-        display.selectionEnd = display.cursor;
+        display.selectionEnd = range.first + static_cast<int>(state.compositionText.size());
         display.followCaret = state.followCaret;
         display.horizontalScroll = state.horizontalScroll;
         display.verticalScroll = state.verticalScroll;
@@ -1187,6 +1188,8 @@ struct InputModel {
         key += std::to_string(state.textRevision);
         key += '|';
         key += std::to_string(state.compositionRevision);
+        key += '|';
+        key += std::to_string(state.compositionCursor);
         return key;
     }
 

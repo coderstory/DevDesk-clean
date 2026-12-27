@@ -364,7 +364,10 @@ int eui_ime_is_composing(GLFWwindow* window) {
     return length > 0 ? 1 : 0;
 }
 
-int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize) {
+int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize, int* cursorUtf8) {
+    if (cursorUtf8 != 0) {
+        *cursorUtf8 = 0;
+    }
     if (buffer != 0 && bufferSize > 0) {
         buffer[0] = '\0';
     }
@@ -394,12 +397,27 @@ int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bu
         return 0;
     }
     const LONG copied = ImmGetCompositionStringW(context, GCS_COMPSTR, wide, byteLength);
+    const LONG cursorRaw = ImmGetCompositionStringW(context, GCS_CURSORPOS, 0, 0);
     ImmReleaseContext(hwnd, context);
     if (copied <= 0) {
         free(wide);
         return 0;
     }
-    wide[copied / (LONG)sizeof(WCHAR)] = L'\0';
+    const LONG wideLength = copied / (LONG)sizeof(WCHAR);
+    wide[wideLength] = L'\0';
+
+    LONG cursorWchar = cursorRaw;
+    if (cursorWchar < 0) {
+        cursorWchar = 0;
+    } else if (cursorWchar > wideLength) {
+        cursorWchar = wideLength;
+    }
+    // 落在代理对中间（低代理前）回退一位，避免切半码点。
+    if (cursorWchar > 0 && cursorWchar < wideLength &&
+        wide[cursorWchar] >= 0xDC00 && wide[cursorWchar] <= 0xDFFF &&
+        wide[cursorWchar - 1] >= 0xD800 && wide[cursorWchar - 1] <= 0xDBFF) {
+        --cursorWchar;
+    }
 
     const int needed = WideCharToMultiByte(CP_UTF8, 0, wide, -1, 0, 0, 0, 0);
     if (needed <= 0) {
@@ -407,11 +425,18 @@ int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bu
         return 0;
     }
     const int written = WideCharToMultiByte(CP_UTF8, 0, wide, -1, buffer, bufferSize, 0, 0);
-    free(wide);
     if (written <= 0) {
+        free(wide);
         buffer[0] = '\0';
         return 0;
     }
+    if (cursorUtf8 != 0 && cursorWchar > 0) {
+        const int cursorBytes = WideCharToMultiByte(CP_UTF8, 0, wide, (int)cursorWchar, 0, 0, 0, 0);
+        if (cursorBytes > 0) {
+            *cursorUtf8 = cursorBytes;
+        }
+    }
+    free(wide);
     return written - 1;
 }
 
@@ -442,8 +467,10 @@ void eui_ime_clear_composition(GLFWwindow* window) {
 #import <objc/runtime.h>
 
 static char euiImeRectKey;
+static char euiImeMarkedCursorKey;
 static Class euiImeSwizzledClass = Nil;
 static IMP euiImeOriginalFirstRect = nil;
+static IMP euiImeOriginalSetMarkedText = nil;
 
 static int eui_ime_copy_nsstring_utf8(NSString* text, char* buffer, int bufferSize) {
     if (buffer != 0 && bufferSize > 0) {
@@ -541,6 +568,15 @@ static NSRect eui_ime_first_rect_for_character_range(id self, SEL selector, NSRa
     return NSMakeRect(0.0, 0.0, 0.0, 0.0);
 }
 
+typedef void (*EuiImeSetMarkedTextFn)(id, SEL, id, NSRange, NSRange);
+
+static void eui_ime_set_marked_text(id self, SEL selector, id string, NSRange selectedRange, NSRange replacementRange) {
+    objc_setAssociatedObject(self, &euiImeMarkedCursorKey, @(selectedRange.location), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (euiImeOriginalSetMarkedText != nil) {
+        ((EuiImeSetMarkedTextFn)euiImeOriginalSetMarkedText)(self, selector, string, selectedRange, replacementRange);
+    }
+}
+
 static void eui_ime_prepare_view(NSView* view) {
     if (view == nil) {
         return;
@@ -553,12 +589,18 @@ static void eui_ime_prepare_view(NSView* view) {
 
     SEL selector = @selector(firstRectForCharacterRange:actualRange:);
     Method method = class_getInstanceMethod(viewClass, selector);
-    if (method == nil) {
-        return;
+    if (method != nil) {
+        euiImeOriginalFirstRect = method_getImplementation(method);
+        method_setImplementation(method, (IMP)eui_ime_first_rect_for_character_range);
     }
 
-    euiImeOriginalFirstRect = method_getImplementation(method);
-    method_setImplementation(method, (IMP)eui_ime_first_rect_for_character_range);
+    SEL markedSelector = @selector(setMarkedText:selectedRange:replacementRange:);
+    Method markedMethod = class_getInstanceMethod(viewClass, markedSelector);
+    if (markedMethod != nil) {
+        euiImeOriginalSetMarkedText = method_getImplementation(markedMethod);
+        method_setImplementation(markedMethod, (IMP)eui_ime_set_marked_text);
+    }
+
     euiImeSwizzledClass = viewClass;
 }
 
@@ -638,7 +680,10 @@ int eui_ime_is_composing(GLFWwindow* window) {
     return markedText != nil && [markedText length] > 0 ? 1 : 0;
 }
 
-int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize) {
+int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize, int* cursorUtf8) {
+    if (cursorUtf8 != 0) {
+        *cursorUtf8 = 0;
+    }
     if (buffer != 0 && bufferSize > 0) {
         buffer[0] = '\0';
     }
@@ -653,7 +698,16 @@ int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bu
 
     NSView* view = [nsWindow contentView];
     eui_ime_prepare_view(view);
-    return eui_ime_copy_nsstring_utf8(eui_ime_marked_text(view), buffer, bufferSize);
+    NSString* markedText = eui_ime_marked_text(view);
+    const int length = eui_ime_copy_nsstring_utf8(markedText, buffer, bufferSize);
+    if (length > 0 && cursorUtf8 != 0) {
+        NSNumber* cursorNumber = objc_getAssociatedObject(view, &euiImeMarkedCursorKey);
+        const NSUInteger location = cursorNumber != nil ? [cursorNumber unsignedIntegerValue] : 0;
+        if (location <= [markedText length]) {
+            *cursorUtf8 = (int)[[markedText substringToIndex:location] lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+        }
+    }
+    return length;
 }
 
 void eui_ime_clear_composition(GLFWwindow* window) {
@@ -696,8 +750,9 @@ void eui_ime_trace_log(const char* line) { (void)line; } /* 文件 sink 仅 win�
 void eui_ime_install_message_filter(GLFWwindow* window) { (void)window; }
 void eui_ime_uninstall_message_filter(GLFWwindow* window) { (void)window; }
 int eui_ime_is_composing(GLFWwindow* window) { (void)window; return 0; }
-int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize) {
+int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize, int* cursorUtf8) {
     (void)window;
+    if (cursorUtf8 != 0) *cursorUtf8 = 0;
     if (buffer && bufferSize > 0) buffer[0] = '\0';
     return 0;
 }
@@ -735,8 +790,9 @@ int eui_ime_is_composing(GLFWwindow* window) {
     return 0;
 }
 
-int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize) {
+int eui_ime_get_composition_string_utf8(GLFWwindow* window, char* buffer, int bufferSize, int* cursorUtf8) {
     (void)window;
+    if (cursorUtf8 != 0) *cursorUtf8 = 0;
     if (buffer != 0 && bufferSize > 0) {
         buffer[0] = '\0';
     }
