@@ -76,11 +76,11 @@ REGISTER_TEST(ut_deb_04, "UT-DEB-04 三视图旧响应丢弃只写新词", {
     return true;
 })
 
-REGISTER_TEST(ut_deb_06, "UT-DEB-06 防抖固定 300ms 边界（299 不发 / 300 发）", {
+REGISTER_TEST(ut_deb_06, "UT-DEB-06 防抖固定 150ms 边界（149 不发 / 150 发）", {
     DebounceState d;
     debounceInput(d, 0);
-    DOCTEST_CHECK_FALSE(debounceDue(d, 299));
-    DOCTEST_CHECK(debounceDue(d, 300));
+    DOCTEST_CHECK_FALSE(debounceDue(d, 149));
+    DOCTEST_CHECK(debounceDue(d, 150));
     return true;
 })
 
