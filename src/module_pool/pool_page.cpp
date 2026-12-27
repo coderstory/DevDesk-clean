@@ -1400,7 +1400,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 std::vector<std::string> opts = {"全部状态"};
                 const auto statuses = entryStatusOptions(f.showAllStatus);
                 opts.insert(opts.end(), statuses.begin(), statuses.end());
-                std::string label = "状态：默认";
+                std::string label = "状态：打开";
                 if (f.showAllStatus && f.status.empty()) label = "全部状态";
                 else if (!f.status.empty()) label = "状态：" + f.status;
                 else {
