@@ -1,11 +1,16 @@
 // 终端页纯函数单测（P0/P1 治理）：视口顶行公式、可视行→历史/屏幕两段映射、
 // 搜索命中行增长重基准、按显示列裁文本。均为无 UI 依赖的纯逻辑。
 #include "doctest.h"
+#include <cstdint>
 #include <cstdio>
+#include <chrono>
 #include <memory>
+#include <ratio>
 #include <string>
 #include <vector>
+#include "core/render/text.h"
 #include "module_terminal/terminal_context_menu.h"
+#include "ui_kit/text_metrics.h"
 #include "module_terminal/terminal_page.h"
 
 REGISTER_TEST(terminalPageViewportStart,
@@ -844,5 +849,351 @@ REGISTER_TEST(terminal_search_empty_query_dim,
     DOCTEST_CHECK(dimmed->color.a < plainAlpha - 0.05f);
     // 空查询不产生任何搜索命中带
     DOCTEST_CHECK(ui2.find("term.search.hit") == nullptr);
+    return true;
+})
+
+// ---- bug#19 加载慢诊断仪器：终端页 compose 帧耗时（首帧/稳态）按场景打印 ----
+namespace {
+
+class PerfFakeHandle : public platform::TerminalSessionHandle {
+public:
+    platform::TerminalFrame frame;
+    int generation = 1;
+    int sb = 0;
+    std::uint64_t pushed = 0;
+    core::Result<void> write(const std::uint8_t*, int32_t, bool) override {
+        return core::Result<void>::ok();
+    }
+    core::Result<void> resize(const platform::TerminalSize&) override {
+        return core::Result<void>::ok();
+    }
+    void terminate() override {}
+    bool exited(int32_t*) override { return false; }
+    platform::TerminalFrame poll() override { return frame; }
+    bool readSnapshot(platform::TerminalReadSnapshot& out) override {
+        out.frame = frame;
+        out.scrollbackCount = sb;
+        out.totalPushed = pushed;
+        return true;
+    }
+    int pendingGeneration() override { return generation; }
+    int scrollbackCount() override { return sb; }
+    bool scrollbackLine(int index, std::string& out) override {
+        if (index < 0 || index >= sb) return false;
+        out.assign(static_cast<size_t>(frame.cols), 'h');
+        return true;
+    }
+    bool scrollbackCells(int index, std::vector<platform::TerminalCell>& out) override {
+        if (index < 0 || index >= sb) return false;
+        out.assign(static_cast<size_t>(frame.cols), platform::TerminalCell{});
+        for (auto& c : out) {
+            c.cp = 'h';
+            c.width = 1;
+        }
+        return true;
+    }
+    bool selectionText(int, int, int, int, std::string&) override { return false; }
+};
+
+class PerfFakeBackend : public platform::TerminalBackend {
+public:
+    int rows = 24;
+    int cols = 80;
+    PerfFakeHandle* last = nullptr;
+    core::Result<std::unique_ptr<platform::TerminalSessionHandle>> spawn(
+        const std::string&, const platform::TerminalSize&, const std::string&) override {
+        auto h = std::make_unique<PerfFakeHandle>();
+        h->frame.rows = rows;
+        h->frame.cols = cols;
+        h->frame.cells.assign(static_cast<size_t>(rows * cols), platform::TerminalCell{});
+        last = h.get();
+        return core::Result<std::unique_ptr<platform::TerminalSessionHandle>>::ok(
+            std::move(h));
+    }
+    bool available() const override { return true; }
+    const char* unavailableReason() const override { return ""; }
+};
+
+void perfFillAscii(PerfFakeHandle& h) {
+    for (int r = 0; r < h.frame.rows; ++r) {
+        for (int c = 0; c < h.frame.cols; ++c) {
+            auto& cell = h.frame.cells[static_cast<size_t>(r) * h.frame.cols + c];
+            cell.cp = 'x';
+            cell.width = 1;
+        }
+    }
+}
+
+void perfFillCjk(PerfFakeHandle& h) {
+    for (int r = 0; r < h.frame.rows; ++r) {
+        for (int c = 0; c < h.frame.cols; ++c) {
+            auto& cell = h.frame.cells[static_cast<size_t>(r) * h.frame.cols + c];
+            if (c % 2 == 0 && c + 1 < h.frame.cols) {
+                cell.cp = 0x6C49;  // 汉
+                cell.width = 2;
+            } else if (c % 2 == 1) {
+                cell.cp = 0;
+                cell.width = 0;
+            } else {
+                cell.cp = 'x';
+                cell.width = 1;
+            }
+        }
+    }
+}
+
+void perfFillColors(PerfFakeHandle& h) {
+    perfFillAscii(h);
+    for (int r = 0; r < h.frame.rows; ++r) {
+        for (int c = 0; c < h.frame.cols; ++c) {
+            auto& cell = h.frame.cells[static_cast<size_t>(r) * h.frame.cols + c];
+            const uint32_t seg = static_cast<uint32_t>(c / 10) % 8;
+            if (seg > 0) cell.fg = (2u << 24) | (0x102030u + seg * 0x010101u);
+            if (seg % 2 == 0) cell.bg = (1u << 24) | (1u + seg);
+        }
+    }
+}
+
+struct PerfResult {
+    double firstMs = 0.0;
+    double avgMs = 0.0;
+    std::size_t elements = 0;
+};
+
+PerfResult perfRun(terminal::TerminalPage& page, terminal::SessionController& ctrl,
+                   terminal::TerminalSettings& settings, eui::Ui& ui,
+                   const eui::Screen& screen, const char* tag, int frames) {
+    terminal::GridLayout layout{};
+    const auto frame = [&]() {
+        ui.begin(tag);
+        layout = page.compose(
+            ui, screen, ctrl, [](const uint8_t*, int32_t) {}, [](const std::string&, bool) {},
+            [](const std::string&) {}, settings);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+    };
+    const auto t0 = std::chrono::steady_clock::now();
+    frame();
+    const double first = std::chrono::duration<double, std::milli>(
+                             std::chrono::steady_clock::now() - t0)
+                             .count();
+    const auto t1 = std::chrono::steady_clock::now();
+    for (int i = 0; i < frames; ++i) frame();
+    const double avg = std::chrono::duration<double, std::milli>(
+                           std::chrono::steady_clock::now() - t1)
+                           .count() /
+                       static_cast<double>(frames);
+    (void)layout;
+    return PerfResult{first, avg, ui.elementCount()};
+}
+
+}  // namespace
+
+REGISTER_TEST(terminalPerfProbeLoading,
+              "bug19: 终端页 compose 加载耗时诊断（空态/网格/多会话/回滚/目录弹层/设置面板）", {
+    eui::Screen screen;
+    screen.width = 1600.0f;
+    screen.height = 1000.0f;
+    constexpr int kFrames = 20;
+
+    auto report = [](const char* name, const PerfResult& r) {
+        std::printf("[bug19-perf] %-14s first=%.2fms avg=%.2fms elements=%zu\n", name, r.firstMs,
+                    r.avgMs, r.elements);
+    };
+    const auto now = [] { return std::chrono::steady_clock::now(); };
+    const auto ms = [](auto a, auto b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    // 微基准：字体度量冷/热、单串测宽冷/热、ui_kit 缓存容量
+    {
+        const auto t0 = now();
+        const terminal::TerminalCellMetrics cold = terminal::terminalCellMetrics(13.0f, "monospace");
+        const double coldMs = ms(t0, now());
+        const auto t1 = now();
+        for (int i = 0; i < 100; ++i)
+            (void)terminal::terminalCellMetrics(13.0f, "monospace");
+        const double hotMs = ms(t1, now()) / 100.0;
+        std::printf("[bug19-micro] cellMetrics cold=%.2fms hot=%.3fms valid=%d\n", coldMs,
+                    hotMs, cold.valid ? 1 : 0);
+
+        const std::string longPath =
+            "C:\\Users\\someone-very-long-name\\projects\\nested-dir-11\\deep";
+        const auto t2 = now();
+        (void)ui_kit::cachedTextWidth(longPath, 13.0f, 400);
+        const double cwCold = ms(t2, now());
+        const auto t3 = now();
+        for (int i = 0; i < 100; ++i)
+            (void)ui_kit::cachedTextWidth(longPath, 13.0f, 400);
+        const double cwHot = ms(t3, now()) / 100.0;
+        const auto t4 = now();
+        (void)core::TextPrimitive::measureTextWidth("汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉", "", 13.0f, 400);
+        const double shapeCjk = ms(t4, now());
+        std::printf("[bug19-micro] cachedTextWidth cold=%.3fms hot=%.4fms shapeCjk=%.3fms\n",
+                    cwCold, cwHot, shapeCjk);
+        // 容量：填 130 unique 触发 ui_kit kTextWidthCacheCapacity=128 整体清空
+        const auto t5 = now();
+        for (int i = 0; i < 130; ++i)
+            (void)ui_kit::cachedTextWidth("cap-" + std::to_string(i), 13.0f, 400);
+        const double fill130 = ms(t5, now());
+        const auto t6 = now();
+        (void)ui_kit::cachedTextWidth("cap-0", 13.0f, 400);
+        const double afterEvict = ms(t6, now());
+        std::printf("[bug19-micro] fill130=%.2fms recalcAfterClear=%.3fms\n", fill130,
+                    afterEvict);
+    }
+
+    // 1. 空态页（无会话）
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        report("empty", perfRun(page, ctrl, settings, ui, screen, "perf_empty", kFrames));
+    }
+    // 2. 单会话 ASCII 24x80
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        DOCTEST_REQUIRE(ctrl.startSession() == 0);
+        perfFillAscii(*backend.last);
+        report("ascii1", perfRun(page, ctrl, settings, ui, screen, "perf_ascii", kFrames));
+    }
+    // 3. 单会话 8 色段/行
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        DOCTEST_REQUIRE(ctrl.startSession() == 0);
+        perfFillColors(*backend.last);
+        report("colors1", perfRun(page, ctrl, settings, ui, screen, "perf_colors", kFrames));
+    }
+    // 4. 单会话 CJK 宽字（全屏 shaping）
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        DOCTEST_REQUIRE(ctrl.startSession() == 0);
+        perfFillCjk(*backend.last);
+        report("cjk1", perfRun(page, ctrl, settings, ui, screen, "perf_cjk", kFrames));
+    }
+    // 5. 8 个会话（tab 栏 + 网格）
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        for (int i = 0; i < 8; ++i) {
+            DOCTEST_REQUIRE(ctrl.startSession() == i);
+            perfFillAscii(*backend.last);
+        }
+        report("tabs8", perfRun(page, ctrl, settings, ui, screen, "perf_tabs", kFrames));
+    }
+    // 6. 回滚 1000 行切 40 行回看（历史行 scrollbackCells 绘制）
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        DOCTEST_REQUIRE(ctrl.startSession() == 0);
+        perfFillAscii(*backend.last);
+        backend.last->sb = 1000;
+        backend.last->pushed = 1000;
+        // 回看 40 行：贴底 compose 后写 offset
+        ctrl.pollAll();
+        ctrl.at(0)->scrollOffset = 40;
+        report("scroll1", perfRun(page, ctrl, settings, ui, screen, "perf_scroll", kFrames));
+    }
+    // 7. 目录弹层打开（12 条常用目录）
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        for (int i = 0; i < 12; ++i)
+            settings.startupDirs.push_back(
+                "C:\\Users\\someone-very-long-name\\projects\\nested-dir-" +
+                std::to_string(i) + "\\deep");
+        eui::Ui ui;
+        DOCTEST_REQUIRE(ctrl.startSession() == 0);
+        perfFillAscii(*backend.last);
+        // 先渲染一帧以拿到分体下拉按钮并点开弹层
+        ui.begin("perf_dirs_open");
+        page.compose(ui, screen, ctrl, [](const uint8_t*, int32_t) {},
+                     [](const std::string&, bool) {}, [](const std::string&) {}, settings);
+        ui.end();
+        ui.layout(screen.width, screen.height);
+        const core::dsl::Element* drop = ui.find("term.act.new.right");
+        DOCTEST_REQUIRE(drop != nullptr);
+        DOCTEST_REQUIRE(drop->onClick != nullptr);
+        drop->onClick();
+        DOCTEST_CHECK(page.dirMenuOpen());
+        report("dirMenu", perfRun(page, ctrl, settings, ui, screen, "perf_dirs", kFrames));
+    }
+    // 8. 设置面板打开
+    {
+        PerfFakeBackend backend;
+        terminal::SessionController ctrl;
+        ctrl.setBackend(&backend);
+        terminal::TerminalPage page;
+        terminal::TerminalSettings settings;
+        eui::Ui ui;
+        DOCTEST_REQUIRE(ctrl.startSession() == 0);
+        perfFillAscii(*backend.last);
+        page.openSettings();
+        report("settings", perfRun(page, ctrl, settings, ui, screen, "perf_settings", kFrames));
+    }
+    // 9. 网格单独 compose 微基准（隔离页面其余部分）：彩色多 run vs ASCII，含 layout
+    {
+        auto gridBench = [&](const char* name, bool colors) {
+            PerfFakeHandle h;
+            h.frame.rows = 24;
+            h.frame.cols = 80;
+            h.frame.cells.assign(24 * 80, platform::TerminalCell{});
+            if (colors)
+                perfFillColors(h);
+            else
+                perfFillAscii(h);
+            const terminal::TerminalCellMetrics metrics =
+                terminal::terminalCellMetrics(13.0f, "monospace");
+            terminal::TerminalGridWidget grid;
+            eui::Ui ui;
+            terminal::GridLayout layout{};
+            auto one = [&]() {
+                ui.begin("perf_grid");
+                grid.compose(
+                    ui, h.frame, 0, 0, 1200.0f, 800.0f, true, core::Color{},
+                    core::Color{}, core::Color{}, metrics,
+                    [](int, std::string&) { return false; },
+                    [](int, std::vector<platform::TerminalCell>&) { return false; }, layout);
+                ui.end();
+                ui.layout(1200.0f, 800.0f);
+            };
+            one();
+            const auto t0 = now();
+            for (int i = 0; i < kFrames; ++i) one();
+            const double avg = ms(t0, now()) / kFrames;
+            std::printf("[bug19-grid] %-10s avg=%.2fms elements=%zu\n", name, avg,
+                        ui.elementCount());
+        };
+        gridBench("ascii", false);
+        gridBench("colors", true);
+    }
     return true;
 })
