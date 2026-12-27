@@ -1478,15 +1478,13 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .content([&] {
                         components::input(ui, "pool.filter.owner.input")
                             .position(0.0f, 0.0f).size(ow, 28.0f).value(ownerDraft_)
+                            // 提示放输入框内（修前放行外 y=30 高 14，超出 kHeaderCH=40 被下层裁半）。
+                            .placeholder("精确匹配")
                             .fontSize(core::theme::scaled(12.0f))
                             .theme(core::theme::componentTokens(t))
                             .onChange([this](const std::string& v) { onOwnerInput(v); })
                             .onEnter([this] { applyOwnerNow(); })
                             .build();
-                        ui.text("pool.filter.owner.tooltip").position(0.0f, 30.0f)
-                            .size(ow, 14.0f).text("精确匹配")
-                            .fontSize(core::theme::scaled(10.0f))
-                            .color(t.colors.textTertiary).build();
                     }).build();
             }
         } else if (viewKind_ == 1) {

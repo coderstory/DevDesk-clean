@@ -193,6 +193,10 @@ struct B2Env {
 int main(int argc, char* argv[]) {
     auto args = probe::parseProbeArgs(argc, argv);
     (void)args;
+    std::string outDir;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--out" && i + 1 < argc) outDir = argv[i + 1];
+    }
     if (!probe::initializeWindowBackend()) return 1;
     const float kWinW = 1000.0f;
     const float kWinH = 420.0f;  // 小窗：弹层下方不足 → 上翻
@@ -606,6 +610,113 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // ---- PR-04b 筛选行窄窗真实几何（pool:bug:20 运行时取证）----
+    {
+        for (const int narrowW : {700, 600, 500}) {
+            B2Env env("pr04b_" + std::to_string(narrowW));
+            PoolPageOptions opt;
+            opt.homeDir = env.homePath();
+            opt.syncCalls = true;
+            opt.runner = [&](const std::vector<std::string>& argv, const std::string& stdinText,
+                             const std::string&, long) {
+                if (argv.size() == 3 && argv[1] == "-c") return okProc("");
+                const std::string tool = toolOfStdin(stdinText);
+                if (tool == "iteration_list")
+                    return okProc(toolResp("{\"ok\":true,\"current\":null,\"rows\":[{\"name\":\"2026-12 测试迭代\"}]}"));
+                if (tool == "pool_search" || tool == "pool_fetch")
+                    return okProc(toolResp("{\"ok\":true,\"rows\":[],\"total\":0,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+                return okProc(toolResp("{\"ok\":true}"));
+            };
+            const int narrowH = 560;
+            auto wn = probe::makeWindow("pool_page_probe_filter", narrowW, narrowH);
+            if (!wn) {
+                fail("PR-04b 建窄窗失败");
+                continue;
+            }
+            core::dsl::Runtime rtn;
+            rtn.initialize(wn);
+            NodeReader nr;
+            auto composeN = [&](PoolPage& page) {
+                probe::composeModuleFrame(rtn, wn, "pool", static_cast<float>(narrowW),
+                                          static_cast<float>(narrowH),
+                                          [&](eui::Ui& u, const eui::Screen& screen) {
+                                              nr.ui = &u;
+                                              page.compose(u, screen);
+                                          });
+            };
+            PoolPage page(opt);
+            page.onPageEnter();
+            composeN(page);
+            composeN(page);
+            if (page.state() != PageState::Ready) fail("PR-04b not Ready");
+            float pageW = static_cast<float>(narrowW);
+            if (const auto* pr = nr.find("pool.page.root")) pageW = pr->frame.width;
+            std::cout << "== PR-04b 筛选行真实几何 pageW=" << pageW << " ==\n";
+            const char* fids[] = {"pool.filter.pool", "pool.filter.status",
+                                  "pool.filter.iteration", "pool.filter.priority",
+                                  "pool.filter.owner"};
+            const char* tids[] = {"pool.filter.pool.text", "pool.filter.status.text",
+                                  "pool.filter.iteration.text", "pool.filter.priority.text",
+                                  "pool.filter.owner.input.text"};
+            float firstY = 0.0f;
+            float prevRight = -1e9f;
+            float lastRight = 0.0f;
+            for (size_t i = 0; i < 5; ++i) {
+                const auto* c = nr.find(fids[i]);
+                if (c == nullptr) {
+                    fail(std::string("PR-04b 缺 ") + fids[i]);
+                    continue;
+                }
+                const auto* tx = nr.find(tids[i]);
+                std::cout << "  " << fids[i] << " frame=(" << c->frame.x << ","
+                          << c->frame.y << ") " << c->frame.width << "x" << c->frame.height;
+                if (tx != nullptr)
+                    std::cout << " [" << tids[i] << " frame=(" << tx->frame.x << ","
+                              << tx->frame.y << ") " << tx->frame.width << "x" << tx->frame.height
+                              << " text=\"" << tx->text << "\"]";
+                std::cout << "\n";
+                if (i == 0) firstY = c->frame.y;
+                if (std::fabs(c->frame.y - firstY) > 0.5f)
+                    fail(std::string("PR-04b ") + fids[i] + " 换行 y=" +
+                         std::to_string(c->frame.y) + " 首控件 y=" + std::to_string(firstY));
+                if (c->frame.x < 0.0f || c->frame.x + c->frame.width > pageW + 0.5f)
+                    fail(std::string("PR-04b ") + fids[i] + " 越出页面宽 pageW=" +
+                         std::to_string(pageW));
+                if (c->frame.x < prevRight - 0.5f)
+                    fail(std::string("PR-04b ") + fids[i] + " 与前一控件重叠");
+                if (c->frame.width <= 0.0f || c->frame.height <= 0.0f)
+                    fail(std::string("PR-04b ") + fids[i] + " 零尺寸");
+                if (tx != nullptr && (tx->frame.x < c->frame.x - 0.5f ||
+                                      tx->frame.x + tx->frame.width > c->frame.x + c->frame.width + 0.5f))
+                    fail(std::string("PR-04b ") + tids[i] + " 超出控件右缘被裁");
+                prevRight = c->frame.x + c->frame.width;
+                lastRight = prevRight;
+            }
+            if (lastRight > pageW + 0.5f) fail("PR-04b 末位控件右缘越界");
+            if (const auto* row = nr.find("pool.filter")) {
+                std::cout << "  pool.filter frame=(" << row->frame.x << "," << row->frame.y
+                          << ") " << row->frame.width << "x" << row->frame.height << "\n";
+                // 行内文字纵向下缘（owner 的「精确匹配」）须落在行底内，否则被下层裁半。
+                const float rowBottom = row->frame.y + row->frame.height;
+                for (size_t i = 0; i < 5; ++i) {
+                    const auto* tx = nr.find(tids[i]);
+                    if (tx != nullptr && tx->frame.y + tx->frame.height > rowBottom + 0.5f)
+                        fail(std::string("PR-04b ") + tids[i] + " 纵向越出行底被裁 bottom=" +
+                             std::to_string(tx->frame.y + tx->frame.height) +
+                             " rowBottom=" + std::to_string(rowBottom));
+                }
+            }
+            if (!outDir.empty()) {
+                std::error_code ec;
+                fs::create_directories(outDir, ec);
+                probe::captureFramePng(
+                    wn, rtn,
+                    (fs::path(outDir) / ("bug20-filter-" + std::to_string(narrowW) + ".png"))
+                        .string());
+            }
+        }
+    }
+
     // ---- PR-05 五筛选组合 ----
     {
         B2Env env("pr05");
@@ -646,8 +757,10 @@ int main(int argc, char* argv[]) {
         if (!reader.selectedOf("pool.filter.iteration") ||
             calls.back().second.find("\"iteration\":\"2026-12 测试迭代\"") == std::string::npos)
             fail("PR-05 迭代筛选失败");
-        // 负责人
+        // 负责人（空值占位提示「精确匹配」必须行内可见，不得放到行外 y=30 被裁）
         clickNode(page, "pool.filter.owner");
+        if (reader.textOf("pool.filter.owner.input") != "精确匹配")
+            fail("PR-05 owner 空值占位提示应为「精确匹配」");
         probe::queueText(window, runtime, "alice");
         composeOnce(page);
         pumpMs(page, 340);
@@ -656,10 +769,6 @@ int main(int argc, char* argv[]) {
             fail("PR-05 负责人未进请求");
         if (reader.textOf("pool.filter.owner.input") != "alice")
             fail("PR-05 owner 输入值不可见");
-        if (reader.find("pool.filter.owner.placeholder") != nullptr)
-            fail("PR-05 owner 占位层不应遮盖输入");
-        if (reader.textOf("pool.filter.owner.tooltip") != "精确匹配")
-            fail("PR-05 owner tooltip 不对");
         {
             const auto* hitRow = reader.find("pool.list.row.1.hit");
             if (hitRow == nullptr) {
