@@ -422,14 +422,23 @@ int main(int argc, char* argv[]) {
         PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lp);
         pumpFrames(2);
         const bool captured = GetCapture() == hwnd;
+        const double armedScale = app::logo_collapse::pressScaleForTest();
         PostMessageW(hwnd, WM_LBUTTONUP, 0, MAKELPARAM(rc.right / 2, rc.bottom / 2));
         pumpFrames(2);
+        const double releaseScale = app::logo_collapse::pressScaleForTest();
+        pumpFrames(12);
+        const double settledScale = app::logo_collapse::pressScaleForTest();
         std::cout << "  W9 单击：按下后捕获=" << captured << " 抬后捕获="
                   << (GetCapture() == hwnd) << " logoSteady="
-                  << app::logo_collapse::logoSteady() << "\n";
+                  << app::logo_collapse::logoSteady() << " 按压尺度=" << armedScale
+                  << " 抬后=" << releaseScale << " 终=" << settledScale << "\n";
         check(captured, "W9 单击按下 SetCapture 建立");
         check(GetCapture() == nullptr && app::logo_collapse::logoSteady(),
               "W9 单击抬起收口：释放捕获且仍 Logo 稳态（未误展开）");
+        check(std::abs(armedScale - 0.96) < 1e-6, "W9 NC 按下 → onPress 按压尺度 0.96");
+        check(releaseScale > 0.96 && releaseScale <= 1.0,
+              "W9 NC 抬起 → onRelease 起 150ms ease-out 回弹");
+        check(std::abs(settledScale - 1.0) < 1e-6, "W9 回弹 150ms 后尺度终值 1.0");
         // 双击隔离：单击遗留 lastCaptionDownTick，时限内同位按下会被拼成双击
         Sleep(static_cast<DWORD>(GetDoubleClickTime()) + 30);
         // 双击展开：第一击 down→WM_LBUTTONUP 释捕获；第二击 NC down 命中

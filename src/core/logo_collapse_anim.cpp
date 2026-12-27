@@ -50,6 +50,25 @@ bool plateDrag(Animator& animator, DoubleClick& clicks, const Point& totalDelta,
     clicks.cancel();
     return true;
 }
+double PressScale::press() {
+    pressed_ = true;
+    return scale();
+}
+double PressScale::release() {
+    if (pressed_) {
+        pressed_ = false;
+        elapsedMs_ = 0.0;
+    }
+    return scale();
+}
+double PressScale::advance(double dtMs) {
+    if (!pressed_ && elapsedMs_ < kPressReboundMs)
+        elapsedMs_ = std::min(kPressReboundMs, elapsedMs_ + std::max(0.0, dtMs));
+    return scale();
+}
+double PressScale::scale() const {
+    return pressed_ ? kPressScale : lerp(kPressScale, 1.0, ease(elapsedMs_ / kPressReboundMs));
+}
 // 工作区无效时不平移（保全原位）；工作区小于窗口时 pin 左上角
 Rect clampInto(const Rect& r, const core::window_layout::WorkArea& a) {
     if (a.width <= 0 || a.height <= 0) return r;

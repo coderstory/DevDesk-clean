@@ -5,7 +5,8 @@
 namespace core::logo_collapse {
 // 设计参数：240ms 动画、前 120ms 淡出、48 窗 / 36 logo / 留白 6
 inline constexpr double kAnimMs = 240.0, kFadeMs = 120.0, kLogoTile = 36.0, kLogoWindow = 48.0,
-                        kClickMs = 500.0, kClickSlop = 4.0, kHitPad = 4.0;  // P-05 瓦热区外扩
+                        kClickMs = 500.0, kClickSlop = 4.0, kHitPad = 4.0,  // P-05 瓦热区外扩
+                        kPressScale = 0.96, kPressReboundMs = 150.0;  // §5 稳态点按：尺度/回弹时长
 struct Point { double x = 0.0, y = 0.0; };
 struct Rect { double x = 0.0, y = 0.0, w = 0.0, h = 0.0; };  // 屏幕坐标（同 setWindowRect）
 struct LedgerFrame { double width = 0.0, height = 0.0; bool maximized = false; };
@@ -83,6 +84,19 @@ private:
     double intervalMs_ = kClickMs, slopPx_ = kClickSlop, lastMs_ = 0.0;
     bool armed_ = false;
     Point last_{};
+};
+
+// 稳态点按按压尺度：按下恒 kPressScale，松手后 kPressReboundMs ease-out 回 1.0
+class PressScale {
+public:
+    double press();              // 按下：立即 kPressScale（回弹中途再按也即刻落 0.96）
+    double release();            // 松手：起 150ms 回弹（非按下态重复调用幂等）
+    double advance(double dtMs); // 推进回弹；按下期不回弹
+    double scale() const;
+    bool animating() const { return !pressed_ && elapsedMs_ < kPressReboundMs; }
+private:
+    bool pressed_ = false;
+    double elapsedMs_ = kPressReboundMs;  // 初值=回弹已完成 → scale()=1.0
 };
 
 // plate 按下判定（logo 稳态双击展开）：物理坐标须折逻辑再判位移阈值

@@ -159,6 +159,7 @@ void installCustomWindowChrome(void* nativeWindowHandle);
 struct CustomChromeSurfaceCallbacks {
     std::function<void(double x, double y)> onHover;        // 指针在本面上移动
     std::function<void()> onPress;                          // 左键在本面上按下
+    std::function<void()> onRelease;                        // 左键抬起/拖动/取消，按压反馈收口
     std::function<void()> onDoubleClick;                    // 左键双击本面
     std::function<void()> onHoverEnd;                       // 指针离开本面
     // 右键抬键本面；坐标为屏幕物理像素（菜单锚口径，与 lParam 同空间）。

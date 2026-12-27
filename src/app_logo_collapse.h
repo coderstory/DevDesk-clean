@@ -19,6 +19,8 @@ bool logoSteady();
 // 测试缝：plate hover 态（NC 面回调维护）——探针断言 hover 链用，产品代码勿读
 bool plateHoveredForTest();
 int plateHoverInEventsForTest();
+// 测试缝：稳态按压尺度（NC onPress/onRelease 维护）——探针断言按压链用
+double pressScaleForTest();
 
 // 窗体本体未展开（logo 稳态或收起/展开动画期）：流质与首页动画据此一律暂停。
 bool bodyCollapsed();

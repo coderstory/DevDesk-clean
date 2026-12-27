@@ -364,6 +364,9 @@ LRESULT CALLBACK chromeHitTestWindowProc(HWND hwnd, UINT message, WPARAM wParam,
                 state->surfaceCapturing = false;
                 state->lastCaptionDownTick = 0;
                 ReleaseCapture();
+                if (state->surfaceCallbacks.onRelease) {
+                    state->surfaceCallbacks.onRelease();
+                }
                 // SC_MOVE 锚点是 lParam 光标屏幕坐标；传 0 会让 MoveWindow 以 (0,0)
                 // 为锚把窗甩到桌面左上角（真机双击抖动触发拖动时实证）
                 POINT cursor{};
@@ -379,6 +382,9 @@ LRESULT CALLBACK chromeHitTestWindowProc(HWND hwnd, UINT message, WPARAM wParam,
         if (state->surfaceMode && state->surfaceCapturing) {
             state->surfaceCapturing = false;
             ReleaseCapture();
+            if (state->surfaceCallbacks.onRelease) {
+                state->surfaceCallbacks.onRelease();
+            }
             return 0;
         }
         break;
@@ -388,6 +394,9 @@ LRESULT CALLBACK chromeHitTestWindowProc(HWND hwnd, UINT message, WPARAM wParam,
         if (state->surfaceMode && state->surfaceCapturing) {
             state->surfaceCapturing = false;
             state->lastCaptionDownTick = 0;
+            if (state->surfaceCallbacks.onRelease) {
+                state->surfaceCallbacks.onRelease();
+            }
         }
         break;
     case WM_CANCELMODE:
@@ -396,6 +405,9 @@ LRESULT CALLBACK chromeHitTestWindowProc(HWND hwnd, UINT message, WPARAM wParam,
             state->surfaceCapturing = false;
             state->lastCaptionDownTick = 0;
             if (GetCapture() == hwnd) ReleaseCapture();
+            if (state->surfaceCallbacks.onRelease) {
+                state->surfaceCallbacks.onRelease();
+            }
         }
         break;
     case WM_NCMOUSEMOVE: {

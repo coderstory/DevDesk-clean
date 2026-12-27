@@ -44,6 +44,10 @@ core::ticker::Handle g_animTick = 0, g_hoverTick = 0;
 std::chrono::steady_clock::time_point g_lastTick{}, g_hoverSince{};
 bool g_plateHovered = false, g_brandHovered = false, g_tooltipVisible = false;
 int g_plateHoverInEvents = 0;  // 测试缝：surface onHover 触发计数（探针断言管线用）
+// 稳态按压缩放（设计 §5）：按下 ×0.96、松手 150ms ease-out 回弹；独立于 g_scale（DPI）
+PressScale g_pressScale;
+core::ticker::Handle g_pressTick = 0;
+std::chrono::steady_clock::time_point g_pressTickLast{};
 // 稳态 hover 轻底淡变（120ms ease-out）：T 当前进度、From 起点值、At 起点时刻
 double g_plateHoverT = 0.0, g_plateFadeFrom = 0.0;
 std::chrono::steady_clock::time_point g_plateFadeAt{};
@@ -172,6 +176,35 @@ void tick(core::ticker::Now, void*) {
     app::requestUpdate();
 }
 
+void pressTick(core::ticker::Now, void*) {
+    const auto now = std::chrono::steady_clock::now();
+    const double dtMs =
+        std::chrono::duration<double, std::milli>(now - g_pressTickLast).count();
+    g_pressTickLast = now;
+    g_pressScale.advance(dtMs);
+    if (!g_pressScale.animating()) stopTick(g_pressTick);
+    app::requestUpdate();
+}
+void startPressTick() {
+    if (g_pressTick) return;
+    g_pressTickLast = std::chrono::steady_clock::now();
+    g_pressTick = core::ticker::subscribe({"logo_collapse.press", &pressTick, nullptr, 0, 0, 0});
+}
+void pressDown() {
+    g_pressScale.press();
+    setPlateHover(true);
+    app::requestUpdate();
+}
+void pressUp() {
+    g_pressScale.release();
+    if (g_pressScale.animating()) startPressTick();
+    app::requestUpdate();
+}
+void resetPress() {
+    stopTick(g_pressTick);
+    g_pressScale = PressScale{};
+}
+
 void startAnimation() {
     if (g_handle == nullptr) return LOG_WARN("logo 坍缩：主窗句柄未就绪，本次忽略");
     const bool collapsing = g_animator.state() == State::Collapsing;
@@ -233,6 +266,7 @@ void enterLogoSteadyState() {
     g_plateHovered = false;  // 坍缩入口双击的动画期 hover 残留不带入稳态底色
     g_plateHoverT = 0.0;
     stopTick(g_plateFadeTick);
+    resetPress();  // 进入新稳态无残留按压/回弹
     core::window_effect_state::setLogoBgFade(1.0);  // 稳态整窗透明
     syncLogoClearAlpha();
     // 稳态窗无系统 backdrop 材质（上面收起点已卸；此处对直切路径幂等兜底）
@@ -250,8 +284,12 @@ void enterLogoSteadyState() {
         g_handle, true,
         core::platform::CustomChromeSurfaceCallbacks{
             [](double, double) { setPlateHover(true); ++g_plateHoverInEvents; app::requestUpdate(); },
-            [] { setPlateHover(true); app::requestUpdate(); },
-            [] { if (g_animator.request(Trigger::DoubleClick) == Action::Expand) startAnimation(); },
+            [] { pressDown(); },
+            [] { pressUp(); },
+            [] {
+                pressUp();  // 双击展开：先起回弹再走 240ms 展开，衔接自然
+                if (g_animator.request(Trigger::DoubleClick) == Action::Expand) startAnimation();
+            },
             [] { setPlateHover(false); },
             [](double screenX, double screenY) {
                 if (g_animator.state() != State::Logo || !g_contextMenu) return;
@@ -291,12 +329,14 @@ void finishExpand() {
     g_plateHovered = false;
     g_plateHoverT = 0.0;
     stopTick(g_plateFadeTick);
+    resetPress();
     LOG_INFO("logo 坍缩：已展开");
 }
 }  // namespace
 
 bool plateHoveredForTest() { return g_plateHovered; }
 int plateHoverInEventsForTest() { return g_plateHoverInEvents; }
+double pressScaleForTest() { return g_pressScale.scale(); }
 
 void install() {
     app::setMainWindowFocusChangedHandler(
@@ -475,11 +515,14 @@ void composeOverlay(eui::Ui& ui, const eui::Screen& screen) {
     const Rect current = windowRect(false);
     const Rect anchor = state == State::Logo ? current : g_logoRect;
     const Rect lr = transitionLogoRect(current, anchor, u);
+    // 按压缩放只作用于 glyph（中心不变），独立于 g_scale（DPI/窗口单位比）
+    const float glyph = static_cast<float>(lr.w) * static_cast<float>(g_pressScale.scale());
     const float logoOpacity =
         1.0f - static_cast<float>(contentOpacity(state, g_animator.elapsedMs()));
-    ui_kit::drawDevDeskLogo(ui, "app.logo.layer", static_cast<float>(lr.x),
-                            static_cast<float>(lr.y), static_cast<float>(lr.w),
-                            t.colors.primary, t.colors.surface, logoOpacity);
+    ui_kit::drawDevDeskLogo(ui, "app.logo.layer",
+                            static_cast<float>(lr.x) + (static_cast<float>(lr.w) - glyph) * 0.5f,
+                            static_cast<float>(lr.y) + (static_cast<float>(lr.h) - glyph) * 0.5f,
+                            glyph, t.colors.primary, t.colors.surface, logoOpacity);
 }
 
 void noteGeometryFrame(float liveW, float liveH) {

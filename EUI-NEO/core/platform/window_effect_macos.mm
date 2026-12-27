@@ -397,6 +397,9 @@ void euiChromeReapply(NSWindow* nsWindow);
             return;
         }
         [win performWindowDragWithEvent:event];
+        if (_surfaceCallbacks.onRelease) {
+            _surfaceCallbacks.onRelease();
+        }
         return;
     }
     if (event.clickCount >= 2) {

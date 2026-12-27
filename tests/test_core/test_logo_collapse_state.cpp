@@ -358,3 +358,59 @@ REGISTER_TEST(logo_restore_show_request_keeps_titlebar_visible, "恢复：ShowRe
     DOCTEST_CHECK(a.request(Trigger::ExternalActivate) == Action::None);
     return a.state() == State::Expanded;
 })
+
+// 设计 §5 稳态·按压：按住 ×0.96，松手 150ms ease-out 回弹，终值 1.0。
+REGISTER_TEST(logo_press_scale_rebound, "按压尺度：按下×0.96，松手 150ms ease-out 回 1.0", {
+    using core::logo_collapse::PressScale;
+    PressScale p;
+    DOCTEST_CHECK(nearEq(p.scale(), 1.0));
+    DOCTEST_CHECK(!p.animating());
+    DOCTEST_CHECK(nearEq(p.press(), core::logo_collapse::kPressScale));
+    // 按住不放：advance 不回弹，尺度恒 0.96
+    DOCTEST_CHECK(nearEq(p.advance(500.0), 0.96));
+    DOCTEST_CHECK(!p.animating());
+    DOCTEST_CHECK(nearEq(p.release(), 0.96));
+    DOCTEST_CHECK(p.animating());
+    // 回弹中点 t=0.5：ease(0.5)=0.875 → 0.96 + 0.04×0.875
+    DOCTEST_CHECK(nearEq(p.advance(75.0), 0.96 + 0.04 * 0.875));
+    DOCTEST_CHECK(p.animating());
+    DOCTEST_CHECK(nearEq(p.advance(75.0), 1.0));
+    DOCTEST_CHECK(!p.animating());
+    DOCTEST_CHECK(nearEq(p.advance(999.0), 1.0));  // 终值钳死 1.0
+    // 非按下态重复释放幂等：不得重启回弹
+    DOCTEST_CHECK(nearEq(p.release(), 1.0));
+    // 回弹中途再按下：立即回 0.96，松手重新走 150ms
+    PressScale q;
+    q.press();
+    q.release();
+    DOCTEST_CHECK(nearEq(q.advance(75.0), 0.96 + 0.04 * 0.875));
+    DOCTEST_CHECK(nearEq(q.press(), 0.96));
+    DOCTEST_CHECK(nearEq(q.release(), 0.96));
+    return nearEq(q.advance(150.0), 1.0);
+})
+
+// 按压回弹→展开衔接：双击展开始终走既有 240ms 链路，回弹独立 150ms 回 1.0。
+REGISTER_TEST(logo_press_scale_expand_chain, "按压回弹衔接展开：双击展开 240ms 不回归，回弹 150ms 先归 1.0", {
+    using core::logo_collapse::DoubleClick;
+    using core::logo_collapse::PressScale;
+    using core::logo_collapse::platePress;
+    Animator a = atState(State::Logo);
+    DoubleClick dc(500.0, 4.0);
+    PressScale p;
+    // 第一击按下/抬起（0ms 武装双击半程），回弹完成
+    p.press();
+    DOCTEST_CHECK_FALSE(platePress(a, dc, Point{100.0, 100.0}, 1.0, 0.0));
+    p.release();
+    p.advance(300.0);
+    // 第二击：按下 0.96 → 双击成立展开；松手起回弹，两条动画并行
+    p.press();
+    DOCTEST_CHECK(platePress(a, dc, Point{100.0, 100.0}, 1.0, 300.0));
+    DOCTEST_CHECK(a.state() == State::Expanding);
+    p.release();
+    DOCTEST_CHECK(p.animating());
+    DOCTEST_CHECK(nearEq(p.advance(150.0), 1.0));      // 回弹先完成
+    DOCTEST_CHECK(a.advance(150.0) == Step::Running);  // 展开仍在进行（未提前结束）
+    DOCTEST_CHECK(a.state() == State::Expanding);
+    DOCTEST_CHECK(a.advance(90.0) == Step::EnteredExpanded);  // 240ms 终点不回归
+    return a.state() == State::Expanded;
+})
