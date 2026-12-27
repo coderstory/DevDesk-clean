@@ -440,6 +440,25 @@ REGISTER_TEST(terminalPageImagePlacementRect,
         DOCTEST_CHECK(r.visible);
         DOCTEST_CHECK_EQ(r.w, 25.0f);
         DOCTEST_CHECK_EQ(r.h, 15.0f);
+        // Retina/高 DPI：协议像素是物理像素 → 逻辑尺寸除以 backingScale
+        const ImagePlacementRect hi =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH, 2.0f);
+        DOCTEST_CHECK_EQ(hi.w, 12.5f);
+        DOCTEST_CHECK_EQ(hi.h, 7.5f);
+        // columns/rows 定尺寸图不受尺度影响（cell 度量已是逻辑像素）
+        p.columns = 2;
+        p.rows = 1;
+        const ImagePlacementRect cellSized =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH, 2.0f);
+        DOCTEST_CHECK_EQ(cellSized.w, 20.0f);
+        DOCTEST_CHECK_EQ(cellSized.h, 20.0f);
+        p.columns = 0;
+        p.rows = 0;
+        // 非法 scale（<=0）按 1 兜底，不除零/不放大
+        const ImagePlacementRect bad =
+            imagePlacementRect(p, 0, 5, 10, kCellW, kCellH, 0.0f);
+        DOCTEST_CHECK_EQ(bad.w, 25.0f);
+        DOCTEST_CHECK_EQ(bad.h, 15.0f);
 
         p.pixelWidth = 0;
         p.pixelHeight = 0;

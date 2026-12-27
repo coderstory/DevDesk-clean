@@ -82,9 +82,10 @@ int scrollOffsetOnOutput(int scrollOffset, bool userScrolledUp);
 
 // 内联图片放置 → 网格视口矩形（网格局部逻辑像素）。文档行 = base + row；屏上行 =
 // 文档行 − documentTop（documentTop=documentTopLine()）。尺寸优先 columns/rows，
-// 缺省用像素宽高（pixel ÷ cell × cell 等价于像素数，见实现里的 shortcut）。visible=false
-// = 完全在视口外或尺寸不可知；clip* 为与 [0,viewCols*cellW]×[0,viewRows*cellH] 的交集，
-// 绘制用整图矩形 x/y/w/h（可为负/超出）套容器 scissor。
+// 缺省用像素宽高除以 backingScale（窗口 DPI 比 = 物理/逻辑，缺省 1；<=0 按 1）。
+// visible=false = 完全在视口外或尺寸不可知；clip* 为与
+// [0,viewCols*cellW]×[0,viewRows*cellH] 的交集，绘制用整图矩形 x/y/w/h（可为负/超出）
+// 套容器 scissor。
 struct ImagePlacementRect {
     bool visible = false;
     float x = 0.0f;
@@ -98,7 +99,7 @@ struct ImagePlacementRect {
 };
 ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
                                       int64_t documentTop, int viewRows, int viewCols,
-                                      float cellW, float cellH);
+                                      float cellW, float cellH, float backingScale = 1.0f);
 
 // 危险多行粘贴判定：≥3 行（含换行计数）需确认。
 bool pasteNeedsConfirm(const std::string& text);

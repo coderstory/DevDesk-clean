@@ -208,7 +208,7 @@ int scrollOffsetOnOutput(int scrollOffset, bool userScrolledUp) {
 
 ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
                                       int64_t documentTop, int viewRows, int viewCols,
-                                      float cellW, float cellH) {
+                                      float cellW, float cellH, float backingScale) {
     ImagePlacementRect r;
     if (viewRows <= 0 || viewCols <= 0 || cellW <= 0.0f || cellH <= 0.0f) return r;
     const double docRow =
@@ -216,13 +216,12 @@ ImagePlacementRect imagePlacementRect(const platform::TerminalImagePlacement& p,
     const double screenRow = docRow - static_cast<double>(documentTop);
     r.x = static_cast<float>(p.column) * cellW;
     r.y = static_cast<float>(screenRow) * cellH;
-    // shortcut: 像素宽高按逻辑像素直接用（pixel ÷ cell × cell 恒等于 pixel）；PTY 侧
-    // cell 物理像素与 widget 逻辑 cell 的 DPI 比未导出，Retina 下非 columns/rows 图
-    // 可能偏小一半，真机反馈后再接 backing scale。
+    // 协议像素是物理设备像素：逻辑尺寸 = 像素 / backingScale（物理 = 逻辑 × scale）。
+    const float scale = backingScale > 0.0f ? backingScale : 1.0f;
     r.w = p.columns > 0 ? static_cast<float>(p.columns) * cellW
-                        : static_cast<float>(std::max(0, p.pixelWidth));
+                        : static_cast<float>(std::max(0, p.pixelWidth)) / scale;
     r.h = p.rows > 0 ? static_cast<float>(p.rows) * cellH
-                     : static_cast<float>(std::max(0, p.pixelHeight));
+                     : static_cast<float>(std::max(0, p.pixelHeight)) / scale;
     if (!(r.w > 0.0f) || !(r.h > 0.0f) || !std::isfinite(r.x) || !std::isfinite(r.y)) {
         return r;
     }
@@ -1269,7 +1268,8 @@ GridLayout TerminalPage::compose(
                         .content([&] {
                             for (const auto& p : placements) {
                                 const ImagePlacementRect rect = imagePlacementRect(
-                                    p, docTop, layout.rows, layout.cols, cellW, cellH);
+                                    p, docTop, layout.rows, layout.cols, cellW, cellH,
+                                    screen.scale);
                                 if (!rect.visible) continue;
                                 const std::string path = imagePathFor(p);
                                 if (path.empty()) continue;
