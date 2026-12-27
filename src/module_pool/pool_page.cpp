@@ -1384,7 +1384,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
             const EntryFilters f = s.entryFilters;
             float fx = 16.0f;
             {
-                const std::vector<std::string> opts = {"全部", "需求", "缺陷", "待办", "临时"};
+                const std::vector<std::string> opts = {"全部", "需求", "缺陷", "技术债", "临时"};
                 static const char* vals[] = {"", "need", "bug", "debt", "temp"};
                 int cur = 0;
                 for (int i = 0; i < 5; ++i) if (f.pool == vals[i]) cur = i;

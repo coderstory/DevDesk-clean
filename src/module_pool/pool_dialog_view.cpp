@@ -129,11 +129,11 @@ void composeDialog(eui::Ui& ui, const core::theme::Tokens& t, float pageW, float
                     .build();
             };
 
-            // ① 池种分段（需求/缺陷/待办/临时）
+            // ① 池种分段（需求/缺陷/技术债/临时）
             fieldFrame("pool", "池种", true, m.form.poolError, m.form.focusedField == "pool");
             {
                 static const char* vals[] = {"need", "bug", "debt", "temp"};
-                static const char* labels[] = {"需求", "缺陷", "待办", "临时"};
+                static const char* labels[] = {"需求", "缺陷", "技术债", "临时"};
                 for (int i = 0; i < 4; ++i) {
                     const std::string oid = "pool.dialog.field.pool.option." + std::to_string(i);
                     const bool sel = m.form.pool == vals[i];
