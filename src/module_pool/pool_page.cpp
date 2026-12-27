@@ -1409,19 +1409,20 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
     ui.stack("pool.filter").position(0.0f, y).size(currentPageW_, kHeaderCH).content([&] {
         if (viewKind_ == 0) {
             const EntryFilters f = s.entryFilters;
-            float fx = 16.0f;
+            const FilterRowWidths fw = m.filter;
+            float fx = kFilterPadX;
             {
                 const std::vector<std::string> opts = {"全部", "需求", "缺陷", "技术债", "临时"};
                 static const char* vals[] = {"", "need", "bug", "debt", "temp"};
                 int cur = 0;
                 for (int i = 0; i < 5; ++i) if (f.pool == vals[i]) cur = i;
-                dropdown("pool.filter.pool", "池种：" + opts[static_cast<size_t>(cur)], fx, 104.0f,
+                dropdown("pool.filter.pool", "池种：" + opts[static_cast<size_t>(cur)], fx, fw.pool,
                          !f.pool.empty(), opts, [this](int idx) {
                              static const char* v[] = {"", "need", "bug", "debt", "temp"};
                              views_[0].entryFilters.pool = v[idx];
                              if (viewKind_ == 0) applyFilterAndReload();
                          });
-                fx += 112.0f;
+                fx += fw.pool + kFilterGap;
             }
             {
                 std::vector<std::string> opts = {"全部状态"};
@@ -1435,14 +1436,14 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     for (size_t i = 1; i < opts.size(); ++i) if (opts[i] == f.status) cur = static_cast<int>(i);
                     label = "状态：" + opts[static_cast<size_t>(cur)];
                 }
-                dropdown("pool.filter.status", label, fx, 128.0f,
+                dropdown("pool.filter.status", label, fx, fw.status,
                          !f.status.empty() || f.showAllStatus, opts, [this, opts](int idx) {
                              views_[0].entryFilters.status =
                                  idx == 0 ? std::string() : opts[static_cast<size_t>(idx)];
                              views_[0].entryFilters.showAllStatus = idx == 0;  // 「全部状态」=显示全部
                              if (viewKind_ == 0) applyFilterAndReload();
                          });
-                fx += 136.0f;
+                fx += fw.status + kFilterGap;
             }
             {
                 std::vector<std::string> opts = {"全部"};
@@ -1450,27 +1451,27 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 const std::string label = f.iteration == "all" || f.iteration.empty()
                                               ? "迭代：全部"
                                               : ("迭代：" + f.iteration);
-                dropdown("pool.filter.iteration", label, fx, m.iterW,
+                dropdown("pool.filter.iteration", label, fx, fw.iteration,
                          f.iteration != "all" && !f.iteration.empty(), opts, [this](int idx) {
                              views_[0].entryFilters.iteration =
                                  idx == 0 ? "all" : iterationNames_[static_cast<size_t>(idx - 1)];
                              if (viewKind_ == 0) applyFilterAndReload();
                          });
-                fx += m.iterW + 8.0f;
+                fx += fw.iteration + kFilterGap;
             }
             {
                 const std::vector<std::string> opts = {"全部", "P0", "P1", "P2", "P3"};
                 dropdown("pool.filter.priority",
                          "优先级：" + (f.priority.empty() ? std::string("全部") : f.priority), fx,
-                         88.0f, !f.priority.empty(), opts, [this](int idx) {
+                         fw.priority, !f.priority.empty(), opts, [this](int idx) {
                              static const char* vals[] = {"", "P0", "P1", "P2", "P3"};
                              views_[0].entryFilters.priority = vals[idx];
                              if (viewKind_ == 0) applyFilterAndReload();
                          });
-                fx += 96.0f;
+                fx += fw.priority + kFilterGap;
             }
             {
-                const float ow = std::min(m.ownerW, 120.0f);
+                const float ow = fw.owner;
                 ui.stack("pool.filter.owner").position(fx, 6.0f).size(ow, 28.0f)
                     .accessibleChecked(!ownerDraft_.empty())
                     .accessible(::core::AccessibleRole::TextInput, "负责人·精确", "")

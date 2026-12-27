@@ -57,8 +57,33 @@ float r0Height(int titleLines, int acceptanceCount) {
                     240.0f);
 }
 
+namespace {
+
+FilterRowWidths idealFilterRow(float iterW, float ownerW) {
+    return FilterRowWidths{104.0f, 128.0f, iterW, 88.0f, std::min(ownerW, 120.0f)};
+}
+
+float filterRowGutter() { return kFilterPadX * 2.0f + kFilterGap * 4.0f; }
+
+} // namespace
+
 float filterRowWidth(float iterW, float ownerW) {
-    return 104.0f + 128.0f + 132.0f + iterW + ownerW + 88.0f + 8.0f * 5.0f + 32.0f;
+    const FilterRowWidths f = idealFilterRow(iterW, ownerW);
+    return f.pool + f.status + f.iteration + f.priority + f.owner + filterRowGutter();
+}
+
+FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW) {
+    FilterRowWidths f = idealFilterRow(iterW, ownerW);
+    const float ideal = filterRowWidth(iterW, ownerW);
+    if (ideal <= pageW || ideal <= filterRowGutter()) return f;
+    const float scale =
+        std::max(0.0f, pageW - filterRowGutter()) / (ideal - filterRowGutter());
+    f.pool *= scale;
+    f.status *= scale;
+    f.iteration *= scale;
+    f.priority *= scale;
+    f.owner *= scale;
+    return f;
 }
 
 LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int titleLines,
@@ -70,6 +95,7 @@ LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int ti
     m.searchW = std::clamp(round8(m.pageW * 0.22f), 200.0f, 320.0f);
     m.iterW = std::clamp(round8(m.pageW * 0.22f), 160.0f, 260.0f);
     m.ownerW = std::clamp(round8(m.pageW * 0.10f), 88.0f, 120.0f);
+    m.filter = fitFilterRow(m.pageW, m.iterW, m.ownerW);
     m.dialogW = std::clamp(round8(windowW * 0.5f), 480.0f, 760.0f);
     m.contentH = windowH - kHeaderAH - kHeaderBH - kHeaderCH;
     m.entriesViewportH = m.contentH - kListHeaderH - kListFooterH;

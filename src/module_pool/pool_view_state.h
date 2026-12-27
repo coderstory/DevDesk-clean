@@ -30,19 +30,28 @@ constexpr float kListHeaderH = 28.0f;
 constexpr float kListFooterH = 36.0f;
 constexpr int kPageSize = 10;
 constexpr int64_t kSearchDebounceMs = 150;
+constexpr float kFilterPadX = 16.0f;
+constexpr float kFilterGap = 8.0f;
 
 float round8(float x);
+
+// 筛选行五控件实际宽（窄窗按 pageW 等比收缩，行总宽恒 ≤ pageW）
+struct FilterRowWidths {
+    float pool = 0.0f, status = 0.0f, iteration = 0.0f, priority = 0.0f, owner = 0.0f;
+};
 
 struct LayoutMetrics {
     float pageW = 0.0f, listW = 0.0f, detailW = 0.0f, searchW = 0.0f, iterW = 0.0f,
         ownerW = 0.0f, dialogW = 0.0f, contentH = 0.0f, entriesViewportH = 0.0f,
         docsViewportH = 0.0f, r1H = 0.0f;
+    FilterRowWidths filter;
 };
 
 LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int titleLines = 1,
                             int acceptanceCount = 2);
 float r0Height(int titleLines, int acceptanceCount);
 float filterRowWidth(float iterW, float ownerW);
+FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW);
 
 struct EntryFilters {
     std::string pool;

@@ -113,7 +113,7 @@ REGISTER_TEST(ut_layout_10, "UT-LAYOUT-10 R0 = 72+24T+24A 三档", {
 
 REGISTER_TEST(ut_layout_11, "UT-LAYOUT-11 contentH 五档", {
     const float ys[] = {640.0f, 720.0f, 900.0f, 1080.0f, 1440.0f};
-    const float exp[] = {508.0f, 588.0f, 768.0f, 948.0f, 1308.0f};
+    const float exp[] = {520.0f, 600.0f, 780.0f, 960.0f, 1320.0f};
     for (int i = 0; i < 5; ++i) {
         const auto m = module::pool::computeLayout(1440.0f, ys[i], 200.0f);
         DOCTEST_CHECK(near(m.contentH, exp[i]));
@@ -123,8 +123,8 @@ REGISTER_TEST(ut_layout_11, "UT-LAYOUT-11 contentH 五档", {
 
 REGISTER_TEST(ut_layout_12, "UT-LAYOUT-12 列表可视高（条目 −28−36；文档/线索 −28）", {
     const float ys[] = {640.0f, 720.0f, 900.0f, 1080.0f, 1440.0f};
-    const float expE[] = {444.0f, 524.0f, 704.0f, 884.0f, 1244.0f};
-    const float expD[] = {480.0f, 560.0f, 740.0f, 920.0f, 1280.0f};
+    const float expE[] = {456.0f, 536.0f, 716.0f, 896.0f, 1256.0f};
+    const float expD[] = {492.0f, 572.0f, 752.0f, 932.0f, 1292.0f};
     for (int i = 0; i < 5; ++i) {
         const auto m = module::pool::computeLayout(1440.0f, ys[i], 200.0f);
         DOCTEST_CHECK(near(m.entriesViewportH, expE[i]));
@@ -138,14 +138,14 @@ REGISTER_TEST(ut_layout_13, "UT-LAYOUT-13 筛选栏整行加和与整行数", {
     using module::pool::filterRowWidth;
     const auto m1 = computeLayout(1000.0f, 640.0f, 200.0f);
     const float sum1 = filterRowWidth(m1.iterW, m1.ownerW);
-    DOCTEST_CHECK(near(sum1, 788.0f));
+    DOCTEST_CHECK(near(sum1, 648.0f));
     DOCTEST_CHECK(sum1 <= m1.pageW);
     const auto m2 = computeLayout(1440.0f, 900.0f, 200.0f);
     const float sum2 = filterRowWidth(m2.iterW, m2.ownerW);
-    DOCTEST_CHECK(near(sum2, 904.0f));
+    DOCTEST_CHECK(near(sum2, 764.0f));
     DOCTEST_CHECK(sum2 <= m2.pageW);
-    // 最小窗整行：条目 444/64 → 6；文档 480/64 → 7；线索 480/96 → 5
-    DOCTEST_CHECK_EQ(static_cast<int>(m1.entriesViewportH / module::pool::kRowHeightEntries), 6);
+    // 最小窗整行：条目 456/64 → 7；文档 492/64 → 7；线索 492/96 → 5
+    DOCTEST_CHECK_EQ(static_cast<int>(m1.entriesViewportH / module::pool::kRowHeightEntries), 7);
     DOCTEST_CHECK_EQ(static_cast<int>(m1.docsViewportH / module::pool::kRowHeightDocs), 7);
     DOCTEST_CHECK_EQ(static_cast<int>(m1.docsViewportH / module::pool::kRowHeightClues), 5);
     return true;
@@ -155,7 +155,37 @@ REGISTER_TEST(ut_layout_14, "UT-LAYOUT-14 最小窗 R1 高", {
     using module::pool::computeLayout;
     using module::pool::r0Height;
     const auto m = computeLayout(1000.0f, 640.0f, 200.0f, 1, 5);
-    DOCTEST_CHECK(near(m.contentH - r0Height(2, 5), 268.0f));
-    DOCTEST_CHECK(near(m.contentH - r0Height(1, 5), 292.0f));
+    DOCTEST_CHECK(near(m.contentH - r0Height(2, 5), 280.0f));
+    DOCTEST_CHECK(near(m.contentH - r0Height(1, 5), 304.0f));
+    return true;
+})
+
+REGISTER_TEST(ut_layout_15, "UT-LAYOUT-15 窄窗筛选行收缩末位不溢出", {
+    using namespace module::pool;
+    auto lastRight = [](const LayoutMetrics& m) {
+        const FilterRowWidths& f = m.filter;
+        return kFilterPadX + f.pool + kFilterGap + f.status + kFilterGap + f.iteration +
+               kFilterGap + f.priority + kFilterGap + f.owner;
+    };
+    const float narrowPageWs[] = {600.0f, 560.0f, 480.0f};
+    for (float pageW : narrowPageWs) {
+        const auto m = computeLayout(pageW + kSidebarExpandedW, 640.0f, kSidebarExpandedW);
+        DOCTEST_CHECK(near(m.pageW, pageW));
+        DOCTEST_CHECK(lastRight(m) <= pageW + 1e-3f);
+        DOCTEST_CHECK(m.filter.pool > 0.0f);
+        DOCTEST_CHECK(m.filter.owner > 0.0f);
+        DOCTEST_CHECK(m.filter.owner < 88.0f);
+    }
+    const auto normal = computeLayout(1000.0f, 640.0f, 200.0f);
+    DOCTEST_CHECK(near(normal.filter.pool, 104.0f));
+    DOCTEST_CHECK(near(normal.filter.status, 128.0f));
+    DOCTEST_CHECK(near(normal.filter.iteration, 176.0f));
+    DOCTEST_CHECK(near(normal.filter.priority, 88.0f));
+    DOCTEST_CHECK(near(normal.filter.owner, 88.0f));
+    DOCTEST_CHECK(lastRight(normal) <= normal.pageW + 1e-3f);
+    const auto wide = computeLayout(1440.0f, 900.0f, 200.0f);
+    DOCTEST_CHECK(near(wide.filter.iteration, 260.0f));
+    DOCTEST_CHECK(near(wide.filter.owner, 120.0f));
+    DOCTEST_CHECK(lastRight(wide) <= wide.pageW + 1e-3f);
     return true;
 })
