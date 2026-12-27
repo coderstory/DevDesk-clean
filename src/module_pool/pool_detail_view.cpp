@@ -290,11 +290,12 @@ void composeDetailView(eui::Ui& ui, const core::theme::Tokens& t, float x, float
         if (state.loading) {
             // 方案卡 §6.3：加载态保留 R0 旧行字段，R1 显示正在读取…+指示器
             ui.stack("pool.detail.loading").position(0.0f, r1Y).size(w, r1H).content([&] {
-                ui.text("pool.detail.loadingText").position(0.0f, r1H * 0.40f).size(w, 24.0f)
+                const float loadTop = std::max(0.0f, (r1H - 42.0f) * 0.5f);
+                ui.text("pool.detail.loadingText").position(0.0f, loadTop).size(w, 24.0f)
                     .text("正在读取…").fontSize(core::theme::scaled(13.0f))
                     .horizontalAlign(eui::HorizontalAlign::Center)
                     .color(t.colors.textTertiary).build();
-                ui.stack("pool.detail.loadingIndicator").position(w * 0.5f - 7.0f, r1H * 0.40f + 28.0f)
+                ui.stack("pool.detail.loadingIndicator").position(w * 0.5f - 7.0f, loadTop + 28.0f)
                     .size(14.0f, 14.0f).content([&] {
                         ui.rect("pool.detail.loadingIndicator.bg").position(0.0f, 0.0f)
                             .size(14.0f, 14.0f).radius(7.0f).color(t.colors.primary).build();

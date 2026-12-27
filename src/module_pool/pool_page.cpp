@@ -1608,7 +1608,9 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             //（EUI 无原生循环动画，计时器需非空回调才推进）
             const float spin =
                 static_cast<float>(nowMs() % 1000) * 0.0062831853f;  // 1s/圈
-            ui.stack("pool.header.busyIndicator").position(sx - 30.0f, 14.0f).size(14.0f, 14.0f)
+            // 状态文字占 sx-78..sx-6，spinner 贴其左侧（间隔 4）、tabs 行高内垂直居中
+            ui.stack("pool.header.busyIndicator")
+                .position(sx - 78.0f - 18.0f, (kHeaderBH - 14.0f) * 0.5f).size(14.0f, 14.0f)
                 .content([&] {
                     ui.text("pool.header.busyIndicator.spin")
                         .position(0.0f, 0.0f).size(14.0f, 14.0f)
