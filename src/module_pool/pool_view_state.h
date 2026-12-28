@@ -72,7 +72,7 @@ struct ClueFilters {
     bool includeStale = false;
 };
 
-// 状态语义唯一映射：界面中文名/副行释义 ↔ 请求 lifecycle 值（#28 §2）
+// 界面中文名/副行释义与请求 lifecycle 值的唯一映射（弹层选中值与请求参数同源）
 struct LifecycleOption {
     const char* value;
     const char* label;

@@ -89,7 +89,7 @@ FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW) {
         cur -= cut;
         excess -= cut;
     };
-    // #29 §7：先缩弹性件（迭代→140、负责人→96），仍超再缩固定件（池种→104、状态→120）
+    // 先缩弹性件（迭代/负责人）保住固定件的最小可读宽度，仍超再缩固定件，最后等比收缩
     take(f.iteration, 140.0f);
     take(f.owner, 96.0f);
     take(f.pool, 104.0f);

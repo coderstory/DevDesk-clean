@@ -1721,7 +1721,9 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
     }
 
     // 点外关闭挂含触发器与弹层的共同容器（EUI 只认子树内命中为内部；参考 dropdown.h）
-    ui.stack("pool.filter").position(0.0f, y).size(currentPageW_, kHeaderCH)
+    // 容器原点相对页根；子控件 x 与弹层均为容器局部坐标
+    const float filterOriginX = 0.0f;
+    ui.stack("pool.filter").position(filterOriginX, y).size(currentPageW_, kHeaderCH)
         .onOutsidePress(openFilter_.empty() ? std::function<void()>{}
                                             : std::function<void()>([this] { openFilter_.clear(); }))
         .content([&] {
@@ -1904,7 +1906,9 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 if (openFilterSep_ == static_cast<int>(i)) totalH += 9.0f;
                 totalH += optH;
             }
-            float px = popupLeft(openFilterX_, openFilterCtrlW_, listW2, currentPageW_);
+            // popupLeft 按整页 x 钳制；锚点与弹层同处容器局部坐标，先平移进页坐标再减回原点
+            float px = popupLeft(openFilterX_ + filterOriginX, openFilterCtrlW_, listW2,
+                                 currentPageW_) - filterOriginX;
             const float oy = kHeaderCH;
             const float ap = reduceMotion ? 1.0f : std::max(0.0f, std::min(1.0f, static_cast<float>(nowMs() - openFilterAnimStartMs_) / 140.0f));
             const float eased = 1.0f - (1.0f - ap) * (1.0f - ap) * (1.0f - ap);
@@ -2422,7 +2426,8 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             .minWidth(160.0f)
             .maxWidth(std::min(560.0f, pageW * 0.6f))
             .maxLines(tipMaxLines_)
-            .zIndex(50)
+            // 高于筛选弹层子树（options 60 / option 61）、低于 dialog 70：弹层开时副行提示不被遮挡
+            .zIndex(62)
             .build();
     }
     if (dialogOpen_) {

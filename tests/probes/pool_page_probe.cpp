@@ -887,7 +887,7 @@ int main(int argc, char* argv[]) {
         } else {
             fail("PR-04e 缺页签下划线");
         }
-        // 页签切换过渡（非减动效口径下 probe 断言）在 PR-04f 核；此处核在途 spinner 停转
+        // 非减动效页签下划线过渡与激活切换由 PR-04f 断言；此处核在途 spinner 停转
         page.onSearchInput("旧");
         composeOnce(page);
         if (const auto* spin = reader.find("pool.header.busyIndicator.spin")) {
@@ -1013,6 +1013,11 @@ int main(int argc, char* argv[]) {
             if (!(se->interactive && se->hoverDelaySeconds > 0.0f))
                 fail(std::string(tag) + " tooltip 源不可见（需 interactive 且 hoverDelay>0）source=" +
                      src + " hoverDelay=" + std::to_string(se->hoverDelaySeconds));
+            if (tip->hoverHiddenOpacity > 0.001f ||
+                std::fabs(tip->hoverVisibleOpacity - 1.0f) > 0.001f)
+                fail(std::string(tag) + " tooltip 隐藏/可见目标透明度应 0/1 实得 " +
+                     std::to_string(tip->hoverHiddenOpacity) + "/" +
+                     std::to_string(tip->hoverVisibleOpacity));
         };
         // 筛选值 tooltip：悬停状态胶囊，源须为该交互 bg 节点（否则 hoverOpacity 恒 0）
         if (const auto* st = reader.find("pool.filter.status.bg")) {
@@ -1037,6 +1042,7 @@ int main(int argc, char* argv[]) {
         // 副行 tooltip：展开状态弹层悬停首项，须 600ms 延迟后可翻转且源为交互 bg
         if (!clickNode(page, "pool.filter.status")) fail("PR-04f 状态胶囊不可点");
         composeOnce(page);
+        pumpMs(page, 170);  // 等弹层 140ms 入场 onTimer 结束，避免重绘干扰 hover 翻转判据
         if (const auto* obg = reader.find("pool.filter.status.option.0.bg")) {
             const double cx = obg->frame.x + obg->frame.width * 0.5;
             const double cy = obg->frame.y + obg->frame.height * 0.5;
@@ -1048,6 +1054,35 @@ int main(int argc, char* argv[]) {
                 if (reader.textOf("pool.hover.tip") != kLifecycleOptions[0].detail)
                     fail("PR-04f 副行 tooltip 应为全名实得「" + reader.textOf("pool.hover.tip") + "」");
                 tipSourceOk("PR-04f 副行");
+                // 真可见性：逐帧推进 hoverHeldSeconds——tooltip 渲染 opacity 由源 hoverVisible 二值 0→1 驱动
+                const std::string tipSrc =
+                    reader.find("pool.hover.tip")->hoverOpacitySourceId;
+                auto pollAtTip = [&] {
+                    core::queuePointerMotion(window, cx, cy, {}, {});
+                    probe::pollOnce(window, runtime);
+                };
+                for (int f = 0; f < 28; ++f) pollAtTip();
+                if (runtime.hoverVisible(tipSrc))
+                    fail("PR-04f 副行 悬停 <600ms hoverVisible 不应翻转");
+                bool flipped = false;
+                for (int f = 0; f < 8 && !flipped; ++f) {
+                    pollAtTip();
+                    flipped = runtime.hoverVisible(tipSrc);
+                }
+                if (!flipped)
+                    fail("PR-04f 副行 悬停 ≥600ms hoverVisible 未翻转（tooltip opacity 仍 0）");
+                // 真实绘制序：tooltip 须排在筛选弹层子树之后（不要求元素声明态 opacity 参与）
+                if (!probe::assertDrawnAbove(*reader.ui, "pool.hover.tip",
+                                             "pool.filter.status.options"))
+                    fail("PR-04f 副行 tooltip 被筛选弹层遮挡（未绘制在弹层之上）");
+                if (const auto* tip = reader.find("pool.hover.tip")) {
+                    const auto* opts = reader.find("pool.filter.status.options");
+                    const int optsZ = opts != nullptr ? opts->subtreeMaxZIndex : 0;
+                    // 高于弹层子树且低于 pool_dialog_view 的 dialog z=70
+                    if (tip->zIndex <= optsZ || tip->zIndex >= 70)
+                        fail("PR-04f 副行 tooltip z=" + std::to_string(tip->zIndex) +
+                             " 应在弹层子树 max z=" + std::to_string(optsZ) + " 之上且低于 70");
+                }
             }
         } else {
             fail("PR-04f 状态弹层首项缺失");
@@ -1071,6 +1106,22 @@ int main(int argc, char* argv[]) {
             fail("PR-04f 点负责人清除后弹层未关");
         if (!clickNode(page, "pool.tabs.docs")) fail("PR-04f 文档页签不可点");
         composeOnce(page);
+        if (const auto* u = reader.find("pool.tabs.docs.underline")) {
+            if (std::fabs(u->opacity - 1.0f) > 0.01f)
+                fail("PR-04f 切文档后页签下划线应显示 实得 opacity=" + std::to_string(u->opacity));
+            if (u->transition.durationSeconds < 0.05f ||
+                !core::hasAnimProperty(u->transition.properties, core::AnimProperty::Opacity))
+                fail("PR-04f 非减动效页签下划线应有 Opacity 过渡 实得 " +
+                     std::to_string(u->transition.durationSeconds));
+        } else {
+            fail("PR-04f 文档页签缺下划线");
+        }
+        if (const auto* old = reader.find("pool.tabs.entries.underline")) {
+            if (old->opacity > 0.01f)
+                fail("PR-04f 切页签后条目下划线应隐藏 实得 opacity=" + std::to_string(old->opacity));
+        } else {
+            fail("PR-04f 条目页签缺下划线");
+        }
         if (!clickNode(page, "pool.filter.docType")) fail("PR-04f 文档类型不可点");
         composeOnce(page);
         if (reader.find("pool.filter.docType.options") == nullptr)

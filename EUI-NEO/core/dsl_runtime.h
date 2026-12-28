@@ -71,6 +71,12 @@ public:
     /// hover 缓存 / 触发任何回调。测试/驱动设施专用，app 主循环不应依赖。
     std::string hitTestInteractiveAt(double x, double y, float dpiScale) const;
 
+    /// 只读查询（测试/驱动设施专用）：hoverDelay 源是否已蓄满延迟并翻转可见。
+    bool hoverVisible(const std::string& id) const {
+        const auto it = instances_.interactions.find(id);
+        return it != instances_.interactions.end() && it->second.hoverVisible;
+    }
+
     /// 只读谓词命中查询（测试/驱动设施专用）：按调用方谓词判定可命中元素，不要求
     /// interactive；返回 z 序最顶层命中 id。纯查询，不改 hover 缓存 / 触发回调。
     template <typename Predicate>
