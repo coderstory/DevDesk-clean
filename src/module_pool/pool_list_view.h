@@ -35,6 +35,7 @@ struct ListRenderState {
     std::string allLoadedText;    // allLoadedText(state) 生产派生
     int64_t selectedId = 0;
     bool searching = false;
+    float spin = 0.0f;  // 环形指示器相位（由页面时钟推导，零新增定时器）
 };
 
 struct ListCallbacks {
@@ -44,6 +45,7 @@ struct ListCallbacks {
     std::function<void()> onRetryMore;
     std::function<void()> onRetrySearch;
     std::function<void()> onClear;
+    std::function<void()> onAddEntry;
 };
 
 void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y, float w, float h,

@@ -230,7 +230,12 @@ private:
     std::string openFilter_;
     float openFilterX_ = 0.0f;
     float openFilterW_ = 0.0f;
-    std::vector<std::string> openFilterOpts_;
+    std::vector<std::string> openFilterOpts_;  // 动态选项存储（迭代/领域/文档类型）
+    const std::vector<std::string>* openFilterOptsRef_ = nullptr;
+    const std::vector<std::string>* openFilterDetailsRef_ = nullptr;  // 非空 = 两行式状态弹层
+    int openFilterSel_ = -1;
+    int openFilterSep_ = -1;  // 分隔线上方项索引（-1 无）
+    bool openFilterDots_ = false;  // 池种弹层色点
     std::function<void(int)> openFilterPick_;
     std::string ownerDraft_;
     DebounceState searchDeb_;

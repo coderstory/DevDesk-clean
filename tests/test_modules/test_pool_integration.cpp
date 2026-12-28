@@ -253,7 +253,7 @@ REGISTER_TEST(it_01, "IT-01 首屏 iteration_list + pool_search（真库）", {
     DOCTEST_CHECK(calls[1].second.find("\"page\":1") != std::string::npos);
     DOCTEST_CHECK(calls[1].second.find("\"page_size\":10") != std::string::npos);
     DOCTEST_CHECK(calls[1].second.find("\"iteration\":\"all\"") != std::string::npos);
-    DOCTEST_CHECK(calls[1].second.find("\"status\":null") != std::string::npos);
+    DOCTEST_CHECK(calls[1].second.find("\"lifecycle\":\"open\"") != std::string::npos);
     const auto& vs = page.viewState(PoolViewKind::Entries);
     DOCTEST_CHECK(vs.rows.size() <= 10);
     DOCTEST_CHECK(vs.total >= 0);
@@ -290,7 +290,7 @@ REGISTER_TEST(it_02, "IT-02 条目分页与筛选往返（真库）", {
             for (auto id2 : ids2) DOCTEST_CHECK_NE(id, id2);
     }
     EntryFilters all;
-    all.showAllStatus = true;
+    all.lifecycle = "all";
     const auto allRes = client.call("pool_search", entryListArgs(all, "", 1), TimeoutClass::Read);
     DOCTEST_REQUIRE(allRes.ok);
     bool sawClosed = false;
@@ -324,7 +324,7 @@ REGISTER_TEST(it_03, "IT-03 详情两调用 + 软删子行投影过滤（真库�
     auto clientPtr = makeStdClient(env, fx.standardDb());
     auto& client = *clientPtr;
     EntryFilters all;
-    all.showAllStatus = true;
+    all.lifecycle = "all";
     const auto list = client.call("pool_search", entryListArgs(all, "", 1), TimeoutClass::Read);
     DOCTEST_REQUIRE(list.ok);
     const auto rows = list.reply.payload.asObject().get("rows");

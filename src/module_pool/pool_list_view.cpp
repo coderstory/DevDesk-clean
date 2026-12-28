@@ -18,32 +18,46 @@ float rowHeightFor(const ListRenderState& s) {
     return kRowHeightClues;
 }
 
-void smallButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id,
-                 const std::string& label, float x, float y, float w, float h,
-                 std::function<void()> onClick, bool primary = false) {
+// 文字按钮：无底无框、h28 左右内 12、字 12/500 primaryText、圆角 6
+void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id,
+                const std::string& label, float x, float y, float w, float h,
+                std::function<void()> onClick) {
     ui.stack(id)
         .position(x, y)
         .size(w, h)
         .onClick(std::move(onClick))
         .content([&] {
-            ui.rect(id + ".bg")
-                .position(0.0f, 0.0f)
-                .size(w, h)
-                .radius(8.0f)
-                .color(t.colors.surface)
-                .border(1.0f, t.colors.borderDefault)
-                .build();
-            const auto color = primary ? t.colors.primaryText : t.colors.textPrimary;
             ui.text(id + ".text")
                 .position(0.0f, 0.0f)
                 .size(w, h)
                 .text(label)
                 .fontSize(core::theme::scaled(12.0f))
+                .fontWeight(500)
                 .horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center)
-                .color(color)
+                .wrap(false)
+                .color(t.colors.primaryText)
                 .build();
         })
+        .build();
+}
+
+// 14px 环形指示器（#29 §2.3）：相位由页面时钟供给，空转仅驱动重排
+void ringIndicator(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id, float x,
+                   float y, float spin) {
+    ui.text(id)
+        .position(x, y)
+        .size(14.0f, 14.0f)
+        .icon(0xF110)
+        .fontSize(core::theme::scaled(12.0f))
+        .horizontalAlign(eui::HorizontalAlign::Center)
+        .verticalAlign(eui::VerticalAlign::Center)
+        .color(t.colors.primary)
+        .transformOrigin(0.5f, 0.5f)
+        .rotate(spin)
+        .transition(0.08f, core::Ease::Linear)
+        .animate(core::AnimProperty::Transform)
+        .onTimer(0.08f, [] {})
         .build();
 }
 
@@ -59,125 +73,138 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
             .size(w, h)
             .color(t.colors.background)
             .build();
-        // L0 头（h28）
+        // L0 头（h28）：左计数、右排序；删重复「读取中…」（在途指示已按时机归 B 行/列表区）
         ui.rect("pool.list.head.bg")
             .position(0.0f, 0.0f)
             .size(w, kListHeaderH)
             .color(t.colors.surface)
             .build();
-        ui.text("pool.list.sortLabel")
-            .position(12.0f, 0.0f)
-            .size(w * 0.55f, kListHeaderH)
-            .text(state.sortLabel)
-            .fontSize(core::theme::scaled(12.0f))
-            .verticalAlign(eui::VerticalAlign::Center)
-            .wrap(false)
-            .color(t.colors.textTertiary)
+        ui.rect("pool.list.head.border")
+            .position(0.0f, kListHeaderH - 1.0f)
+            .size(w, 1.0f)
+            .color(t.colors.borderMuted)
             .build();
         const std::string countText = state.loadedCountText;
         if (!countText.empty()) {
             ui.text("pool.list.loadedCount")
-                .position(w * 0.45f, 0.0f)
-                .size(w * 0.55f - 12.0f, kListHeaderH)
+                .position(12.0f, 0.0f)
+                .size(w * 0.55f, kListHeaderH)
                 .text(countText)
                 .fontSize(core::theme::scaled(12.0f))
-                .horizontalAlign(eui::HorizontalAlign::Right)
+                .fontWeight(500)
                 .verticalAlign(eui::VerticalAlign::Center)
-                .color(t.colors.textTertiary)
-                .build();
-        } else if (paginated && state.rows.empty()) {
-            // PR-11：total=0 空结果不渲染计数行
-        }
-        if (state.searchPending) {
-            ui.text("pool.list.loadingText")
-                .position(w - 76.0f, 0.0f)
-                .size(64.0f, kListHeaderH)
-                .text("读取中…")
-                .fontSize(core::theme::scaled(11.0f))
-                .horizontalAlign(eui::HorizontalAlign::Right)
-                .verticalAlign(eui::VerticalAlign::Center)
-                .color(t.colors.primaryText)
+                .wrap(false)
+                .color(t.colors.textSecondary)
                 .build();
         }
+        ui.text("pool.list.sortLabel")
+            .position(w * 0.45f, 0.0f)
+            .size(w * 0.55f - 12.0f, kListHeaderH)
+            .text(state.sortLabel)
+            .fontSize(core::theme::scaled(12.0f))
+            .horizontalAlign(eui::HorizontalAlign::Right)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .wrap(false)
+            .color(t.colors.textTertiary)
+            .build();
 
         const float bodyY = kListHeaderH;
         const float bodyH = h - kListHeaderH;
 
-        if (!state.ready && state.loading) {
+        if (state.loading) {
+            // 首屏/重载（无行）：居中原位一块（环形 + 正在读取…），B 行不再重复指示
+            const float blockTop = (bodyH - 34.0f) * 0.5f;
+            ringIndicator(ui, t, "pool.list.loading.spinner", w * 0.5f - 52.0f,
+                          bodyY + blockTop + 10.0f, state.spin);
             ui.text("pool.list.loading")
-                .position(0.0f, bodyY)
-                .size(w, bodyH)
+                .position(0.0f, bodyY + blockTop)
+                .size(w, 34.0f)
                 .text("正在读取…")
                 .fontSize(core::theme::scaled(13.0f))
                 .horizontalAlign(eui::HorizontalAlign::Center)
                 .verticalAlign(eui::VerticalAlign::Center)
-                .color(t.colors.textTertiary)
+                .wrap(false)
+                .color(t.colors.textSecondary)
                 .build();
             return;
         }
         if (!state.errorText.empty() && state.rows.empty()) {
-            ui.stack("pool.list.errorEmpty")
-                .position(0.0f, bodyY)
-                .size(w, bodyH)
+            const float top = (bodyH - 60.0f) * 0.5f;
+            ui.stack("pool.list.errorEmpty").position(0.0f, bodyY).size(w, bodyH)
                 .content([&] {
                     ui.text("pool.list.errorEmpty.text")
-                        .position(12.0f, bodyH * 0.4f)
-                        .size(w - 24.0f, 24.0f)
+                        .position(12.0f, top)
+                        .size(w - 24.0f, 20.0f)
                         .text(state.errorText)
                         .fontSize(core::theme::scaled(13.0f))
+                        .fontWeight(600)
                         .horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .wrap(false)
                         .color(t.colors.errorText)
                         .build();
-                })
-                .build();
+                    textButton(ui, t, "pool.list.errorEmpty.retry", "重试", w * 0.5f - 32.0f,
+                               top + 32.0f, 64.0f, 28.0f, [cb] {
+                                   if (cb.onRetrySearch) cb.onRetrySearch();
+                               });
+                }).build();
             return;
         }
         if (state.rows.empty()) {
             if (state.queryActive) {
-                ui.stack("pool.search.empty")
-                    .position(0.0f, bodyY)
-                    .size(w, bodyH)
+                const float top = (bodyH - 84.0f) * 0.5f;
+                ui.stack("pool.search.empty").position(0.0f, bodyY).size(w, bodyH)
                     .content([&] {
                         ui.text("pool.search.empty.title")
-                            .position(12.0f, bodyH * 0.34f)
-                            .size(w - 24.0f, 24.0f)
+                            .position(12.0f, top).size(w - 24.0f, 20.0f)
                             .text("没有匹配的结果")
                             .fontSize(core::theme::scaled(13.0f))
+                            .fontWeight(600)
                             .horizontalAlign(eui::HorizontalAlign::Center)
-                            .color(t.colors.textSecondary)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .wrap(false)
+                            .color(t.colors.textPrimary)
                             .build();
                         ui.text("pool.search.emptyEcho")
-                            .position(12.0f, bodyH * 0.34f + 26.0f)
-                            .size(w - 24.0f, 20.0f)
+                            .position(12.0f, top + 26.0f)
+                            .size(w - 24.0f, 18.0f)
                             .text(state.echoText)
                             .fontSize(core::theme::scaled(12.0f))
                             .horizontalAlign(eui::HorizontalAlign::Center)
+                            .verticalAlign(eui::VerticalAlign::Center)
                             .wrap(false)
+                            .maxLines(1)
+                            .overflow(core::TextOverflow::Ellipsis)
                             .color(t.colors.textTertiary)
                             .build();
-                        smallButton(ui, t, "pool.search.clearBtn", "清空筛选与检索",
-                                    w * 0.5f - 60.0f, bodyH * 0.34f + 56.0f, 120.0f, 28.0f,
-                                    [cb] {
-                                        if (cb.onClear) cb.onClear();
-                                    },
-                                    true);
-                    })
-                    .build();
+                        textButton(ui, t, "pool.search.clearBtn", "清空筛选与检索",
+                                   w * 0.5f - 60.0f, top + 56.0f, 120.0f, 28.0f, [cb] {
+                                       if (cb.onClear) cb.onClear();
+                                   });
+                    }).build();
             } else {
-                ui.stack("pool.list.empty")
-                    .position(0.0f, bodyY)
-                    .size(w, bodyH)
+                const bool withAdd = state.kind == PoolViewKind::Entries;
+                const float blockH = withAdd ? 60.0f : 20.0f;
+                const float top = (bodyH - blockH) * 0.5f;
+                ui.stack("pool.list.empty").position(0.0f, bodyY).size(w, bodyH)
                     .content([&] {
                         ui.text("pool.list.empty.text")
-                            .position(12.0f, bodyH * 0.4f)
-                            .size(w - 24.0f, 24.0f)
+                            .position(12.0f, top)
+                            .size(w - 24.0f, 20.0f)
                             .text(state.emptyTitle)
                             .fontSize(core::theme::scaled(13.0f))
+                            .fontWeight(600)
                             .horizontalAlign(eui::HorizontalAlign::Center)
-                            .color(t.colors.textTertiary)
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .wrap(false)
+                            .color(t.colors.textPrimary)
                             .build();
-                    })
-                    .build();
+                        if (withAdd)
+                            textButton(ui, t, "pool.list.empty.addBtn", "新增条目",
+                                       w * 0.5f - 44.0f, top + 32.0f, 88.0f, 28.0f, [cb] {
+                                           if (cb.onAddEntry) cb.onAddEntry();
+                                       });
+                    }).build();
             }
             return;
         }
@@ -324,7 +351,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                 .wrap(false)
                 .color(t.colors.errorText)
                 .build();
-            smallButton(ui, t, "pool.list.errorRetry", "重试", w - 88.0f, fy + 4.0f, 72.0f, 28.0f,
+            textButton(ui, t, "pool.list.errorRetry", "重试", w - 76.0f, fy + 4.0f, 64.0f, 28.0f,
                         [cb] {
                             if (cb.onRetryMore) cb.onRetryMore();
                         });
@@ -337,21 +364,15 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                     if (cb.onLoadMore) cb.onLoadMore();
                 })
                 .content([&] {
-                    ui.rect("pool.list.loadMoreBtn.bg")
-                        .position(0.0f, 0.0f)
-                        .size(120.0f, 28.0f)
-                        .radius(8.0f)
-                        .color(t.colors.surface)
-                        .border(1.0f, t.colors.borderDefault)
-                        .build();
                     ui.text("pool.list.loadMoreState.text")
                         .position(0.0f, 0.0f)
                         .size(120.0f, 28.0f)
                         .text(label)
                         .fontSize(core::theme::scaled(12.0f))
+                        .fontWeight(500)
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
-                        .color(t.colors.textPrimary)
+                        .color(t.colors.primaryText)
                         .build();
                 })
                 .build();

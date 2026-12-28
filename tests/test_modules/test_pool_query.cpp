@@ -20,13 +20,28 @@ int64_t iv(const JsonValue& v, const char* key) {
 }
 } // namespace
 
-REGISTER_TEST(ut_qry_02, "UT-QRY-02 显示全部状态开关 status 参数", {
+REGISTER_TEST(ut_qry_02, "UT-QRY-02 生命周期映射与 lifecycle 参数", {
     EntryFilters f;
-    DOCTEST_CHECK(entryListArgs(f, "", 1).asObject().get("status").isNull());
-    f.showAllStatus = true;
-    DOCTEST_CHECK_EQ(str(entryListArgs(f, "", 1), "status"), std::string("all"));
-    f.showAllStatus = false;
-    DOCTEST_CHECK(entryListArgs(f, "", 1).asObject().get("status").isNull());
+    const auto base = entryListArgs(f, "", 1);
+    DOCTEST_CHECK_EQ(str(base, "lifecycle"), std::string("open"));
+    DOCTEST_CHECK_FALSE(has(base, "status"));
+    f.lifecycle = "deferred";
+    DOCTEST_CHECK_EQ(str(entryListArgs(f, "", 1), "lifecycle"), std::string("deferred"));
+    f.lifecycle = "closed";
+    DOCTEST_CHECK_EQ(str(entryListArgs(f, "", 1), "lifecycle"), std::string("closed"));
+    f.lifecycle = "all";
+    DOCTEST_CHECK_EQ(str(entryListArgs(f, "", 1), "lifecycle"), std::string("all"));
+    DOCTEST_CHECK_EQ(kLifecycleOptionCount, 4);
+    DOCTEST_CHECK_EQ(std::string(kLifecycleOptions[0].value), std::string("open"));
+    DOCTEST_CHECK_EQ(std::string(kLifecycleOptions[0].label), std::string("打开"));
+    DOCTEST_CHECK_EQ(std::string(kLifecycleOptions[1].value), std::string("deferred"));
+    DOCTEST_CHECK_EQ(std::string(kLifecycleOptions[2].value), std::string("closed"));
+    DOCTEST_CHECK_EQ(std::string(kLifecycleOptions[3].label), std::string("全部状态"));
+    DOCTEST_CHECK_EQ(lifecycleLabel("open"), std::string("打开"));
+    DOCTEST_CHECK_EQ(lifecycleLabel("deferred"), std::string("推迟"));
+    DOCTEST_CHECK_EQ(lifecycleLabel("closed"), std::string("关闭"));
+    DOCTEST_CHECK_EQ(lifecycleLabel("all"), std::string("全部状态"));
+    DOCTEST_CHECK_EQ(lifecycleLabel(""), std::string("打开"));
     return true;
 })
 
@@ -55,7 +70,8 @@ REGISTER_TEST(ut_qry_04, "UT-QRY-04 选池种/优先级/负责人切 pool_fetch 
         DOCTEST_CHECK_EQ(entrySortLabel(f), std::string("排序：优先级→编号"));
         DOCTEST_CHECK_EQ(str(args, "keyword"), std::string("kw"));
         DOCTEST_CHECK_EQ(str(args, "iteration"), std::string("all"));
-        DOCTEST_CHECK(args.asObject().get("status").isNull());
+        DOCTEST_CHECK_EQ(str(args, "lifecycle"), std::string("open"));
+        DOCTEST_CHECK_FALSE(has(args, "status"));
         if (i == 0) DOCTEST_CHECK_EQ(str(args, "pool"), std::string("bug"));
         if (i == 1) DOCTEST_CHECK_EQ(str(args, "priority"), std::string("P0"));
         if (i == 2) DOCTEST_CHECK_EQ(str(args, "owner"), std::string("alice"));
@@ -72,6 +88,9 @@ REGISTER_TEST(ut_qry_05, "UT-QRY-05 负责人精确透传（ali 原样）", {
     ViewListState s;
     s.kind = PoolViewKind::Entries;
     DOCTEST_CHECK(hasEntryFilter(s.entryFilters) == false);
+    s.entryFilters.lifecycle = "closed";
+    DOCTEST_CHECK(hasEntryFilter(s.entryFilters));
+    s.entryFilters.lifecycle = "open";
     s.entryFilters.owner = "ali";
     DOCTEST_CHECK(hasEntryFilter(s.entryFilters));
     return true;
@@ -145,7 +164,7 @@ REGISTER_TEST(ut_qry_09, "UT-QRY-09 线索列表配方（status/domain 与排序
     c.includeStale = true;
     DOCTEST_CHECK_EQ(str(clueListArgs(c, ""), "status"), std::string("all"));
     DOCTEST_CHECK_EQ(clueSortLabel(c), std::string("排序：创建顺序"));
-    DOCTEST_CHECK_EQ(clueSortLabel(ClueFilters{}), std::string("排序：默认"));
+    DOCTEST_CHECK_EQ(clueSortLabel(ClueFilters{}), std::string("排序：最新创建"));
     return true;
 })
 
@@ -231,7 +250,7 @@ REGISTER_TEST(ut_qry_15, "UT-QRY-15 两条条目配方边界", {
     f.iteration = "2026-12 终端修复";
     DOCTEST_CHECK_EQ(listToolName(PoolViewKind::Entries, f, DocFilters{}, ClueFilters{}, "kw"),
                      std::string("pool_search"));
-    f.status = "在池";
+    f.lifecycle = "closed";
     DOCTEST_CHECK_EQ(listToolName(PoolViewKind::Entries, f, DocFilters{}, ClueFilters{}, "kw"),
                      std::string("pool_search"));
     f.pool = "need";

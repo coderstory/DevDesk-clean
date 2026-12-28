@@ -579,35 +579,34 @@ int main(int argc, char* argv[]) {
         page.onPageEnter();
         composeOnce(page);
         if (page.state() != PageState::Ready) fail("PR-04 not Ready");
-        if (reader.selectedOf("pool.filter.status")) fail("PR-04 默认状态档应未选全部状态");
+        if (!reader.selectedOf("pool.filter.status")) fail("PR-04 默认状态应选中「打开」");
         auto opts = reader.optionsOf("pool.filter.status");
-        for (const auto& o : opts)
-            if (o == "关闭" || o == "拒绝") fail("PR-04 默认选项不应含关闭/拒绝");
-        if (calls.back().second.find("\"status\":null") == std::string::npos)
-            fail("PR-04 默认请求 status=null");
+        if (opts.size() != 4 || opts[0] != "打开" || opts[1] != "推迟" || opts[2] != "关闭" ||
+            opts[3] != "全部状态")
+            fail("PR-04 生命周期选项应为 打开/推迟/关闭/全部状态");
+        if (reader.textOf("pool.filter.status") != "打开") fail("PR-04 默认状态文案应为打开");
+        if (calls.back().second.find("\"lifecycle\":\"open\"") == std::string::npos)
+            fail("PR-04 默认请求 lifecycle=open");
+        if (calls.back().second.find("\"status\"") != std::string::npos)
+            fail("PR-04 请求不应再传 status");
         clickNode(page, "pool.filter.status");
-        clickNode(page, "pool.filter.status.option.0");
-        opts = reader.optionsOf("pool.filter.status");
-        bool hasClosed = false, hasRejected = false;
-        for (const auto& o : opts) {
-            if (o == "关闭") hasClosed = true;
-            if (o == "拒绝") hasRejected = true;
+        {
+            const auto* d0 = reader.find("pool.filter.status.option.0.detail");
+            const auto* d3 = reader.find("pool.filter.status.option.3.detail");
+            if (d0 == nullptr || d0->text.find("待验收") == std::string::npos)
+                fail("PR-04 打开项缺副行释义（应含待验收）");
+            if (d3 == nullptr || d3->text.find("8 个状态") == std::string::npos)
+                fail("PR-04 全部状态项缺副行释义（全部 8 个状态）");
         }
-        if (!hasClosed || !hasRejected) fail("PR-04 选「全部状态」后选项应含关闭/拒绝");
+        clickNode(page, "pool.filter.status.option.3");
         if (reader.textOf("pool.filter.status") != "全部状态") fail("PR-04 status 文案应为全部状态");
-        if (calls.back().second.find("\"status\":\"all\"") == std::string::npos)
-            fail("PR-04 选「全部状态」请求 status=all");
+        if (calls.back().second.find("\"lifecycle\":\"all\"") == std::string::npos)
+            fail("PR-04 选「全部状态」请求 lifecycle=all");
         clickNode(page, "pool.filter.status");
         clickNode(page, "pool.filter.status.option.1");
-        opts = reader.optionsOf("pool.filter.status");
-        for (const auto& o : opts)
-            if (o == "关闭" || o == "拒绝") fail("PR-04 选具体状态后选项应恢复");
-        {
-            const std::string a = calls.back().second;
-            if (a.find("\"status\":\"all\"") != std::string::npos ||
-                a.find("\"status\":null") != std::string::npos)
-                fail("PR-04 选具体状态后请求 status 应为具体值而非 null/all");
-        }
+        if (reader.textOf("pool.filter.status") != "推迟") fail("PR-04 选推迟后文案应为推迟");
+        if (calls.back().second.find("\"lifecycle\":\"deferred\"") == std::string::npos)
+            fail("PR-04 选推迟请求 lifecycle=deferred");
     }
 
     // ---- PR-04b 筛选行窄窗真实几何（pool:bug:20 运行时取证）----
@@ -717,6 +716,93 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // ---- PR-04c 检索框 vs 负责人区分 / 页签 / 空态 ----
+    {
+        B2Env env("pr04c");
+        PoolPageOptions opt;
+        opt.homeDir = env.homePath();
+        opt.syncCalls = true;
+        opt.runner = [&](const std::vector<std::string>& argv, const std::string& stdinText,
+                         const std::string&, long) {
+            if (argv.size() == 3 && argv[1] == "-c") return okProc("");
+            const std::string tool = toolOfStdin(stdinText);
+            if (tool == "iteration_list")
+                return okProc(toolResp("{\"ok\":true,\"current\":null,\"rows\":[]}"));
+            if (tool == "doc_list" || tool == "clue_fetch")
+                return okProc(toolResp("{\"ok\":true,\"rows\":[]}"));
+            if (tool == "pool_search" || tool == "pool_fetch")
+                return okProc(toolResp("{\"ok\":true,\"rows\":[],\"total\":0,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+            return okProc(toolResp("{\"ok\":true}"));
+        };
+        PoolPage page(opt);
+        page.onPageEnter();
+        composeOnce(page);
+        if (page.state() != PageState::Ready) fail("PR-04c not Ready");
+        const auto* search = reader.find("pool.header.searchInput");
+        const auto* owner = reader.find("pool.filter.owner");
+        if (search == nullptr || owner == nullptr) {
+            fail("PR-04c 缺检索框/负责人框");
+        } else {
+            if (std::fabs(search->frame.height - 32.0f) > 0.5f)
+                fail("PR-04c 检索框高应为 32");
+            if (std::fabs(owner->frame.height - 28.0f) > 0.5f)
+                fail("PR-04c 负责人框高应为 28");
+            if (search->frame.width < 200.0f) fail("PR-04c 检索框最窄 200");
+            if (owner->frame.width < 104.0f || owner->frame.width > 120.0f)
+                fail("PR-04c 负责人框宽应 104..120");
+        }
+        if (reader.find("pool.header.searchIcon") == nullptr) fail("PR-04c 缺检索框放大镜");
+        if (reader.textOf("pool.header.searchInput") != "搜索条目标题与详情")
+            fail("PR-04c 条目视图检索框占位不对");
+        if (reader.textOf("pool.filter.owner.input") != "姓名")
+            fail("PR-04c 负责人占位应为「姓名」");
+        if (reader.find("pool.filter.owner.prefix") == nullptr ||
+            reader.textOf("pool.filter.owner.prefix") != "负责人")
+            fail("PR-04c 负责人前缀缺失");
+        if (reader.find("pool.filter.owner.sep") == nullptr) fail("PR-04c 负责人竖分隔缺失");
+        if (const auto* pbg = reader.find("pool.filter.pool.bg")) {
+            if (std::fabs(pbg->radius - 6.0f) > 0.5f) fail("PR-04c 池种圆角应为 6");
+        }
+        if (const auto* sbg = reader.find("pool.filter.status.bg")) {
+            if (std::fabs(sbg->radius - 999.0f) > 0.5f) fail("PR-04c 状态胶囊圆角应为 999");
+        }
+        if (reader.textOf("pool.list.empty.text") != "这个项目还没有条目")
+            fail("PR-04c 无数据空态标题不对");
+        if (reader.find("pool.list.empty.addBtn") == nullptr)
+            fail("PR-04c 无数据空态缺新增条目按钮");
+        if (const auto* tab = reader.find("pool.tabs.entries")) {
+            if (std::fabs(tab->frame.height - 32.0f) > 0.5f) fail("PR-04c 页签高应为 32");
+        }
+        if (reader.find("pool.tabs.entries.underline") == nullptr)
+            fail("PR-04c 选中页签缺 2px 下划线");
+        clickNode(page, "pool.tabs.docs");
+        composeOnce(page);
+        if (reader.textOf("pool.header.searchInput") != "搜索文档")
+            fail("PR-04c 文档视图检索占位不对");
+        clickNode(page, "pool.tabs.clues");
+        composeOnce(page);
+        if (reader.textOf("pool.header.searchInput") != "搜索线索")
+            fail("PR-04c 线索视图检索占位不对");
+        clickNode(page, "pool.tabs.entries");
+        composeOnce(page);
+        page.onSearchInput("无");
+        composeOnce(page);
+        pumpMs(page, 340);
+        page.tick();
+        waitUntil(page, [&] {
+            return page.viewState(PoolViewKind::Entries).searchStatus == SearchStatus::Empty;
+        }, 2000);
+        composeOnce(page);
+        if (reader.textOf("pool.search.empty.title") != "没有匹配的结果")
+            fail("PR-04c 无结果空态标题不对");
+        if (reader.find("pool.search.clearBtn") == nullptr)
+            fail("PR-04c 无结果空态缺清空按钮");
+        if (reader.find("pool.header.searchClear") == nullptr)
+            fail("PR-04c 检索有值时缺清除按钮");
+        if (reader.find("pool.list.loadingText") != nullptr)
+            fail("PR-04c L0 不应再重复读取中");
+    }
+
     // ---- PR-05 五筛选组合 ----
     {
         B2Env env("pr05");
@@ -757,10 +843,14 @@ int main(int argc, char* argv[]) {
         if (!reader.selectedOf("pool.filter.iteration") ||
             calls.back().second.find("\"iteration\":\"2026-12 测试迭代\"") == std::string::npos)
             fail("PR-05 迭代筛选失败");
-        // 负责人（空值占位提示「精确匹配」必须行内可见，不得放到行外 y=30 被裁）
+        // 负责人（空值占位「姓名」行内可见；前缀+竖分隔做字段区分）
         clickNode(page, "pool.filter.owner");
-        if (reader.textOf("pool.filter.owner.input") != "精确匹配")
-            fail("PR-05 owner 空值占位提示应为「精确匹配」");
+        if (reader.textOf("pool.filter.owner.input") != "姓名")
+            fail("PR-05 owner 空值占位应为「姓名」");
+        if (reader.find("pool.filter.owner.prefix") == nullptr ||
+            reader.textOf("pool.filter.owner.prefix") != "负责人")
+            fail("PR-05 负责人前缀缺失");
+        if (reader.find("pool.filter.owner.sep") == nullptr) fail("PR-05 负责人竖分隔缺失");
         probe::queueText(window, runtime, "alice");
         composeOnce(page);
         pumpMs(page, 340);
@@ -769,6 +859,13 @@ int main(int argc, char* argv[]) {
             fail("PR-05 负责人未进请求");
         if (reader.textOf("pool.filter.owner.input") != "alice")
             fail("PR-05 owner 输入值不可见");
+        if (reader.find("pool.filter.owner.clear") == nullptr)
+            fail("PR-05 负责人有值时应显清除按钮");
+        clickNode(page, "pool.filter.owner.clear");
+        composeOnce(page);
+        if (reader.selectedOf("pool.filter.owner")) fail("PR-05 清除后负责人应未选中");
+        if (reader.textOf("pool.filter.owner.input") != "姓名")
+            fail("PR-05 清除后占位应回「姓名」");
         {
             const auto* hitRow = reader.find("pool.list.row.1.hit");
             if (hitRow == nullptr) {

@@ -28,7 +28,7 @@ REGISTER_TEST(ut_layout_02, "UT-LAYOUT-02 侧栏展开 200 窗 1000×640", {
     DOCTEST_CHECK(near(m.detailW, 439.0f));
     DOCTEST_CHECK(near(m.searchW, 200.0f));
     DOCTEST_CHECK(near(m.iterW, 176.0f));
-    DOCTEST_CHECK(near(m.ownerW, 88.0f));
+    DOCTEST_CHECK(near(m.ownerW, 104.0f));
     DOCTEST_CHECK(near(m.dialogW, 504.0f));
     return true;
 })
@@ -138,11 +138,11 @@ REGISTER_TEST(ut_layout_13, "UT-LAYOUT-13 筛选栏整行加和与整行数", {
     using module::pool::filterRowWidth;
     const auto m1 = computeLayout(1000.0f, 640.0f, 200.0f);
     const float sum1 = filterRowWidth(m1.iterW, m1.ownerW);
-    DOCTEST_CHECK(near(sum1, 648.0f));
+    DOCTEST_CHECK(near(sum1, 712.0f));
     DOCTEST_CHECK(sum1 <= m1.pageW);
     const auto m2 = computeLayout(1440.0f, 900.0f, 200.0f);
     const float sum2 = filterRowWidth(m2.iterW, m2.ownerW);
-    DOCTEST_CHECK(near(sum2, 764.0f));
+    DOCTEST_CHECK(near(sum2, 812.0f));
     DOCTEST_CHECK(sum2 <= m2.pageW);
     // 最小窗整行：条目 456/64 → 7；文档 492/64 → 7；线索 492/96 → 5
     DOCTEST_CHECK_EQ(static_cast<int>(m1.entriesViewportH / module::pool::kRowHeightEntries), 7);
@@ -164,8 +164,8 @@ REGISTER_TEST(ut_layout_15, "UT-LAYOUT-15 窄窗筛选行收缩末位不溢出",
     using namespace module::pool;
     auto lastRight = [](const LayoutMetrics& m) {
         const FilterRowWidths& f = m.filter;
-        return kFilterPadX + f.pool + kFilterGap + f.status + kFilterGap + f.iteration +
-               kFilterGap + f.priority + kFilterGap + f.owner;
+        return kFilterPadX + f.pool + kFilterGap + f.status + kFilterGroupGap + f.iteration +
+               kFilterGap + f.priority + kFilterGroupGap + f.owner;
     };
     const float narrowPageWs[] = {600.0f, 560.0f, 480.0f};
     for (float pageW : narrowPageWs) {
@@ -174,15 +174,16 @@ REGISTER_TEST(ut_layout_15, "UT-LAYOUT-15 窄窗筛选行收缩末位不溢出",
         DOCTEST_CHECK(lastRight(m) <= pageW + 1e-3f);
         DOCTEST_CHECK(m.filter.pool > 0.0f);
         DOCTEST_CHECK(m.filter.owner > 0.0f);
-        DOCTEST_CHECK(m.filter.owner < 88.0f);
+        DOCTEST_CHECK(m.filter.owner < 104.0f);
     }
     const auto normal = computeLayout(1000.0f, 640.0f, 200.0f);
-    DOCTEST_CHECK(near(normal.filter.pool, 104.0f));
-    DOCTEST_CHECK(near(normal.filter.status, 128.0f));
+    DOCTEST_CHECK(near(normal.filter.pool, 120.0f));
+    DOCTEST_CHECK(near(normal.filter.status, 136.0f));
     DOCTEST_CHECK(near(normal.filter.iteration, 176.0f));
-    DOCTEST_CHECK(near(normal.filter.priority, 88.0f));
-    DOCTEST_CHECK(near(normal.filter.owner, 88.0f));
+    DOCTEST_CHECK(near(normal.filter.priority, 96.0f));
+    DOCTEST_CHECK(near(normal.filter.owner, 104.0f));
     DOCTEST_CHECK(lastRight(normal) <= normal.pageW + 1e-3f);
+    DOCTEST_CHECK(near(filterRowWidth(normal.iterW, normal.ownerW), 712.0f));
     const auto wide = computeLayout(1440.0f, 900.0f, 200.0f);
     DOCTEST_CHECK(near(wide.filter.iteration, 260.0f));
     DOCTEST_CHECK(near(wide.filter.owner, 120.0f));

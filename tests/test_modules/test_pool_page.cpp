@@ -56,7 +56,8 @@ REGISTER_TEST(ut_page_01, "UT-PAGE-01 默认视图首读参数", {
     DOCTEST_CHECK_EQ(platform::json::getIfInt(obj, "page").value_or(-1), 1);
     DOCTEST_CHECK_EQ(platform::json::getIfInt(obj, "page_size").value_or(-1), 10);
     DOCTEST_CHECK_EQ(platform::json::getIfString(obj, "iteration").value_or("?"), std::string("all"));
-    DOCTEST_CHECK(obj.get("status").isNull());
+    DOCTEST_CHECK_EQ(platform::json::getIfString(obj, "lifecycle").value_or("?"), std::string("open"));
+    DOCTEST_CHECK_FALSE(obj.has("status"));
     DOCTEST_CHECK_EQ(std::string(listToolName(PoolViewKind::Entries, f, DocFilters{}, ClueFilters{}, "")),
                      std::string("pool_search"));
     return true;
@@ -77,7 +78,8 @@ REGISTER_TEST(ut_page_02, "UT-PAGE-02 加载更多用 next_page 请求同条件�
     DOCTEST_CHECK_EQ(platform::json::getIfInt(args2, "page_size").value_or(0), 10);
     DOCTEST_CHECK_EQ(platform::json::getIfString(args2, "keyword").value_or("?"), std::string(""));
     DOCTEST_CHECK_EQ(platform::json::getIfString(args2, "iteration").value_or("?"), std::string("all"));
-    DOCTEST_CHECK(args2.get("status").isNull());
+    DOCTEST_CHECK_EQ(platform::json::getIfString(args2, "lifecycle").value_or("?"), std::string("open"));
+    DOCTEST_CHECK_FALSE(args2.has("status"));
     s.requestSeq = 2;
     const auto p2 = rowsPayload(11, 10, 20, false, 0, 2).asObject();
     DOCTEST_CHECK(applyListPayload(s, 2, p2, true));
@@ -221,12 +223,21 @@ REGISTER_TEST(ut_page_12, "UT-PAGE-12 文档/线索视图无分页态，三视�
     docs.rows[0].id = 1;
     docs.rows[0].title = "文档";
     docs.total = 1;
-    DOCTEST_CHECK(loadedCountText(docs).empty());
+    DOCTEST_CHECK_EQ(loadedCountText(docs), std::string("共 1 篇"));
+    DOCTEST_CHECK_EQ(listSortLabel(docs), std::string("排序：最近更新"));
+    docs.keyword = "kw";
+    DOCTEST_CHECK_EQ(listSortLabel(docs), std::string("排序：文档编号"));
     DOCTEST_CHECK(allLoadedText(docs).empty());
     ViewListState clues;
     clues.kind = PoolViewKind::Clues;
     clues.hasMore = true;
     DOCTEST_CHECK_EQ(nextRequestPage(clues), 0);
+    clues.rows.push_back(ListRowModel{});
+    clues.rows[0].id = 2;
+    DOCTEST_CHECK_EQ(loadedCountText(clues), std::string("共 1 条"));
+    DOCTEST_CHECK_EQ(listSortLabel(clues), std::string("排序：最新创建"));
+    clues.keyword = "kw";
+    DOCTEST_CHECK_EQ(listSortLabel(clues), std::string("排序：工具返回序"));
     // 三视图各自保留：独立对象互不影响
     ViewListState entries = defaultEntries();
     entries.scrollOffset = 50.0f;

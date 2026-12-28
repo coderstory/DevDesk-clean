@@ -13,7 +13,6 @@ using platform::json::getIfBool;
 using platform::json::getIfInt;
 using platform::json::getIfString;
 using platform::json::makeInt;
-using platform::json::makeNull;
 using platform::json::makeString;
 using platform::json::makeArray;
 
@@ -60,29 +59,50 @@ float r0Height(int titleLines, int acceptanceCount) {
 namespace {
 
 FilterRowWidths idealFilterRow(float iterW, float ownerW) {
-    return FilterRowWidths{104.0f, 128.0f, iterW, 88.0f, std::min(ownerW, 120.0f)};
+    return FilterRowWidths{120.0f, 136.0f, iterW, 96.0f, std::min(ownerW, 120.0f)};
 }
 
-float filterRowGutter() { return kFilterPadX * 2.0f + kFilterGap * 4.0f; }
+// 左右内边距 16×2 + 组内 8×2 + 组间 16×2（三组：分类 | 范围 | 人）
+float filterRowGutter() {
+    return kFilterPadX * 2.0f + kFilterGap * 2.0f + kFilterGroupGap * 2.0f;
+}
+
+float rowSum(const FilterRowWidths& f) {
+    return f.pool + f.status + f.iteration + f.priority + f.owner;
+}
 
 } // namespace
 
 float filterRowWidth(float iterW, float ownerW) {
     const FilterRowWidths f = idealFilterRow(iterW, ownerW);
-    return f.pool + f.status + f.iteration + f.priority + f.owner + filterRowGutter();
+    return rowSum(f) + filterRowGutter();
 }
 
 FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW) {
     FilterRowWidths f = idealFilterRow(iterW, ownerW);
-    const float ideal = filterRowWidth(iterW, ownerW);
-    if (ideal <= pageW || ideal <= filterRowGutter()) return f;
-    const float scale =
-        std::max(0.0f, pageW - filterRowGutter()) / (ideal - filterRowGutter());
-    f.pool *= scale;
-    f.status *= scale;
-    f.iteration *= scale;
-    f.priority *= scale;
-    f.owner *= scale;
+    const float avail = std::max(0.0f, pageW - filterRowGutter());
+    float excess = rowSum(f) - avail;
+    if (excess <= 0.0f) return f;
+    auto take = [&](float& cur, float minW) {
+        if (excess <= 0.0f) return;
+        const float cut = std::min(std::max(0.0f, cur - minW), excess);
+        cur -= cut;
+        excess -= cut;
+    };
+    // #29 §7：先缩弹性件（迭代→140、负责人→96），仍超再缩固定件（池种→104、状态→120）
+    take(f.iteration, 140.0f);
+    take(f.owner, 96.0f);
+    take(f.pool, 104.0f);
+    take(f.status, 120.0f);
+    if (excess > 0.0f) {
+        const float total = rowSum(f);
+        const float scale = total > 0.0f ? std::max(0.0f, total - excess) / total : 0.0f;
+        f.pool *= scale;
+        f.status *= scale;
+        f.iteration *= scale;
+        f.priority *= scale;
+        f.owner *= scale;
+    }
     return f;
 }
 
@@ -93,8 +113,8 @@ LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int ti
     m.listW = std::clamp(round8(m.pageW * 0.32f), 360.0f, 480.0f);
     m.detailW = m.pageW - m.listW - 1.0f;
     m.searchW = std::clamp(round8(m.pageW * 0.22f), 200.0f, 320.0f);
-    m.iterW = std::clamp(round8(m.pageW * 0.22f), 160.0f, 260.0f);
-    m.ownerW = std::clamp(round8(m.pageW * 0.10f), 88.0f, 120.0f);
+    m.iterW = std::clamp(round8(m.pageW * 0.22f), 176.0f, 260.0f);
+    m.ownerW = std::clamp(round8(m.pageW * 0.10f), 104.0f, 120.0f);
     m.filter = fitFilterRow(m.pageW, m.iterW, m.ownerW);
     m.dialogW = std::clamp(round8(windowW * 0.5f), 480.0f, 760.0f);
     m.contentH = windowH - kHeaderAH - kHeaderBH - kHeaderCH;
@@ -106,13 +126,11 @@ LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int ti
 
 // ---- 筛选 / 查询配方 ----
 
-std::vector<std::string> entryStatusOptions(bool showAllStatus) {
-    std::vector<std::string> out = {"在池", "排产", "进行中", "待编译测试", "待验收", "挂起"};
-    if (showAllStatus) {
-        out.push_back("关闭");
-        out.push_back("拒绝");
-    }
-    return out;
+std::string lifecycleLabel(const std::string& lifecycle) {
+    if (lifecycle.empty()) return "打开";
+    for (const auto& o : kLifecycleOptions)
+        if (lifecycle == o.value) return o.label;
+    return lifecycle;
 }
 
 bool usesPoolFetch(const EntryFilters& f) {
@@ -120,8 +138,10 @@ bool usesPoolFetch(const EntryFilters& f) {
 }
 
 bool hasEntryFilter(const EntryFilters& f) {
-    return !f.pool.empty() || !f.status.empty() || !f.priority.empty() || !f.owner.empty() ||
-           f.showAllStatus || (f.iteration != "all" && !f.iteration.empty());
+    // 默认 lifecycle=open 不算已筛选
+    return !f.pool.empty() || (!f.lifecycle.empty() && f.lifecycle != "open") ||
+           !f.priority.empty() || !f.owner.empty() ||
+           (f.iteration != "all" && !f.iteration.empty());
 }
 
 std::string entrySortLabel(const EntryFilters& f) {
@@ -129,7 +149,7 @@ std::string entrySortLabel(const EntryFilters& f) {
 }
 
 std::string clueSortLabel(const ClueFilters& f) {
-    return f.includeStale ? "排序：创建顺序" : "排序：默认";
+    return f.includeStale ? "排序：创建顺序" : "排序：最新创建";
 }
 
 std::string listToolName(PoolViewKind kind, const EntryFilters& e, const DocFilters& /*d*/,
@@ -152,13 +172,7 @@ JsonValue entryListArgs(const EntryFilters& f, const std::string& keyword, int p
     obj.set("page", makeInt(page));
     obj.set("page_size", makeInt(pageSize));
     obj.set("iteration", makeString(f.iteration.empty() ? "all" : f.iteration));
-    if (f.showAllStatus) {
-        obj.set("status", makeString("all"));
-    } else if (!f.status.empty()) {
-        obj.set("status", makeString(f.status));
-    } else {
-        obj.set("status", makeNull());
-    }
+    obj.set("lifecycle", makeString(f.lifecycle.empty() ? "open" : f.lifecycle));
     if (usesPoolFetch(f)) {
         if (!f.pool.empty()) obj.set("pool", makeString(f.pool));
         if (!f.priority.empty()) obj.set("priority", makeString(f.priority));
@@ -410,9 +424,16 @@ bool applyListFailure(ViewListState& s, long long seq, const std::string& errorT
 }
 
 std::string loadedCountText(const ViewListState& s) {
-    if (s.kind != PoolViewKind::Entries || s.rows.empty()) return {};
-    if (s.total <= 0) return {};
-    return "已加载 " + std::to_string(s.rows.size()) + " / 共 " + std::to_string(s.total) + " 条";
+    if (s.rows.empty()) return {};
+    const int n = static_cast<int>(s.rows.size());
+    switch (s.kind) {
+        case PoolViewKind::Entries:
+            if (s.total <= 0) return {};
+            return "已加载 " + std::to_string(n) + " / 共 " + std::to_string(s.total) + " 条";
+        case PoolViewKind::Docs: return "共 " + std::to_string(n) + " 篇";
+        case PoolViewKind::Clues: return "共 " + std::to_string(n) + " 条";
+    }
+    return {};
 }
 
 std::string allLoadedText(const ViewListState& s) {
@@ -423,8 +444,11 @@ std::string allLoadedText(const ViewListState& s) {
 std::string listSortLabel(const ViewListState& s) {
     switch (s.kind) {
         case PoolViewKind::Entries: return entrySortLabel(s.entryFilters);
-        case PoolViewKind::Docs: return "排序：更新时间";
-        case PoolViewKind::Clues: return clueSortLabel(s.clueFilters);
+        case PoolViewKind::Docs:
+            return s.keyword.empty() ? "排序：最近更新" : "排序：文档编号";
+        case PoolViewKind::Clues:
+            if (!s.keyword.empty()) return "排序：工具返回序";
+            return clueSortLabel(s.clueFilters);
     }
     return {};
 }

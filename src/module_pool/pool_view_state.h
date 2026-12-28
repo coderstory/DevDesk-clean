@@ -32,10 +32,11 @@ constexpr int kPageSize = 10;
 constexpr int64_t kSearchDebounceMs = 150;
 constexpr float kFilterPadX = 16.0f;
 constexpr float kFilterGap = 8.0f;
+constexpr float kFilterGroupGap = 16.0f;
 
 float round8(float x);
 
-// 筛选行五控件实际宽（窄窗按 pageW 等比收缩，行总宽恒 ≤ pageW）
+// 筛选行五控件实际宽（窄窗先缩弹性件、再缩固定件，行总宽恒 ≤ pageW）
 struct FilterRowWidths {
     float pool = 0.0f, status = 0.0f, iteration = 0.0f, priority = 0.0f, owner = 0.0f;
 };
@@ -55,11 +56,10 @@ FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW);
 
 struct EntryFilters {
     std::string pool;
-    std::string status;
+    std::string lifecycle = "open";
     std::string iteration = "all";
     std::string priority;
     std::string owner;
-    bool showAllStatus = false;
 };
 struct DocFilters {
     std::string type;
@@ -70,7 +70,21 @@ struct ClueFilters {
     bool includeStale = false;
 };
 
-std::vector<std::string> entryStatusOptions(bool showAllStatus);
+// 状态语义唯一映射：界面中文名/副行释义 ↔ 请求 lifecycle 值（#28 §2）
+struct LifecycleOption {
+    const char* value;
+    const char* label;
+    const char* detail;
+};
+inline constexpr LifecycleOption kLifecycleOptions[] = {
+    {"open", "打开", "在池 · 排产 · 进行中 · 待编译测试 · 待验收"},
+    {"deferred", "推迟", "挂起"},
+    {"closed", "关闭", "关闭 · 拒绝"},
+    {"all", "全部状态", "全部 8 个状态，含已关闭"},
+};
+constexpr int kLifecycleOptionCount = 4;
+
+std::string lifecycleLabel(const std::string& lifecycle);
 bool usesPoolFetch(const EntryFilters& f);
 bool hasEntryFilter(const EntryFilters& f);
 std::string entrySortLabel(const EntryFilters& f);

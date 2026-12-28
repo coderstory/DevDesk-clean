@@ -1371,43 +1371,202 @@ void PoolPage::composeHeader(eui::Ui& ui, const core::theme::Tokens& t, float pa
 void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /*pageW*/, float y,
                               const LayoutMetrics& m) {
     ViewListState& s = views_[viewKind_];
-    auto dropdown = [&](const std::string& id, const std::string& label, float x, float w,
-                        bool selected, const std::vector<std::string>& options,
-                        std::function<void(int)> onPick) {
+    static const std::vector<std::string> kPoolLabels = {"全部", "需求", "缺陷", "技术债", "临时"};
+    static const std::vector<std::string> kPriorityLabels = {"全部", "P0", "P1", "P2", "P3"};
+    static const std::vector<std::string> kDocTypeLabels = {"全部", "prd", "tech", "audit", "policy"};
+    static const std::vector<std::string> kStatusLabels = {"打开", "推迟", "关闭", "全部状态"};
+    static const std::vector<std::string> kStatusDetails = {
+        kLifecycleOptions[0].detail, kLifecycleOptions[1].detail,
+        kLifecycleOptions[2].detail, kLifecycleOptions[3].detail};
+    const auto soft = [&t](const eui::Color& c) {
+        return eui::Color(c.r, c.g, c.b, t.isDark ? 0.18f : 0.12f);
+    };
+
+    // 公共件：h28 圆角 6，前缀小字 11 + 竖分隔 + 值 12/500 + 右 chevron 10；已选边 primary
+    auto dropdown = [&](const std::string& id, const std::string& prefix,
+                        const std::string& value, int dotIdx, float x, float w, bool selected,
+                        const std::vector<std::string>& options, std::function<void(int)> onPick,
+                        int popupSel, float popupW, const char* dotMode) {
+        const bool compact = w < 80.0f;
+        const bool poolDots = dotMode != nullptr;
         ui.stack(id).position(x, 6.0f).size(w, 28.0f)
-            .accessible(::core::AccessibleRole::Button, label, joinOptions(options))
+            .accessible(::core::AccessibleRole::Button, prefix + "：" + value, joinOptions(options))
             .accessibleChecked(selected)
             .onClick([this, id] {
                 if (openFilter_ == id) openFilter_.clear();
                 else openFilter_ = id;
             })
             .content([&] {
-                ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(8.0f)
-                    .color(t.colors.surface).border(1.0f, t.colors.borderDefault).build();
-                ui.text(id + ".text").position(8.0f, 0.0f).size(w - 16.0f, 28.0f).text(label)
-                    .fontSize(core::theme::scaled(12.0f))
+                ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(6.0f)
+                    .color(t.colors.surface)
+                    .border(1.0f, selected ? t.colors.primary : t.colors.borderDefault).build();
+                float vx = 8.0f;
+                if (!compact) {
+                    ui.text(id + ".prefix").position(8.0f, 0.0f).size(22.0f, 28.0f)
+                        .text(prefix).fontSize(core::theme::scaled(11.0f))
+                        .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                        .color(t.colors.textTertiary).build();
+                    ui.rect(id + ".sep").position(34.0f, 7.0f).size(1.0f, 14.0f)
+                        .color(t.colors.borderMuted).build();
+                    vx = 41.0f;
+                    if (poolDots) {
+                        const int d = dotIdx < 0 ? 0 : dotIdx;
+                        const eui::Color dc = d == 1 ? t.colors.primary
+                                              : d == 2 ? t.colors.error
+                                              : d == 3 ? t.colors.warning
+                                              : d == 4 ? t.colors.purple
+                                                       : t.colors.textTertiary;
+                        if (d == 0)
+                            ui.rect(id + ".dot").position(vx, 11.0f).size(6.0f, 6.0f)
+                                .radius(3.0f).color(eui::Color(0.0f, 0.0f, 0.0f, 0.0f))
+                                .border(1.5f, dc).build();
+                        else
+                            ui.rect(id + ".dot").position(vx, 11.0f).size(6.0f, 6.0f)
+                                .radius(3.0f).color(dc).build();
+                        vx += 12.0f;
+                    }
+                    ui.text(id + ".chevron").position(w - 18.0f, 0.0f).size(10.0f, 28.0f)
+                        .icon(0xF078).fontSize(core::theme::scaled(10.0f))
+                        .horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .color(t.colors.textTertiary).build();
+                }
+                ui.text(id + ".text").position(vx, 0.0f)
+                    .size(std::max(0.0f, w - vx - (compact ? 8.0f : 18.0f)), 28.0f)
+                    .text(value).fontSize(core::theme::scaled(12.0f)).fontWeight(500)
                     .verticalAlign(eui::VerticalAlign::Center).wrap(false)
-                    .color(selected ? t.colors.primaryText : t.colors.textSecondary).build();
+                    .color(selected ? t.colors.textPrimary : t.colors.textSecondary).build();
             }).build();
         if (openFilter_ == id) {
             // 选项渲染移到页面根最后绘制（避免被列表覆盖/父高度裁剪不可点）
             openFilterX_ = x;
-            openFilterW_ = w;
+            openFilterW_ = popupW > 0.0f ? popupW : w;
             openFilterOpts_ = options;
-            openFilterPick_ = onPick;
+            openFilterOptsRef_ = &openFilterOpts_;
+            openFilterDetailsRef_ = nullptr;
+            openFilterSel_ = popupSel;
+            openFilterSep_ = -1;
+            openFilterDots_ = poolDots;
+            openFilterPick_ = std::move(onPick);
         }
     };
-    auto switchBox = [&](const std::string& id, const std::string& label, float x, float w,
-                         bool selected, std::function<void()> onToggle) {
-        ui.stack(id).position(x, 6.0f).size(w, 28.0f).accessibleChecked(selected)
-            .onClick(std::move(onToggle)).content([&] {
-                ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(8.0f)
-                    .color(selected ? t.colors.primarySoftBg : t.colors.surface)
-                    .border(1.0f, t.colors.borderDefault).build();
-                ui.text(id + ".text").position(8.0f, 0.0f).size(w - 16.0f, 28.0f).text(label)
-                    .fontSize(core::theme::scaled(12.0f))
+
+    // 状态生命周期胶囊（#28 唯一软底控件）：圆角 999 + 组色软底 + 语义图标
+    auto statusDropdown = [&](float x, float w) {
+        const std::string lc =
+            views_[0].entryFilters.lifecycle.empty() ? "open" : views_[0].entryFilters.lifecycle;
+        int sel = 3;
+        for (int i = 0; i < kLifecycleOptionCount; ++i)
+            if (lc == kLifecycleOptions[i].value) sel = i;
+        const std::string label = kLifecycleOptions[sel].label;
+        const bool isAll = sel == 3;
+        const eui::Color accent = sel == 0 ? t.colors.primary
+                                 : sel == 1 ? t.colors.pink
+                                 : sel == 2 ? t.colors.textTertiary
+                                            : t.colors.textSecondary;
+        const eui::Color valueColor = sel == 0 ? t.colors.primaryText
+                                      : sel == 1 ? t.colors.textPrimary
+                                      : sel == 2 ? t.colors.textTertiary
+                                                 : t.colors.textSecondary;
+        const eui::Color bg = sel == 0 ? t.colors.primarySoftBg
+                             : sel == 1 ? soft(t.colors.pink)
+                             : sel == 2 ? t.colors.hover
+                                        : t.colors.surface;
+        const bool compact = w < 80.0f;
+        ui.stack("pool.filter.status").position(x, 6.0f).size(w, 28.0f)
+            .accessible(::core::AccessibleRole::Button, "状态：" + label,
+                        joinOptions(kStatusLabels))
+            .accessibleChecked(!isAll)
+            .onClick([this] {
+                if (openFilter_ == "pool.filter.status") openFilter_.clear();
+                else openFilter_ = "pool.filter.status";
+            })
+            .content([&] {
+                ui.rect("pool.filter.status.bg").position(0.0f, 0.0f).size(w, 28.0f)
+                    .radius(999.0f).color(bg)
+                    .border(1.0f, sel == 0 ? t.colors.primary
+                                : sel == 1 ? t.colors.pink
+                                           : t.colors.borderDefault).build();
+                float vx = 8.0f;
+                if (!compact) {
+                    ui.text("pool.filter.status.prefix").position(8.0f, 0.0f).size(22.0f, 28.0f)
+                        .text("状态").fontSize(core::theme::scaled(11.0f))
+                        .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                        .color(t.colors.textTertiary).build();
+                    ui.rect("pool.filter.status.sep").position(34.0f, 7.0f).size(1.0f, 14.0f)
+                        .color(t.colors.borderMuted).build();
+                    if (!isAll)
+                        ui.text("pool.filter.status.icon").position(41.0f, 0.0f).size(12.0f, 28.0f)
+                            .icon(sel == 0 ? 0xF144 : (sel == 1 ? 0xF28B : 0xF058))
+                            .fontSize(core::theme::scaled(12.0f))
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .verticalAlign(eui::VerticalAlign::Center).color(accent).build();
+                    ui.text("pool.filter.status.chevron").position(w - 18.0f, 0.0f)
+                        .size(10.0f, 28.0f).icon(0xF078)
+                        .fontSize(core::theme::scaled(10.0f))
+                        .horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .color(t.colors.textTertiary).build();
+                    vx = 58.0f;
+                }
+                ui.text("pool.filter.status.text").position(vx, 0.0f)
+                    .size(std::max(0.0f, w - vx - (compact ? 8.0f : 18.0f)), 28.0f)
+                    .text(label).fontSize(core::theme::scaled(12.0f))
+                    .fontWeight(isAll ? 500 : 600)
                     .verticalAlign(eui::VerticalAlign::Center).wrap(false)
-                    .color(selected ? t.colors.primaryText : t.colors.textSecondary).build();
+                    .color(valueColor).build();
+            }).build();
+        if (openFilter_ == "pool.filter.status") {
+            openFilterX_ = x;
+            openFilterW_ = 288.0f;
+            openFilterOptsRef_ = &kStatusLabels;
+            openFilterDetailsRef_ = &kStatusDetails;
+            openFilterSel_ = sel;
+            openFilterSep_ = 3;
+            openFilterDots_ = false;
+            openFilterPick_ = [this](int idx) {
+                if (idx < 0 || idx >= kLifecycleOptionCount) return;
+                views_[0].entryFilters.lifecycle = kLifecycleOptions[idx].value;
+                if (viewKind_ == 0) applyFilterAndReload();
+            };
+        }
+    };
+
+    // 公共件 + 轨开关（文档「关联」/线索「失效」）：取消软底按钮，筛选行唯一彩色软底留给状态胶囊
+    auto toggleBox = [&](const std::string& id, const std::string& prefix,
+                         const std::string& value, float x, float w, bool selected,
+                         std::function<void()> onToggle) {
+        const bool compact = w < 80.0f;
+        ui.stack(id).position(x, 6.0f).size(w, 28.0f)
+            .accessible(::core::AccessibleRole::Button, prefix + "：" + value, value)
+            .accessibleChecked(selected)
+            .onClick(std::move(onToggle))
+            .content([&] {
+                ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(6.0f)
+                    .color(t.colors.surface)
+                    .border(1.0f, selected ? t.colors.primary : t.colors.borderDefault).build();
+                float vx = 8.0f;
+                if (!compact) {
+                    ui.text(id + ".prefix").position(8.0f, 0.0f).size(22.0f, 28.0f)
+                        .text(prefix).fontSize(core::theme::scaled(11.0f))
+                        .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                        .color(t.colors.textTertiary).build();
+                    ui.rect(id + ".sep").position(34.0f, 7.0f).size(1.0f, 14.0f)
+                        .color(t.colors.borderMuted).build();
+                    vx = 41.0f;
+                    const float trackX = w - 8.0f - 32.0f;
+                    ui.rect(id + ".track").position(trackX, 5.0f).size(32.0f, 18.0f)
+                        .radius(9.0f)
+                        .color(selected ? t.colors.primary : t.colors.borderDefault).build();
+                    ui.rect(id + ".knob").position(trackX + (selected ? 16.0f : 2.0f), 7.0f)
+                        .size(14.0f, 14.0f).radius(7.0f)
+                        .color(selected ? t.colors.onPrimary : t.colors.surface).build();
+                }
+                ui.text(id + ".text").position(vx, 0.0f)
+                    .size(std::max(0.0f, w - vx - (compact ? 8.0f : 44.0f)), 28.0f)
+                    .text(value).fontSize(core::theme::scaled(12.0f)).fontWeight(500)
+                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                    .color(selected ? t.colors.textPrimary : t.colors.textSecondary).build();
             }).build();
     };
 
@@ -1417,93 +1576,131 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
             const FilterRowWidths fw = m.filter;
             float fx = kFilterPadX;
             {
-                const std::vector<std::string> opts = {"全部", "需求", "缺陷", "技术债", "临时"};
                 static const char* vals[] = {"", "need", "bug", "debt", "temp"};
                 int cur = 0;
                 for (int i = 0; i < 5; ++i) if (f.pool == vals[i]) cur = i;
-                dropdown("pool.filter.pool", "池种：" + opts[static_cast<size_t>(cur)], fx, fw.pool,
-                         !f.pool.empty(), opts, [this](int idx) {
+                dropdown("pool.filter.pool", "池种", kPoolLabels[static_cast<size_t>(cur)], cur, fx,
+                         fw.pool, !f.pool.empty(), kPoolLabels, [this](int idx) {
                              static const char* v[] = {"", "need", "bug", "debt", "temp"};
                              views_[0].entryFilters.pool = v[idx];
                              if (viewKind_ == 0) applyFilterAndReload();
-                         });
+                         },
+                         cur, 0.0f, "pool");
                 fx += fw.pool + kFilterGap;
             }
-            {
-                std::vector<std::string> opts = {"全部状态"};
-                const auto statuses = entryStatusOptions(f.showAllStatus);
-                opts.insert(opts.end(), statuses.begin(), statuses.end());
-                std::string label = "状态：打开";
-                if (f.showAllStatus && f.status.empty()) label = "全部状态";
-                else if (!f.status.empty()) label = "状态：" + f.status;
-                else {
-                    int cur = 0;
-                    for (size_t i = 1; i < opts.size(); ++i) if (opts[i] == f.status) cur = static_cast<int>(i);
-                    label = "状态：" + opts[static_cast<size_t>(cur)];
-                }
-                dropdown("pool.filter.status", label, fx, fw.status,
-                         !f.status.empty() || f.showAllStatus, opts, [this, opts](int idx) {
-                             views_[0].entryFilters.status =
-                                 idx == 0 ? std::string() : opts[static_cast<size_t>(idx)];
-                             views_[0].entryFilters.showAllStatus = idx == 0;  // 「全部状态」=显示全部
-                             if (viewKind_ == 0) applyFilterAndReload();
-                         });
-                fx += fw.status + kFilterGap;
-            }
+            statusDropdown(fx, fw.status);
+            fx += fw.status + kFilterGroupGap;
             {
                 std::vector<std::string> opts = {"全部"};
                 opts.insert(opts.end(), iterationNames_.begin(), iterationNames_.end());
-                const std::string label = f.iteration == "all" || f.iteration.empty()
-                                              ? "迭代：全部"
-                                              : ("迭代：" + f.iteration);
-                dropdown("pool.filter.iteration", label, fx, fw.iteration,
-                         f.iteration != "all" && !f.iteration.empty(), opts, [this](int idx) {
+                const bool sel = f.iteration != "all" && !f.iteration.empty();
+                int cur = 0;
+                for (size_t i = 0; i < iterationNames_.size(); ++i)
+                    if (iterationNames_[i] == f.iteration) cur = static_cast<int>(i + 1);
+                dropdown("pool.filter.iteration", "迭代",
+                         sel ? f.iteration : std::string("全部"), -1, fx, fw.iteration, sel, opts,
+                         [this](int idx) {
                              views_[0].entryFilters.iteration =
                                  idx == 0 ? "all" : iterationNames_[static_cast<size_t>(idx - 1)];
                              if (viewKind_ == 0) applyFilterAndReload();
-                         });
+                         },
+                         cur, 0.0f, nullptr);
                 fx += fw.iteration + kFilterGap;
             }
             {
-                const std::vector<std::string> opts = {"全部", "P0", "P1", "P2", "P3"};
-                dropdown("pool.filter.priority",
-                         "优先级：" + (f.priority.empty() ? std::string("全部") : f.priority), fx,
-                         fw.priority, !f.priority.empty(), opts, [this](int idx) {
+                int cur = 0;
+                if (f.priority == "P0") cur = 1;
+                else if (f.priority == "P1") cur = 2;
+                else if (f.priority == "P2") cur = 3;
+                else if (f.priority == "P3") cur = 4;
+                dropdown("pool.filter.priority", "优先级", kPriorityLabels[static_cast<size_t>(cur)],
+                         -1, fx, fw.priority, !f.priority.empty(), kPriorityLabels, [this](int idx) {
                              static const char* vals[] = {"", "P0", "P1", "P2", "P3"};
                              views_[0].entryFilters.priority = vals[idx];
                              if (viewKind_ == 0) applyFilterAndReload();
-                         });
-                fx += fw.priority + kFilterGap;
+                         },
+                         cur, 0.0f, nullptr);
+                fx += fw.priority + kFilterGroupGap;
             }
             {
                 const float ow = fw.owner;
+                const bool hasValue = !ownerDraft_.empty();
+                const bool compactOwner = ow < 80.0f;
+                const float inputX = compactOwner ? 4.0f : 52.0f;
+                const float inputW = std::max(0.0f, ow - inputX - (hasValue ? 20.0f : 8.0f));
                 ui.stack("pool.filter.owner").position(fx, 6.0f).size(ow, 28.0f)
-                    .accessibleChecked(!ownerDraft_.empty())
-                    .accessible(::core::AccessibleRole::TextInput, "负责人·精确", "")
+                    .accessibleChecked(hasValue)
+                    .accessible(::core::AccessibleRole::TextInput, "负责人筛选（精确匹配）", "")
+                    .hoverDelay(0.6f)
+                    .onHover([this](bool on) { onTipHover("pool.filter.owner", on); })
                     .content([&] {
+                        ui.rect("pool.filter.owner.bg").position(0.0f, 0.0f).size(ow, 28.0f)
+                            .radius(6.0f).color(t.colors.surface)
+                            .border(1.0f, hasValue ? t.colors.primary : t.colors.borderDefault)
+                            .build();
+                        if (!compactOwner) {
+                            ui.text("pool.filter.owner.prefix").position(8.0f, 0.0f)
+                                .size(33.0f, 28.0f).text("负责人")
+                                .fontSize(core::theme::scaled(11.0f))
+                                .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                                .color(t.colors.textTertiary).build();
+                            ui.rect("pool.filter.owner.sep").position(45.0f, 7.0f)
+                                .size(1.0f, 14.0f).color(t.colors.borderMuted).build();
+                        }
+                        components::InputStyle ist(core::theme::componentTokens(t));
+                        ist.background = eui::Color(0.0f, 0.0f, 0.0f, 0.0f);
+                        ist.focused = eui::Color(0.0f, 0.0f, 0.0f, 0.0f);
+                        ist.border = eui::Color(0.0f, 0.0f, 0.0f, 0.0f);
+                        ist.focusBorder = eui::Color(0.0f, 0.0f, 0.0f, 0.0f);
+                        ist.text = t.colors.textPrimary;
+                        ist.placeholder = t.colors.textTertiary;
+                        ist.cursor = t.colors.primary;
+                        ist.radius = 0.0f;
                         components::input(ui, "pool.filter.owner.input")
-                            .position(0.0f, 0.0f).size(ow, 28.0f).value(ownerDraft_)
-                            // 提示放输入框内（修前放行外 y=30 高 14，超出 kHeaderCH=40 被下层裁半）。
-                            .placeholder("精确匹配")
-                            .fontSize(core::theme::scaled(12.0f))
-                            .theme(core::theme::componentTokens(t))
+                            .position(inputX, 0.0f).size(inputW, 28.0f).value(ownerDraft_)
+                            .placeholder("姓名").fontSize(core::theme::scaled(12.0f))
+                            .inset(2.0f).theme(core::theme::componentTokens(t)).style(ist)
                             .onChange([this](const std::string& v) { onOwnerInput(v); })
                             .onEnter([this] { applyOwnerNow(); })
                             .build();
+                        if (hasValue) {
+                            ui.stack("pool.filter.owner.clear")
+                                .position(ow - 20.0f, 6.0f).size(16.0f, 16.0f)
+                                .onClick([this] {
+                                    debounceCancel(ownerDeb_);
+                                    ownerDraft_.clear();
+                                    applyOwnerFilter();
+                                })
+                                .content([&] {
+                                    ui.rect("pool.filter.owner.clear.bg")
+                                        .position(0.0f, 0.0f).size(16.0f, 16.0f)
+                                        .radius(4.0f).color(t.colors.hover).build();
+                                    ui.text("pool.filter.owner.clear.icon")
+                                        .position(0.0f, 0.0f).size(16.0f, 16.0f)
+                                        .icon(0xF00D).fontSize(core::theme::scaled(10.0f))
+                                        .horizontalAlign(eui::HorizontalAlign::Center)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .color(t.colors.textTertiary).build();
+                                }).build();
+                        }
                     }).build();
             }
         } else if (viewKind_ == 1) {
             const DocFilters d = s.docFilters;
-            const std::vector<std::string> opts = {"全部", "prd", "tech", "audit", "policy"};
-            dropdown("pool.filter.docType",
-                     "类型：" + (d.type.empty() ? std::string("全部") : d.type), 16.0f, 128.0f,
-                     !d.type.empty(), opts, [this](int idx) {
+            int cur = 0;
+            if (d.type == "prd") cur = 1;
+            else if (d.type == "tech") cur = 2;
+            else if (d.type == "audit") cur = 3;
+            else if (d.type == "policy") cur = 4;
+            dropdown("pool.filter.docType", "类型", kDocTypeLabels[static_cast<size_t>(cur)], -1,
+                     16.0f, 128.0f, !d.type.empty(), kDocTypeLabels, [this](int idx) {
                          static const char* vals[] = {"", "prd", "tech", "audit", "policy"};
                          views_[1].docFilters.type = vals[idx];
                          if (viewKind_ == 1) applyFilterAndReload();
-                     });
-            switchBox("pool.filter.attachedOnly", d.attachedOnly ? "关联：仅挂条目" : "关联：全部",
-                      152.0f, 132.0f, d.attachedOnly, [this] {
+                     },
+                     cur, 128.0f, nullptr);
+            toggleBox("pool.filter.attachedOnly", "关联", d.attachedOnly ? "仅挂条目" : "全部",
+                      160.0f, 136.0f, d.attachedOnly, [this] {
                           views_[1].docFilters.attachedOnly = !views_[1].docFilters.attachedOnly;
                           if (viewKind_ == 1) applyFilterAndReload();
                       });
@@ -1511,15 +1708,19 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
             const ClueFilters c = s.clueFilters;
             std::vector<std::string> opts = {"全部"};
             opts.insert(opts.end(), clueDomains_.begin(), clueDomains_.end());
-            dropdown("pool.filter.domain",
-                     "领域：" + (c.domain.empty() ? std::string("全部") : c.domain), 16.0f, 160.0f,
-                     !c.domain.empty(), opts, [this](int idx) {
+            const bool sel = !c.domain.empty();
+            int cur = 0;
+            for (size_t i = 0; i < clueDomains_.size(); ++i)
+                if (clueDomains_[i] == c.domain) cur = static_cast<int>(i + 1);
+            dropdown("pool.filter.domain", "领域", sel ? c.domain : std::string("全部"), -1,
+                     16.0f, 160.0f, sel, opts, [this](int idx) {
                          views_[2].clueFilters.domain =
                              idx == 0 ? std::string() : clueDomains_[static_cast<size_t>(idx - 1)];
                          if (viewKind_ == 2) applyFilterAndReload();
-                     });
-            switchBox("pool.filter.includeStale", "显示已失效", 184.0f, 120.0f, c.includeStale,
-                      [this] {
+                     },
+                     cur, 160.0f, nullptr);
+            toggleBox("pool.filter.includeStale", "失效", c.includeStale ? "含已失效" : "仅有效",
+                      192.0f, 152.0f, c.includeStale, [this] {
                           views_[2].clueFilters.includeStale = !views_[2].clueFilters.includeStale;
                           if (viewKind_ == 2) applyFilterAndReload();
                       });
@@ -1535,8 +1736,8 @@ std::string PoolPage::echoTextFromState() const {
     if (viewKind_ == 0) {
         const auto& f = s.entryFilters;
         if (!f.pool.empty()) out += " · 池种：" + f.pool;
-        if (!f.status.empty() || f.showAllStatus)
-            out += " · 状态：" + (f.showAllStatus ? std::string("全部") : f.status);
+        if (!f.lifecycle.empty() && f.lifecycle != "open")
+            out += " · 状态：" + lifecycleLabel(f.lifecycle);
         if (f.iteration != "all" && !f.iteration.empty()) out += " · 迭代：" + f.iteration;
         if (!f.priority.empty()) out += " · 优先级：" + f.priority;
         if (!f.owner.empty()) out += " · 负责人：" + f.owner;
@@ -1559,10 +1760,13 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             .color(t.colors.background).build();
         const char* labels[] = {"条目", "文档", "线索"};
         const char* ids[] = {"pool.tabs.entries", "pool.tabs.docs", "pool.tabs.clues"};
+        const char* a11y[] = {"查看条目", "查看文档", "查看线索"};
         for (int i = 0; i < 3; ++i) {
-            const float tx = 16.0f + static_cast<float>(i) * 64.0f;
+            const float tx = 16.0f + static_cast<float>(i) * 56.0f;
             const bool active = viewKind_ == i;
-            ui.stack(ids[i]).position(tx, 8.0f).size(56.0f, 28.0f)
+            ui.stack(ids[i]).position(tx, 4.0f).size(52.0f, 32.0f)
+                .accessible(::core::AccessibleRole::Tab, a11y[i], labels[i])
+                .accessibleChecked(active)
                 .onClick([this, i] {
                     const std::string prevKeyword = views_[viewKind_].keyword;
                     viewKind_ = i;
@@ -1578,27 +1782,62 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                     }
                 })
                 .content([&] {
-                    ui.text(std::string(ids[i]) + ".text").position(0.0f, 0.0f).size(56.0f, 28.0f)
-                        .text(labels[i]).fontSize(core::theme::scaled(13.0f))
-                        .fontWeight(active ? 600 : 400)
+                    ui.text(std::string(ids[i]) + ".text").position(0.0f, 0.0f).size(52.0f, 32.0f)
+                        .text(labels[i]).fontSize(core::theme::scaled(14.0f)).fontWeight(500)
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
-                        .color(active ? t.colors.primaryText : t.colors.textSecondary).build();
+                        .color(active ? t.colors.textPrimary : t.colors.textSecondary).build();
+                    if (active)
+                        ui.rect(std::string(ids[i]) + ".underline").position(0.0f, 30.0f)
+                            .size(52.0f, 2.0f).color(t.colors.primary).build();
                 }).build();
         }
+        static const char* kSearchPlaceholders[] = {"搜索条目标题与详情", "搜索文档", "搜索线索"};
         const float searchW = std::min(m.searchW, pageW - 300.0f);
         const float sx = pageW - 16.0f - searchW;
         ViewListState& cur = views_[viewKind_];
+        components::InputStyle sst(core::theme::componentTokens(t));
+        sst.radius = 6.0f;
+        sst.background = t.colors.surface;
+        sst.focused = t.colors.surface;
+        sst.border = t.colors.borderDefault;
+        sst.focusBorder = t.colors.primary;
+        sst.text = t.colors.textPrimary;
+        sst.placeholder = t.colors.textTertiary;
+        sst.cursor = t.colors.primary;
         components::input(ui, "pool.header.searchInput")
-            .position(sx, 7.0f).size(searchW, 30.0f).value(cur.keyword).placeholder("检索…")
-            .fontSize(core::theme::scaled(12.0f)).theme(core::theme::componentTokens(t))
+            .position(sx, 4.0f).size(searchW, 32.0f).value(cur.keyword)
+            .placeholder(kSearchPlaceholders[viewKind_])
+            .fontSize(core::theme::scaled(13.0f)).inset(28.0f)
+            .theme(core::theme::componentTokens(t)).style(sst)
             .onChange([this](const std::string& v) { onSearchInput(v); })
             .onEnter([this] {
                 debounceCancel(searchDeb_);
                 dispatchSearch(indexView(viewKind_));
             })
             .build();
-        ui.stack("pool.search.status").position(sx - 78.0f, 12.0f).size(72.0f, 20.0f)
+        ui.text("pool.header.searchIcon").position(sx + 10.0f, 14.0f).size(12.0f, 12.0f)
+            .icon(0xF002).fontSize(core::theme::scaled(12.0f))
+            .horizontalAlign(eui::HorizontalAlign::Center)
+            .verticalAlign(eui::VerticalAlign::Center)
+            .color(t.colors.textTertiary).build();
+        if (!cur.keyword.empty()) {
+            ui.stack("pool.header.searchClear").position(sx + searchW - 24.0f, 10.0f)
+                .size(20.0f, 20.0f)
+                .onClick([this] { onSearchInput(""); })
+                .content([&] {
+                    ui.rect("pool.header.searchClear.bg").position(0.0f, 0.0f)
+                        .size(20.0f, 20.0f).radius(4.0f)
+                        .color(eui::Color(0.0f, 0.0f, 0.0f, 0.0f)).build();
+                    ui.text("pool.header.searchClear.icon").position(0.0f, 0.0f)
+                        .size(20.0f, 20.0f).icon(0xF00D)
+                        .fontSize(core::theme::scaled(12.0f))
+                        .horizontalAlign(eui::HorizontalAlign::Center)
+                        .verticalAlign(eui::VerticalAlign::Center)
+                        .color(t.colors.textTertiary).build();
+                }).build();
+        }
+        ui.stack("pool.search.status").position(sx - 80.0f, 10.0f).size(72.0f, 20.0f)
             .content([&] {
                 ui.text("pool.search.status.text").position(0.0f, 0.0f).size(72.0f, 20.0f)
                     .text(searchStatusText(cur))
@@ -1607,14 +1846,14 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                     .verticalAlign(eui::VerticalAlign::Center)
                     .color(t.colors.textTertiary).build();
             }).build();
-        if (cur.searchPending || cur.loading) {
+        // 首屏无行时加载指示只在列表区（#29 §3.8 去重）；旧行在途才在 B 行提示
+        if ((cur.searchPending || cur.loading) && !cur.rows.empty()) {
             // 在途 spinner：相位由 nowMs() 推导（不新增成员）；onTimer 空转仅驱动重排
             //（EUI 无原生循环动画，计时器需非空回调才推进）
-            const float spin =
-                static_cast<float>(nowMs() % 1000) * 0.0062831853f;  // 1s/圈
-            // 状态文字占 sx-78..sx-6，spinner 贴其左侧（间隔 4）、tabs 行高内垂直居中
+            const float spin = static_cast<float>(nowMs() % 800) * (6.2831853f / 800.0f);
+            // 状态文字占 sx-80..sx-8，spinner 贴其左侧（间隔 4）、tabs 行高内垂直居中
             ui.stack("pool.header.busyIndicator")
-                .position(sx - 78.0f - 18.0f, (kHeaderBH - 14.0f) * 0.5f).size(14.0f, 14.0f)
+                .position(sx - 80.0f - 18.0f, (kHeaderBH - 14.0f) * 0.5f).size(14.0f, 14.0f)
                 .content([&] {
                     ui.text("pool.header.busyIndicator.spin")
                         .position(0.0f, 0.0f).size(14.0f, 14.0f)
@@ -1710,6 +1949,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
     ls.allLoadedText = allLoadedText(cur);
     ls.selectedId = cur.selectedId;
     ls.searching = !cur.keyword.empty();
+    ls.spin = static_cast<float>(nowMs() % 800) * (6.2831853f / 800.0f);
     if (state_ == PageState::Degraded) {
         ls.ready = false;
         ls.loading = false;
@@ -1770,9 +2010,21 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         filtersChanged(s);
         dispatchSearch(indexView(viewKind_));
     };
+    lcb.onAddEntry = [this] {
+        if (state_ == PageState::Ready) openDialog();
+    };
     tipText_.clear();
     composeListView(ui, t, 0.0f, bodyY, listW, m.contentH, ls, lcb);
     composeDetail(ui, t, listW + 1.0f, bodyY, detailW, m.contentH);
+    if (hoverTipSource_ == "pool.filter.owner" && viewKind_ == 0) {
+        const FilterRowWidths& fw = m.filter;
+        const float ox = kFilterPadX + fw.pool + kFilterGap + fw.status + kFilterGroupGap +
+                         fw.iteration + kFilterGap + fw.priority + kFilterGroupGap;
+        tipText_ = "精确匹配：输入完整负责人姓名才命中，半名、模糊词不命中";
+        tipX_ = ox + fw.owner * 0.5f;
+        tipY_ = kHeaderAH + kHeaderBH + kHeaderCH - 6.0f;
+        tipMaxLines_ = 2;
+    }
     if (!hoverTipSource_.empty() && !tipText_.empty()) {
         components::tooltip(ui, "pool.hover.tip")
             .theme(core::theme::componentTokens(t))
@@ -1786,29 +2038,117 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             .zIndex(50)
             .build();
     }
-    if (!openFilter_.empty() && !openFilterOpts_.empty()) {
-        const float optH = 28.0f;
-        const float oy = kHeaderAH + kHeaderBH + kHeaderCH + 38.0f;
-        ui.stack(openFilter_ + ".options").position(openFilterX_, oy).zIndex(60)
-            .size(openFilterW_, optH * static_cast<float>(openFilterOpts_.size())).content([&] {
-                for (size_t i = 0; i < openFilterOpts_.size(); ++i) {
+    if (!openFilter_.empty() && openFilterOptsRef_ != nullptr && !openFilterOptsRef_->empty()) {
+        const std::vector<std::string>& opts = *openFilterOptsRef_;
+        const std::vector<std::string>* details = openFilterDetailsRef_;
+        const bool twoLine = details != nullptr && !details->empty();
+        const float optH = twoLine ? 52.0f : 32.0f;
+        const size_t n = opts.size();
+        const float listW2 = openFilterW_;
+        float totalH = 8.0f;
+        for (size_t i = 0; i < n; ++i) {
+            if (openFilterSep_ == static_cast<int>(i)) totalH += 9.0f;
+            totalH += optH;
+        }
+        float px = openFilterX_;
+        if (px + listW2 > pageW - 8.0f) px = std::max(8.0f, pageW - 8.0f - listW2);
+        const float oy = kHeaderAH + kHeaderBH + kHeaderCH;  // 筛选控件底 + 6
+        auto lifecycleAccent = [&](int idx) {
+            if (idx == 0) return t.colors.primary;
+            if (idx == 1) return t.colors.pink;
+            if (idx == 2) return t.colors.textTertiary;
+            return t.colors.textSecondary;
+        };
+        auto poolDotColor = [&](int idx) -> eui::Color {
+            if (idx == 1) return t.colors.primary;
+            if (idx == 2) return t.colors.error;
+            if (idx == 3) return t.colors.warning;
+            if (idx == 4) return t.colors.purple;
+            return t.colors.textTertiary;
+        };
+        ui.stack(openFilter_ + ".options").position(px, oy).zIndex(60)
+            .size(listW2, totalH).content([&] {
+                ui.rect(openFilter_ + ".options.bg").position(0.0f, 0.0f).size(listW2, totalH)
+                    .radius(6.0f).color(t.colors.surfaceElevated)
+                    .border(1.0f, t.colors.borderDefault)
+                    .shadow(12.0f, 4.0f, eui::Color(0.0f, 0.0f, 0.0f, t.isDark ? 0.35f : 0.08f))
+                    .build();
+                float cy = 4.0f;
+                for (size_t i = 0; i < n; ++i) {
+                    const int idx = static_cast<int>(i);
+                    if (openFilterSep_ == idx) {
+                        ui.rect(openFilter_ + ".options.sep").position(12.0f, cy + 4.0f)
+                            .size(listW2 - 24.0f, 1.0f).color(t.colors.borderMuted).build();
+                        cy += 9.0f;
+                    }
                     const std::string oid = openFilter_ + ".option." + std::to_string(i);
-                    ui.stack(oid).position(0.0f, optH * static_cast<float>(i))
-                        .size(openFilterW_, optH).zIndex(61)
+                    const bool selected = openFilterSel_ == idx;
+                    const eui::Color accent =
+                        twoLine ? lifecycleAccent(idx)
+                        : (openFilterDots_ ? poolDotColor(idx) : t.colors.primary);
+                    ui.stack(oid).position(0.0f, cy).size(listW2, optH).zIndex(61)
                         .onClick([this, i] {
                             const auto pick = openFilterPick_;
                             openFilter_.clear();
                             if (pick) pick(static_cast<int>(i));
                         })
                         .content([&] {
-                            ui.rect(oid + ".bg").position(0.0f, 0.0f).size(openFilterW_, optH)
-                                .color(t.colors.surfaceElevated).build();
-                            ui.text(oid + ".text").position(8.0f, 0.0f)
-                                .size(openFilterW_ - 16.0f, optH)
-                                .text(openFilterOpts_[i]).fontSize(core::theme::scaled(12.0f))
-                                .verticalAlign(eui::VerticalAlign::Center).wrap(false)
-                                .color(t.colors.textPrimary).build();
+                            ui.rect(oid + ".bg").position(0.0f, 0.0f).size(listW2, optH)
+                                .color(selected ? t.colors.active : t.colors.surfaceElevated)
+                                .build();
+                            if (selected) {
+                                ui.rect(oid + ".bar").position(0.0f, (optH - 28.0f) * 0.5f)
+                                    .size(2.0f, 28.0f).color(accent).build();
+                                ui.text(oid + ".check").position(listW2 - 24.0f,
+                                                                  (optH - 12.0f) * 0.5f)
+                                    .size(12.0f, 12.0f).icon(0xF00C)
+                                    .fontSize(core::theme::scaled(12.0f))
+                                    .horizontalAlign(eui::HorizontalAlign::Center)
+                                    .verticalAlign(eui::VerticalAlign::Center)
+                                    .color(accent).build();
+                            }
+                            if (twoLine) {
+                                if (idx != 3)
+                                    ui.text(oid + ".icon").position(12.0f, 12.0f)
+                                        .size(12.0f, 12.0f)
+                                        .icon(idx == 0 ? 0xF144 : (idx == 1 ? 0xF28B : 0xF058))
+                                        .fontSize(core::theme::scaled(12.0f))
+                                        .horizontalAlign(eui::HorizontalAlign::Center)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .color(accent).build();
+                                ui.text(oid + ".text").position(30.0f, 8.0f)
+                                    .size(std::max(0.0f, listW2 - 68.0f), 20.0f)
+                                    .text(opts[i]).fontSize(core::theme::scaled(13.0f))
+                                    .fontWeight(600).verticalAlign(eui::VerticalAlign::Center)
+                                    .wrap(false).color(t.colors.textPrimary).build();
+                                ui.text(oid + ".detail").position(30.0f, 30.0f)
+                                    .size(std::max(0.0f, listW2 - 68.0f), 16.0f)
+                                    .text((*details)[i]).fontSize(core::theme::scaled(11.0f))
+                                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                                    .maxLines(1).overflow(core::TextOverflow::Ellipsis)
+                                    .color(t.colors.textTertiary).build();
+                            } else {
+                                float labelX = 12.0f;
+                                if (openFilterDots_) {
+                                    if (idx == 0)
+                                        ui.rect(oid + ".dot").position(12.0f, 13.0f)
+                                            .size(6.0f, 6.0f).radius(3.0f)
+                                            .color(eui::Color(0.0f, 0.0f, 0.0f, 0.0f))
+                                            .border(1.5f, accent).build();
+                                    else
+                                        ui.rect(oid + ".dot").position(12.0f, 13.0f)
+                                            .size(6.0f, 6.0f).radius(3.0f).color(accent).build();
+                                    labelX = 26.0f;
+                                }
+                                ui.text(oid + ".text").position(labelX, 0.0f)
+                                    .size(std::max(0.0f, listW2 - labelX - 30.0f), 32.0f)
+                                    .text(opts[i]).fontSize(core::theme::scaled(12.0f))
+                                    .fontWeight(selected ? 600 : 400)
+                                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                                    .color(t.colors.textPrimary).build();
+                            }
                         }).build();
+                    cy += optH;
                 }
             }).build();
     }
