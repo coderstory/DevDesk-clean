@@ -1,7 +1,5 @@
 #include "pool_list_view.h"
 
-#include "platform/reduced_motion.h"
-
 #include <components/virtuallist.h>
 #include <core/component_theme.h>
 #include <eui/types.h>
@@ -20,14 +18,13 @@ float rowHeightFor(const ListRenderState& s) {
     return kRowHeightClues;
 }
 
-// 文字按钮：无底无框、h28 左右内 12、字 12/500 primaryText、圆角 6；悬停底/按压 0.96/焦点描边
 void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id,
                 const std::string& label, float x, float y, float w, float h,
-                std::function<void()> onClick) {
+                std::function<void()> onClick, bool reduceMotion) {
     ui.stack(id)
         .position(x, y)
         .size(w, h)
-        .visualStateFrom(id + ".bg", platform::reduced_motion::systemReducedMotion() ? 1.0f : 0.96f)
+        .visualStateFrom(id + ".bg", reduceMotion ? 1.0f : 0.96f)
         .content([&] {
             ui.rect(id + ".bg")
                 .position(0.0f, 0.0f)
@@ -61,9 +58,9 @@ void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id
         .build();
 }
 
-// 14px 环形指示器（#29 §2.3）：相位由页面时钟供给，空转仅驱动重排
+// 相位由页面时钟供给，EUI 无原生循环动画须 onTimer 空转驱动重排
 void ringIndicator(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id, float x,
-                   float y, float spin) {
+                   float y, float spin, bool reduceMotion) {
     ui.text(id)
         .position(x, y)
         .size(14.0f, 14.0f)
@@ -73,17 +70,18 @@ void ringIndicator(eui::Ui& ui, const core::theme::Tokens& t, const std::string&
         .verticalAlign(eui::VerticalAlign::Center)
         .color(t.colors.primary)
         .transformOrigin(0.5f, 0.5f)
-        .rotate(platform::reduced_motion::systemReducedMotion() ? 0.0f : spin)
-        .transition(platform::reduced_motion::systemReducedMotion() ? 0.0f : 0.08f, core::Ease::Linear)
+        .rotate(reduceMotion ? 0.0f : spin)
+        .transition(reduceMotion ? 0.0f : 0.08f, core::Ease::Linear)
         .animate(core::AnimProperty::Transform)
-        .onTimer(platform::reduced_motion::systemReducedMotion() ? 0.0f : 0.08f, [] {})
+        .onTimer(reduceMotion ? 0.0f : 0.08f,
+                 reduceMotion ? std::function<void()>{} : std::function<void()>([] {}))
         .build();
 }
 
 } // namespace
 
 void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y, float w, float h,
-                     const ListRenderState& state, const ListCallbacks& cb) {
+                     const ListRenderState& state, const ListCallbacks& cb, bool reduceMotion) {
     const bool paginated = state.kind == PoolViewKind::Entries;
     const float rowH = rowHeightFor(state);
     ui.stack("pool.list.root").position(x, y).size(w, h).content([&] {
@@ -134,7 +132,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
             // 首屏/重载（无行）：居中原位一块（环形 + 正在读取…），B 行不再重复指示
             const float blockTop = (bodyH - 34.0f) * 0.5f;
             ringIndicator(ui, t, "pool.list.loading.spinner", w * 0.5f - 52.0f,
-                          bodyY + blockTop + 10.0f, state.spin);
+                          bodyY + blockTop + 10.0f, state.spin, reduceMotion);
             ui.text("pool.list.loading")
                 .position(0.0f, bodyY + blockTop)
                 .size(w, 34.0f)
@@ -162,6 +160,8 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
                         .wrap(false)
+                        .maxLines(1)
+                        .overflow(core::TextOverflow::Ellipsis)
                         .color(t.colors.errorText)
                         .build();
                     if (hasReason) {
@@ -180,7 +180,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                     textButton(ui, t, "pool.list.errorEmpty.retry", "重试", w * 0.5f - 32.0f,
                                top + (hasReason ? 70.0f : 32.0f), 64.0f, 28.0f, [cb] {
                                    if (cb.onRetrySearch) cb.onRetrySearch();
-                               });
+                               }, reduceMotion);
                 }).build();
             return;
         }
@@ -223,7 +223,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                         textButton(ui, t, "pool.search.clearBtn", "清空筛选与检索",
                                    w * 0.5f - 60.0f, top + 56.0f, 120.0f, 28.0f, [cb] {
                                        if (cb.onClear) cb.onClear();
-                                   });
+                                   }, reduceMotion);
                     }).build();
             } else {
                 const bool withAdd = state.kind == PoolViewKind::Entries;
@@ -246,7 +246,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                             textButton(ui, t, "pool.list.empty.addBtn", "新增条目",
                                        w * 0.5f - 44.0f, top + 32.0f, 88.0f, 28.0f, [cb] {
                                            if (cb.onAddEntry) cb.onAddEntry();
-                                       });
+                                       }, reduceMotion);
                     }).build();
             }
             return;
@@ -394,10 +394,10 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                 .wrap(false)
                 .color(t.colors.errorText)
                 .build();
-            textButton(ui, t, "pool.list.errorRetry", "重试", w - 76.0f, fy + 4.0f, 64.0f, 28.0f,
-                        [cb] {
-                            if (cb.onRetryMore) cb.onRetryMore();
-                        });
+textButton(ui, t, "pool.list.errorRetry", "重试", w - 76.0f, fy + 4.0f, 64.0f, 28.0f,
+                       [cb] {
+                           if (cb.onRetryMore) cb.onRetryMore();
+                       }, reduceMotion);
         } else if (state.hasMore) {
             const bool busy = state.loadingMore;
             ui.stack("pool.list.loadMoreBtn")
@@ -408,7 +408,8 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                 })
                 .content([&] {
                     if (busy)
-                        ringIndicator(ui, t, "pool.list.loadMoreSpin", 16.0f, 7.0f, state.spin);
+                        ringIndicator(ui, t, "pool.list.loadMoreSpin", 16.0f, 7.0f, state.spin,
+                                      reduceMotion);
                     ui.text("pool.list.loadMoreState.text")
                         .position(busy ? 34.0f : 0.0f, 0.0f)
                         .size(busy ? 80.0f : 120.0f, 28.0f)

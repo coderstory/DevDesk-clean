@@ -1415,7 +1415,6 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
         return eui::Color(c.r, c.g, c.b, t.isDark ? 0.18f : 0.12f);
     };
 
-    // 公共件：h28 圆角 6，前缀小字 11 + 竖分隔 + 值 12/500 + 右 chevron 10；已选边 primary
     auto dropdown = [&](const std::string& id, const std::string& prefix,
                         const std::string& value, int dotIdx, float x, float w, bool selected,
                         const std::vector<std::string>& options, std::function<void(int)> onPick,
@@ -1434,7 +1433,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .accessibleChecked(selected)
                     .accessibleExpanded(open)
                     .hoverDelay(0.6f)
-                    .onHover([this, id](bool on) { onTipHover(id, on); })
+                    .onHover([this, id](bool on) { onTipHover(id + ".bg", on); })
                     .onClick([this, id] {
                         if (openFilter_ == id) {
                             openFilter_.clear();
@@ -1504,14 +1503,14 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
             openFilterDots_ = poolDots;
             openFilterPick_ = std::move(onPick);
         }
-        if (hoverTipSource_ == id) {
+        if (hoverTipSource_ == id + ".bg") {
             filterTipText_ = prefix + "：" + value;
             filterTipX_ = x + w * 0.5f;
             filterTipY_ = y + kHeaderCH - 6.0f;
         }
     };
 
-    // 状态生命周期胶囊（#28 唯一软底控件）：圆角 999 + 组色软底 + 语义图标
+    // 筛选行唯一软底控件
     auto statusDropdown = [&](float x, float w) {
         const std::string lc =
             views_[0].entryFilters.lifecycle.empty() ? "open" : views_[0].entryFilters.lifecycle;
@@ -1553,7 +1552,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .radius(999.0f)
                     .states(bg, hoverBg, t.colors.active)
                     .border(1.0f, borderColor)
-                    .transition(reduceMotion ? 0.0f : 0.1f, core::Ease::OutCubic)
+                    .transition(0.1f, core::Ease::OutCubic)
                     .animate(core::AnimProperty::Border)
                     .accessible(::core::AccessibleRole::Button,
                                 "状态筛选：" + label + "（" + detail + "），按 Enter 展开",
@@ -1564,7 +1563,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         if (on) hoveredFilterId_ = "pool.filter.status";
                         else if (hoveredFilterId_ == "pool.filter.status")
                             hoveredFilterId_.clear();
-                        onTipHover("pool.filter.status", on);
+                        onTipHover("pool.filter.status.bg", on);
                     })
                     .hoverDelay(0.6f)
                     .onClick([this] {
@@ -1593,7 +1592,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                             .fontSize(core::theme::scaled(12.0f))
                             .horizontalAlign(eui::HorizontalAlign::Center)
                             .verticalAlign(eui::VerticalAlign::Center)
-                            .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
+                            .transition(0.12f, core::Ease::OutCubic)
                             .animate(core::AnimProperty::Color)
                             .color(accent).build();
                     ui.text("pool.filter.status.chevron").position(w - 18.0f, 0.0f)
@@ -1614,7 +1613,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .fontWeight(isAll ? 500 : 600)
                     .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
                     .overflow(core::TextOverflow::Ellipsis)
-                    .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
+                    .transition(0.12f, core::Ease::OutCubic)
                     .animate(core::AnimProperty::TextColor)
                     .color(valueColor).build();
                 if (ui.isFocused("pool.filter.status.bg") && ui.isFocusVisible())
@@ -1640,7 +1639,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 if (viewKind_ == 0) applyFilterAndReload();
             };
         }
-        if (hoverTipSource_ == "pool.filter.status") {
+        if (hoverTipSource_ == "pool.filter.status.bg") {
             filterTipText_ = "状态筛选：" + label;
             filterTipX_ = x + w * 0.5f;
             filterTipY_ = y + kHeaderCH - 6.0f;
@@ -1661,8 +1660,11 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .accessible(::core::AccessibleRole::Button, prefix + "：" + value, value)
                     .accessibleChecked(selected)
                     .hoverDelay(0.6f)
-                    .onHover([this, id](bool on) { onTipHover(id, on); })
-                    .onClick(std::move(onToggle))
+                    .onHover([this, id](bool on) { onTipHover(id + ".bg", on); })
+                    .onClick([this, onToggle = std::move(onToggle)] {
+                        openFilter_.clear();
+                        onToggle();
+                    })
                     .build();
                 float vx = 8.0f;
                 if (!compact) {
@@ -1676,14 +1678,17 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     const float trackX = w - 8.0f - 32.0f;
                     ui.rect(id + ".track").position(trackX, 5.0f).size(32.0f, 18.0f)
                         .radius(9.0f)
-                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
+                        .transition(0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Color)
                         .color(selected ? t.colors.primary : t.colors.borderDefault).build();
                     ui.rect(id + ".knob").position(trackX + 2.0f, 7.0f)
                         .size(14.0f, 14.0f).radius(7.0f)
                         .translateX(selected ? 14.0f : 0.0f)
-                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
-                        .animate(core::AnimProperty::Transform | core::AnimProperty::Color)
+                        // 减动效只禁位移，颜色仍缓出
+                        .transition(0.12f, core::Ease::OutCubic)
+                        .animate(reduceMotion
+                                     ? core::AnimProperty::Color
+                                     : core::AnimProperty::Transform | core::AnimProperty::Color)
                         .color(selected ? t.colors.onPrimary : t.colors.surface).build();
                 }
                 ui.text(id + ".text").position(vx, 0.0f)
@@ -1696,7 +1701,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     ui.rect(id + ".focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
                         .radius(5.0f).border(2.0f, t.colors.primary).build();
             }).build();
-        if (hoverTipSource_ == id) {
+        if (hoverTipSource_ == id + ".bg") {
             filterTipText_ = prefix + "：" + value;
             filterTipX_ = x + w * 0.5f;
             filterTipY_ = y + kHeaderCH - 6.0f;
@@ -1813,6 +1818,9 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                             .placeholder("姓名").fontSize(core::theme::scaled(12.0f))
                             .inset(2.0f).theme(core::theme::componentTokens(t)).style(ist)
                             .onChange([this](const std::string& v) { onOwnerInput(v); })
+                            .onFocus([this](bool on) {
+                                if (on) openFilter_.clear();
+                            })
                             .onEnter([this] { applyOwnerNow(); })
                             .build();
                         if (hasValue) {
@@ -1827,6 +1835,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                                                 t.colors.hover, t.colors.active)
                                         .accessible(::core::AccessibleRole::Button, "清除负责人", "")
                                         .onClick([this] {
+                                            openFilter_.clear();
                                             debounceCancel(ownerDeb_);
                                             ownerDraft_.clear();
                                             applyOwnerFilter();
@@ -1896,7 +1905,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 totalH += optH;
             }
             float px = popupLeft(openFilterX_, openFilterCtrlW_, listW2, currentPageW_);
-            const float oy = kHeaderAH + kHeaderBH + kHeaderCH - y;  // 相对 pool.filter 行顶
+            const float oy = kHeaderCH;
             const float ap = reduceMotion ? 1.0f : std::max(0.0f, std::min(1.0f, static_cast<float>(nowMs() - openFilterAnimStartMs_) / 140.0f));
             const float eased = 1.0f - (1.0f - ap) * (1.0f - ap) * (1.0f - ap);
             auto lifecycleAccent = [&](int idx) {
@@ -1948,8 +1957,9 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                                     .accessible(::core::AccessibleRole::ListItem, opts[i], "")
                                     .accessibleChecked(selected)
                                     .tabStop(false)
+                                    .hoverDelay(twoLine ? 0.6f : 0.0f)
                                     .onHover(twoLine ? std::function<void(bool)>(
-                                               [this, oid](bool on) { onTipHover(oid + ".detail", on); })
+                                               [this, oid](bool on) { onTipHover(oid + ".bg", on); })
                                          : std::function<void(bool)>{})
                                     .onClick([this, i] {
                                         const auto pick = openFilterPick_;
@@ -2023,7 +2033,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                                         .verticalAlign(eui::VerticalAlign::Center).wrap(false)
                                         .maxLines(1).overflow(core::TextOverflow::Ellipsis)
                                         .color(t.colors.textTertiary).build();
-                                    if (hoverTipSource_ == oid + ".detail") {
+                                    if (hoverTipSource_ == oid + ".bg") {
                                         filterTipText_ = (*details)[i];  // 副行截断，悬停显示全名
                                         filterTipX_ = px + listW2 * 0.5f;
                                         filterTipY_ = y + oy + cy + 38.0f;
@@ -2113,7 +2123,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                             const std::string prevKeyword = views_[viewKind_].keyword;
                             viewKind_ = i;
                             openFilter_.clear();
-                            // 检索词跨视图共享（PR-07：条目输入后切文档走 doc_search、线索走 attachments）
+                            // 检索词跨视图共享（切页签时继承）
                             const bool inherited = views_[i].keyword.empty() && !prevKeyword.empty();
                             if (inherited) keywordChanged(views_[i], prevKeyword);
                             // 目标页签加载中（如负责人防抖在别页签到期清了条目视图）也要重取；
@@ -2128,14 +2138,14 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                         .text(labels[i]).fontSize(core::theme::scaled(14.0f)).fontWeight(500)
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
-                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
+                        .transition(0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::TextColor)
                         .color(active || hovered ? t.colors.textPrimary : t.colors.textSecondary)
                         .build();
-                    // 下划线常驻、用 opacity 过渡实现切页签 120ms 缓出（元素换形无过渡）
+                    // 下划线常驻，用 opacity 过渡（换元素无入场过渡）
                     ui.rect(idBase + ".underline").position(0.0f, 30.0f).size(52.0f, 2.0f)
                         .opacity(active ? 1.0f : 0.0f)
-                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
+                        .transition(0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Opacity)
                         .color(t.colors.primary).build();
                     if (ui.isFocused(idBase + ".bg") && ui.isFocusVisible())
@@ -2201,7 +2211,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                     .verticalAlign(eui::VerticalAlign::Center)
                     .color(t.colors.textTertiary).build();
             }).build();
-        // 首屏无行时加载指示只在列表区（#29 §3.8 去重）；旧行在途才在 B 行提示
+        // 首屏无行只在列表区提示，避免与 B 行重复
         if ((cur.searchPending || cur.loading) && !cur.rows.empty()) {
             // 在途 spinner：相位由 nowMs() 推导（不新增成员）；onTimer 空转仅驱动重排
             //（EUI 无原生循环动画，计时器需非空回调才推进）
@@ -2221,7 +2231,9 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                         .rotate(reduceMotion ? 0.0f : spin)
                         .transition(reduceMotion ? 0.0f : 0.08f, core::Ease::Linear)
                         .animate(core::AnimProperty::Transform)
-                        .onTimer(reduceMotion ? 0.0f : 0.08f, [] {})
+                        .onTimer(reduceMotion ? 0.0f : 0.08f,
+                                 reduceMotion ? std::function<void()>{}
+                                              : std::function<void()>([] {}))
                         .build();
                 }).build();
         }
@@ -2377,7 +2389,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         if (state_ == PageState::Ready) openDialog();
     };
     tipText_.clear();
-    composeListView(ui, t, 0.0f, bodyY, listW, m.contentH, ls, lcb);
+    composeListView(ui, t, 0.0f, bodyY, listW, m.contentH, ls, lcb, reduceMotion);
     composeDetail(ui, t, listW + 1.0f, bodyY, detailW, m.contentH);
     if (hoverTipSource_ == "pool.filter.owner" && viewKind_ == 0) {
         const FilterRowWidths& fw = m.filter;
@@ -2388,7 +2400,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         tipY_ = kHeaderAH + kHeaderBH + kHeaderCH - 6.0f;
         tipMaxLines_ = 2;
     } else if (hoverTipSource_.rfind("pool.filter.", 0) == 0 && !filterTipText_.empty()) {
-        // 超长筛选值/字号放大时悬停回显全名（#28 §4.1 / #29 §3.4）
+        // 超长筛选值/字号放大时悬停回显全名
         tipText_ = filterTipText_;
         tipX_ = filterTipX_;
         tipY_ = filterTipY_;
@@ -2396,8 +2408,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
     }
     // 弹层已关时清掉滞留的副行提示源（选项被点击后元素即销毁，不会收到 onHover(false)）
     if (hoverTipSource_.rfind("pool.filter.", 0) == 0 &&
-        hoverTipSource_.size() >= 7 &&
-        hoverTipSource_.compare(hoverTipSource_.size() - 7, 7, ".detail") == 0 &&
+        hoverTipSource_.find(".option.") != std::string::npos &&
         (openFilter_.empty() || hoverTipSource_.rfind(openFilter_ + ".option.", 0) != 0)) {
         hoverTipSource_.clear();
     }

@@ -232,8 +232,6 @@ struct Element {
     std::string accessibleValue;
     /** @brief 语义勾选状态。 */
     bool accessibleChecked = false;
-    /** @brief 语义选择状态。 */
-    bool accessibleSelected = false;
     /** @brief 语义展开状态。 */
     bool accessibleExpanded = false;
     /** @brief 同组焦点导航标记。 */

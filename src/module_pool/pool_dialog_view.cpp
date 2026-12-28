@@ -57,7 +57,7 @@ void composeDialog(eui::Ui& ui, const core::theme::Tokens& t, float pageW, float
     ui.stack("pool.dialog.root")
         .position(dx, dy)
         .size(dw, dh)
-        .zIndex(50)
+        .zIndex(70)
         .accessible(::core::AccessibleRole::Dialog, "新增条目")
         .content([&] {
             ui.rect("pool.dialog.bg")

@@ -831,7 +831,7 @@ int main(int argc, char* argv[]) {
             if (tool == "iteration_list")
                 return okProc(toolResp("{\"ok\":true,\"current\":null,\"rows\":[{\"name\":\"2026-12 测试迭代\"}]}"));
             if (tool == "pool_search" || tool == "pool_fetch")
-                return okProc(toolResp("{\"ok\":true,\"rows\":[],\"total\":0,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+                return okProc(toolResp("{\"ok\":true,\"rows\":[{\"id\":1,\"title\":\"条目一\",\"pool\":\"need\",\"status\":\"在池\",\"priority\":\"P1\",\"owner\":\"alice\"}],\"total\":1,\"page\":1,\"page_size\":10,\"has_more\":false}"));
             return okProc(toolResp("{\"ok\":true}"));
         };
         PoolPage page(opt);
@@ -862,7 +862,233 @@ int main(int argc, char* argv[]) {
         } else {
             fail("PR-04e 弹层未展开");
         }
+        // 减动效只禁缩放/位移，颜色/边框/下划线切换保留
+        if (const auto* sbg = reader.find("pool.filter.status.bg")) {
+            if (sbg->transition.durationSeconds < 0.05f ||
+                !core::hasAnimProperty(sbg->transition.properties, core::AnimProperty::Border))
+                fail("PR-04e 减动效状态胶囊边框过渡应保留（实得 " +
+                     std::to_string(sbg->transition.durationSeconds) + "）");
+        } else {
+            fail("PR-04e 缺状态胶囊底");
+        }
+        if (const auto* stxt = reader.find("pool.filter.status.text")) {
+            if (stxt->transition.durationSeconds < 0.05f ||
+                !core::hasAnimProperty(stxt->transition.properties, core::AnimProperty::TextColor))
+                fail("PR-04e 减动效状态文字色过渡应保留（实得 " +
+                     std::to_string(stxt->transition.durationSeconds) + "）");
+        } else {
+            fail("PR-04e 缺状态文字");
+        }
+        if (const auto* uline = reader.find("pool.tabs.entries.underline")) {
+            if (uline->transition.durationSeconds < 0.05f ||
+                !core::hasAnimProperty(uline->transition.properties, core::AnimProperty::Opacity))
+                fail("PR-04e 减动效页签下划线过渡应保留（实得 " +
+                     std::to_string(uline->transition.durationSeconds) + "）");
+        } else {
+            fail("PR-04e 缺页签下划线");
+        }
+        // 页签切换过渡（非减动效口径下 probe 断言）在 PR-04f 核；此处核在途 spinner 停转
+        page.onSearchInput("旧");
+        composeOnce(page);
+        if (const auto* spin = reader.find("pool.header.busyIndicator.spin")) {
+            if (std::fabs(spin->transform.rotate) > 0.0001f)
+                fail("PR-04e 减动效 spinner 不应旋转 实得 " + std::to_string(spin->transform.rotate));
+            if (spin->transition.durationSeconds != 0.0f)
+                fail("PR-04e 减动效 spinner 过渡应为 0ms 实得 " +
+                     std::to_string(spin->transition.durationSeconds));
+            if (spin->timerSeconds != 0.0f || spin->onTimer)
+                fail("PR-04e 减动效 spinner 不应挂 onTimer（实得 " +
+                     std::to_string(spin->timerSeconds) + "）");
+        } else {
+            fail("PR-04e 在途 spinner 缺失");
+        }
+        // 文档视图轨开关 knob：减动效只让其位移跳变，颜色过渡保留
+        clickNode(page, "pool.tabs.docs");
+        composeOnce(page);
+        if (const auto* knob = reader.find("pool.filter.attachedOnly.knob")) {
+            if (knob->transition.durationSeconds < 0.05f ||
+                !core::hasAnimProperty(knob->transition.properties, core::AnimProperty::Color) ||
+                core::hasAnimProperty(knob->transition.properties, core::AnimProperty::Transform))
+                fail("PR-04e 减动效轨开关 knob 应保留颜色禁位移（duration=" +
+                     std::to_string(knob->transition.durationSeconds) + "）");
+        } else {
+            fail("PR-04e 缺轨开关 knob");
+        }
+        // 列表环形指示器：首屏在途（无行）停转
+        {
+            struct RingSt {
+                std::mutex mu;
+                std::condition_variable cv;
+                bool entered = false;
+                bool release = false;
+            };
+            B2Env envRing("pr04e_ring");
+            auto st = std::make_shared<RingSt>();
+            PoolPageOptions opt2;
+            opt2.homeDir = envRing.homePath();
+            opt2.syncCalls = false;
+            opt2.runner = [st, &okProc](const std::vector<std::string>& argv,
+                               const std::string& stdinText, const std::string&,
+                               long) -> core::Result<platform::ProcessResult> {
+                if (argv.size() == 3 && argv[1] == "-c") return okProc("");
+                const std::string tool = toolOfStdin(stdinText);
+                if (tool == "pool_search") {
+                    std::unique_lock<std::mutex> lk(st->mu);
+                    st->entered = true;
+                    st->cv.notify_all();
+                    st->cv.wait(lk, [&] { return st->release; });
+                }
+                if (tool == "iteration_list")
+                    return okProc(toolResp("{\"ok\":true,\"current\":null,\"rows\":[]}"));
+                if (tool == "pool_search" || tool == "pool_fetch")
+                    return okProc(toolResp("{\"ok\":true,\"rows\":[],\"total\":0,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+                return okProc(toolResp("{\"ok\":true}"));
+            };
+            PoolPage page2(opt2);
+            page2.onPageEnter();
+            bool sawRing = false;
+            for (int t = 0; t < 240 && !sawRing; ++t) {
+                composeOnce(page2);
+                sawRing = reader.find("pool.list.loading.spinner") != nullptr;
+                if (!sawRing) std::this_thread::sleep_for(std::chrono::milliseconds(8));
+            }
+            if (!sawRing) {
+                fail("PR-04e 区块环形指示器未出现");
+            } else if (const auto* ring = reader.find("pool.list.loading.spinner")) {
+                if (std::fabs(ring->transform.rotate) > 0.0001f)
+                    fail("PR-04e 减动效环形指示器不应旋转 实得 " +
+                         std::to_string(ring->transform.rotate));
+                if (ring->transition.durationSeconds != 0.0f || ring->timerSeconds != 0.0f ||
+                    ring->onTimer)
+                    fail("PR-04e 减动效环形指示器不应过渡/挂 timer（实得 " +
+                         std::to_string(ring->transition.durationSeconds) + "/" +
+                         std::to_string(ring->timerSeconds) + "）");
+            }
+            {
+                std::lock_guard<std::mutex> lk(st->mu);
+                st->release = true;
+            }
+            st->cv.notify_all();
+            waitUntil(page2, [&] {
+                return page2.viewState(PoolViewKind::Entries).rows.empty() &&
+                       !page2.viewState(PoolViewKind::Entries).loading;
+            }, 2000);
+        }
         platform::reduced_motion::clearReducedMotionOverride();
+    }
+
+    // ---- PR-04f 悬停 tooltip 源可见性 + 行内非弹层控件点开弹层关闭 ----
+    {
+        B2Env env("pr04f");
+        PoolPageOptions opt;
+        opt.homeDir = env.homePath();
+        opt.syncCalls = true;
+        opt.runner = [&](const std::vector<std::string>& argv, const std::string& stdinText,
+                         const std::string&, long) {
+            if (argv.size() == 3 && argv[1] == "-c") return okProc("");
+            const std::string tool = toolOfStdin(stdinText);
+            if (tool == "iteration_list")
+                return okProc(toolResp("{\"ok\":true,\"current\":null,\"rows\":[{\"name\":\"2026-12 测试迭代\"}]}"));
+            if (tool == "pool_search" || tool == "pool_fetch")
+                return okProc(toolResp("{\"ok\":true,\"rows\":[{\"id\":1,\"title\":\"条目一\",\"pool\":\"need\",\"status\":\"在池\",\"priority\":\"P1\",\"owner\":\"alice\"}],\"total\":1,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+            return okProc(toolResp("{\"ok\":true}"));
+        };
+        PoolPage page(opt);
+        page.onPageEnter();
+        composeOnce(page);
+        composeOnce(page);
+        if (page.state() != PageState::Ready) fail("PR-04f not Ready");
+        auto tipSourceOk = [&](const char* tag) {
+            const auto* tip = reader.find("pool.hover.tip");
+            if (tip == nullptr) {
+                fail(std::string(tag) + " 缺 tooltip");
+                return;
+            }
+            const std::string src = tip->hoverOpacitySourceId;
+            const auto* se = reader.find(src);
+            if (se == nullptr) {
+                fail(std::string(tag) + " tooltip 源不存在 " + src);
+                return;
+            }
+            if (!(se->interactive && se->hoverDelaySeconds > 0.0f))
+                fail(std::string(tag) + " tooltip 源不可见（需 interactive 且 hoverDelay>0）source=" +
+                     src + " hoverDelay=" + std::to_string(se->hoverDelaySeconds));
+        };
+        // 筛选值 tooltip：悬停状态胶囊，源须为该交互 bg 节点（否则 hoverOpacity 恒 0）
+        if (const auto* st = reader.find("pool.filter.status.bg")) {
+            const double cx = st->frame.x + st->frame.width * 0.5;
+            const double cy = st->frame.y + st->frame.height * 0.5;
+            core::queuePointerMotion(window, cx, cy, {}, {});
+            composeOnce(page);
+            if (reader.find("pool.hover.tip") == nullptr)
+                fail("PR-04f 状态胶囊悬停未出 tooltip");
+            else {
+                if (reader.textOf("pool.hover.tip").find("状态筛选：") == std::string::npos)
+                    fail("PR-04f 状态胶囊 tooltip 文案不对");
+                tipSourceOk("PR-04f 筛选值");
+            }
+            core::queuePointerMotion(window, 2.0, 2.0, {}, {});
+            composeOnce(page);
+            if (reader.find("pool.hover.tip") != nullptr)
+                fail("PR-04f 移出后筛选 tooltip 应消失");
+        } else {
+            fail("PR-04f 缺状态胶囊");
+        }
+        // 副行 tooltip：展开状态弹层悬停首项，须 600ms 延迟后可翻转且源为交互 bg
+        if (!clickNode(page, "pool.filter.status")) fail("PR-04f 状态胶囊不可点");
+        composeOnce(page);
+        if (const auto* obg = reader.find("pool.filter.status.option.0.bg")) {
+            const double cx = obg->frame.x + obg->frame.width * 0.5;
+            const double cy = obg->frame.y + obg->frame.height * 0.5;
+            core::queuePointerMotion(window, cx, cy, {}, {});
+            composeOnce(page);
+            if (reader.find("pool.hover.tip") == nullptr)
+                fail("PR-04f 副行悬停未出 tooltip");
+            else {
+                if (reader.textOf("pool.hover.tip") != kLifecycleOptions[0].detail)
+                    fail("PR-04f 副行 tooltip 应为全名实得「" + reader.textOf("pool.hover.tip") + "」");
+                tipSourceOk("PR-04f 副行");
+            }
+        } else {
+            fail("PR-04f 状态弹层首项缺失");
+        }
+        // 行内非弹层控件（负责人输入/清除按钮/文档与线索轨开关）点击须关闭弹层
+        if (!clickNode(page, "pool.filter.owner.input")) fail("PR-04f 缺负责人输入");
+        composeOnce(page);
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04f 点负责人输入后弹层未关");
+        probe::queueText(window, runtime, "alice");
+        composeOnce(page);
+        if (reader.find("pool.filter.owner.clear.bg") == nullptr)
+            fail("PR-04f 输入负责人后清除按钮未出现");
+        if (!clickNode(page, "pool.filter.status")) fail("PR-04f 状态胶囊二次不可点");
+        composeOnce(page);
+        if (reader.find("pool.filter.status.options") == nullptr)
+            fail("PR-04f 状态弹层未展开");
+        if (!clickNode(page, "pool.filter.owner.clear.bg")) fail("PR-04f 清除按钮不可点");
+        composeOnce(page);
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04f 点负责人清除后弹层未关");
+        if (!clickNode(page, "pool.tabs.docs")) fail("PR-04f 文档页签不可点");
+        composeOnce(page);
+        if (!clickNode(page, "pool.filter.docType")) fail("PR-04f 文档类型不可点");
+        composeOnce(page);
+        if (reader.find("pool.filter.docType.options") == nullptr)
+            fail("PR-04f 文档类型弹层未展开");
+        if (!clickNode(page, "pool.filter.attachedOnly")) fail("PR-04f 文档关联开关不可点");
+        composeOnce(page);
+        if (reader.find("pool.filter.docType.options") != nullptr)
+            fail("PR-04f 点文档关联开关后弹层未关");
+        if (!clickNode(page, "pool.tabs.clues")) fail("PR-04f 线索页签不可点");
+        composeOnce(page);
+        if (!clickNode(page, "pool.filter.domain")) fail("PR-04f 线索领域不可点");
+        composeOnce(page);
+        if (reader.find("pool.filter.domain.options") == nullptr)
+            fail("PR-04f 线索领域弹层未展开");
+        if (!clickNode(page, "pool.filter.includeStale")) fail("PR-04f 线索失效开关不可点");
+        composeOnce(page);
+        if (reader.find("pool.filter.domain.options") != nullptr)
+            fail("PR-04f 点线索失效开关后弹层未关");
     }
 
     // ---- PR-04b 筛选行窄窗真实几何（pool:bug:20 运行时取证）----

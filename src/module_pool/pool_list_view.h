@@ -53,6 +53,6 @@ struct ListCallbacks {
 };
 
 void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y, float w, float h,
-                     const ListRenderState& state, const ListCallbacks& cb);
+                     const ListRenderState& state, const ListCallbacks& cb, bool reduceMotion);
 
 } // namespace module::pool
