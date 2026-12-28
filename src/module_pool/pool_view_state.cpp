@@ -106,6 +106,12 @@ FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW) {
     return f;
 }
 
+float popupLeft(float anchorX, float anchorW, float popupW, float pageW) {
+    float px = anchorX;
+    if (px + popupW > pageW - 8.0f) px = anchorX + anchorW - popupW;
+    return std::max(8.0f, px);
+}
+
 LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int titleLines,
                             int acceptanceCount) {
     LayoutMetrics m;
@@ -409,7 +415,8 @@ bool applyListPayload(ViewListState& s, long long seq, const JsonObject& obj, bo
     return true;
 }
 
-bool applyListFailure(ViewListState& s, long long seq, const std::string& errorText, bool append) {
+bool applyListFailure(ViewListState& s, long long seq, const std::string& errorText, bool append,
+                      const std::string& errorReason) {
     if (seq != s.requestSeq) return false;
     s.loadingMore = false;
     s.loading = false;
@@ -419,6 +426,7 @@ bool applyListFailure(ViewListState& s, long long seq, const std::string& errorT
     } else {
         // 保留旧行 + 呈现错误条（R-24/R-32）；状态不切回 Default，按当前结果/无结果判定
         s.errorText = errorText;
+        s.errorReason = errorReason;
     }
     return true;
 }
@@ -461,6 +469,22 @@ std::string listEmptyTitle(const ViewListState& s) {
         case PoolViewKind::Clues: return "这个项目还没有线索";
     }
     return "这个项目还没有条目";
+}
+
+ListErrorParts splitListErrorParts(const std::string& primary, const std::string& reason) {
+    ListErrorParts out;
+    const std::string sep = "\xEF\xBC\x9A";  // 中文冒号「：」
+    const size_t pos = primary.find(sep);
+    // 前缀过长（>48 字节）说明整句就是原文，不拆，避免标题成半句
+    if (pos != std::string::npos && pos > 0 && pos <= 48) {
+        out.title = primary.substr(0, pos);
+        const std::string rest = primary.substr(pos + sep.size());
+        out.reason = !reason.empty() ? reason : rest;
+    } else {
+        out.title = primary;
+        out.reason = reason;
+    }
+    return out;
 }
 
 std::vector<ListRowModel> filterDocRows(const std::vector<ListRowModel>& rows,

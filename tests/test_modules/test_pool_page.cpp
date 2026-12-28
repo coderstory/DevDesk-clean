@@ -302,3 +302,38 @@ REGISTER_TEST(ut_page_14, "UT-PAGE-14 页签拉取区分在途与待重取两态
     DOCTEST_CHECK(viewTabNeedsFetch(true, true, false, false));
     return true;
 })
+
+REGISTER_TEST(ut_page_15, "UT-PAGE-15 错误空态拆分：前缀短句标题 + 原因副行", {
+    const auto a = splitListErrorParts("读取失败：条目 #42 不存在或已删除", "");
+    DOCTEST_CHECK_EQ(a.title, std::string("读取失败"));
+    DOCTEST_CHECK_EQ(a.reason, std::string("条目 #42 不存在或已删除"));
+    // 显式原因优先于标题残留（原始错误语料）
+    const auto b =
+        splitListErrorParts("读取失败：截断前缀", "很长的原始错误原因" + std::string(200, 'x'));
+    DOCTEST_CHECK_EQ(b.title, std::string("读取失败"));
+    DOCTEST_CHECK(b.reason.find("很长的原始错误原因") == 0);
+    // 无冒号短句原样作标题、无副行
+    const auto c = splitListErrorParts("读取超时，请重试", "");
+    DOCTEST_CHECK_EQ(c.title, std::string("读取超时，请重试"));
+    DOCTEST_CHECK(c.reason.empty());
+    // 过长前缀不拆，避免标题成半句
+    const std::string longPrimary = std::string(60, 'y') + "：tail";
+    const auto d = splitListErrorParts(longPrimary, "");
+    DOCTEST_CHECK_EQ(d.title, longPrimary);
+    DOCTEST_CHECK(d.reason.empty());
+    return true;
+})
+
+REGISTER_TEST(ut_page_16, "UT-PAGE-16 列表失败落 errorReason；分页失败走 loadMoreError 不污染", {
+    ViewListState s = defaultEntries();
+    s.requestSeq = 1;
+    DOCTEST_CHECK(applyListFailure(s, 1, "读取失败：E", false, "E-raw"));
+    DOCTEST_CHECK_EQ(s.errorText, std::string("读取失败：E"));
+    DOCTEST_CHECK_EQ(s.errorReason, std::string("E-raw"));
+    s.requestSeq = 2;
+    appendPageRequested(s);
+    DOCTEST_CHECK(applyListFailure(s, 2, "读取失败：F", true, "F-raw"));
+    DOCTEST_CHECK_EQ(s.loadMoreError, std::string("读取失败：F"));
+    DOCTEST_CHECK_EQ(s.errorReason, std::string("E-raw"));  // 追加页失败不清空态原因
+    return true;
+})

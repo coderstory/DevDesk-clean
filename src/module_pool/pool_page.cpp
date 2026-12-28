@@ -190,6 +190,7 @@ void PoolPage::resetAllViews() {
     detailCache_.clear();
     openFilter_.clear();
     clueDomains_.clear();
+    filterOptsDirty_ = true;
     ownerDraft_.clear();
     debounceCancel(searchDeb_);
     debounceCancel(ownerDeb_);
@@ -551,8 +552,9 @@ void PoolPage::applyJobResult(const JobResult& r) {
         const int idx = std::clamp(r.view, 0, 2);
         ViewListState& s = views_[idx];
         if (!r.ok1) {
-            if (applyListFailure(s, r.seq, errorTextFrom(r, true), r.append) && !r.append &&
-                r.cat1 == ErrorCategory::ReadTimeout) {
+            if (applyListFailure(s, r.seq, errorTextFrom(r, true), r.append,
+                                 r.raw1.empty() ? r.diag1 : r.raw1) &&
+                !r.append && r.cat1 == ErrorCategory::ReadTimeout) {
                 ErrorParams ep;
                 ep.raw = r.raw1;
                 ep.diagnostic = r.diag1;
@@ -565,6 +567,7 @@ void PoolPage::applyJobResult(const JobResult& r) {
         if (!applyListPayload(s, r.seq, obj, r.append)) return;
         viewLoaded_[idx] = true;
         if (s.kind == PoolViewKind::Clues) {
+            filterOptsDirty_ = true;
             for (const auto& row : s.rows) {
                 if (!row.domain.empty() &&
                     std::find(clueDomains_.begin(), clueDomains_.end(), row.domain) ==
@@ -602,14 +605,18 @@ void PoolPage::applyJobResult(const JobResult& r) {
             for (const auto& c : detail_.proj.cluesActive) {
                 if (!c.domain.empty() &&
                     std::find(clueDomains_.begin(), clueDomains_.end(), c.domain) ==
-                        clueDomains_.end())
+                        clueDomains_.end()) {
                     clueDomains_.push_back(c.domain);
+                    filterOptsDirty_ = true;
+                }
             }
             for (const auto& c : detail_.proj.cluesStale) {
                 if (!c.domain.empty() &&
                     std::find(clueDomains_.begin(), clueDomains_.end(), c.domain) ==
-                        clueDomains_.end())
+                        clueDomains_.end()) {
                     clueDomains_.push_back(c.domain);
+                    filterOptsDirty_ = true;
+                }
             }
             CachedDetail cached;
             cached.trace = r.payload1;
@@ -729,6 +736,7 @@ void PoolPage::applyJobResult(const JobResult& r) {
         const auto payload = r.first.reply.payload.asObject();
         iterBar_ = iterBarFromPayload(payload);
         iterationNames_.clear();
+        filterOptsDirty_ = true;
         const auto rows = payload.get("rows");
         if (rows.isArray()) {
             for (int i = 0; i < rows.size(); ++i)
@@ -746,6 +754,7 @@ void PoolPage::applyJobResult(const JobResult& r) {
         const auto firstPayload = r.first.reply.payload.asObject();
         iterBar_ = iterBarFromPayload(firstPayload);
         iterationNames_.clear();
+        filterOptsDirty_ = true;
         const auto rows = firstPayload.get("rows");
         if (rows.isArray()) {
             for (int i = 0; i < rows.size(); ++i) {
@@ -894,6 +903,7 @@ void PoolPage::dispatchSearch(PoolViewKind kind) {
     s.refetchNeeded = false;
     s.loadMoreError.clear();
     s.errorText.clear();
+    s.errorReason.clear();
     switch (kind) {
         case PoolViewKind::Entries:
             job.tool = listToolName(PoolViewKind::Entries, s.entryFilters, s.docFilters,
@@ -1100,13 +1110,31 @@ void PoolPage::handleSupersedeClick(int64_t srcClueId, int64_t targetId) {
 }
 
 bool PoolPage::onKeyEvent(const eui::KeyEvent& event) {
-    if (event.action == eui::KeyAction::Press && event.key == eui::InputKey::Escape) {
+    if (event.action != eui::KeyAction::Press) return false;
+    if (event.key == eui::InputKey::Escape) {
         if (popoverOpen_) {
             popoverOpen_ = false;
             return true;
         }
         if (!openFilter_.empty()) {
+            const std::string src = openFilter_;
             openFilter_.clear();
+            pendingFocus_ = src + ".bg";
+            return true;
+        }
+    }
+    if (!openFilter_.empty() && openFilterOptsRef_ != nullptr && !openFilterOptsRef_->empty()) {
+        const int n = static_cast<int>(openFilterOptsRef_->size());
+        if (event.key == eui::InputKey::Down || event.key == eui::InputKey::Up) {
+            const int step = event.key == eui::InputKey::Down ? 1 : n - 1;
+            openFilterHi_ = (openFilterHi_ + step) % n;
+            pendingFocus_ = openFilter_ + ".option." + std::to_string(openFilterHi_) + ".bg";
+            return true;
+        }
+        if (event.key == eui::InputKey::Enter) {
+            const auto pick = openFilterPick_;
+            openFilter_.clear();
+            if (pick) pick(openFilterHi_);
             return true;
         }
     }
@@ -1116,6 +1144,10 @@ bool PoolPage::onKeyEvent(const eui::KeyEvent& event) {
 void PoolPage::compose(eui::Ui& ui, const eui::Screen& screen) {
     harvestInbox();
     tick();
+    if (!pendingFocus_.empty()) {
+        ui.requestFocus(pendingFocus_);
+        pendingFocus_.clear();
+    }
     const core::theme::Tokens& t = core::theme::current();
     const float pageW = screen.width > 0.0f ? screen.width : 1000.0f;
     const float pageH = screen.height > 0.0f ? screen.height : 640.0f;
@@ -1389,17 +1421,31 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         int popupSel, float popupW, const char* dotMode) {
         const bool compact = w < 80.0f;
         const bool poolDots = dotMode != nullptr;
+        const bool open = openFilter_ == id;
         ui.stack(id).position(x, 6.0f).size(w, 28.0f)
-            .accessible(::core::AccessibleRole::Button, prefix + "：" + value, joinOptions(options))
-            .accessibleChecked(selected)
-            .onClick([this, id] {
-                if (openFilter_ == id) openFilter_.clear();
-                else openFilter_ = id;
-            })
+            .visualStateFrom(id + ".bg", 0.97f)
             .content([&] {
                 ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(6.0f)
-                    .color(t.colors.surface)
-                    .border(1.0f, selected ? t.colors.primary : t.colors.borderDefault).build();
+                    .states(t.colors.surface, t.colors.hover, t.colors.active)
+                    .border(1.0f, selected ? t.colors.primary : t.colors.borderDefault)
+                    .accessible(::core::AccessibleRole::Button, prefix + "：" + value,
+                                joinOptions(options))
+                    .accessibleChecked(selected)
+                    .accessibleExpanded(open)
+                    .hoverDelay(0.6f)
+                    .onHover([this, id](bool on) { onTipHover(id, on); })
+                    .onClick([this, id] {
+                        if (openFilter_ == id) {
+                            openFilter_.clear();
+                            pendingFocus_ = id + ".bg";
+                        } else {
+                            openFilter_ = id;
+                            openFilterHi_ = 0;
+                            openFilterAnimStartMs_ = nowMs();
+                            pendingFocus_ = id + ".option.0.bg";
+                        }
+                    })
+                    .build();
                 float vx = 8.0f;
                 if (!compact) {
                     ui.text(id + ".prefix").position(8.0f, 0.0f).size(22.0f, 28.0f)
@@ -1429,25 +1475,38 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         .icon(0xF078).fontSize(core::theme::scaled(10.0f))
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
+                        .transformOrigin(0.5f, 0.5f)
+                        .rotate(open ? 3.14159265f : 0.0f)
+                        .transition(0.15f, core::Ease::OutCubic)
+                        .animate(core::AnimProperty::Transform)
                         .color(t.colors.textTertiary).build();
                 }
                 ui.text(id + ".text").position(vx, 0.0f)
                     .size(std::max(0.0f, w - vx - (compact ? 8.0f : 18.0f)), 28.0f)
                     .text(value).fontSize(core::theme::scaled(12.0f)).fontWeight(500)
-                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                    .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
+                    .overflow(core::TextOverflow::Ellipsis)
                     .color(selected ? t.colors.textPrimary : t.colors.textSecondary).build();
+                if (ui.isFocused(id + ".bg"))
+                    ui.rect(id + ".focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
+                        .radius(5.0f).border(2.0f, t.colors.primary).build();
             }).build();
-        if (openFilter_ == id) {
+        if (open) {
             // 选项渲染移到页面根最后绘制（避免被列表覆盖/父高度裁剪不可点）
             openFilterX_ = x;
             openFilterW_ = popupW > 0.0f ? popupW : w;
-            openFilterOpts_ = options;
-            openFilterOptsRef_ = &openFilterOpts_;
+            openFilterCtrlW_ = w;
+            openFilterOptsRef_ = &options;  // 引用调用方静态/缓存，禁每帧拷贝
             openFilterDetailsRef_ = nullptr;
             openFilterSel_ = popupSel;
             openFilterSep_ = -1;
             openFilterDots_ = poolDots;
             openFilterPick_ = std::move(onPick);
+        }
+        if (hoverTipSource_ == id) {
+            filterTipText_ = prefix + "：" + value;
+            filterTipX_ = x + w * 0.5f;
+            filterTipY_ = y + kHeaderCH - 6.0f;
         }
     };
 
@@ -1459,7 +1518,10 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
         for (int i = 0; i < kLifecycleOptionCount; ++i)
             if (lc == kLifecycleOptions[i].value) sel = i;
         const std::string label = kLifecycleOptions[sel].label;
+        const std::string detail = kLifecycleOptions[sel].detail;
         const bool isAll = sel == 3;
+        const bool open = openFilter_ == "pool.filter.status";
+        const bool hovered = hoveredFilterId_ == "pool.filter.status";
         const eui::Color accent = sel == 0 ? t.colors.primary
                                  : sel == 1 ? t.colors.pink
                                  : sel == 2 ? t.colors.textTertiary
@@ -1472,21 +1534,50 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                              : sel == 1 ? soft(t.colors.pink)
                              : sel == 2 ? t.colors.hover
                                         : t.colors.surface;
+        const eui::Color hoverBg = sel == 0 ? t.colors.primarySoftBg
+                                  : sel == 1 ? soft(t.colors.pink)
+                                             : t.colors.hover;
+        const eui::Color borderColor =
+            hovered ? (sel == 0 ? t.colors.primaryHover
+                       : sel == 1 ? t.colors.pink
+                                  : t.colors.textTertiary)
+                    : (sel == 0 ? t.colors.primary
+                       : sel == 1 ? t.colors.pink
+                                  : t.colors.borderDefault);
         const bool compact = w < 80.0f;
         ui.stack("pool.filter.status").position(x, 6.0f).size(w, 28.0f)
-            .accessible(::core::AccessibleRole::Button, "状态：" + label,
-                        joinOptions(kStatusLabels))
-            .accessibleChecked(!isAll)
-            .onClick([this] {
-                if (openFilter_ == "pool.filter.status") openFilter_.clear();
-                else openFilter_ = "pool.filter.status";
-            })
+            .visualStateFrom("pool.filter.status.bg", 0.97f)
             .content([&] {
                 ui.rect("pool.filter.status.bg").position(0.0f, 0.0f).size(w, 28.0f)
-                    .radius(999.0f).color(bg)
-                    .border(1.0f, sel == 0 ? t.colors.primary
-                                : sel == 1 ? t.colors.pink
-                                           : t.colors.borderDefault).build();
+                    .radius(999.0f)
+                    .states(bg, hoverBg, t.colors.active)
+                    .border(1.0f, borderColor)
+                    .transition(0.1f, core::Ease::OutCubic)
+                    .animate(core::AnimProperty::Border)
+                    .accessible(::core::AccessibleRole::Button,
+                                "状态筛选：" + label + "（" + detail + "），按 Enter 展开",
+                                joinOptions(kStatusLabels))
+                    .accessibleChecked(!isAll)
+                    .accessibleExpanded(open)
+                    .onHover([this](bool on) {
+                        if (on) hoveredFilterId_ = "pool.filter.status";
+                        else if (hoveredFilterId_ == "pool.filter.status")
+                            hoveredFilterId_.clear();
+                        onTipHover("pool.filter.status", on);
+                    })
+                    .hoverDelay(0.6f)
+                    .onClick([this] {
+                        if (openFilter_ == "pool.filter.status") {
+                            openFilter_.clear();
+                            pendingFocus_ = "pool.filter.status.bg";
+                        } else {
+                            openFilter_ = "pool.filter.status";
+                            openFilterHi_ = 0;
+                            openFilterAnimStartMs_ = nowMs();
+                            pendingFocus_ = "pool.filter.status.option.0.bg";
+                        }
+                    })
+                    .build();
                 float vx = 8.0f;
                 if (!compact) {
                     ui.text("pool.filter.status.prefix").position(8.0f, 0.0f).size(22.0f, 28.0f)
@@ -1500,12 +1591,19 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                             .icon(sel == 0 ? 0xF144 : (sel == 1 ? 0xF28B : 0xF058))
                             .fontSize(core::theme::scaled(12.0f))
                             .horizontalAlign(eui::HorizontalAlign::Center)
-                            .verticalAlign(eui::VerticalAlign::Center).color(accent).build();
+                            .verticalAlign(eui::VerticalAlign::Center)
+                            .transition(0.12f, core::Ease::OutCubic)
+                            .animate(core::AnimProperty::Color)
+                            .color(accent).build();
                     ui.text("pool.filter.status.chevron").position(w - 18.0f, 0.0f)
                         .size(10.0f, 28.0f).icon(0xF078)
                         .fontSize(core::theme::scaled(10.0f))
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
+                        .transformOrigin(0.5f, 0.5f)
+                        .rotate(open ? 3.14159265f : 0.0f)
+                        .transition(0.15f, core::Ease::OutCubic)
+                        .animate(core::AnimProperty::Transform)
                         .color(t.colors.textTertiary).build();
                     vx = 58.0f;
                 }
@@ -1513,12 +1611,19 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .size(std::max(0.0f, w - vx - (compact ? 8.0f : 18.0f)), 28.0f)
                     .text(label).fontSize(core::theme::scaled(12.0f))
                     .fontWeight(isAll ? 500 : 600)
-                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                    .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
+                    .overflow(core::TextOverflow::Ellipsis)
+                    .transition(0.12f, core::Ease::OutCubic)
+                    .animate(core::AnimProperty::TextColor)
                     .color(valueColor).build();
+                if (ui.isFocused("pool.filter.status.bg"))
+                    ui.rect("pool.filter.status.focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
+                        .radius(998.0f).border(2.0f, t.colors.primary).build();
             }).build();
-        if (openFilter_ == "pool.filter.status") {
+        if (open) {
             openFilterX_ = x;
-            openFilterW_ = 288.0f;
+            openFilterW_ = std::min(320.0f, std::max(0.0f, currentPageW_ - 16.0f));
+            openFilterCtrlW_ = w;
             openFilterOptsRef_ = &kStatusLabels;
             openFilterDetailsRef_ = &kStatusDetails;
             openFilterSel_ = sel;
@@ -1526,9 +1631,18 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
             openFilterDots_ = false;
             openFilterPick_ = [this](int idx) {
                 if (idx < 0 || idx >= kLifecycleOptionCount) return;
+                const std::string curLc = views_[0].entryFilters.lifecycle.empty()
+                                              ? std::string("open")
+                                              : views_[0].entryFilters.lifecycle;
+                if (curLc == kLifecycleOptions[idx].value) return;  // 选当前项只关弹层不重读
                 views_[0].entryFilters.lifecycle = kLifecycleOptions[idx].value;
                 if (viewKind_ == 0) applyFilterAndReload();
             };
+        }
+        if (hoverTipSource_ == "pool.filter.status") {
+            filterTipText_ = "状态筛选：" + label;
+            filterTipX_ = x + w * 0.5f;
+            filterTipY_ = y + kHeaderCH - 6.0f;
         }
     };
 
@@ -1538,13 +1652,17 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                          std::function<void()> onToggle) {
         const bool compact = w < 80.0f;
         ui.stack(id).position(x, 6.0f).size(w, 28.0f)
-            .accessible(::core::AccessibleRole::Button, prefix + "：" + value, value)
-            .accessibleChecked(selected)
-            .onClick(std::move(onToggle))
+            .visualStateFrom(id + ".bg", 0.97f)
             .content([&] {
                 ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(6.0f)
-                    .color(t.colors.surface)
-                    .border(1.0f, selected ? t.colors.primary : t.colors.borderDefault).build();
+                    .states(t.colors.surface, t.colors.hover, t.colors.active)
+                    .border(1.0f, selected ? t.colors.primary : t.colors.borderDefault)
+                    .accessible(::core::AccessibleRole::Button, prefix + "：" + value, value)
+                    .accessibleChecked(selected)
+                    .hoverDelay(0.6f)
+                    .onHover([this, id](bool on) { onTipHover(id, on); })
+                    .onClick(std::move(onToggle))
+                    .build();
                 float vx = 8.0f;
                 if (!compact) {
                     ui.text(id + ".prefix").position(8.0f, 0.0f).size(22.0f, 28.0f)
@@ -1557,18 +1675,44 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     const float trackX = w - 8.0f - 32.0f;
                     ui.rect(id + ".track").position(trackX, 5.0f).size(32.0f, 18.0f)
                         .radius(9.0f)
+                        .transition(0.12f, core::Ease::OutCubic)
+                        .animate(core::AnimProperty::Color)
                         .color(selected ? t.colors.primary : t.colors.borderDefault).build();
-                    ui.rect(id + ".knob").position(trackX + (selected ? 16.0f : 2.0f), 7.0f)
+                    ui.rect(id + ".knob").position(trackX + 2.0f, 7.0f)
                         .size(14.0f, 14.0f).radius(7.0f)
+                        .translateX(selected ? 14.0f : 0.0f)
+                        .transition(0.12f, core::Ease::OutCubic)
+                        .animate(core::AnimProperty::Transform | core::AnimProperty::Color)
                         .color(selected ? t.colors.onPrimary : t.colors.surface).build();
                 }
                 ui.text(id + ".text").position(vx, 0.0f)
                     .size(std::max(0.0f, w - vx - (compact ? 8.0f : 44.0f)), 28.0f)
                     .text(value).fontSize(core::theme::scaled(12.0f)).fontWeight(500)
-                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                    .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
+                    .overflow(core::TextOverflow::Ellipsis)
                     .color(selected ? t.colors.textPrimary : t.colors.textSecondary).build();
+                if (ui.isFocused(id + ".bg"))
+                    ui.rect(id + ".focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
+                        .radius(5.0f).border(2.0f, t.colors.primary).build();
             }).build();
+        if (hoverTipSource_ == id) {
+            filterTipText_ = prefix + "：" + value;
+            filterTipX_ = x + w * 0.5f;
+            filterTipY_ = y + kHeaderCH - 6.0f;
+        }
     };
+
+    if (filterOptsDirty_) {
+        iterFilterOpts_.clear();
+        iterFilterOpts_.push_back("全部");
+        iterFilterOpts_.insert(iterFilterOpts_.end(), iterationNames_.begin(),
+                               iterationNames_.end());
+        domainFilterOpts_.clear();
+        domainFilterOpts_.push_back("全部");
+        domainFilterOpts_.insert(domainFilterOpts_.end(), clueDomains_.begin(),
+                                 clueDomains_.end());
+        filterOptsDirty_ = false;
+    }
 
     ui.stack("pool.filter").position(0.0f, y).size(currentPageW_, kHeaderCH).content([&] {
         if (viewKind_ == 0) {
@@ -1582,29 +1726,31 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 dropdown("pool.filter.pool", "池种", kPoolLabels[static_cast<size_t>(cur)], cur, fx,
                          fw.pool, !f.pool.empty(), kPoolLabels, [this](int idx) {
                              static const char* v[] = {"", "need", "bug", "debt", "temp"};
+                             if (views_[0].entryFilters.pool == v[idx]) return;  // 选当前项不重读
                              views_[0].entryFilters.pool = v[idx];
                              if (viewKind_ == 0) applyFilterAndReload();
                          },
-                         cur, 0.0f, "pool");
+                         cur, 120.0f, "pool");
                 fx += fw.pool + kFilterGap;
             }
             statusDropdown(fx, fw.status);
             fx += fw.status + kFilterGroupGap;
             {
-                std::vector<std::string> opts = {"全部"};
-                opts.insert(opts.end(), iterationNames_.begin(), iterationNames_.end());
                 const bool sel = f.iteration != "all" && !f.iteration.empty();
                 int cur = 0;
                 for (size_t i = 0; i < iterationNames_.size(); ++i)
                     if (iterationNames_[i] == f.iteration) cur = static_cast<int>(i + 1);
                 dropdown("pool.filter.iteration", "迭代",
-                         sel ? f.iteration : std::string("全部"), -1, fx, fw.iteration, sel, opts,
-                         [this](int idx) {
-                             views_[0].entryFilters.iteration =
-                                 idx == 0 ? "all" : iterationNames_[static_cast<size_t>(idx - 1)];
+                         sel ? f.iteration : std::string("全部"), -1, fx, fw.iteration, sel,
+                         iterFilterOpts_, [this](int idx) {
+                             const std::string next =
+                                 idx == 0 ? std::string("all")
+                                          : iterationNames_[static_cast<size_t>(idx - 1)];
+                             if (views_[0].entryFilters.iteration == next) return;
+                             views_[0].entryFilters.iteration = next;
                              if (viewKind_ == 0) applyFilterAndReload();
                          },
-                         cur, 0.0f, nullptr);
+                         cur, 236.0f, nullptr);
                 fx += fw.iteration + kFilterGap;
             }
             {
@@ -1616,10 +1762,11 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                 dropdown("pool.filter.priority", "优先级", kPriorityLabels[static_cast<size_t>(cur)],
                          -1, fx, fw.priority, !f.priority.empty(), kPriorityLabels, [this](int idx) {
                              static const char* vals[] = {"", "P0", "P1", "P2", "P3"};
+                             if (views_[0].entryFilters.priority == vals[idx]) return;
                              views_[0].entryFilters.priority = vals[idx];
                              if (viewKind_ == 0) applyFilterAndReload();
                          },
-                         cur, 0.0f, nullptr);
+                         cur, 120.0f, nullptr);
                 fx += fw.priority + kFilterGroupGap;
             }
             {
@@ -1666,15 +1813,20 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         if (hasValue) {
                             ui.stack("pool.filter.owner.clear")
                                 .position(ow - 20.0f, 6.0f).size(16.0f, 16.0f)
-                                .onClick([this] {
-                                    debounceCancel(ownerDeb_);
-                                    ownerDraft_.clear();
-                                    applyOwnerFilter();
-                                })
+                                .visualStateFrom("pool.filter.owner.clear.bg", 0.97f)
                                 .content([&] {
                                     ui.rect("pool.filter.owner.clear.bg")
                                         .position(0.0f, 0.0f).size(16.0f, 16.0f)
-                                        .radius(4.0f).color(t.colors.hover).build();
+                                        .radius(4.0f)
+                                        .states(eui::Color(0.0f, 0.0f, 0.0f, 0.0f),
+                                                t.colors.hover, t.colors.active)
+                                        .accessible(::core::AccessibleRole::Button, "清除负责人", "")
+                                        .onClick([this] {
+                                            debounceCancel(ownerDeb_);
+                                            ownerDraft_.clear();
+                                            applyOwnerFilter();
+                                        })
+                                        .build();
                                     ui.text("pool.filter.owner.clear.icon")
                                         .position(0.0f, 0.0f).size(16.0f, 16.0f)
                                         .icon(0xF00D).fontSize(core::theme::scaled(10.0f))
@@ -1695,6 +1847,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
             dropdown("pool.filter.docType", "类型", kDocTypeLabels[static_cast<size_t>(cur)], -1,
                      16.0f, 128.0f, !d.type.empty(), kDocTypeLabels, [this](int idx) {
                          static const char* vals[] = {"", "prd", "tech", "audit", "policy"};
+                         if (views_[1].docFilters.type == vals[idx]) return;
                          views_[1].docFilters.type = vals[idx];
                          if (viewKind_ == 1) applyFilterAndReload();
                      },
@@ -1706,16 +1859,16 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                       });
         } else {
             const ClueFilters c = s.clueFilters;
-            std::vector<std::string> opts = {"全部"};
-            opts.insert(opts.end(), clueDomains_.begin(), clueDomains_.end());
             const bool sel = !c.domain.empty();
             int cur = 0;
             for (size_t i = 0; i < clueDomains_.size(); ++i)
                 if (clueDomains_[i] == c.domain) cur = static_cast<int>(i + 1);
             dropdown("pool.filter.domain", "领域", sel ? c.domain : std::string("全部"), -1,
-                     16.0f, 160.0f, sel, opts, [this](int idx) {
-                         views_[2].clueFilters.domain =
+                     16.0f, 160.0f, sel, domainFilterOpts_, [this](int idx) {
+                         const std::string next =
                              idx == 0 ? std::string() : clueDomains_[static_cast<size_t>(idx - 1)];
+                         if (views_[2].clueFilters.domain == next) return;
+                         views_[2].clueFilters.domain = next;
                          if (viewKind_ == 2) applyFilterAndReload();
                      },
                      cur, 160.0f, nullptr);
@@ -1764,32 +1917,54 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         for (int i = 0; i < 3; ++i) {
             const float tx = 16.0f + static_cast<float>(i) * 56.0f;
             const bool active = viewKind_ == i;
+            const bool hovered = hoveredTab_ == i;
+            const std::string idBase = ids[i];
             ui.stack(ids[i]).position(tx, 4.0f).size(52.0f, 32.0f)
-                .accessible(::core::AccessibleRole::Tab, a11y[i], labels[i])
-                .accessibleChecked(active)
-                .onClick([this, i] {
-                    const std::string prevKeyword = views_[viewKind_].keyword;
-                    viewKind_ = i;
-                    openFilter_.clear();
-                    // 检索词跨视图共享（PR-07：条目输入后切文档走 doc_search、线索走 attachments）
-                    const bool inherited = views_[i].keyword.empty() && !prevKeyword.empty();
-                    if (inherited) keywordChanged(views_[i], prevKeyword);
-                    // 目标页签加载中（如负责人防抖在别页签到期清了条目视图）也要重取；
-                    // 在途请求不重派
-                    if (viewTabNeedsFetch(viewLoaded_[i], !views_[i].keyword.empty(),
-                                          views_[i].loading, views_[i].refetchNeeded)) {
-                        dispatchSearch(indexView(i));
-                    }
-                })
+                .visualStateFrom(idBase + ".bg", 0.97f)
                 .content([&] {
-                    ui.text(std::string(ids[i]) + ".text").position(0.0f, 0.0f).size(52.0f, 32.0f)
+                    ui.rect(idBase + ".bg").position(0.0f, 0.0f).size(52.0f, 32.0f)
+                        .states(eui::Color(0.0f, 0.0f, 0.0f, 0.0f),
+                                eui::Color(0.0f, 0.0f, 0.0f, 0.0f), t.colors.hover)
+                        .accessible(::core::AccessibleRole::Tab, a11y[i], labels[i])
+                        .accessibleChecked(active)
+                        .focusGroup("pool.tabs")
+                        .activateOnFocus(false)
+                        .onHover([this, i](bool on) {
+                            if (on) hoveredTab_ = i;
+                            else if (hoveredTab_ == i) hoveredTab_ = -1;
+                        })
+                        .onClick([this, i] {
+                            const std::string prevKeyword = views_[viewKind_].keyword;
+                            viewKind_ = i;
+                            openFilter_.clear();
+                            // 检索词跨视图共享（PR-07：条目输入后切文档走 doc_search、线索走 attachments）
+                            const bool inherited = views_[i].keyword.empty() && !prevKeyword.empty();
+                            if (inherited) keywordChanged(views_[i], prevKeyword);
+                            // 目标页签加载中（如负责人防抖在别页签到期清了条目视图）也要重取；
+                            // 在途请求不重派
+                            if (viewTabNeedsFetch(viewLoaded_[i], !views_[i].keyword.empty(),
+                                                  views_[i].loading, views_[i].refetchNeeded)) {
+                                dispatchSearch(indexView(i));
+                            }
+                        })
+                        .build();
+                    ui.text(idBase + ".text").position(0.0f, 0.0f).size(52.0f, 32.0f)
                         .text(labels[i]).fontSize(core::theme::scaled(14.0f)).fontWeight(500)
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
-                        .color(active ? t.colors.textPrimary : t.colors.textSecondary).build();
-                    if (active)
-                        ui.rect(std::string(ids[i]) + ".underline").position(0.0f, 30.0f)
-                            .size(52.0f, 2.0f).color(t.colors.primary).build();
+                        .transition(0.12f, core::Ease::OutCubic)
+                        .animate(core::AnimProperty::TextColor)
+                        .color(active || hovered ? t.colors.textPrimary : t.colors.textSecondary)
+                        .build();
+                    // 下划线常驻、用 opacity 过渡实现切页签 120ms 缓出（元素换形无过渡）
+                    ui.rect(idBase + ".underline").position(0.0f, 30.0f).size(52.0f, 2.0f)
+                        .opacity(active ? 1.0f : 0.0f)
+                        .transition(0.12f, core::Ease::OutCubic)
+                        .animate(core::AnimProperty::Opacity)
+                        .color(t.colors.primary).build();
+                    if (ui.isFocused(idBase + ".bg"))
+                        ui.rect(idBase + ".focus").position(1.0f, 1.0f).size(50.0f, 30.0f)
+                            .border(2.0f, t.colors.primary).build();
                 }).build();
         }
         static const char* kSearchPlaceholders[] = {"搜索条目标题与详情", "搜索文档", "搜索线索"};
@@ -1824,11 +1999,15 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         if (!cur.keyword.empty()) {
             ui.stack("pool.header.searchClear").position(sx + searchW - 24.0f, 10.0f)
                 .size(20.0f, 20.0f)
-                .onClick([this] { onSearchInput(""); })
+                .visualStateFrom("pool.header.searchClear.bg", 0.97f)
                 .content([&] {
                     ui.rect("pool.header.searchClear.bg").position(0.0f, 0.0f)
                         .size(20.0f, 20.0f).radius(4.0f)
-                        .color(eui::Color(0.0f, 0.0f, 0.0f, 0.0f)).build();
+                        .states(eui::Color(0.0f, 0.0f, 0.0f, 0.0f), t.colors.hover,
+                                t.colors.active)
+                        .accessible(::core::AccessibleRole::Button, "清除检索", "")
+                        .onClick([this] { onSearchInput(""); })
+                        .build();
                     ui.text("pool.header.searchClear.icon").position(0.0f, 0.0f)
                         .size(20.0f, 20.0f).icon(0xF00D)
                         .fontSize(core::theme::scaled(12.0f))
@@ -1931,9 +2110,13 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
     ls.ready = viewLoaded_[viewKind_] || !cur.rows.empty();
     ls.loading = cur.loading && cur.rows.empty();
     ls.loadingMore = cur.loadingMore;
-    ls.errorText = state_ == PageState::Degraded
-                       ? (hasPageError_ ? pageError_.primary : std::string("池工具不可用"))
-                       : cur.errorText;
+    const std::string errPrimary = state_ == PageState::Degraded
+                                       ? (hasPageError_ ? pageError_.primary
+                                                        : std::string("池工具不可用"))
+                                       : cur.errorText;
+    const ListErrorParts errParts = splitListErrorParts(errPrimary, cur.errorReason);
+    ls.errorText = errParts.title;
+    ls.errorReason = errParts.reason;
     ls.emptyTitle = listEmptyTitle(cur);
     ls.queryActive = hasActiveListQuery(cur) && cur.rows.empty();
     ls.echoText = ls.queryActive ? echoTextFromState() : std::string();
@@ -2000,6 +2183,10 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             loadView(PoolViewKind::Entries, true);
     };
     lcb.onRetryMore = [this] { loadView(indexView(viewKind_), true); };
+    lcb.onHoverTip = [this](const std::string& id, bool on) { onTipHover(id, on); };
+    lcb.onTipAnchor = [this](const std::string& id, const std::string& text, float px, float py,
+                             int lines) { onTipAnchor(id, text, px, py, lines); };
+    lcb.hoverTipSource = hoverTipSource_;
     lcb.onClear = [this] {
         ViewListState& s = views_[viewKind_];
         s.keyword.clear();
@@ -2024,6 +2211,12 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         tipX_ = ox + fw.owner * 0.5f;
         tipY_ = kHeaderAH + kHeaderBH + kHeaderCH - 6.0f;
         tipMaxLines_ = 2;
+    } else if (hoverTipSource_.rfind("pool.filter.", 0) == 0 && !filterTipText_.empty()) {
+        // 超长筛选值/字号放大时悬停回显全名（#28 §4.1 / #29 §3.4）
+        tipText_ = filterTipText_;
+        tipX_ = filterTipX_;
+        tipY_ = filterTipY_;
+        tipMaxLines_ = 1;
     }
     if (!hoverTipSource_.empty() && !tipText_.empty()) {
         components::tooltip(ui, "pool.hover.tip")
@@ -2050,9 +2243,10 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             if (openFilterSep_ == static_cast<int>(i)) totalH += 9.0f;
             totalH += optH;
         }
-        float px = openFilterX_;
-        if (px + listW2 > pageW - 8.0f) px = std::max(8.0f, pageW - 8.0f - listW2);
+        float px = popupLeft(openFilterX_, openFilterCtrlW_, listW2, pageW);
         const float oy = kHeaderAH + kHeaderBH + kHeaderCH;  // 筛选控件底 + 6
+        const float ap = std::max(0.0f, std::min(1.0f, static_cast<float>(nowMs() - openFilterAnimStartMs_) / 140.0f));
+        const float eased = 1.0f - (1.0f - ap) * (1.0f - ap) * (1.0f - ap);
         auto lifecycleAccent = [&](int idx) {
             if (idx == 0) return t.colors.primary;
             if (idx == 1) return t.colors.pink;
@@ -2067,11 +2261,17 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             return t.colors.textTertiary;
         };
         ui.stack(openFilter_ + ".options").position(px, oy).zIndex(60)
-            .size(listW2, totalH).content([&] {
+            .size(listW2, totalH)
+            .opacity(std::max(0.02f, eased))  // >0：零不透明会被 EUI 视为禁用子树并清焦点
+            .translateY(-4.0f * (1.0f - eased))
+            .onTimer(eased < 1.0f ? 0.016f : 0.0f, [] {})
+            .onOutsidePress([this] { openFilter_.clear(); })
+            .content([&] {
                 ui.rect(openFilter_ + ".options.bg").position(0.0f, 0.0f).size(listW2, totalH)
                     .radius(6.0f).color(t.colors.surfaceElevated)
                     .border(1.0f, t.colors.borderDefault)
                     .shadow(12.0f, 4.0f, eui::Color(0.0f, 0.0f, 0.0f, t.isDark ? 0.35f : 0.08f))
+                    .interactive(true)  // 弹层内空白不判外部点击
                     .build();
                 float cy = 4.0f;
                 for (size_t i = 0; i < n; ++i) {
@@ -2083,19 +2283,61 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                     }
                     const std::string oid = openFilter_ + ".option." + std::to_string(i);
                     const bool selected = openFilterSel_ == idx;
+                    const bool hi = openFilterHi_ == idx;
                     const eui::Color accent =
                         twoLine ? lifecycleAccent(idx)
                         : (openFilterDots_ ? poolDotColor(idx) : t.colors.primary);
                     ui.stack(oid).position(0.0f, cy).size(listW2, optH).zIndex(61)
-                        .onClick([this, i] {
-                            const auto pick = openFilterPick_;
-                            openFilter_.clear();
-                            if (pick) pick(static_cast<int>(i));
-                        })
                         .content([&] {
                             ui.rect(oid + ".bg").position(0.0f, 0.0f).size(listW2, optH)
-                                .color(selected ? t.colors.active : t.colors.surfaceElevated)
+                                .states(selected ? t.colors.active
+                                                 : (hi ? t.colors.hover
+                                                       : eui::Color(0.0f, 0.0f, 0.0f, 0.0f)),
+                                        t.colors.hover, t.colors.active)
+                                .accessible(::core::AccessibleRole::ListItem, opts[i], "")
+                                .accessibleChecked(selected)
+                                .tabStop(false)
+                                .onClick([this, i] {
+                                    const auto pick = openFilterPick_;
+                                    openFilter_.clear();
+                                    if (pick) pick(static_cast<int>(i));
+                                })
+                                .onKeyEvent([this, i](const eui::KeyEvent& ev) {
+                                    if (ev.action != eui::KeyAction::Press) return false;
+                                    if (ev.key == eui::InputKey::Down ||
+                                        ev.key == eui::InputKey::Up) {
+                                        const int cnt = openFilterOptsRef_
+                                                            ? static_cast<int>(
+                                                                  openFilterOptsRef_->size())
+                                                            : 0;
+                                        if (cnt <= 0) return true;
+                                        const int step = ev.key == eui::InputKey::Down ? 1 : cnt - 1;
+                                        openFilterHi_ = (openFilterHi_ + step) % cnt;
+                                        pendingFocus_ =
+                                            openFilter_ + ".option." +
+                                            std::to_string(openFilterHi_) + ".bg";
+                                        return true;
+                                    }
+                                    if (ev.key == eui::InputKey::Enter) {
+                                        const auto pick = openFilterPick_;
+                                        openFilter_.clear();
+                                        if (pick) pick(i);
+                                        return true;
+                                    }
+                                    if (ev.key == eui::InputKey::Escape ||
+                                        ev.key == eui::InputKey::Tab) {
+                                        const std::string src = openFilter_;
+                                        openFilter_.clear();
+                                        pendingFocus_ = src + ".bg";  // Esc/Tab 关闭回控件
+                                        return true;
+                                    }
+                                    return false;
+                                })
                                 .build();
+                            if (ui.isFocused(oid + ".bg"))
+                                ui.rect(oid + ".focus").position(1.0f, 1.0f)
+                                    .size(listW2 - 2.0f, optH - 2.0f).radius(4.0f)
+                                    .border(2.0f, t.colors.primary).build();
                             if (selected) {
                                 ui.rect(oid + ".bar").position(0.0f, (optH - 28.0f) * 0.5f)
                                     .size(2.0f, 28.0f).color(accent).build();

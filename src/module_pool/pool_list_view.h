@@ -20,6 +20,7 @@ struct ListRenderState {
     bool loading = false;
     bool loadingMore = false;
     std::string errorText;
+    std::string errorReason;  // 错误原因副行（12/400 textSecondary，最多 2 行）
     std::string emptyTitle;
     bool queryActive = false;
     std::string echoText;
@@ -46,6 +47,9 @@ struct ListCallbacks {
     std::function<void()> onRetrySearch;
     std::function<void()> onClear;
     std::function<void()> onAddEntry;
+    std::function<void(const std::string&, bool)> onHoverTip;
+    std::function<void(const std::string&, const std::string&, float, float, int)> onTipAnchor;
+    std::string hoverTipSource;
 };
 
 void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y, float w, float h,

@@ -18,15 +18,24 @@ float rowHeightFor(const ListRenderState& s) {
     return kRowHeightClues;
 }
 
-// 文字按钮：无底无框、h28 左右内 12、字 12/500 primaryText、圆角 6
+// 文字按钮：无底无框、h28 左右内 12、字 12/500 primaryText、圆角 6；悬停底/按压 0.96/焦点描边
 void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id,
                 const std::string& label, float x, float y, float w, float h,
                 std::function<void()> onClick) {
     ui.stack(id)
         .position(x, y)
         .size(w, h)
-        .onClick(std::move(onClick))
+        .visualStateFrom(id + ".bg", 0.96f)
         .content([&] {
+            ui.rect(id + ".bg")
+                .position(0.0f, 0.0f)
+                .size(w, h)
+                .radius(6.0f)
+                .states(eui::Color(0.0f, 0.0f, 0.0f, 0.0f), t.colors.primarySoftBg,
+                        t.colors.active)
+                .accessible(::core::AccessibleRole::Button, label, "")
+                .onClick(std::move(onClick))
+                .build();
             ui.text(id + ".text")
                 .position(0.0f, 0.0f)
                 .size(w, h)
@@ -38,6 +47,14 @@ void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id
                 .wrap(false)
                 .color(t.colors.primaryText)
                 .build();
+            if (ui.isFocused(id + ".bg")) {
+                ui.rect(id + ".focus")
+                    .position(1.0f, 1.0f)
+                    .size(w - 2.0f, h - 2.0f)
+                    .radius(5.0f)
+                    .border(2.0f, t.colors.primary)
+                    .build();
+            }
         })
         .build();
 }
@@ -129,7 +146,9 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
             return;
         }
         if (!state.errorText.empty() && state.rows.empty()) {
-            const float top = (bodyH - 60.0f) * 0.5f;
+            const bool hasReason = !state.errorReason.empty();
+            const float blockH = hasReason ? 98.0f : 60.0f;
+            const float top = (bodyH - blockH) * 0.5f;
             ui.stack("pool.list.errorEmpty").position(0.0f, bodyY).size(w, bodyH)
                 .content([&] {
                     ui.text("pool.list.errorEmpty.text")
@@ -143,8 +162,21 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                         .wrap(false)
                         .color(t.colors.errorText)
                         .build();
+                    if (hasReason) {
+                        ui.text("pool.list.errorEmpty.reason")
+                            .position(12.0f, top + 26.0f)
+                            .size(w - 24.0f, 32.0f)
+                            .text(state.errorReason)
+                            .fontSize(core::theme::scaled(12.0f))
+                            .horizontalAlign(eui::HorizontalAlign::Center)
+                            .wrap(true)
+                            .maxLines(2)
+                            .overflow(core::TextOverflow::Ellipsis)
+                            .color(t.colors.textSecondary)
+                            .build();
+                    }
                     textButton(ui, t, "pool.list.errorEmpty.retry", "重试", w * 0.5f - 32.0f,
-                               top + 32.0f, 64.0f, 28.0f, [cb] {
+                               top + (hasReason ? 70.0f : 32.0f), 64.0f, 28.0f, [cb] {
                                    if (cb.onRetrySearch) cb.onRetrySearch();
                                });
                 }).build();
@@ -176,7 +208,16 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                             .maxLines(1)
                             .overflow(core::TextOverflow::Ellipsis)
                             .color(t.colors.textTertiary)
+                            .interactive(true)
+                            .hoverDelay(0.6f)
+                            .onHover([cb](bool on) {
+                                if (cb.onHoverTip) cb.onHoverTip("pool.search.emptyEcho", on);
+                            })
                             .build();
+                        if (cb.hoverTipSource == "pool.search.emptyEcho" && cb.onTipAnchor)
+                            // 锚点在列表容器坐标系（x/y 为页面坐标），与页面 tooltip 同系
+                            cb.onTipAnchor("pool.search.emptyEcho", state.echoText,
+                                           x + w * 0.5f, y + bodyY + top + 44.0f, 2);
                         textButton(ui, t, "pool.search.clearBtn", "清空筛选与检索",
                                    w * 0.5f - 60.0f, top + 56.0f, 120.0f, 28.0f, [cb] {
                                        if (cb.onClear) cb.onClear();
@@ -356,7 +397,7 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                             if (cb.onRetryMore) cb.onRetryMore();
                         });
         } else if (state.hasMore) {
-            const std::string label = state.loadingMore ? "读取中…" : "加载更多";
+            const bool busy = state.loadingMore;
             ui.stack("pool.list.loadMoreBtn")
                 .position(w * 0.5f - 60.0f, fy + 4.0f)
                 .size(120.0f, 28.0f)
@@ -364,15 +405,18 @@ void composeListView(eui::Ui& ui, const core::theme::Tokens& t, float x, float y
                     if (cb.onLoadMore) cb.onLoadMore();
                 })
                 .content([&] {
+                    if (busy)
+                        ringIndicator(ui, t, "pool.list.loadMoreSpin", 16.0f, 7.0f, state.spin);
                     ui.text("pool.list.loadMoreState.text")
-                        .position(0.0f, 0.0f)
-                        .size(120.0f, 28.0f)
-                        .text(label)
+                        .position(busy ? 34.0f : 0.0f, 0.0f)
+                        .size(busy ? 80.0f : 120.0f, 28.0f)
+                        .text(busy ? "读取中…" : "加载更多")
                         .fontSize(core::theme::scaled(12.0f))
-                        .fontWeight(500)
-                        .horizontalAlign(eui::HorizontalAlign::Center)
+                        .fontWeight(busy ? 400 : 500)
+                        .horizontalAlign(busy ? eui::HorizontalAlign::Left
+                                              : eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
-                        .color(t.colors.primaryText)
+                        .color(busy ? t.colors.textSecondary : t.colors.primaryText)
                         .build();
                 })
                 .build();

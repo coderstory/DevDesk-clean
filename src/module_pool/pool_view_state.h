@@ -53,6 +53,8 @@ LayoutMetrics computeLayout(float windowW, float windowH, float sidebarW, int ti
 float r0Height(int titleLines, int acceptanceCount);
 float filterRowWidth(float iterW, float ownerW);
 FilterRowWidths fitFilterRow(float pageW, float iterW, float ownerW);
+// 筛选弹层左缘：默认锚控件左缘；右缘越 pageW-8 时右对齐控件右缘；再钳到 >=8
+float popupLeft(float anchorX, float anchorW, float popupW, float pageW);
 
 struct EntryFilters {
     std::string pool;
@@ -132,6 +134,7 @@ struct ViewListState {
     bool loadingMore = false;
     std::string loadMoreError;
     std::string errorText;
+    std::string errorReason;  // 错误空态副行原因（原始错误语料，与标题分离）
     float scrollOffset = 0.0f;
     int64_t selectedId = 0;
     long long requestSeq = 0;
@@ -158,12 +161,18 @@ bool rowsClickable(const ViewListState& state);
 bool applyListPayload(ViewListState& state, long long seq, const platform::json::JsonObject& obj,
                       bool append);
 bool applyListFailure(ViewListState& state, long long seq, const std::string& errorText,
-                      bool append);
+                      bool append, const std::string& errorReason = "");
 std::string searchStatusText(const ViewListState& state);
 std::string loadedCountText(const ViewListState& state);
 std::string allLoadedText(const ViewListState& state);
 std::string listSortLabel(const ViewListState& state);
 std::string listEmptyTitle(const ViewListState& state);
+// 错误空态：标题（13/600 短句）与原因副行（12/400 最多 2 行）分离；primary 无前缀冒号时不拆
+struct ListErrorParts {
+    std::string title;
+    std::string reason;
+};
+ListErrorParts splitListErrorParts(const std::string& primary, const std::string& reason);
 std::vector<ListRowModel> filterDocRows(const std::vector<ListRowModel>& rows,
                                          const DocFilters& filters, bool keywordSearch);
 std::vector<ListRowModel> filterClueRows(const std::vector<ListRowModel>& rows,

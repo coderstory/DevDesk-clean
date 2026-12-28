@@ -3,6 +3,7 @@
 
 #include "module_pool/pool_view_state.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -188,5 +189,21 @@ REGISTER_TEST(ut_layout_15, "UT-LAYOUT-15 窄窗筛选行收缩末位不溢出",
     DOCTEST_CHECK(near(wide.filter.iteration, 260.0f));
     DOCTEST_CHECK(near(wide.filter.owner, 120.0f));
     DOCTEST_CHECK(lastRight(wide) <= wide.pageW + 1e-3f);
+    return true;
+})
+
+REGISTER_TEST(ut_layout_16, "UT-LAYOUT-16 弹层左缘：未越界锚左缘、越界右对齐控件右缘、钳 8", {
+    using module::pool::popupLeft;
+    // 未越界：保持控件左缘
+    DOCTEST_CHECK(near(popupLeft(322.964f, 72.518f, 120.0f, 500.0f), 322.964f));
+    // 越界（x+236=416 > 400-8）：右对齐控件右缘 = 180+80-236 = 24
+    DOCTEST_CHECK(near(popupLeft(180.0f, 80.0f, 236.0f, 400.0f), 24.0f));
+    // 控件右缘也不足 → 钳到 8
+    DOCTEST_CHECK(near(popupLeft(20.0f, 30.0f, 100.0f, 120.0f), 8.0f));
+    // 状态弹层按 min(320,pageW-16) 后整块仍在页内
+    const float stW = std::min(320.0f, 1000.0f - 16.0f);
+    const float stX = popupLeft(700.0f, 136.0f, stW, 1000.0f);
+    DOCTEST_CHECK(near(stX + stW, 700.0f + 136.0f));
+    DOCTEST_CHECK(stX + stW <= 1000.0f - 8.0f + 1e-3f);
     return true;
 })

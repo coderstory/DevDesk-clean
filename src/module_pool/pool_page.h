@@ -2,6 +2,7 @@
 // 项目切换弹层（方案卡 §6/§7；新增表单/文档线索列表页签归 B3）。
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -230,13 +231,23 @@ private:
     std::string openFilter_;
     float openFilterX_ = 0.0f;
     float openFilterW_ = 0.0f;
-    std::vector<std::string> openFilterOpts_;  // 动态选项存储（迭代/领域/文档类型）
     const std::vector<std::string>* openFilterOptsRef_ = nullptr;
     const std::vector<std::string>* openFilterDetailsRef_ = nullptr;  // 非空 = 两行式状态弹层
     int openFilterSel_ = -1;
+    int openFilterHi_ = 0;  // 弹层键盘高亮项（↑↓ 循环）
     int openFilterSep_ = -1;  // 分隔线上方项索引（-1 无）
     bool openFilterDots_ = false;  // 池种弹层色点
+    float openFilterCtrlW_ = 0.0f;  // 触发器宽（弹层右越界时右对齐控件右缘）
+    int64_t openFilterAnimStartMs_ = 0;  // 弹层展开动画起点（时间驱动，零额外状态）
     std::function<void(int)> openFilterPick_;
+    std::string pendingFocus_;  // 下一帧请求焦点（弹层展开进首项 / 关闭回控件）
+    std::string hoveredFilterId_;
+    std::string filterTipText_;
+    float filterTipX_ = 0.0f;
+    float filterTipY_ = 0.0f;
+    std::vector<std::string> iterFilterOpts_, domainFilterOpts_;  // 弹层选项缓存（渲染禁每帧分配）
+    bool filterOptsDirty_ = true;
+    int hoveredTab_ = -1;
     std::string ownerDraft_;
     DebounceState searchDeb_;
     DebounceState ownerDeb_;

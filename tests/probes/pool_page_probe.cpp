@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <ratio>
 #include <string>
 
 #ifdef _WIN32
@@ -110,12 +111,25 @@ struct NodeReader {
         if (const auto* n = find(id)) return n->text;
         return {};
     }
-    bool selectedOf(const std::string& id) const {
+    const core::dsl::Element* accOf(const std::string& id) const {
+        const auto has = [](const core::dsl::Element* e) {
+            return e != nullptr &&
+                   (e->accessibleRole != ::core::AccessibleRole::None || e->accessibleChecked ||
+                    !e->accessibleValue.empty() || !e->accessibleName.empty());
+        };
         const auto* n = find(id);
+        if (has(n)) return n;
+        if (const auto* b = find(id + ".bg")) {
+            if (has(b)) return b;
+        }
+        return n;
+    }
+    bool selectedOf(const std::string& id) const {
+        const auto* n = accOf(id);
         return n != nullptr && n->accessibleChecked;
     }
     std::string valueOf(const std::string& id) const {
-        const auto* n = find(id);
+        const auto* n = accOf(id);
         return n != nullptr ? n->accessibleValue : std::string();
     }
     std::vector<std::string> optionsOf(const std::string& id) const {
@@ -609,6 +623,133 @@ int main(int argc, char* argv[]) {
             fail("PR-04 选推迟请求 lifecycle=deferred");
     }
 
+    // ---- PR-04d 弹层交互：点外关闭/宽度/同值不重读/键盘导航 ----
+    {
+        B2Env env("pr04d");
+        std::vector<std::pair<std::string, std::string>> calls;
+        PoolPageOptions opt;
+        opt.homeDir = env.homePath();
+        opt.syncCalls = true;
+        opt.runner = [&](const std::vector<std::string>& argv, const std::string& stdinText,
+                         const std::string&, long) {
+            if (argv.size() == 3 && argv[1] == "-c") return okProc("");
+            const std::string tool = toolOfStdin(stdinText);
+            calls.emplace_back(tool, argOfStdin(stdinText));
+            if (tool == "iteration_list")
+                return okProc(toolResp(
+                    "{\"ok\":true,\"current\":null,\"rows\":[{\"name\":\"2026-12 测试迭代\"}]}"));
+            if (tool == "doc_list" || tool == "clue_fetch")
+                return okProc(toolResp("{\"ok\":true,\"rows\":[]}"));
+            if (tool == "pool_search" || tool == "pool_fetch")
+                return okProc(toolResp(
+                    "{\"ok\":true,\"rows\":[],\"total\":0,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+            return okProc(toolResp("{\"ok\":true}"));
+        };
+        PoolPage page(opt);
+        page.onPageEnter();
+        composeOnce(page);
+        composeOnce(page);
+        if (page.state() != PageState::Ready) fail("PR-04d not Ready");
+        float pageW = 1000.0f;
+        if (const auto* pr = reader.find("pool.page.root")) pageW = pr->frame.width;
+        auto keyTap = [&](int glfwKey) {
+            probe::queueKey(window, runtime, glfwKey, core::KeyAction::Press);
+            probe::queueKey(window, runtime, glfwKey, core::KeyAction::Release);
+            composeOnce(page);
+        };
+
+        // 状态弹层宽度 = min(320, pageW-16)
+        clickNode(page, "pool.filter.status");
+        const auto* stOpts = reader.find("pool.filter.status.options");
+        if (stOpts == nullptr) {
+            fail("PR-04d 点状态胶囊未展开弹层");
+        } else {
+            const float want = std::min(320.0f, pageW - 16.0f);
+            if (!approx(stOpts->frame.width, want, 0.5f))
+                fail("PR-04d 状态弹层宽应为 min(320,pageW-16)=" + std::to_string(want) +
+                     " 实得 " + std::to_string(stOpts->frame.width));
+        }
+
+        // 选当前项：只关弹层、不重读
+        const size_t before = calls.size();
+        if (!clickNode(page, "pool.filter.status.option.0")) fail("PR-04d 缺当前项 option.0");
+        if (calls.size() != before) fail("PR-04d 选当前项不应重读列表");
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04d 选当前项后弹层应关闭");
+
+        // 点外部关闭、不改值
+        clickNode(page, "pool.filter.status");
+        if (reader.find("pool.filter.status.options") == nullptr)
+            fail("PR-04d 再次展开失败");
+        probe::click(window, runtime, 80.0, 300.0);
+        composeOnce(page);
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04d 点击弹层外应关闭弹层");
+        if (reader.textOf("pool.filter.status") != "打开")
+            fail("PR-04d 点外部关闭不应改状态值");
+
+        // 迭代/优先级弹层宽：236 / 120
+        clickNode(page, "pool.filter.iteration");
+        if (const auto* it = reader.find("pool.filter.iteration.options")) {
+            if (!approx(it->frame.width, 236.0f, 0.5f))
+                fail("PR-04d 迭代弹层宽应 236 实得 " + std::to_string(it->frame.width));
+        } else {
+            fail("PR-04d 迭代弹层未展开");
+        }
+        clickNode(page, "pool.filter.priority");
+        if (const auto* pr = reader.find("pool.filter.priority.options")) {
+            if (!approx(pr->frame.width, 120.0f, 0.5f))
+                fail("PR-04d 优先级弹层宽应 120 实得 " + std::to_string(pr->frame.width));
+        } else {
+            fail("PR-04d 优先级弹层未展开");
+        }
+        // 单弹层互斥：点另一筛选控件时旧弹层先关、新弹层开
+        if (reader.find("pool.filter.iteration.options") != nullptr)
+            fail("PR-04d 弹层应互斥（开优先级后迭代弹层已关）");
+        probe::click(window, runtime, 80.0, 300.0);
+        composeOnce(page);
+
+        // 键盘：展开焦点进首项 → ↓ 到「推迟」→ Enter 选定
+        clickNode(page, "pool.filter.status");
+        composeOnce(page);
+        const size_t beforeKey = calls.size();
+        keyTap(GLFW_KEY_DOWN);
+        keyTap(GLFW_KEY_ENTER);
+        if (reader.textOf("pool.filter.status") != "推迟")
+            fail("PR-04d 键盘 ↓+Enter 应选「推迟」实得 " + reader.textOf("pool.filter.status"));
+        if (calls.size() <= beforeKey ||
+            calls.back().second.find("\"lifecycle\":\"deferred\"") == std::string::npos)
+            fail("PR-04d 键盘选定应发 lifecycle=deferred 请求");
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04d 键盘选定后弹层应关闭");
+
+        // Esc 关闭不改值且焦点回控件；再 Enter 展开
+        clickNode(page, "pool.filter.status");
+        composeOnce(page);
+        keyTap(GLFW_KEY_ESCAPE);
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04d Esc 应关闭弹层");
+        if (reader.textOf("pool.filter.status") != "推迟")
+            fail("PR-04d Esc 不改值");
+        composeOnce(page);
+        keyTap(GLFW_KEY_ENTER);
+        if (reader.find("pool.filter.status.options") == nullptr)
+            fail("PR-04d Esc 回焦点后 Enter 应重新展开弹层");
+        keyTap(GLFW_KEY_ESCAPE);
+        composeOnce(page);
+
+        // 页签：→ 移动焦点不切换，Enter 切换
+        clickNode(page, "pool.tabs.entries");
+        composeOnce(page);
+        keyTap(GLFW_KEY_RIGHT);
+        if (reader.find("pool.filter.status") == nullptr)
+            fail("PR-04d 页签 → 只移焦点不应切换视图");
+        keyTap(GLFW_KEY_ENTER);
+        if (reader.find("pool.filter.docType") == nullptr)
+            fail("PR-04d 页签 Enter 应切到文档视图");
+        if (!reader.selectedOf("pool.tabs.docs")) fail("PR-04d 文档页签应选中");
+    }
+
     // ---- PR-04b 筛选行窄窗真实几何（pool:bug:20 运行时取证）----
     {
         for (const int narrowW : {700, 600, 500}) {
@@ -703,6 +844,23 @@ int main(int argc, char* argv[]) {
                         fail(std::string("PR-04b ") + tids[i] + " 纵向越出行底被裁 bottom=" +
                              std::to_string(tx->frame.y + tx->frame.height) +
                              " rowBottom=" + std::to_string(rowBottom));
+                }
+            }
+            if (narrowW == 500) {
+                // 500 窗未越界：弹层右缘不得越过 pageW-8（右对齐分支不触发）
+                if (const auto* prc = nr.find("pool.filter.priority")) {
+                    const float cx = prc->frame.x + prc->frame.width * 0.5f;
+                    const float cy = prc->frame.y + prc->frame.height * 0.5f;
+                    probe::click(wn, rtn, cx, cy);
+                    composeN(page);
+                    if (const auto* pop = nr.find("pool.filter.priority.options")) {
+                        if (pop->frame.x + pop->frame.width > pageW - 8.0f + 0.5f)
+                            fail("PR-04b 500 窗优先级弹层越出 pageW-8");
+                        if (pop->frame.x < 8.0f - 0.5f)
+                            fail("PR-04b 500 窗优先级弹层左越界");
+                    } else {
+                        fail("PR-04b 500 窗优先级弹层未展开");
+                    }
                 }
             }
             if (!outDir.empty()) {
@@ -977,6 +1135,8 @@ int main(int argc, char* argv[]) {
                 if (reader.find("pool.list.errorRetry") == nullptr) fail("PR-06 失败应显 errorRetry");
             } else {
                 if (reader.textOf("pool.list.loadMoreState") != "读取中…") fail("PR-06 挂起态文案不对");
+                if (reader.find("pool.list.loadMoreSpin") == nullptr)
+                    fail("PR-06 加载更多挂起态缺环形指示器");
                 const auto* row1 = reader.find("pool.list.row.1");
                 if (row1 == nullptr || row1->disabled) fail("PR-06 挂起时已加载行应可点");
                 {
@@ -2003,6 +2163,8 @@ int main(int argc, char* argv[]) {
         if (page.state() == PageState::Degraded) {
             if (reader.find("pool.degraded.root") == nullptr) fail("PR-14 缺 degraded.root");
             if (reader.find("pool.list.errorEmpty") == nullptr) fail("PR-14 缺 errorEmpty");
+            if (reader.find("pool.list.errorEmpty.reason") == nullptr) fail("PR-14 缺 errorEmpty.reason 副行");
+            if (reader.textOf("pool.list.errorEmpty.reason").empty()) fail("PR-14 errorEmpty.reason 为空");
             if (reader.find("pool.header.addBtn") == nullptr ||
                 reader.find("pool.header.addBtnTooltip") == nullptr)
                 fail("PR-14 缺新增禁用提示");
