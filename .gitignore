@@ -139,3 +139,6 @@ opencode.json
 # devflow 会话交接卡（草稿性质同 .scratch；置于 !.zcode/** 否定之后故生效）
 .zcode/handoff/
 .claude/handoff/
+
+# omp 项目级本地偏好（本机启动生成，不入库；与 D 仓同款）
+.omp/
