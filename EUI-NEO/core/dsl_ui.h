@@ -121,6 +121,12 @@ public:
         return !focusedId_.empty() && focusedId_ == resolveId(id);
     }
 
+    // 最近一次聚焦来自键盘（Tab/方向/Enter/Space）；鼠标按下即置假。供「仅键盘聚焦显示
+    // 焦点环」类样式判定（#28 §3.1）。
+    bool isFocusVisible() const {
+        return focusVisible_;
+    }
+
     // 请求把焦点移动到一个元素（点击之外的编程式聚焦，如「新建笔记后自动
     // 聚焦编辑器」）。id 用与 state()/isFocused() 一致的相对写法；请求挂到
     // 帧末由 Runtime::compose 消费：

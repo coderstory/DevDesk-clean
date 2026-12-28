@@ -1,5 +1,7 @@
 #include "pool_list_view.h"
 
+#include "platform/reduced_motion.h"
+
 #include <components/virtuallist.h>
 #include <core/component_theme.h>
 #include <eui/types.h>
@@ -25,7 +27,7 @@ void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id
     ui.stack(id)
         .position(x, y)
         .size(w, h)
-        .visualStateFrom(id + ".bg", 0.96f)
+        .visualStateFrom(id + ".bg", platform::reduced_motion::systemReducedMotion() ? 1.0f : 0.96f)
         .content([&] {
             ui.rect(id + ".bg")
                 .position(0.0f, 0.0f)
@@ -47,7 +49,7 @@ void textButton(eui::Ui& ui, const core::theme::Tokens& t, const std::string& id
                 .wrap(false)
                 .color(t.colors.primaryText)
                 .build();
-            if (ui.isFocused(id + ".bg")) {
+            if (ui.isFocused(id + ".bg") && ui.isFocusVisible()) {
                 ui.rect(id + ".focus")
                     .position(1.0f, 1.0f)
                     .size(w - 2.0f, h - 2.0f)
@@ -71,10 +73,10 @@ void ringIndicator(eui::Ui& ui, const core::theme::Tokens& t, const std::string&
         .verticalAlign(eui::VerticalAlign::Center)
         .color(t.colors.primary)
         .transformOrigin(0.5f, 0.5f)
-        .rotate(spin)
-        .transition(0.08f, core::Ease::Linear)
+        .rotate(platform::reduced_motion::systemReducedMotion() ? 0.0f : spin)
+        .transition(platform::reduced_motion::systemReducedMotion() ? 0.0f : 0.08f, core::Ease::Linear)
         .animate(core::AnimProperty::Transform)
-        .onTimer(0.08f, [] {})
+        .onTimer(platform::reduced_motion::systemReducedMotion() ? 0.0f : 0.08f, [] {})
         .build();
 }
 

@@ -10,6 +10,7 @@
 #include "module_pool/pool_project_store.h"
 #include "module_pool/pool_tool_client.h"
 #include "platform/git/git_paths.h"
+#include "platform/reduced_motion.h"
 
 #include <algorithm>
 #include <atomic>
@@ -646,6 +647,7 @@ int main(int argc, char* argv[]) {
             return okProc(toolResp("{\"ok\":true}"));
         };
         PoolPage page(opt);
+        runtime.setKeyEventHandler([&page](const eui::KeyEvent& k) { page.onKeyEvent(k); });
         page.onPageEnter();
         composeOnce(page);
         composeOnce(page);
@@ -687,6 +689,66 @@ int main(int argc, char* argv[]) {
             fail("PR-04d 点击弹层外应关闭弹层");
         if (reader.textOf("pool.filter.status") != "打开")
             fail("PR-04d 点外部关闭不应改状态值");
+
+        // 触发器自身再点一次应关闭（点外按压不得把触发器判为外部后重开）
+        clickNode(page, "pool.filter.status");
+        if (reader.find("pool.filter.status.options") == nullptr)
+            fail("PR-04d 展开后点触发器前未展开");
+        clickNode(page, "pool.filter.status");
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04d 展开中再点触发器应关闭弹层");
+        if (reader.textOf("pool.filter.status") != "打开")
+            fail("PR-04d 触发器 toggle 关闭不应改状态值 实得=" + reader.textOf("pool.filter.status"));
+
+        // 鼠标聚焦不显示焦点环；弹层内空白不关闭
+        clickNode(page, "pool.filter.status");
+        if (reader.find("pool.filter.status.focus") != nullptr)
+            fail("PR-04d 鼠标点击聚焦不应显示焦点环");
+        if (const auto* op = reader.find("pool.filter.status.options")) {
+            probe::click(window, runtime, op->frame.x + op->frame.width * 0.5f,
+                         op->frame.y + 2.0f);
+            composeOnce(page);
+            if (reader.find("pool.filter.status.options") == nullptr)
+                fail("PR-04d 点弹层内空白不应关闭弹层");
+        } else {
+            fail("PR-04d 空白点击前弹层未展开");
+        }
+        // 键盘：↑ 从首项环回末项并显示键盘焦点环
+        keyTap(GLFW_KEY_UP);
+        composeOnce(page);
+        if (reader.find("pool.filter.status.option.3.focus") == nullptr)
+            fail("PR-04d ↑ 应从首项环回末项");
+        if (reader.find("pool.filter.status.option.0.focus") != nullptr)
+            fail("PR-04d ↑ 后首项不应残留焦点环");
+        // Tab 关闭弹层并回触发器（键盘焦点环可见）
+        keyTap(GLFW_KEY_TAB);
+        composeOnce(page);
+        if (reader.find("pool.filter.status.options") != nullptr)
+            fail("PR-04d Tab 应关闭弹层");
+        if (reader.find("pool.filter.status.focus") == nullptr)
+            fail("PR-04d Tab 关闭后焦点环应回触发器");
+        // 同值不重读
+        auto sameValueNoReload = [&](const std::string& cid) {
+            if (!clickNode(page, cid)) {
+                fail("PR-04d 找不到筛选控件 " + cid);
+                return;
+            }
+            if (reader.find(cid + ".options") == nullptr) {
+                fail("PR-04d " + cid + " 未展开");
+                return;
+            }
+            const size_t c0 = calls.size();
+            if (!clickNode(page, cid + ".option.0")) {
+                fail("PR-04d " + cid + " 缺 option.0");
+                return;
+            }
+            if (calls.size() != c0) fail("PR-04d " + cid + " 选当前项不应重读");
+            if (reader.find(cid + ".options") != nullptr)
+                fail("PR-04d " + cid + " 选当前项后弹层应关闭");
+        };
+        sameValueNoReload("pool.filter.pool");
+        sameValueNoReload("pool.filter.iteration");
+        sameValueNoReload("pool.filter.priority");
 
         // 迭代/优先级弹层宽：236 / 120
         clickNode(page, "pool.filter.iteration");
@@ -748,6 +810,59 @@ int main(int argc, char* argv[]) {
         if (reader.find("pool.filter.docType") == nullptr)
             fail("PR-04d 页签 Enter 应切到文档视图");
         if (!reader.selectedOf("pool.tabs.docs")) fail("PR-04d 文档页签应选中");
+        sameValueNoReload("pool.filter.docType");
+        clickNode(page, "pool.tabs.clues");
+        composeOnce(page);
+        sameValueNoReload("pool.filter.domain");
+        runtime.setKeyEventHandler({});
+    }
+
+    // ---- PR-04e 减动效：动效节点跳过缩放/位移/过渡 ----
+    {
+        platform::reduced_motion::setReducedMotionOverride(true);
+        B2Env env("pr04e");
+        PoolPageOptions opt;
+        opt.homeDir = env.homePath();
+        opt.syncCalls = true;
+        opt.runner = [&](const std::vector<std::string>& argv, const std::string& stdinText,
+                         const std::string&, long) {
+            if (argv.size() == 3 && argv[1] == "-c") return okProc("");
+            const std::string tool = toolOfStdin(stdinText);
+            if (tool == "iteration_list")
+                return okProc(toolResp("{\"ok\":true,\"current\":null,\"rows\":[{\"name\":\"2026-12 测试迭代\"}]}"));
+            if (tool == "pool_search" || tool == "pool_fetch")
+                return okProc(toolResp("{\"ok\":true,\"rows\":[],\"total\":0,\"page\":1,\"page_size\":10,\"has_more\":false}"));
+            return okProc(toolResp("{\"ok\":true}"));
+        };
+        PoolPage page(opt);
+        page.onPageEnter();
+        composeOnce(page);
+        composeOnce(page);
+        if (page.state() != PageState::Ready) fail("PR-04e not Ready");
+        if (const auto* ctl = reader.find("pool.filter.status")) {
+            if (ctl->pressedScale != 1.0f)
+                fail("PR-04e 减动效按压缩放应为 1.0 实得 " + std::to_string(ctl->pressedScale));
+        } else {
+            fail("PR-04e 缺 pool.filter.status 控件");
+        }
+        if (const auto* chev = reader.find("pool.filter.status.chevron")) {
+            if (chev->transition.durationSeconds != 0.0f)
+                fail("PR-04e 减动效 chevron 过渡应为 0ms 实得 " +
+                     std::to_string(chev->transition.durationSeconds));
+        } else {
+            fail("PR-04e 缺 status chevron");
+        }
+        clickNode(page, "pool.filter.status");
+        if (const auto* op = reader.find("pool.filter.status.options")) {
+            if (op->opacity < 0.99f)
+                fail("PR-04e 减动效弹层应同帧终态（opacity 实得 " + std::to_string(op->opacity) + "）");
+            if (std::fabs(op->transform.translate.y) > 0.001f)
+                fail("PR-04e 减动效弹层不应有位移 实得 " +
+                     std::to_string(op->transform.translate.y));
+        } else {
+            fail("PR-04e 弹层未展开");
+        }
+        platform::reduced_motion::clearReducedMotionOverride();
     }
 
     // ---- PR-04b 筛选行窄窗真实几何（pool:bug:20 运行时取证）----

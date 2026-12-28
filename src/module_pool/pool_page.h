@@ -194,7 +194,7 @@ private:
                       const LayoutMetrics& m);
     void composeHeader(eui::Ui& ui, const core::theme::Tokens& t, float pageW, float y);
     void composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float pageW, float y,
-                        const LayoutMetrics& m);
+                        bool reduceMotion, const LayoutMetrics& m);
     void composeDetail(eui::Ui& ui, const core::theme::Tokens& t, float x, float y, float w,
                        float h);
 

@@ -3,6 +3,7 @@
 #include "core/component_theme.h"
 #include "core/logging.h"
 #include "platform/folder_picker.h"
+#include "platform/reduced_motion.h"
 #include "platform/git/git_paths.h"
 #include "platform/terminal_launch.h"
 #include "pool_platform.h"
@@ -1401,7 +1402,7 @@ void PoolPage::composeHeader(eui::Ui& ui, const core::theme::Tokens& t, float pa
 }
 
 void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /*pageW*/, float y,
-                              const LayoutMetrics& m) {
+                              bool reduceMotion, const LayoutMetrics& m) {
     ViewListState& s = views_[viewKind_];
     static const std::vector<std::string> kPoolLabels = {"全部", "需求", "缺陷", "技术债", "临时"};
     static const std::vector<std::string> kPriorityLabels = {"全部", "P0", "P1", "P2", "P3"};
@@ -1423,7 +1424,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
         const bool poolDots = dotMode != nullptr;
         const bool open = openFilter_ == id;
         ui.stack(id).position(x, 6.0f).size(w, 28.0f)
-            .visualStateFrom(id + ".bg", 0.97f)
+            .visualStateFrom(id + ".bg", reduceMotion ? 1.0f : 0.97f)
             .content([&] {
                 ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(6.0f)
                     .states(t.colors.surface, t.colors.hover, t.colors.active)
@@ -1477,7 +1478,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         .verticalAlign(eui::VerticalAlign::Center)
                         .transformOrigin(0.5f, 0.5f)
                         .rotate(open ? 3.14159265f : 0.0f)
-                        .transition(0.15f, core::Ease::OutCubic)
+                        .transition(reduceMotion ? 0.0f : 0.15f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Transform)
                         .color(t.colors.textTertiary).build();
                 }
@@ -1487,7 +1488,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
                     .overflow(core::TextOverflow::Ellipsis)
                     .color(selected ? t.colors.textPrimary : t.colors.textSecondary).build();
-                if (ui.isFocused(id + ".bg"))
+                if (ui.isFocused(id + ".bg") && ui.isFocusVisible())
                     ui.rect(id + ".focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
                         .radius(5.0f).border(2.0f, t.colors.primary).build();
             }).build();
@@ -1546,13 +1547,13 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                                   : t.colors.borderDefault);
         const bool compact = w < 80.0f;
         ui.stack("pool.filter.status").position(x, 6.0f).size(w, 28.0f)
-            .visualStateFrom("pool.filter.status.bg", 0.97f)
+            .visualStateFrom("pool.filter.status.bg", reduceMotion ? 1.0f : 0.97f)
             .content([&] {
                 ui.rect("pool.filter.status.bg").position(0.0f, 0.0f).size(w, 28.0f)
                     .radius(999.0f)
                     .states(bg, hoverBg, t.colors.active)
                     .border(1.0f, borderColor)
-                    .transition(0.1f, core::Ease::OutCubic)
+                    .transition(reduceMotion ? 0.0f : 0.1f, core::Ease::OutCubic)
                     .animate(core::AnimProperty::Border)
                     .accessible(::core::AccessibleRole::Button,
                                 "状态筛选：" + label + "（" + detail + "），按 Enter 展开",
@@ -1592,7 +1593,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                             .fontSize(core::theme::scaled(12.0f))
                             .horizontalAlign(eui::HorizontalAlign::Center)
                             .verticalAlign(eui::VerticalAlign::Center)
-                            .transition(0.12f, core::Ease::OutCubic)
+                            .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
                             .animate(core::AnimProperty::Color)
                             .color(accent).build();
                     ui.text("pool.filter.status.chevron").position(w - 18.0f, 0.0f)
@@ -1602,7 +1603,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         .verticalAlign(eui::VerticalAlign::Center)
                         .transformOrigin(0.5f, 0.5f)
                         .rotate(open ? 3.14159265f : 0.0f)
-                        .transition(0.15f, core::Ease::OutCubic)
+                        .transition(reduceMotion ? 0.0f : 0.15f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Transform)
                         .color(t.colors.textTertiary).build();
                     vx = 58.0f;
@@ -1613,10 +1614,10 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .fontWeight(isAll ? 500 : 600)
                     .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
                     .overflow(core::TextOverflow::Ellipsis)
-                    .transition(0.12f, core::Ease::OutCubic)
+                    .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
                     .animate(core::AnimProperty::TextColor)
                     .color(valueColor).build();
-                if (ui.isFocused("pool.filter.status.bg"))
+                if (ui.isFocused("pool.filter.status.bg") && ui.isFocusVisible())
                     ui.rect("pool.filter.status.focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
                         .radius(998.0f).border(2.0f, t.colors.primary).build();
             }).build();
@@ -1652,7 +1653,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                          std::function<void()> onToggle) {
         const bool compact = w < 80.0f;
         ui.stack(id).position(x, 6.0f).size(w, 28.0f)
-            .visualStateFrom(id + ".bg", 0.97f)
+            .visualStateFrom(id + ".bg", reduceMotion ? 1.0f : 0.97f)
             .content([&] {
                 ui.rect(id + ".bg").position(0.0f, 0.0f).size(w, 28.0f).radius(6.0f)
                     .states(t.colors.surface, t.colors.hover, t.colors.active)
@@ -1675,13 +1676,13 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     const float trackX = w - 8.0f - 32.0f;
                     ui.rect(id + ".track").position(trackX, 5.0f).size(32.0f, 18.0f)
                         .radius(9.0f)
-                        .transition(0.12f, core::Ease::OutCubic)
+                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Color)
                         .color(selected ? t.colors.primary : t.colors.borderDefault).build();
                     ui.rect(id + ".knob").position(trackX + 2.0f, 7.0f)
                         .size(14.0f, 14.0f).radius(7.0f)
                         .translateX(selected ? 14.0f : 0.0f)
-                        .transition(0.12f, core::Ease::OutCubic)
+                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Transform | core::AnimProperty::Color)
                         .color(selected ? t.colors.onPrimary : t.colors.surface).build();
                 }
@@ -1691,7 +1692,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                     .verticalAlign(eui::VerticalAlign::Center).wrap(false).maxLines(1)
                     .overflow(core::TextOverflow::Ellipsis)
                     .color(selected ? t.colors.textPrimary : t.colors.textSecondary).build();
-                if (ui.isFocused(id + ".bg"))
+                if (ui.isFocused(id + ".bg") && ui.isFocusVisible())
                     ui.rect(id + ".focus").position(1.0f, 1.0f).size(w - 2.0f, 26.0f)
                         .radius(5.0f).border(2.0f, t.colors.primary).build();
             }).build();
@@ -1714,7 +1715,11 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
         filterOptsDirty_ = false;
     }
 
-    ui.stack("pool.filter").position(0.0f, y).size(currentPageW_, kHeaderCH).content([&] {
+    // 点外关闭挂含触发器与弹层的共同容器（EUI 只认子树内命中为内部；参考 dropdown.h）
+    ui.stack("pool.filter").position(0.0f, y).size(currentPageW_, kHeaderCH)
+        .onOutsidePress(openFilter_.empty() ? std::function<void()>{}
+                                            : std::function<void()>([this] { openFilter_.clear(); }))
+        .content([&] {
         if (viewKind_ == 0) {
             const EntryFilters f = s.entryFilters;
             const FilterRowWidths fw = m.filter;
@@ -1813,7 +1818,7 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                         if (hasValue) {
                             ui.stack("pool.filter.owner.clear")
                                 .position(ow - 20.0f, 6.0f).size(16.0f, 16.0f)
-                                .visualStateFrom("pool.filter.owner.clear.bg", 0.97f)
+                                .visualStateFrom("pool.filter.owner.clear.bg", reduceMotion ? 1.0f : 0.97f)
                                 .content([&] {
                                     ui.rect("pool.filter.owner.clear.bg")
                                         .position(0.0f, 0.0f).size(16.0f, 16.0f)
@@ -1878,6 +1883,176 @@ void PoolPage::composeFilters(eui::Ui& ui, const core::theme::Tokens& t, float /
                           if (viewKind_ == 2) applyFilterAndReload();
                       });
         }
+        if (!openFilter_.empty() && openFilterOptsRef_ != nullptr && !openFilterOptsRef_->empty()) {
+            const std::vector<std::string>& opts = *openFilterOptsRef_;
+            const std::vector<std::string>* details = openFilterDetailsRef_;
+            const bool twoLine = details != nullptr && !details->empty();
+            const float optH = twoLine ? 52.0f : 32.0f;
+            const size_t n = opts.size();
+            const float listW2 = openFilterW_;
+            float totalH = 8.0f;
+            for (size_t i = 0; i < n; ++i) {
+                if (openFilterSep_ == static_cast<int>(i)) totalH += 9.0f;
+                totalH += optH;
+            }
+            float px = popupLeft(openFilterX_, openFilterCtrlW_, listW2, currentPageW_);
+            const float oy = kHeaderAH + kHeaderBH + kHeaderCH - y;  // 相对 pool.filter 行顶
+            const float ap = reduceMotion ? 1.0f : std::max(0.0f, std::min(1.0f, static_cast<float>(nowMs() - openFilterAnimStartMs_) / 140.0f));
+            const float eased = 1.0f - (1.0f - ap) * (1.0f - ap) * (1.0f - ap);
+            auto lifecycleAccent = [&](int idx) {
+                if (idx == 0) return t.colors.primary;
+                if (idx == 1) return t.colors.pink;
+                if (idx == 2) return t.colors.textTertiary;
+                return t.colors.textSecondary;
+            };
+            auto poolDotColor = [&](int idx) -> eui::Color {
+                if (idx == 1) return t.colors.primary;
+                if (idx == 2) return t.colors.error;
+                if (idx == 3) return t.colors.warning;
+                if (idx == 4) return t.colors.purple;
+                return t.colors.textTertiary;
+            };
+            ui.stack(openFilter_ + ".options").position(px, oy).zIndex(60)
+                .size(listW2, totalH)
+                .opacity(std::max(0.02f, eased))  // >0：零不透明会被 EUI 视为禁用子树并清焦点
+                .translateY(-4.0f * (1.0f - eased))
+                .onTimer(eased < 1.0f ? 0.016f : 0.0f, [] {})
+                .content([&] {
+                    ui.rect(openFilter_ + ".options.bg").position(0.0f, 0.0f).size(listW2, totalH)
+                        .radius(6.0f).color(t.colors.surfaceElevated)
+                        .border(1.0f, t.colors.borderDefault)
+                        .shadow(12.0f, 4.0f, eui::Color(0.0f, 0.0f, 0.0f, t.isDark ? 0.35f : 0.08f))
+                        .interactive(true)  // 弹层内空白不判外部点击
+                        .build();
+                    float cy = 4.0f;
+                    for (size_t i = 0; i < n; ++i) {
+                        const int idx = static_cast<int>(i);
+                        if (openFilterSep_ == idx) {
+                            ui.rect(openFilter_ + ".options.sep").position(12.0f, cy + 4.0f)
+                                .size(listW2 - 24.0f, 1.0f).color(t.colors.borderMuted).build();
+                            cy += 9.0f;
+                        }
+                        const std::string oid = openFilter_ + ".option." + std::to_string(i);
+                        const bool selected = openFilterSel_ == idx;
+                        const bool hi = openFilterHi_ == idx;
+                        const eui::Color accent =
+                            twoLine ? lifecycleAccent(idx)
+                            : (openFilterDots_ ? poolDotColor(idx) : t.colors.primary);
+                        ui.stack(oid).position(0.0f, cy).size(listW2, optH).zIndex(61)
+                            .content([&] {
+                                ui.rect(oid + ".bg").position(0.0f, 0.0f).size(listW2, optH)
+                                    .states(selected ? t.colors.active
+                                                     : (hi ? t.colors.hover
+                                                           : eui::Color(0.0f, 0.0f, 0.0f, 0.0f)),
+                                            t.colors.hover, t.colors.active)
+                                    .accessible(::core::AccessibleRole::ListItem, opts[i], "")
+                                    .accessibleChecked(selected)
+                                    .tabStop(false)
+                                    .onHover(twoLine ? std::function<void(bool)>(
+                                               [this, oid](bool on) { onTipHover(oid + ".detail", on); })
+                                         : std::function<void(bool)>{})
+                                    .onClick([this, i] {
+                                        const auto pick = openFilterPick_;
+                                        openFilter_.clear();
+                                        if (pick) pick(static_cast<int>(i));
+                                    })
+                                    .onKeyEvent([this, i](const eui::KeyEvent& ev) {
+                                        if (ev.action != eui::KeyAction::Press) return false;
+                                        if (ev.key == eui::InputKey::Down ||
+                                            ev.key == eui::InputKey::Up) {
+                                            const int cnt = openFilterOptsRef_
+                                                                ? static_cast<int>(
+                                                                      openFilterOptsRef_->size())
+                                                                : 0;
+                                            if (cnt <= 0) return true;
+                                            const int step = ev.key == eui::InputKey::Down ? 1 : cnt - 1;
+                                            openFilterHi_ = (openFilterHi_ + step) % cnt;
+                                            pendingFocus_ =
+                                                openFilter_ + ".option." +
+                                                std::to_string(openFilterHi_) + ".bg";
+                                            return true;
+                                        }
+                                        if (ev.key == eui::InputKey::Enter) {
+                                            const auto pick = openFilterPick_;
+                                            openFilter_.clear();
+                                            if (pick) pick(i);
+                                            return true;
+                                        }
+                                        if (ev.key == eui::InputKey::Escape ||
+                                            ev.key == eui::InputKey::Tab) {
+                                            const std::string src = openFilter_;
+                                            openFilter_.clear();
+                                            pendingFocus_ = src + ".bg";  // Esc/Tab 关闭回控件
+                                            return true;
+                                        }
+                                        return false;
+                                    })
+                                    .build();
+                                if (ui.isFocused(oid + ".bg") && ui.isFocusVisible())
+                                    ui.rect(oid + ".focus").position(1.0f, 1.0f)
+                                        .size(listW2 - 2.0f, optH - 2.0f).radius(4.0f)
+                                        .border(2.0f, t.colors.primary).build();
+                                if (selected) {
+                                    ui.rect(oid + ".bar").position(0.0f, (optH - 28.0f) * 0.5f)
+                                        .size(2.0f, 28.0f).color(accent).build();
+                                    ui.text(oid + ".check").position(listW2 - 24.0f,
+                                                                      (optH - 12.0f) * 0.5f)
+                                        .size(12.0f, 12.0f).icon(0xF00C)
+                                        .fontSize(core::theme::scaled(12.0f))
+                                        .horizontalAlign(eui::HorizontalAlign::Center)
+                                        .verticalAlign(eui::VerticalAlign::Center)
+                                        .color(accent).build();
+                                }
+                                if (twoLine) {
+                                    if (idx != 3)
+                                        ui.text(oid + ".icon").position(12.0f, 12.0f)
+                                            .size(12.0f, 12.0f)
+                                            .icon(idx == 0 ? 0xF144 : (idx == 1 ? 0xF28B : 0xF058))
+                                            .fontSize(core::theme::scaled(12.0f))
+                                            .horizontalAlign(eui::HorizontalAlign::Center)
+                                            .verticalAlign(eui::VerticalAlign::Center)
+                                            .color(accent).build();
+                                    ui.text(oid + ".text").position(30.0f, 8.0f)
+                                        .size(std::max(0.0f, listW2 - 68.0f), 20.0f)
+                                        .text(opts[i]).fontSize(core::theme::scaled(13.0f))
+                                        .fontWeight(600).verticalAlign(eui::VerticalAlign::Center)
+                                        .wrap(false).color(t.colors.textPrimary).build();
+                                    ui.text(oid + ".detail").position(30.0f, 30.0f)
+                                        .size(std::max(0.0f, listW2 - 68.0f), 16.0f)
+                                        .text((*details)[i]).fontSize(core::theme::scaled(11.0f))
+                                        .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                                        .maxLines(1).overflow(core::TextOverflow::Ellipsis)
+                                        .color(t.colors.textTertiary).build();
+                                    if (hoverTipSource_ == oid + ".detail") {
+                                        filterTipText_ = (*details)[i];  // 副行截断，悬停显示全名
+                                        filterTipX_ = px + listW2 * 0.5f;
+                                        filterTipY_ = y + oy + cy + 38.0f;
+                                    }
+                                } else {
+                                    float labelX = 12.0f;
+                                    if (openFilterDots_) {
+                                        if (idx == 0)
+                                            ui.rect(oid + ".dot").position(12.0f, 13.0f)
+                                                .size(6.0f, 6.0f).radius(3.0f)
+                                                .color(eui::Color(0.0f, 0.0f, 0.0f, 0.0f))
+                                                .border(1.5f, accent).build();
+                                        else
+                                            ui.rect(oid + ".dot").position(12.0f, 13.0f)
+                                                .size(6.0f, 6.0f).radius(3.0f).color(accent).build();
+                                        labelX = 26.0f;
+                                    }
+                                    ui.text(oid + ".text").position(labelX, 0.0f)
+                                        .size(std::max(0.0f, listW2 - labelX - 30.0f), 32.0f)
+                                        .text(opts[i]).fontSize(core::theme::scaled(12.0f))
+                                        .fontWeight(selected ? 600 : 400)
+                                        .verticalAlign(eui::VerticalAlign::Center).wrap(false)
+                                        .color(t.colors.textPrimary).build();
+                                }
+                            }).build();
+                        cy += optH;
+                    }
+                }).build();
+        }
     }).build();
     (void)t;
 }
@@ -1906,6 +2081,7 @@ std::string PoolPage::echoTextFromState() const {
 
 void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pageW,
                             float pageH, const LayoutMetrics& m) {
+    const bool reduceMotion = platform::reduced_motion::systemReducedMotion();
     composeHeader(ui, t, pageW, 0.0f);
     const float by = kHeaderAH;
     ui.stack("pool.tabs").position(0.0f, by).size(pageW, kHeaderBH).content([&] {
@@ -1920,7 +2096,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             const bool hovered = hoveredTab_ == i;
             const std::string idBase = ids[i];
             ui.stack(ids[i]).position(tx, 4.0f).size(52.0f, 32.0f)
-                .visualStateFrom(idBase + ".bg", 0.97f)
+                .visualStateFrom(idBase + ".bg", reduceMotion ? 1.0f : 0.97f)
                 .content([&] {
                     ui.rect(idBase + ".bg").position(0.0f, 0.0f).size(52.0f, 32.0f)
                         .states(eui::Color(0.0f, 0.0f, 0.0f, 0.0f),
@@ -1952,17 +2128,17 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                         .text(labels[i]).fontSize(core::theme::scaled(14.0f)).fontWeight(500)
                         .horizontalAlign(eui::HorizontalAlign::Center)
                         .verticalAlign(eui::VerticalAlign::Center)
-                        .transition(0.12f, core::Ease::OutCubic)
+                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::TextColor)
                         .color(active || hovered ? t.colors.textPrimary : t.colors.textSecondary)
                         .build();
                     // 下划线常驻、用 opacity 过渡实现切页签 120ms 缓出（元素换形无过渡）
                     ui.rect(idBase + ".underline").position(0.0f, 30.0f).size(52.0f, 2.0f)
                         .opacity(active ? 1.0f : 0.0f)
-                        .transition(0.12f, core::Ease::OutCubic)
+                        .transition(reduceMotion ? 0.0f : 0.12f, core::Ease::OutCubic)
                         .animate(core::AnimProperty::Opacity)
                         .color(t.colors.primary).build();
-                    if (ui.isFocused(idBase + ".bg"))
+                    if (ui.isFocused(idBase + ".bg") && ui.isFocusVisible())
                         ui.rect(idBase + ".focus").position(1.0f, 1.0f).size(50.0f, 30.0f)
                             .border(2.0f, t.colors.primary).build();
                 }).build();
@@ -1999,7 +2175,7 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         if (!cur.keyword.empty()) {
             ui.stack("pool.header.searchClear").position(sx + searchW - 24.0f, 10.0f)
                 .size(20.0f, 20.0f)
-                .visualStateFrom("pool.header.searchClear.bg", 0.97f)
+                .visualStateFrom("pool.header.searchClear.bg", reduceMotion ? 1.0f : 0.97f)
                 .content([&] {
                     ui.rect("pool.header.searchClear.bg").position(0.0f, 0.0f)
                         .size(20.0f, 20.0f).radius(4.0f)
@@ -2042,16 +2218,16 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
                         .verticalAlign(eui::VerticalAlign::Center)
                         .color(t.colors.primary)
                         .transformOrigin(0.5f, 0.5f)
-                        .rotate(spin)
-                        .transition(0.08f, core::Ease::Linear)
+                        .rotate(reduceMotion ? 0.0f : spin)
+                        .transition(reduceMotion ? 0.0f : 0.08f, core::Ease::Linear)
                         .animate(core::AnimProperty::Transform)
-                        .onTimer(0.08f, [] {})
+                        .onTimer(reduceMotion ? 0.0f : 0.08f, [] {})
                         .build();
                 }).build();
         }
     }).build();
 
-    composeFilters(ui, t, pageW, by + kHeaderBH, m);
+    composeFilters(ui, t, pageW, by + kHeaderBH, reduceMotion, m);
 
     const float bodyY = kHeaderAH + kHeaderBH + kHeaderCH;
     const float listW = std::min(m.listW, pageW - 1.0f);
@@ -2218,6 +2394,13 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
         tipY_ = filterTipY_;
         tipMaxLines_ = 1;
     }
+    // 弹层已关时清掉滞留的副行提示源（选项被点击后元素即销毁，不会收到 onHover(false)）
+    if (hoverTipSource_.rfind("pool.filter.", 0) == 0 &&
+        hoverTipSource_.size() >= 7 &&
+        hoverTipSource_.compare(hoverTipSource_.size() - 7, 7, ".detail") == 0 &&
+        (openFilter_.empty() || hoverTipSource_.rfind(openFilter_ + ".option.", 0) != 0)) {
+        hoverTipSource_.clear();
+    }
     if (!hoverTipSource_.empty() && !tipText_.empty()) {
         components::tooltip(ui, "pool.hover.tip")
             .theme(core::theme::componentTokens(t))
@@ -2230,169 +2413,6 @@ void PoolPage::composeReady(eui::Ui& ui, const core::theme::Tokens& t, float pag
             .maxLines(tipMaxLines_)
             .zIndex(50)
             .build();
-    }
-    if (!openFilter_.empty() && openFilterOptsRef_ != nullptr && !openFilterOptsRef_->empty()) {
-        const std::vector<std::string>& opts = *openFilterOptsRef_;
-        const std::vector<std::string>* details = openFilterDetailsRef_;
-        const bool twoLine = details != nullptr && !details->empty();
-        const float optH = twoLine ? 52.0f : 32.0f;
-        const size_t n = opts.size();
-        const float listW2 = openFilterW_;
-        float totalH = 8.0f;
-        for (size_t i = 0; i < n; ++i) {
-            if (openFilterSep_ == static_cast<int>(i)) totalH += 9.0f;
-            totalH += optH;
-        }
-        float px = popupLeft(openFilterX_, openFilterCtrlW_, listW2, pageW);
-        const float oy = kHeaderAH + kHeaderBH + kHeaderCH;  // 筛选控件底 + 6
-        const float ap = std::max(0.0f, std::min(1.0f, static_cast<float>(nowMs() - openFilterAnimStartMs_) / 140.0f));
-        const float eased = 1.0f - (1.0f - ap) * (1.0f - ap) * (1.0f - ap);
-        auto lifecycleAccent = [&](int idx) {
-            if (idx == 0) return t.colors.primary;
-            if (idx == 1) return t.colors.pink;
-            if (idx == 2) return t.colors.textTertiary;
-            return t.colors.textSecondary;
-        };
-        auto poolDotColor = [&](int idx) -> eui::Color {
-            if (idx == 1) return t.colors.primary;
-            if (idx == 2) return t.colors.error;
-            if (idx == 3) return t.colors.warning;
-            if (idx == 4) return t.colors.purple;
-            return t.colors.textTertiary;
-        };
-        ui.stack(openFilter_ + ".options").position(px, oy).zIndex(60)
-            .size(listW2, totalH)
-            .opacity(std::max(0.02f, eased))  // >0：零不透明会被 EUI 视为禁用子树并清焦点
-            .translateY(-4.0f * (1.0f - eased))
-            .onTimer(eased < 1.0f ? 0.016f : 0.0f, [] {})
-            .onOutsidePress([this] { openFilter_.clear(); })
-            .content([&] {
-                ui.rect(openFilter_ + ".options.bg").position(0.0f, 0.0f).size(listW2, totalH)
-                    .radius(6.0f).color(t.colors.surfaceElevated)
-                    .border(1.0f, t.colors.borderDefault)
-                    .shadow(12.0f, 4.0f, eui::Color(0.0f, 0.0f, 0.0f, t.isDark ? 0.35f : 0.08f))
-                    .interactive(true)  // 弹层内空白不判外部点击
-                    .build();
-                float cy = 4.0f;
-                for (size_t i = 0; i < n; ++i) {
-                    const int idx = static_cast<int>(i);
-                    if (openFilterSep_ == idx) {
-                        ui.rect(openFilter_ + ".options.sep").position(12.0f, cy + 4.0f)
-                            .size(listW2 - 24.0f, 1.0f).color(t.colors.borderMuted).build();
-                        cy += 9.0f;
-                    }
-                    const std::string oid = openFilter_ + ".option." + std::to_string(i);
-                    const bool selected = openFilterSel_ == idx;
-                    const bool hi = openFilterHi_ == idx;
-                    const eui::Color accent =
-                        twoLine ? lifecycleAccent(idx)
-                        : (openFilterDots_ ? poolDotColor(idx) : t.colors.primary);
-                    ui.stack(oid).position(0.0f, cy).size(listW2, optH).zIndex(61)
-                        .content([&] {
-                            ui.rect(oid + ".bg").position(0.0f, 0.0f).size(listW2, optH)
-                                .states(selected ? t.colors.active
-                                                 : (hi ? t.colors.hover
-                                                       : eui::Color(0.0f, 0.0f, 0.0f, 0.0f)),
-                                        t.colors.hover, t.colors.active)
-                                .accessible(::core::AccessibleRole::ListItem, opts[i], "")
-                                .accessibleChecked(selected)
-                                .tabStop(false)
-                                .onClick([this, i] {
-                                    const auto pick = openFilterPick_;
-                                    openFilter_.clear();
-                                    if (pick) pick(static_cast<int>(i));
-                                })
-                                .onKeyEvent([this, i](const eui::KeyEvent& ev) {
-                                    if (ev.action != eui::KeyAction::Press) return false;
-                                    if (ev.key == eui::InputKey::Down ||
-                                        ev.key == eui::InputKey::Up) {
-                                        const int cnt = openFilterOptsRef_
-                                                            ? static_cast<int>(
-                                                                  openFilterOptsRef_->size())
-                                                            : 0;
-                                        if (cnt <= 0) return true;
-                                        const int step = ev.key == eui::InputKey::Down ? 1 : cnt - 1;
-                                        openFilterHi_ = (openFilterHi_ + step) % cnt;
-                                        pendingFocus_ =
-                                            openFilter_ + ".option." +
-                                            std::to_string(openFilterHi_) + ".bg";
-                                        return true;
-                                    }
-                                    if (ev.key == eui::InputKey::Enter) {
-                                        const auto pick = openFilterPick_;
-                                        openFilter_.clear();
-                                        if (pick) pick(i);
-                                        return true;
-                                    }
-                                    if (ev.key == eui::InputKey::Escape ||
-                                        ev.key == eui::InputKey::Tab) {
-                                        const std::string src = openFilter_;
-                                        openFilter_.clear();
-                                        pendingFocus_ = src + ".bg";  // Esc/Tab 关闭回控件
-                                        return true;
-                                    }
-                                    return false;
-                                })
-                                .build();
-                            if (ui.isFocused(oid + ".bg"))
-                                ui.rect(oid + ".focus").position(1.0f, 1.0f)
-                                    .size(listW2 - 2.0f, optH - 2.0f).radius(4.0f)
-                                    .border(2.0f, t.colors.primary).build();
-                            if (selected) {
-                                ui.rect(oid + ".bar").position(0.0f, (optH - 28.0f) * 0.5f)
-                                    .size(2.0f, 28.0f).color(accent).build();
-                                ui.text(oid + ".check").position(listW2 - 24.0f,
-                                                                  (optH - 12.0f) * 0.5f)
-                                    .size(12.0f, 12.0f).icon(0xF00C)
-                                    .fontSize(core::theme::scaled(12.0f))
-                                    .horizontalAlign(eui::HorizontalAlign::Center)
-                                    .verticalAlign(eui::VerticalAlign::Center)
-                                    .color(accent).build();
-                            }
-                            if (twoLine) {
-                                if (idx != 3)
-                                    ui.text(oid + ".icon").position(12.0f, 12.0f)
-                                        .size(12.0f, 12.0f)
-                                        .icon(idx == 0 ? 0xF144 : (idx == 1 ? 0xF28B : 0xF058))
-                                        .fontSize(core::theme::scaled(12.0f))
-                                        .horizontalAlign(eui::HorizontalAlign::Center)
-                                        .verticalAlign(eui::VerticalAlign::Center)
-                                        .color(accent).build();
-                                ui.text(oid + ".text").position(30.0f, 8.0f)
-                                    .size(std::max(0.0f, listW2 - 68.0f), 20.0f)
-                                    .text(opts[i]).fontSize(core::theme::scaled(13.0f))
-                                    .fontWeight(600).verticalAlign(eui::VerticalAlign::Center)
-                                    .wrap(false).color(t.colors.textPrimary).build();
-                                ui.text(oid + ".detail").position(30.0f, 30.0f)
-                                    .size(std::max(0.0f, listW2 - 68.0f), 16.0f)
-                                    .text((*details)[i]).fontSize(core::theme::scaled(11.0f))
-                                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
-                                    .maxLines(1).overflow(core::TextOverflow::Ellipsis)
-                                    .color(t.colors.textTertiary).build();
-                            } else {
-                                float labelX = 12.0f;
-                                if (openFilterDots_) {
-                                    if (idx == 0)
-                                        ui.rect(oid + ".dot").position(12.0f, 13.0f)
-                                            .size(6.0f, 6.0f).radius(3.0f)
-                                            .color(eui::Color(0.0f, 0.0f, 0.0f, 0.0f))
-                                            .border(1.5f, accent).build();
-                                    else
-                                        ui.rect(oid + ".dot").position(12.0f, 13.0f)
-                                            .size(6.0f, 6.0f).radius(3.0f).color(accent).build();
-                                    labelX = 26.0f;
-                                }
-                                ui.text(oid + ".text").position(labelX, 0.0f)
-                                    .size(std::max(0.0f, listW2 - labelX - 30.0f), 32.0f)
-                                    .text(opts[i]).fontSize(core::theme::scaled(12.0f))
-                                    .fontWeight(selected ? 600 : 400)
-                                    .verticalAlign(eui::VerticalAlign::Center).wrap(false)
-                                    .color(t.colors.textPrimary).build();
-                            }
-                        }).build();
-                    cy += optH;
-                }
-            }).build();
     }
     if (dialogOpen_) {
         DialogRenderModel dm;
